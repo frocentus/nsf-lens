@@ -736,3 +736,14 @@ Modell ist einschließlich aller UNK-Namen und Deskriptoren gleich, und der
 literal-komprimierte Body passt in den 4096-Byte-Slot. Header-Zusatzfelder
 (Zeitstempel/Checksummen), die `Bdb` nicht modelliert, bleiben darin bewusst
 null. Stand: 23 Core-Tests plus 6 Writer-Tests = **29 Unit-Tests**.
+
+### 12.3 Einfacher Run-CX-Encoder
+
+`compress_cx_runs` und `compress_cx_chain_runs` in `nsf-core::cx` erweitern den
+Literal-Encoder um CX-Backreferences mit Abstand 1 für Folgen von mindestens drei
+gleichen Bytes (maximal 257 Byte je Lauf). Der Test umfasst leere, kurze, lange
+Null- und `0xAA`-Läufe und gemischte Daten; alle werden über `decompress_cx`
+bzw. `decompress_cx_chain` exakt zurückgelesen. Das ist noch kein allgemeiner
+LZ-Kompressor, aber ein nützlicher Baustein für überwiegend mit Null gefüllte
+Superblock-/BDB-Bereiche. Stand: 24 Core-Tests plus 6 Writer-Tests =
+**30 Unit-Tests**.

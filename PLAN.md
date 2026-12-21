@@ -271,3 +271,6 @@ geparsten Einträge beider Seed-Buckets nach Serialisierung und Rückparse.
 komprimiert den Body literal-only; der Parser-Roundtrip liefert das gleiche
 `Bdb`-Modell. Zusätzliche BDB-Headerfelder außerhalb des Modells sind noch nicht
 serialisiert.
+
+`compress_cx_runs` ergänzt CX-Backreferences für wiederholte Einzelbytes; der
+Roundtrip-Test deckt kurze, lange Null-/0xAA-Läufe und gemischte Daten ab.

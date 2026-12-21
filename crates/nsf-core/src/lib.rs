@@ -27,7 +27,8 @@ pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
 pub use cd::{walk_cd, Attachment, AttachmentKind, CdRecord, NoteContent};
 pub use cx::{
-    compress_cx_chain_literals, compress_cx_literals, decompress_cx, decompress_cx_chain,
+    compress_cx_chain_literals, compress_cx_chain_runs, compress_cx_literals, compress_cx_runs,
+    decompress_cx, decompress_cx_chain,
 };
 pub use database::{
     ContainerStatus, Database, Enumeration, Inspection, ResolvedNote, WithheldEntry,

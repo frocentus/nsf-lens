@@ -132,6 +132,67 @@ pub fn compress_cx_chain_literals(input: &[u8]) -> Vec<u8> {
     out
 }
 
+fn write_cx_run(writer: &mut BitWriter, value: u32) {
+    // Inverse of BitReader::read_run: width bits are preceded by (width-1)
+    // zero bits and a terminator one, then the value minus the width bias.
+    let width = 31 - (value + 1).leading_zeros();
+    for _ in 0..width.saturating_sub(1) {
+        writer.write_bit(0);
+    }
+    writer.write_bit(1);
+    writer.write_bits(value - ((1u32 << width) - 1), width);
+}
+
+fn write_cx_eos(writer: &mut BitWriter) {
+    writer.write_bit(1);
+    writer.write_bit(0);
+    for _ in 0..7 {
+        writer.write_bit(0);
+    }
+    writer.write_bit(1);
+    writer.write_bits(1, 8);
+}
+
+/// Small CX compressor that emits literals plus distance-1 back-references for
+/// runs of at least three identical bytes. It is deliberately simple but enough
+/// to keep zero-filled superblock/BDB regions small while the real writer is
+/// being built. Output roundtrips through [`decompress_cx`].
+pub fn compress_cx_runs(input: &[u8]) -> Vec<u8> {
+    let mut writer = BitWriter::new();
+    writer.write_bits(7, 3);
+    let mut i = 0usize;
+    while i < input.len() {
+        let mut run = 1usize;
+        while i + run < input.len() && input[i + run] == input[i] && run < 257 {
+            run += 1;
+        }
+        if i > 0 && input[i] == input[i - 1] && run >= 3 {
+            writer.write_bit(1); // back-reference
+            writer.write_bit(0); // explicit run length
+            write_cx_run(&mut writer, (run - 2) as u32);
+            writer.write_bit(1); // no high distance byte
+            writer.write_bits(1, 8); // distance 1
+            i += run;
+        } else {
+            writer.write_bit(0);
+            writer.write_bits(u32::from(input[i]), 8);
+            i += 1;
+        }
+    }
+    write_cx_eos(&mut writer);
+    writer.data
+}
+
+/// Wrap one run-compressed CX stream in a length-prefixed chain.
+pub fn compress_cx_chain_runs(input: &[u8]) -> Vec<u8> {
+    let segment = compress_cx_runs(input);
+    let mut out = Vec::with_capacity(segment.len() + 8);
+    out.extend_from_slice(&(segment.len() as u32).to_le_bytes());
+    out.extend_from_slice(&segment);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out
+}
+
 /// Decompress one CX stream. `expected_size` is a hard upper bound for output.
 pub fn decompress_cx(input: &[u8], expected_size: usize) -> Result<Vec<u8>> {
     let first = *input.first().ok_or_else(|| Error::Compression {
@@ -324,6 +385,22 @@ mod tests {
             let encoded = compress_cx_chain_literals(data);
             let decoded = decompress_cx_chain(&encoded, data.len()).unwrap();
             assert_eq!(decoded, data);
+        }
+    }
+
+    #[test]
+    fn run_encoder_roundtrips_runs_and_mixed_data() {
+        let mut mixed = b"abc\0\0\0\0\0\0\0xyz".to_vec();
+        mixed.extend(vec![0u8; 700]);
+        mixed.extend(b"tail");
+        mixed.extend(vec![0xAAu8; 1000]);
+        for data in [b"".as_slice(), b"aaa", b"aaaab", &mixed] {
+            let encoded = compress_cx_runs(data);
+            let decoded = decompress_cx(&encoded, data.len().max(1)).unwrap();
+            assert_eq!(decoded, data);
+            assert!(encoded.len() <= compress_cx_literals(data).len() + 2);
+            let chained = compress_cx_chain_runs(data);
+            assert_eq!(decompress_cx_chain(&chained, data.len()).unwrap(), data);
         }
     }
 }
