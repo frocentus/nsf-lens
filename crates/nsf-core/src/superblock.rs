@@ -173,3 +173,19 @@ pub fn select_freshest(copies: &[SuperblockCopy]) -> Option<SuperblockCopy> {
         .max_by_key(|c| c.header.modification_time.sort_key())
         .copied()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocation_bitmap_uses_zero_for_allocated_and_one_for_free() {
+        let mut body = vec![0u8; ALLOCATION_BITMAP_BODY_OFFSET + ALLOCATION_BITMAP_BYTES];
+        body[ALLOCATION_BITMAP_BODY_OFFSET] = 0b0000_0001;
+        let bitmap = AllocationBitmap::parse(&body).unwrap();
+        assert!(!bitmap.is_allocated(0).unwrap()); // one bit = free
+        assert!(bitmap.is_allocated(1).unwrap()); // zero bit = allocated
+        assert_eq!(bitmap.allocated_count(), 32_768 - 1);
+        assert!(AllocationBitmap::parse(&body[..body.len() - 1]).is_err());
+    }
+}
