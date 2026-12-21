@@ -1,0 +1,8 @@
+/target/
+/references/
+/corpus/
+/out/
+*.tmp
+
+# Lokale Testdaten und Oracle-Ausgaben enthalten persönliche Inhalte.
+/oracle/

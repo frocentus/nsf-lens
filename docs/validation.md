@@ -1,0 +1,738 @@
+# Messprotokoll und Annahmenprüfung
+
+Stand: 2026-12-21. Alle Zahlen sind mit dem Build dieses Snapshots gemessen. Lokale
+Inhalte (Feldwerte, Namen, Body-Texte) bleiben in `corpus/` und `out/` und sind nicht
+Teil des Repositories. Dieses Dokument enthält nur Zähler, Strukturbefunde und
+Beispiel-IDs.
+
+## 1. Korpus
+
+`scripts/inventory.ps1` inventarisierte 50 Dateien unter `%NOTES_DATA_DIR%`:
+
+| Merkmal | Verteilung |
+|---|---|
+| Endung | 10 × `.nsf`, 40 × `.ntf` |
+| ODS | 20: 5 Dateien, 43: 12, 52: 23, 55: 10 |
+| Datei-Header-Größe | 768: 5, 1024: 35, 2048: 10 |
+| LSIG | bei allen `1A 00` |
+
+Die Datei-Header-Größe ist **nicht** die ODS-Version. Für die Tests wurden 18 Dateien
+(183,5 MiB) nach `corpus/fixtures` kopiert: alle zehn `.nsf` aus dem Stammverzeichnis
+sowie acht Templates, die alle vier ODS-Varianten abdecken. Ein SHA-256-Manifest liegt
+lokal in `corpus/fixture-manifest.csv`. Die übrigen Dateien wurden nur inventarisiert,
+nicht kopiert.
+
+## 2. Referenz-Baseline (Sherlock NSF Parser 0.1.23)
+
+Quelle: <https://github.com/Sherlock-Forensics/sherlock-nsf-parser>, Commit
+`5e3ee051e072d11f73677f2a65f35ed759aca5c3`, Apache-2.0. Gebaut mit dem
+GNU-Rust-Toolchain, da auf dem Rechner kein MSVC-Linker konfiguriert ist.
+
+Ein erster Baseline-Lauf überschrieb Ausgaben wegen gleicher `BaseName` (z. B.
+`log.nsf` und `log.ntf`). Die folgenden korrigierten Werte stammen aus einem Lauf mit
+eindeutigen Dateinamen.
+
+| Datei | ODS | RRV-Einträge | verifizierte Notes | Live-Dokumente |
+|---|---:|---:|---:|---:|
+| AgentRunner.nsf | 55 | 29 | 19 | 0 |
+| alog4.ntf | 43 | 21 | 14 | 0 |
+| bookmark.nsf | 55 | 859 | 702 | 0 |
+| bookmark.ntf | 52 | 794 | 677 | 0 |
+| dba4.ntf | 20 | 14 | 12 | 0 |
+| defaultdesigns.ntf | 52 | 234 | 222 | 0 |
+| App-A.nsf (Originalzustand, verschlüsselt) | 55 | 0 | 0 | 0 |
+| headline.nsf | 55 | 132 | 123 | 0 |
+| help145_admin.nsf | 55 | 2119 | 2072 | 2010 |
+| help145_client.nsf | 55 | 616 | 579 | 507 |
+| help145_designer.nsf | 55 | 99 | 72 | 0 |
+| app-b.nsf (Originalzustand, verschlüsselt) | 55 | 0 | 0 | 0 |
+| imapcl5.ntf | 20 | 44 | 39 | 1 |
+| log.nsf | 55 | 366 | 357 | 0 |
+| log.ntf | 52 | 368 | 357 | 0 |
+| mail145.ntf | 52 | 1432 | 1276 | 0 |
+| mailbox.ntf | 52 | 253 | 231 | 0 |
+| names.nsf | 55 | 480 | 432 | 0 |
+
+Summen: **7.860 RRV-Einträge**, **7.184 identitätsgeprüfte Notes**, **2.518
+Dokumentklassen-Notes** (davon 2.517 in den beiden Hilfedatenbanken, eine in
+`imapcl5.ntf`). Die 0 bei App-A/app-b sind kein Beweis für leere
+Datenbanken; siehe Abschnitt 5.
+
+Sherlock dokumentiert selbst, dass es Verschlüsselung nicht erkennt und keine Items
+bzw. Bodies für die beiden Dateien liefert. Das war der wichtigste Ausgangsbefund:
+Die beiden für die Praxis interessanten Anwendungsdatenbanken waren für die
+Referenzimplementierung stumm.
+
+## 3. Eigener Rust-Parser: Containerebene
+
+Der Kern (`crates/nsf-core`) liest:
+
+- LSIG/Datei-Header, DBINFO-Kernfelder, Information2 mit vier Superblock-Slots und
+  zwei BDB-Slots;
+- Superblock-Header/Footer, CX-Dekomprimierung (einzelne Ströme und length-prefixed
+  Ketten);
+- BDB (moderne komprimierte und pre-Notes-5-Variante), RRV-Bucket-Deskriptoren,
+  UNK-Feldnamen und Feldtypen;
+- globale Summary-Bucket-Deskriptor-Karte; RRV-Einträge; Bucket-Header und
+  rückwärts gespeicherte Slot-Tabelle; Note-Header; Identitätsprüfung gegen die
+  RRV-Kennung;
+- Legacy-ODS-20-Kette über `previous_bucket_position` und direkte Dateioffsets.
+
+Ergebnis auf den 18 Ausgangs-Fixtures: **alle Zählungen (RRV-Einträge, verifizierte
+Notes, Live-Dokumente) stimmen für jede Datei mit der korrigierten
+Sherlock-Baseline überein** – Summe 7.860 / 7.184 / 2.518. Das ist der
+differentielle Nachweis für die Container- und Auflösungsschicht. Zusätzlich wurde
+jede Datei über Notes-Header, Klassenhistogramm und Bucket-Header-Struktur geprüft;
+bei den 17 lesbaren Dateien gibt es 7.184 verifizierte Records, die übrigen Einträge
+sind erwartete Nicht-Notes-Objekte (überwiegend Signatur `0x001B`).
+
+Die beiden Ausgangs-Fixtures von App-A und app-b werden als
+`OPAQUE_OR_ENCRYPTED` klassifiziert statt als leere lesbare Datenbank:
+
+- App-A: Info2-Trailer `0x81010000`, Daten-RRV bei Seite 1792 beginnt nicht
+  mit `06 20`; BDB-/Bucket-Bereiche sind nicht als klare Strukturen lesbar.
+- app-b: derselbe Trailer, Daten-RRV bei Seite 2560 beginnt mit `ED 60 ...`.
+- Im gesamten 50-Dateien-Inventar kommt `0x81010000` nur bei diesen beiden Dateien
+  vor; alle anderen haben dort `0`. Das ist ein starkes Korrelat, **kein**
+  dokumentiertes Encryption-Flag. Der Code nennt das Feld deshalb neutral
+  `trailer` und die Klassifikation `OpaqueOrEncrypted`.
+- Die Prüfung ist strukturell: Ein Info2-Trailer ungleich null zusammen mit keinen
+  gültigen RRV-Einträgen bzw. ungültigen RRV-Headern führt zu dieser Klasse.
+  Ein verschlüsselter Container mit zufällig weiterhin gültig aussehender
+  RRV-Struktur würde so nicht sicher erkannt; die Erkennung ist also ein
+  nachweisbasierter Hinweis, keine Entschlüsselungsfunktion.
+
+Ein Zwischenstand nach dem Deaktivieren der Verschlüsselung zeigte, dass auch ein
+formal gültiger Container unvollständig sein kann: Bei App-A war der Trailer
+bereits 0 und der RRV-Header gültig, der Daten-RRV-Bucket aber komplett mit `FF`
+gefüllt. Der Parser sah dann 64 Design-Notes und 0 Dokumente, während Notes COM
+bereits 41 Dokumente auflistete. Ohne Oracle ist dieser Zustand nicht von einer
+absichtlich dokumentlosen Datenbank zu unterscheiden. Das unterstreicht: Für
+kritische Extraktionen muss der Plattenstand gegen Notes geprüft werden.
+
+## 4. Feld- und Inhaltsauszug
+
+### 4.1 Warum die naive Item-Regel nicht reicht
+
+Die Auswertung der 7.184 Notes ergab drei reale Layoutbesonderheiten:
+
+1. **`ITEM_SUMMARY` ist nicht bei jeder Note eine verlässliche Speicherort-Angabe.**
+   In App-B-Kontakten kann `Form` mit Flags `0x0000` oder `$UpdatedBy` mit
+   `0x0040` trotzdem inline stehen; umgekehrt kann ein doppeltes versiegeltes
+   `Body`-Item mit Summary-Bit im Non-Summary-Bereich liegen. Ein naiver
+   Flag-Walk liefert dort verschobene, also falsche Felder.
+2. **Non-Summary kann innerhalb des Note-Records liegen.** Der Non-Summary-Identifier
+   ist nicht immer eine Seitenzahl (`identifier << 8` → Objekt mit 68-Byte-Header).
+   Bei den Kontakten zeigt er auf einen **relativen Offset im Note-Record**; die Werte
+   stehen hinter den Inline-Werten. `non_summary_size` ist dann die Länge genau dieses
+   Bereichs. Beide Formen werden anhand der Grenzen und des verifizierten Headers
+   unterschieden.
+3. **Der Header kann eine zu große Item-Zahl tragen.** Bei App-A-Note `0x90E`
+   standen im Header 26 Items, tatsächlich folgten aber nur 21 valide Deskriptoren;
+   danach begannen direkt die Werte. Der Parser erkennt die längste Deskriptorfolge,
+   deren Name-IDs alle in der UNK-Tabelle existieren (Rückfall auf die BDB-Namensliste)
+   und markiert die Korrektur mit `header_count_adjusted`. Die 21 Felder stimmen
+   danach mit Notes COM überein (u. a. `Form=FormExample`, `status=Abgelehnt`).
+
+Der moderne Item-Walk (`walk_items_adaptive`) leitet deshalb aus dem Record und dem
+verifizierten Non-Summary-Bereich die Anzahl der Inline-Bytes ab und löst per
+Subset-Sum eine Zuordnung, die möglichst wenige Konflikte mit den
+`ITEM_SUMMARY`-Flags hat. Größen und Header-/RRV-Identität müssen exakt passen;
+sonst wird auf den flag-basierten Walk zurückgefallen und der Rest als Lücke
+gemeldet. Die Tests in `crates/nsf-core/src/item.rs` decken die drei Fälle mit
+synthetischen Records ab.
+
+### 4.2 Abdeckung
+
+Die folgenden Zahlen sind der Stand **vor** der in Abschnitt 10 beschriebenen
+Nibble-Decodierung. Aktuell gelten 7.235/7.235 vollständige Item-Walks; die
+weiteren aktualisierten Summen stehen in Abschnitt 10.3.
+
+Aggregat über die 17 lesbaren Ausgangs-Fixtures (mit dem aktuellen Parser):
+
+- **7.184 von 7.184 Notes (100 %)** haben einen vollständigen Item-Walk; es bleiben
+  keine `ValueOverrunsRecord`/`Unexplained`-Fälle im Ausgangskorpus.
+- **2.555 Notes** mit nichtleerem CD-Stream, **273.912 CD-Records**,
+  **2.406 eingebettete Bilder** mit zusammen ca. **12,48 MB** extrahierten Bytes.
+- **0 `$FILE`-Dateianhänge** wurden extrahiert; diese Auswertung ist noch nicht
+  implementiert (siehe Grenzen).
+- Die Non-Summary-Payload-Abrechnung (`external_bytes_used == available`) stimmt
+  bei allen Notes mit Non-Summary-Daten überein.
+
+Nach dem Entschlüsseln und Kompaktieren (Abschnitt 5):
+
+| | App-A | App-B |
+|---|---:|---:|
+| Dateigröße | 2.101.248 | 1.290.240 |
+| RRV-Einträge | 153 | 146 |
+| verifizierte Notes | 105 | 133 |
+| `DOCUMENT`-Klasse roh | 41 | 33 |
+| davon wahrscheinliche Deletion-Stubs (64-Byte-Header, 0 Items) | 0 | 13 |
+| Live-Dokumente | **41** | **20** |
+| Design-Notes | 62 | 98 |
+| Notes mit Non-Summary-Daten | 75 | 71 |
+| HTML-Felder | 0 | 0 |
+| Rich-Text-Felder | 131 | 100 |
+| CD-Notes / CD-Records | 6 / 43 | 3 / 19 |
+| Bild-Anhänge / Bytes | 5 / 3.314 | 2 / 1.305 |
+| Item-Walk vollständig | 105/105 | 133/133 |
+
+Die 13 App-B-„Dokumente“ mit 64-Byte-Header und 0 Items werden nicht als
+Live-Dokumente gezählt; Notes COM `AllDocuments` liefert ebenfalls nur die 20
+übrigen. Die Einordnung als Lösch-Stub ist eine Formheuristik, kein dokumentiertes
+Flag.
+
+### 4.3 Unabhängiges Notes-COM-Oracle
+
+Die hier und im ersten Teil von Abschnitt 8.1 dokumentierten Roh-/API-
+Abweichungen wurden durch die in Abschnitt 10 beschriebene Nibble-Decodierung
+geklärt; die historischen Einzelbeispiele bleiben als Herleitung stehen.
+
+Die installierte Version ist HCL Notes/Domino 14.5.100.26062. Der entscheidende
+Aufruf in Windows PowerShell ist
+
+```powershell
+$session = New-Object -Com 'Lotus.NotesSession'
+$session.Initialize()
+$db = $session.GetDatabase('', 'C:\Pfad\zur\Kopie.nsf')
+```
+
+Die versuchte ProgID `Notes.NotesSession` lieferte in unserer Umgebung dagegen ein
+`System.__ComObject` ohne nutzbare Notes-Member. Ein erster Versuch, Notes so zu
+starten, hatte Lesezugriffe auf lokale Dateien ausgelöst (Notes schrieb
+Startmetadaten). Die betroffenen Originale und die Fixture-Kopie wurden aus den
+vorher hash-verifizierten Sicherungen wiederhergestellt; die Wiederherstellung wurde
+gegen alle 50 Inventar-Hashes geprüft. Seitdem gilt: Notes nur auf separaten Kopien
+öffnen, Originale nur nach ausdrücklicher Notwendigkeit und mit Vorher-/Nachher-Hash.
+
+`scripts/notes-oracle.ps1` exportiert über `AllDocuments` NoteID, UNID,
+Item-Anzahl, Deleted-Flag, ausgewählte Felder, Views und EntryCounts als Text oder
+JSON. Für die beiden entschlüsselten Anwendungsdatenbanken (`corpus/final2`) ergab
+der Vergleich:
+
+| Prüfung | App-A | App-B |
+|---|---:|---:|
+| Notes `AllDocuments.Count` | 41 | 20 |
+| Parser Live-Dokumente | 41 | 20 |
+| NoteID-Menge vollständig im Parser | 41/41 | 20/20 |
+| UniversalID exakt | 40/41 | 18/20 |
+| `Form`-Feld exakt | 39/41 | 20/20 |
+| von Notes `Items.Count` | 30/41 | 20/20 |
+
+Die drei damals beobachteten UNID-Abweichungen betrafen einzelne niedrige Bits
+(konkrete Dokument-IDs und UNID-Werte sind hier nicht aufgeführt). Die Bytes
+wurden auf der Platte und über COM erneut geprüft. Die Abweichungen wurden
+später durch die in Abschnitt 10 beschriebene Nibble-Decodierung vollständig
+geklärt; die UNID-Ausgabe stimmt seither mit `NotesDocument.UniversalID` überein.
+
+Auch die damals bei zwei App-A-Dokumenten beobachteten einzelnen Zeichen
+abweichenden Textwerte (Parser-Plattenwert vs. Notes COM) waren Teil derselben
+Nibble-Schicht und sind nach der Decodierung beseitigt. Die historischen
+Beispielwerte werden hier aus Datenschutzgründen nicht wiedergegeben.
+
+Die Item-Anzahl-Differenzen sind kein Beleg für fehlende Felder: Notes
+`Items.Count` blendet einzelne interne/doppelte Items aus. Beispiel `0x8FE` hat
+laut Parser 27 Deskriptorwerte (u. a. mehrfach `history`, `letters`, `$FILE`),
+Notes `Items` listet 25 Namen und lässt zwei `letters`-Einträge weg. Die
+Identitätsprüfung und der Größenabgleich arbeiten auf den Deskriptoren, nicht auf
+dieser API-Sicht.
+
+**Rich-Text-Gegenprobe:** Für `help145_client.nsf`, Note `0x8FA`, liefert Notes
+`GetFirstItem("Body").Text` 1.093 Zeichen; der Parser liefert 1.233 Zeichen
+(einschließlich der von uns eingefügten Zeilenumbrüche) aus 723 CD-Records.
+Nach Entfernen aller Nicht-ASCII-Zeichen (Notes enthält zweimal `®`, U+00AE) und
+aller Whitespaces sind beide Texte **exakt gleich (871 Zeichen)**. Damit ist die
+CD-Text-Extraktion für dieses reale Dokument unabhängig vom Sherlock-Parser belegt.
+Die Bild-Anhänge wurden noch nicht byteweise gegen Notes geprüft.
+
+## 5. Verschlüsselung deaktivieren und compaktieren – was realmente passierte
+
+Der Benutzer deaktivierte die Verschlüsselung von App-A und App-B in Notes.
+Die Beobachtung in mehreren Snapshots:
+
+1. Ausgangszustand: App-A (2,6 MB) und App-B (47,4 MB) sind mit
+   `0x81010000` markiert; RRV-Daten unlesbar. Notes COM zeigte die Datenbanken
+   bereits mit 41 bzw. 20 Dokumenten (nach Benutzer-Login).
+2. Nach dem Umschalten erschien App-B zunächst weiter mit `0x81030000` und
+   Flags `0xC240`; der Parser klassifizierte `OPAQUE_OR_ENCRYPTED`. Danach wurden
+   beide Dateien deutlich kleiner (App-A 2.101.248 Byte, App-B 1.290.240
+   Byte), der Info2-Trailer war 0, RRV-Header gültig – aber der Daten-RRV-Bucket
+   war noch/allerdings mit `FF` gefüllt. Parser: 64 bzw. 98 Design-Notes, 0
+   Dokumente; Notes COM: weiterhin 41 bzw. 20 Dokumente.
+3. Aufruf von `db.Compact()` über Notes COM auf beiden Datenbanken (Rückgabe jeweils
+   0) führte dazu, dass der Daten-RRV-Bucket danach die Dokumentverweise enthielt.
+   Parser: App-A 105 verifizierte Notes / 41 Live-Dokumente; App-B 133 / 20
+   Live-Dokumente (13 zusätzliche, wahrscheinliche Lösch-Stubs mit 64-Byte-Header).
+   Die NoteID-Mengen stimmen mit Notes COM überein.
+4. Der Benutzer beendete Notes vollständig; danach wurde `corpus/final2` als
+   endgültiger Platten-Snapshot kopiert. Der App-A-Hash änderte sich beim
+   Beenden nochmals ; App-B blieb gleich. Alle Berichte in
+   Abschnitt 4.3 beziehen sich auf `corpus/final2`.
+
+**Fazit:** In diesem Lauf war das Deaktivieren allein nicht ausreichend, damit ein
+unabhängiger Leser die Dokumente auf der Platte sieht. Ein Notes-seitiges
+`db.Compact()` (oder ein gleichwertiger vollständiger Neuschreibvorgang) war nötig,
+um die Dokument-RRV persistent zu füllen. Die Dateigrößen allein oder ein gültiger
+Header sind kein Nachweis für Vollständigkeit. Ein NSF-Schreiber müsste dieselbe
+Konsistenz herstellen, nicht nur Bytes kopieren.
+
+## 6. Annahmenstatus und bewusste Grenzen
+
+- **Bestätigt:** Header-Layouts, Superblock/BDT-/Bucket-Auflösung, ODS-20-Sonderfall,
+  Identitätsprüfung, Feldnamen aus UNK, typische Text-/Zahlen-/Datums-/Listenwerte,
+  CD-Text für das geprüfte Dokument, COM-Oracle über `Lotus.NotesSession`.
+- **Bestätigt nach Korrektur:** `ITEM_SUMMARY` ist eine starke, aber keine
+  ausreichende Speicherort-Heuristik; Non-Summary-Identifier kann relativ im Record
+  oder als Seitenoffset auf ein Objekt zeigen; Header-Itemanzahl kann veraltet sein.
+- **Teilweise:** Eingebettete Bilder werden gesammelt und benannt, aber nicht gegen
+  Notes byteweise geprüft. `$FILE`-Dateianhänge werden nicht extrahiert. Text ist
+  ASCII-basiert; LMBCS-Sonderzeichen werden in `body_text` nicht dargestellt (in
+  normalen Textfeldern werden nicht-ASCII-Bytes als `.` gezeigt).
+- **Nicht gelöst:** decodieren verschlüsselter DBs (benötigt Notes-ID/Schlüssel);
+  verborgene Felder/Semantik von Formularen und Ansichten; mehrere
+  Non-Summary-Objekte pro Note; LZ1/Huffman-Objektkompression; unbekannte
+  UNID-/Form-Abweichungen; Writer.
+- **Keine Panics als Ziel:** Alle Längen/Offsets werden geprüft. Der deterministische
+  Smoke-Test `cargo run --release -p nsf-core --example robustness_smoke -- corpus/fixtures`
+  prüfte 18 Dateien mit 684 abgeschnittenen oder an einzelnen Headerbytes
+  mutierten Varianten durch `Database::open` + `inspect`: **0 Panics** (180
+  abgeschnittene Varianten öffneten noch, der Rest wurde sauber abgelehnt). Ein
+  coverage-guided Fuzz-Lauf über alle 50 Dateien mit zufälligen Mutationen und
+  Zeitbudget steht noch aus.
+
+## 7. Reproduktion
+
+```powershell
+cargo +stable-x86_64-pc-windows-gnu test
+cargo +stable-x86_64-pc-windows-gnu build --release
+.\target\release\nsf-lens.exe check (Get-ChildItem corpus\fixtures -File).FullName
+.\target\release\nsf-lens.exe inspect corpus\final2\App-A.nsf
+cargo +stable-x86_64-pc-windows-gnu run -q -p nsf-core --example corpus_probe -- corpus/final2
+
+# Nur auf einer Kopie; Notes öffnet/schreibt Metadaten!
+powershell -NoProfile -STA -File scripts\notes-oracle.ps1 `
+  -DatabasePath (Resolve-Path 'corpus\oracle-input\App-A.nsf').Path `
+  -Fields 'Form,Subject,firstName,lastName' -Json
+```
+
+`corpus/`, `out/` und `references/` sind in `.gitignore` und nicht Bestandteil der
+Abgabe. Das lokale `corpus/final2` war der Plattenstand nach dem kontrollierten
+Entschlüsseln/Kompaktieren und wurde später durch erneutes Öffnen mit Notes
+verändert (siehe Abschnitt 8). Aktueller unveränderlicher Working-Snapshot ist
+`corpus/v2/pristine`; `corpus/fixtures` enthält die unveränderten
+Ausgangskopien (inklusive der beiden damals verschlüsselten Dateien).
+
+## 8. Nachtrag: feldgenauer COM-Abgleich und Item-Lücken (Fortsetzung)
+
+Für den zweiten Lauf wurden neue, getrennte Kopien angelegt:
+`corpus/v2/pristine` ist der reine Parser-Snapshot (App-A SHA-256 `[lokaler Hash entfernt]`,
+App-B `[lokaler Hash entfernt]`), `corpus/v2/oracle-start` die getrennte Oracle-Kopie.
+`corpus/final2` wurde inzwischen durch einen späteren Notes-Oracle-Lauf verändert
+und ist deshalb nicht mehr der unveränderliche Referenzsnapshot. Notes mutiert
+Dateien beim Öffnen – auch wenn man nur liest.
+
+### 8.1 Automatischer Feldvergleich
+
+Neue Werkzeuge:
+
+- `nsf-lens export <datei> --output <json>` exportiert versioniertes JSON
+  (`nsf-lens-export/v1`): Dokumente, NoteID, UNID, Felder mit NameID, Flags,
+  deklariertem/effektivem Kind und typisiertem Wert.
+- `scripts/notes-oracle.ps1 -AllItems -Json` exportiert alle Notes-Items
+  (Name, Typ, ValueLength, IsSummary, Text) über `Lotus.NotesSession`.
+- `scripts/compare-oracle.ps1` vergleicht beides automatisch und schreibt einen
+  JSON-Bericht (`out/oracle-diff-v2-*.json`).
+
+Ergebnis auf `corpus/v2/pristine` gegen `corpus/v2/oracle-start`:
+
+| Metrik | App-A | App-B |
+|---|---:|---:|
+| Dokumente Oracle / Export / fehlend | 41 / 41 / 0 | 20 / 20 / 0 |
+| UNID exakt | 41/41 | 20/20 |
+| vergleichbare Business-Werte übereinstimmend (inkl. ASCII-Faltung) | 512 | 300 |
+| Business-Werte abweichend | 0 | 0 |
+| Business-Werte mit fehlendem Feldnamen | 6 | 0 |
+| zusätzliche Exportfelder, die Notes `Items` nicht listet | 9 | 6 |
+| nicht wertvergleichbare Typen (Rich-Text, Time, `$FILE`, …) | 96 Felder | 40 Felder |
+
+„Business“ heißt hier: Feldname beginnt nicht mit `$`. Texte werden CRLF/LF-
+normalisiert; Nicht-ASCII-Zeichen werden auf der Oracle-Seite wie im Reader zu `.`
+gefaltet. Von Notes nicht unterscheidbare doppelte Feldnamen (z. B. `history`)
+werden nur einmal verglichen, weil `NotesDocument.Items` für alle Einträge eines
+solchen Namens den ersten Text liefert. `$MIMETrack`, `$UpdatedBy`, `$FILE`,
+`$NoteHasNativeMIME` usw. werden separat gezählt: Notes ändert diese Metadaten
+beim Öffnen, und `$FILE` wird vom Reader nicht als Text-Item geliefert.
+
+**Zwischenstand vor der Decodierung:** Ohne die in Abschnitt 10 beschriebene
+Nibble-Rückgewinnung waren es 793 übereinstimmende von 818 Business-Werten,
+19 Wertabweichungen und drei UNID-Abweichungen. Beispiele der damaligen
+Rohwerte: `TERM?1` statt `TERM01`, `AuditExbmple` statt `AuditExample`,
+`Beispieltexb` statt `Beispieltext`, `2026-11-13 02:46` statt `22:46`.
+Die Unterschiede waren keine zufälligen Bitfehler, sondern die fehlende
+Nibble-Schicht. Das Muster zeigte sich auch in einem frisch von Notes erzeugten
+Ziel-NSF; das war der entscheidende Hinweis auf eine aktive Formatkodierung.
+
+Sechs App-A-Felder (`deaktiviert`, NameID 107) bleiben als **Namenslücke**
+bestehen: Der Wert wird gelesen, aber der UNK-Name ist in beiden BDB-Slots leer.
+
+### 8.2 Die letzten sechs Item-Lücken sind geschlossen
+
+Die 17 lesbaren Ausgangs-Fixtures hatten nach der Item-Recovery **7.184 von
+7.184** Notes mit vollständigem Item-Walk; nach der Nibble-Decodierung sind es
+**7.235 von 7.235**. Die Ursachen der letzten Item-Lücken:
+
+- Bei `bookmark.nsf`/`bookmark.ntf`/`mail145.ntf`/`names.nsf` standen hinter
+  einer veralteten, zu großen Itemanzahl Wertbytes, die wie weitere Deskriptoren
+  aussahen. Die Itemanzahl wird jetzt nicht nur auf gültige NameIDs geprüft,
+  sondern für jeden Kandidaten ein vollständiges Layout (Inline-/Non-Summary-
+  Abgleich + Typplausibilität) versucht; der größte sauber passende Kandidat gewinnt.
+- Bei `bookmark.ntf`, Note `0x12A6`, war der Bucket-Slot mit 322 Byte kleiner als
+  die deklarierte Notengröße (332 Byte); die letzten zehn Wertbytes lagen noch
+  innerhalb des Bucket-Paddings. Das Recordfenster ist jetzt `max(slot_len,
+  note.size)`, weiterhin durch die Dateigröße begrenzt.
+- `deaktiviert` bleibt als **Namenslücke** (NameID 107) bestehen, ist aber kein
+  fehlender Wert: Der Rohwert `2026-11-19 21:15` wird gelesen und exportiert.
+
+## 9. W0: Notes-API-gestützter Export/Reimport
+
+Umgesetzt in `scripts/notes-import.ps1` und `scripts/verify-w0.ps1`; ausschließlich
+auf Kopien. Ablauf:
+
+1. `nsf-lens export` erzeugt JSON aus `corpus/v2/pristine`.
+2. Notes öffnet eine Kopie der Quelle, legt mit `CreateCopy` ein leeres Ziel-NSF
+   an und schreibt pro Exportdokument ein neues Dokument über `CreateDocument`,
+   `ReplaceItemValue` und `Save(true,false,false)`.
+3. `db.Compact()` ist Teil des Commits: Ohne diesen Schritt war das Ziel zwar
+   innerhalb derselben Notes-Instanz sichtbar, aber ein unabhängiger Parser sah
+   die neuen Dokumente noch nicht.
+4. Ein **frisches** Notes-COM-Oracle liest das Ziel; `verify-w0.ps1` vergleicht
+   jedes importierte Feld gegen den Export, unabhängig vom Rohparser.
+
+Unterstützter Umfang in v0: eindeutige Business-Felder (Name beginnt nicht mit `$`)
+mit effektivem Typ Text, Textliste oder Zahl. Rich-Text, Binär-/Objektfelder,
+Zeit/Ranges, doppelte Namen und namenlose Felder werden gezählt und nicht
+stillschweigend verändert.
+
+| | App-A | App-B |
+|---|---:|---:|
+| erzeugte Dokumente | 41 | 20 |
+| importierte Felder | 512 | 300 |
+| davon Text / Textliste / Zahl | 397 / 6 / 109 | 202 / 0 / 98 |
+| per Notes COM zurückgelesen und exakt verglichen | **512/512** | **300/300** |
+| Save-Fehler | 0 | 0 |
+| übersprungene Systemfelder (`$…`) | 89 | 43 |
+| übersprungene nicht unterstützte Typen | 34 (32 Rich-Text, 2 Number-Range) | 13 (5 Time, 6 Unknown, 2 Rich-Text) |
+| übersprungene doppelte Namen | 20 | 11 |
+| übersprungene namenlose Felder | 6 | 0 |
+
+Die Ziele sind also aus Sicht von Notes vollständig für die importierte Teilmenge.
+Nach dem in Abschnitt 10 beschriebenen Decoder stimmt auch die Rohparser-Ausgabe
+dieser Ziele mit dem Notes-Oracle überein: App-A 505 Business-Werte
+gematcht, 0 Abweichungen, 7 fehlende Namen; App-B 298 gematcht, 0
+Abweichungen, 2 fehlende Namen. W0 bleibt ein **Notes-API-Reimport**, kein
+bytegenauer Writer; die Feldwerte sind jetzt aber auch roh korrekt.
+
+Reproduktion:
+
+```powershell
+$tool = '.\target\release\nsf-lens.exe'
+& $tool export corpus\v2\pristine\App-A.nsf --output out\export-v2-App-A.json
+Copy-Item corpus\v2\pristine\App-A.nsf corpus\v2\w0\source-App-A.nsf -Force
+
+powershell -NoProfile -STA -File scripts\notes-import.ps1 `
+  -ExportJson (Resolve-Path out\export-v2-App-A.json).Path `
+  -SourceNsf (Resolve-Path corpus\v2\w0\source-App-A.nsf).Path `
+  -TargetNsf (Join-Path $PWD 'out\w0\target-App-A.nsf') `
+  -ReportJson (Join-Path $PWD 'out\w0-import-App-A.json')
+
+# Ziel separat öffnen; Notes verändert die Oracle-Kopie:
+Copy-Item out\w0\target-App-A.nsf corpus\v2\w0-oracle\target-App-A.nsf -Force
+powershell -NoProfile -STA -File scripts\notes-oracle.ps1 `
+  -DatabasePath (Resolve-Path corpus\v2\w0-oracle\target-App-A.nsf).Path `
+  -AllItems -Json | Set-Content out\oracle-w0-App-A.json -Encoding utf8
+
+.\scripts\verify-w0.ps1 -SourceExport out\export-v2-App-A.json `
+  -TargetOracle out\oracle-w0-App-A.json `
+  -ImportReport out\w0-import-App-A.json
+```
+
+Die Dateinamen im Beispiel sind entsprechend für App-B zu ersetzen; die
+ausgeführten Ergebnisse liegen lokal in `out/` (`export-v2-*.json`,
+`oracle-v2-*.json`, `w0-import-*.json`, `oracle-w0-*.json`, `w0-verify-*.json`).
+
+## 10. Nibble-Schicht: Ursache der Roh-/API-Abweichung geklärt
+
+### 10.1 Kontrolliertes Experiment
+
+Mit `Lotus.NotesSession` wurde über `GetDbDirectory("").CreateDatabase(path, $true)`
+eine neue ODS-55-Datenbank ohne Design und ohne Formeln angelegt. Ein Dokument
+erhielt Text-, Zahlen- und Listenfelder per `ReplaceItemValue`, danach
+`Save(true,false,false)` und `db.Compact()`. Bereits dieses Minimal-NSF zeigte den
+Effekt: Der Text `Beispieltext` stand roh als `Safhbearbeiter` in der Datei,
+Notes COM las aber nach einem **neuen Prozess auf einer separaten Kopie**
+weiterhin `Beispieltext`. Ein identischer zweiter Lauf ergab dasselbe Ergebnis.
+
+Ein 12.000-Byte-Mustertext lieferte 20 Byte-Abweichungen. Alle 20 lagen bei
+`absolute_offset % 512 == 0x42` (Blockgröße 512 Byte). Ein drittes, frisch
+geschriebenes 12.000-Byte-Feld zeigte nach einem Edit über Notes sofort die
+Verschiebung: Der geänderte Wert begann acht Byte später, die Abweichungen lagen
+weiterhin bei absoluten Offsets `k*512 + 0x42`. In einem frischen Textmatrix-NSF
+hatten alle 23 betroffenen Blöcke im Byte `0x42` denselben neuen unteren Nibble-
+Wert, während die oberen Nibbles mit dem Originaltext übereinstimmten. Das ist
+keine zufällige Bitkorruption und keine Verschlüsselung des ganzen Werts.
+
+### 10.2 Regel und Implementierung
+
+Pro Summary-Bucket gilt (Größe `S` in Byte, `N = S / 512`):
+
+- Der erste Block ist der normale Bucket-Header. Für jeden folgenden Block `p`
+  (`1 <= p < N`) steht bei `base + p*512 + 0x42` im hohen Nibble das originale
+  hohe Nibble; das niedrige Nibble ist der bucketweite Schlüsselwert.
+- Die Originalnibbles stehen als Tabelle in den letzten `ceil(N/2)` Bytes des
+  Buckets, **gepackt zwei pro Byte (hoch-/niedriges Nibble) und in umgekehrter
+  Blockordnung**. Für Block `p`: `entry = bucket[S-1-(p>>1)]`; bei geradem `p`
+  kommt das Original aus `entry >> 4`, bei ungeradem `p` aus `entry & 0x0F`.
+- Das restaurierte Byte ist `(stored & 0xF0) | original_low`.
+- Die Tabelle ist durch `footer_size` gedeckt (z. B. 8 Byte bei 8 KiB, 62 Byte
+  Tabellenanteil bei 62 KiB Bucket mit `footer_size=64`); die Slot-Tabelle liegt
+  davor und bleibt unverändert.
+
+Bestätigungen:
+
+- Die Tabelle enthielt für das Muster-NSF die erwarteten 23 Originalnibbles
+  einschließlich der drei Positionen, an denen Original und Schlüssel zufällig
+  gleich waren (deshalb nur 20 sichtbare Byteänderungen). Nach einem Edit durch
+  Notes war die Tabelle konsistent neu geschrieben.
+- Gezielte Änderungen an anderen Bytes im selben Block (Positionen 0, 2, 60,
+  64, 65, 67, 68, 70, 76, 81, 128, 256, 384, 510, 511) änderten das untere
+  Nibble bei `0x42` nicht. Das ist mit einer Blockprüfsumme über alle Bytes
+  unvereinbar und passt zur per-Bucket-Tabelle.
+- Änderung des Originalbytes an Position `0x42` änderte das rohe Byte nur im
+  hohen Nibble; die Tabelle wurde nach Notes-Edit mit dem neuen Originalnibble
+  geschrieben. Eine manuelle Änderung des Schlüsselnibbles führte dagegen zu
+  `DbMarkCorrupt(Bucket is corrupt), File=dbbktbuf.c`: Notes prüft die
+  Nibble-Schicht also als Integritätsbedingung.
+
+Implementiert in `crates/nsf-core/src/bucket.rs`:
+`descramble_bucket_nibbles(file, bucket_offset)` prüft Signatur, Größe,
+Footer und Tabellenlänge, arbeitet nur auf einer veränderlichen Kopie und zählt
+geänderte Bytes. `Database::open` besitzt seither eine private `Vec<u8>`-Kopie
+des Eingabepuffers und wendet die Funktion auf alle `summary_bucket_offsets` an;
+ungültige Buckets bleiben unverändert. Die öffentliche API bleibt rein lesend.
+Zwei neue Unit-Tests decken die Wiederherstellung und die ablehnende
+Footerprüfung ab.
+
+### 10.3 Messung vor/nach der Decodierung
+
+| Metrik | vorher | nachher |
+|---|---:|---:|
+| UNIDs exakt (von 61) | 58 | **61** |
+| Business-Werte matched | 793 / 818 | **812 / 818** |
+| Business-Werte mit Wertabweichung | 19 | **0** |
+| Business-Werte nur mit fehlendem Namen | 6 | 6 |
+| verifizierte Notes (17 lesbare Fixtures) | 7.184 | **7.235** |
+| Dokumentklassen-Notes | 2.518 | **2.539** |
+| Notes mit vollständigem Item-Walk | 7.184 / 7.184 | **7.235 / 7.235** |
+| CD-Notes / CD-Records | 2.555 / 273.912 | **2.609 / 284.893** |
+| HTML-Felder / Rich-Text-Felder | 2.351 / 8.498 | **2.451 / 8.698** |
+| eingebettete Bilder / Bytes | 2.406 / 12.478.019 | **2.465 / 12.770.427** |
+
+Die 7 als ASCII-Fold-Treffer gezählten Business-Werte sind die bekannte
+Nicht-ASCII-Grenze: Notes liefert einen Unicode-Buchstaben, der Reader zeigt
+mehrere Ersatzpunkte für dessen Multibyte-Bytes. Sie sind keine Roh-/API-
+Abweichung mehr. `compare-oracle.ps1` weist dafür jetzt `ascii_fold_matches`
+separat aus. Die 6 fehlenden Namen bleiben die bereits bekannte
+BDB/UNK-Lücke (`deaktiviert`, NameID 107). Drei kombinierte Systemfeld-
+Abweichungen in App-A und sechs in App-B betreffen `$MIMETrack`/
+`$UpdatedBy`-Metadaten, die Notes beim Öffnen ergänzt bzw. umschreibt.
+
+## 11. W1: Nibble-Encoder, Roundtrip und In-Memory-Edit
+
+### 11.1 Encoder
+
+`scramble_bucket_nibbles` in `crates/nsf-core/src/bucket.rs` ist das Gegenstück zu
+`descramble_bucket_nibbles`. Aus einem decodierten Bucket:
+
+1. wird das Originalnibble jedes Folgblocks in die rückwärts gepackte Tabelle
+   geschrieben;
+2. wird der untere Nibble jedes Folgeblocks (und des Schlüsselplatzhalters im
+   ersten Block) auf die gewählte Schlüsselnibble gesetzt;
+3. bleiben hohe Nibbles, Header, Footer und alle übrigen Bytes unverändert.
+
+Die Funktion validiert den Schlüssel (`0..=15`), Größe, Footer und Tabellenlänge
+und ändert bei Fehlern nichts. Neue Tests in `bucket.rs` prüfen vier Blöcke mit
+verschiedenen Originalnibbles, Tabellenpackung, die Rückkehr zum Ausgangszustand
+und die Ablehnung ungültiger Schlüssel. Der Testlauf umfasst jetzt **21
+Unit-Tests**.
+
+### 11.2 Bytegenauer Roundtrip
+
+Die neue Workspace-Crate `crates/nsf-writer` (getrennt von der stabilen
+`nsf-lens`-CLI) bietet `reencode_nibble_layer`, ein Beispiel `reencode` und die
+private Funktion `encode_buckets`. Eingabe ist die von `Database` bereits
+decodierte Kopie; die Ausgabe ist ein neuer Puffer.
+
+Ausgeführt mit dem Release-Build:
+
+- **22/22 Rohinputs** ergaben nach decode → reencode eine byte-identische Datei
+  (SHA-256 gleich): 16 lesbare Fixtures, die beiden Anwendungs-Snapshots sowie
+  vier Minimal-/Experimentdateien.
+- Mit **erzwungenem Schlüssel 5** für `minimal1.nsf`: unser Parser liest
+  `Beispieltext` nach der Decodierung; ein frischer Notes-COM-Prozess auf einer
+  Kopie liefert dieselben Feldwerte und keine Korruptionsmeldung.
+- Mit **erzwungenem Schlüssel 7** für die vollständige App-A (2.101.248
+  Byte, 7 Summary-Buckets): frisches Notes-COM-Oracle öffnet 41 Dokumente; der
+  Feldvergleich gegen das Quell-Oracle bleibt bei 41/41 UNIDs, 512 Business-
+  Treffern, 0 Wertabweichungen und 6 fehlenden Namen. Notes akzeptiert also
+  konsistente beliebige Schlüsselnibbles.
+- Gegenprobe vorher: Eine absichtlich geänderte Schlüsselnibble ohne passende
+  Tabelle quittiert Notes mit `DbMarkCorrupt(Bucket is corrupt)`.
+
+### 11.3 In-Memory-Edit und Notes-Gegenprobe
+
+`nsf-writer::edit_text_field_same_length` sucht ein eindeutiges Textfeld in der
+decodierten Kopie, ersetzt gleich lange ASCII-Bytes und re-encodiert danach die
+Nibble-Schicht. Getestet mit `out/minimal/minimal1.nsf` (Note `0x8F6`, Feld
+`TextF`):
+
+| Änderung | geänderte Bytes | unser Parser | Notes COM (frischer Prozess, Kopie) |
+|---|---:|---|---|
+| `Beispieltext` → `Xachbearbeiter` | 1 | `Xachbearbeiter` | `Xachbearbeiter` |
+| `Beispieltext` → `Saxhbearbeiter` | 2 | `Saxhbearbeiter` | `Saxhbearbeiter` |
+
+Die zweite Änderung trifft absichtlich das Byte bei Offset `0x42` des Blocks:
+Nebst dem Datenbyte ändert der Encoder die Tabellennibble. Notes öffnet die
+Kopie, liefert das neue Textfeld und auch nach erneutem Öffnen in einem weiteren
+frischen Prozess denselben Wert. Die Datei bleibt für den Parser mit 3
+verifizierten Notes / 1 Dokument lesbar.
+
+### 11.4 Einordnung
+
+Das ist die W1-**Roundtrip- und Editierschicht** auf einer decodierten Kopie:
+kein neuer beliebiger Inhalt, keine Änderung von Längen/Deskriptoren, keine
+eigenständige Serialisierung von Information2, Superblock, BDB, RRV-Bucket oder
+neuen Summary-Buckets. W2 (neue NSF von Grund auf, freie Buckets/Bitmaps) bleibt
+daher der nächste, noch nicht umgesetzte Schritt. Der bestehende `nsf-lens`-CLI
+bleibt read-only; die `nsf-writer`-Beispiele schreiben nur in neue Pfade und
+überschreiben nie die Quelle.
+
+### 11.5 W2a: seed-basierter Minimal-Prototyp
+
+`scripts/create-minimal-seed.ps1` legt über Notes COM ein kleines ODS-55-NSF mit
+einem Dokument an (Textfelder, drei Zahlen, eine Textliste). Das ist bewusst nur
+ein von Notes erzeugter **Seed**, kein eigener Container. Das Beispiel
+`nsf-writer/examples/seed_variant.rs` wendet auf dessen decodierte Kopie mehrere
+W1-Operationen an:
+
+1. `TextA`: `Aktiv` → `Test1` (gleich lang);
+2. `TextE`: `Synthetic` bleibt unverändert (bereits im anonymisierten Seed);
+3. `TextF`: `Beispieltext` → `Testbearbeiter` (trifft die Tabellennibble);
+4. `NumberA`: `2.0` → `42.0` über `edit_number_field` (8 IEEE-754 Bytes).
+
+Aus 327.680 Seed-Bytes wurden 327.680 Ausgabebytes mit **10 geänderten Bytes**;
+unser Parser liest die neue Datei mit 4 Einträgen, 1 verifizierten Note und
+einem Dokument. Ein frischer Notes-COM-Prozess liefert `TextA=Test1`,
+`TextE=Synthetic`, `TextF=Testbearbeiter`, `NumberA=42` ohne
+Korruptionsmeldung. Ein zweiter frischer Prozess auf derselben Oracle-Kopie
+liefert weiterhin ein Dokument und `TextF=Testbearbeiter`, `NumberA=42`.
+
+**Einordnung:** Das validiert die Schreibkette auf einer Kopie sowie den
+Nibble-korrekten Zahl-/Text-Edit. Es ist kein from-zero-W2-Container: Der Writer
+erzeugt keine Superblöcke, BDB, RRV-Buckets, Summary-Buckets, Slot-Tabellen oder
+Note-Records neu und verwaltet keine freien Buckets/Bitmaps. Genau diese
+strukturelle Serialisierung bleibt als W2 offen. Auch Textlisten und Time-Werte
+wurden nicht mutiert (die Seed-Textliste bleibt lesbar, aber unverändert).
+
+### 11.6 W2b: eingebettetes Minimal-Template
+
+Der Notes-COM-Seed aus 11.5 ist in `crates/nsf-writer/templates/minimal1.rle.hex`
+als hexadezimale RLE-Datei (18.048 Zeichen; 9.024 gepackte Bytes für 327.680
+Rohbytes) eingebettet. Das Format ist ein eigener, trivialer Strom:
+`0xFF, value, u32le length` für Wiederholungen und `literal_len (1..127), bytes`
+für Literale. `nsf-writer::template::embedded_seed_bytes` expandiert ihn mit
+vollständigen Längenprüfungen; `synthetic_minimal_database` wendet die
+W1-Text-/Zahloperationen im Speicher an.
+
+Das Beispiel `generate_minimal <neue-datei.nsf>` benötigt **weder eine externe
+Seed-Datei noch einen Notes-COM-Aufruf zur Laufzeit**. Aus dem Crate allein
+entsteht eine 327.680-Byte-ODS-55-Datei mit SHA-256-Präfix
+`ADA90393755465EE…`. Unser Parser meldet 4
+Einträge / 1 verifizierte Note / 1 Dokument. Ein frischer Notes-Prozess öffnet
+die neue Datei mit einem Dokument und liest `TextA=Test1`, `TextE=Synthetic`,
+`TextF=Testbearbeiter`, `NumberA=42`; keine Korruptionsmeldung. Zwei neue Tests
+in `nsf-writer` prüfen Expansion/Parsen und Determinismus (23 Tests insgesamt).
+
+Nach einem Datenschutz-Audit wurde die Vorlage neu erzeugt: Der vorherige
+Notes-Seed enthielt in den komprimierten Superblock-Metadaten einen lokalen Pfad
+und in Klartextfelddaten einen Benutzernamen. Die aktuelle Vorlage wurde über
+einen temporären Laufwerksbuchstaben erzeugt, die Namen durch generische
+Testwerte ersetzt und auf komprimierte Metadaten geprüft. Die früheren
+Git-Objekte mit der alten Vorlage wurden aus der `main`-Historie entfernt.
+
+**Grenze bleibt:** Der Notes-COM-erzeugte Seed steckt als Ressource im Crate.
+Der Generator schreibt keinen Container von Grund auf, sondern expandiert und
+mutiert eine validierte Vorlage. W2 im engeren Sinn (alle Containerstrukturen
+aus typisierten Objekten neu serialisieren, Allocations/Bitmaps/RRV selbst
+anlegen) ist weiterhin offen.
+
+## 12. W2 from-zero: erste Bausteine
+
+Der erste eigene Serialisierer für den from-zero-Weg ist ein **CX-Literal-
+Encoder** in `crates/nsf-core/src/cx.rs`:
+
+- `compress_cx_literals(data)` schreibt einen gültigen CX-Strom im Modus 7 mit
+  `0 + 8 Bit`-Literalen und demselben Endmarker wie der Reader. Er komprimiert
+  nicht; die Ausgabe ist `9 Bit pro Eingabebyte + Marker`.
+- `compress_cx_chain_literals(data)` verpackt ihn in die length-prefixierte
+  Kettenform für Superblock- und BDB-Bodies.
+- Zwei neue Unit-Tests prüfen Roundtrips über `decompress_cx` und
+  `decompress_cx_chain` für leere, kurze, binäre und 1-KiB-Eingaben.
+
+Die Crate hat damit 23 Core-Tests plus 2 Template-Tests. Der Encoder ist nur ein
+Baustein: **W2 from-zero ist noch nicht erzeugt.** Als Nächstes fehlen die
+strukturellen Serialisierer für Datei-Header/Info2, Superblock-Body mit
+Summary-Bucket-Karte, BDB/UNK, RRV-Buckets, Summary-Bucket mit Slot-Tabelle und
+Nibble-Schicht, Note-Record sowie die Bitmap-/Freispeicherverwaltung. Erst wenn
+diese aus eigenen Rust-Datenstrukturen eine neue Datei erzeugen und Notes sowie
+der eigene Parser sie akzeptieren, ist dieses Ziel erreicht.
+
+### 12.1 Erste Header-Serialisierer
+
+`crates/nsf-writer/src/container.rs` serialisiert nun die vom Reader bekannten
+Header-Felder in eigene Puffer:
+
+- Datei-Header + DBINFO-Kern (128 Byte) + Information2 (124 Byte) aus
+  `DbHeader`/`Info2`;
+- den 100-Byte-Superblock-Header aus `Superblock`;
+- Parser-Roundtrips für alle drei sind getestet.
+
+Der Superblock-Header des frischen Notes-Seeds ist mit dem Serialisierer
+**byte-identisch** (100/100 Bytes). Beim Datei-/DBINFO-Header bleiben
+**63 Bytes** in der Vorlage nicht modelliert: Notes speichert dort weitere
+DBINFO-Erweiterungsfelder außerhalb der 128 vom Reader gelesenen Kernbytes.
+Diese Bytes werden ausdrücklich **nicht** aus der Vorlage kopiert; sie müssen in
+einer nächsten Runde aus dem Format definiert und serialisiert werden. Die
+Header-Serialisierer sind daher Zwischenstand, noch keine fertige from-zero-Datei.
+
+Ergänzend serialisiert `serialize_rrv_bucket` moderne RRV-Buckets aus
+`initial_rrv_identifier` und einer Liste von `RrvLocation`-Einträgen: 32-Byte-
+Header, 8-Byte-Einträge, Sicherheits-/Lückenmarker und XOR-32-Prüfsumme über den
+gesamten Eintragsbereich. Ein Test speist beide RRV-Buckets des Seeds in die
+vorhandenen Reader-Strukturen ein und vergleicht die neu erzeugten mit den
+geparsten Einträgen. Die leere Slot-Darstellung ist dabei logisch gleichwertig
+(Null-Slots im Serialisierer vs. Freigabe-Marker in der gewachsenen Vorlage);
+der Prüfsummenwert wird aus den erzeugten Bytes neu berechnet und vom Reader
+akzeptiert.
+
+Stand der Tests: 23 Core-Tests plus 5 Writer-Tests = **28 Unit-Tests**.
+
+### 12.2 BDB-Serialisierer
+
+`serialize_bdb` erzeugt aus einem `Bdb`-Modell ein eigenes gespeichertes BDB:
+RRV-Bucket-Deskriptoren, UNK-Einträge (Textoffset, Länge, Typ, Klasse), die
+Texttabelle der Feldnamen sowie einen literal-only CX-Body. Ein Test liest das
+BDB des Seeds, serialisiert es neu und parst es mit `Bdb::parse_modern`; das
+Modell ist einschließlich aller UNK-Namen und Deskriptoren gleich, und der
+literal-komprimierte Body passt in den 4096-Byte-Slot. Header-Zusatzfelder
+(Zeitstempel/Checksummen), die `Bdb` nicht modelliert, bleiben darin bewusst
+null. Stand: 23 Core-Tests plus 6 Writer-Tests = **29 Unit-Tests**.

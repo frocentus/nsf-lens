@@ -1,0 +1,46 @@
+//! Read-only NSF container reader.
+//!
+//! The crate deliberately separates *structure* from *interpretation*:
+//! container parsing (headers, buckets, RRV, BDB, notes) never trusts a length
+//! or an indirect address without checking it against the file and, for notes,
+//! against the RRV identifier.
+//!
+//! Written against the public NSF documentation and the observable structures
+//! of a local HCL Notes 14.5 installation. The parser is read-only: it only
+//! borrows the bytes supplied by the caller.
+
+mod bdb;
+mod bucket;
+mod cd;
+mod cx;
+mod database;
+mod error;
+mod header;
+mod item;
+mod note;
+mod reader;
+mod rrv;
+mod superblock;
+mod time;
+
+pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
+pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
+pub use cd::{walk_cd, Attachment, AttachmentKind, CdRecord, NoteContent};
+pub use cx::{
+    compress_cx_chain_literals, compress_cx_literals, decompress_cx, decompress_cx_chain,
+};
+pub use database::{
+    ContainerStatus, Database, Enumeration, Inspection, ResolvedNote, WithheldEntry,
+    WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
+};
+pub use error::{Error, Result};
+pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
+pub use item::{
+    declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
+    ItemWalk, ItemWalkStop, NoteItem, UnreachedReason, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER,
+    ITEM_SEAL, ITEM_SUMMARY,
+};
+pub use note::{NoteClass, NoteHeader};
+pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
+pub use superblock::{Superblock, SuperblockCopy, SuperblockFooter, SUPERBLOCK_SIGNATURE};
+pub use time::{DecodedTimedate, Timedate};

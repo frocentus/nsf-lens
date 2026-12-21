@@ -1,0 +1,627 @@
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+use nsf_core::{ContainerStatus, Database, FieldKind, Inspection, ResolvedNote, Timedate};
+use serde_json::json;
+
+mod export;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "nsf-lens",
+    version,
+    about = "Read-only inspector for Lotus Notes NSF databases"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Show container layers, integrity counts and parser status.
+    Inspect {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect many databases and print one compact row per file.
+    Check {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List identity-verified notes.
+    Notes {
+        path: PathBuf,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        /// Only notes whose class has the DOCUMENT bit (0x0001).
+        #[arg(long)]
+        documents_only: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one note's named summary fields, and its rich-text content.
+    Show {
+        path: PathBuf,
+        /// RRV identifier / NoteID-like identifier, decimal or 0x-prefixed hex.
+        note: String,
+        #[arg(long)]
+        json: bool,
+        /// Maximum characters per rendered field value (0 = unlimited).
+        #[arg(long, default_value_t = 240)]
+        max_chars: usize,
+        /// Print the full rich-text body instead of a preview.
+        #[arg(long)]
+        full_body: bool,
+    },
+    /// List the field-name table (Unique Name Keys) from the BDB.
+    Fields { path: PathBuf },
+    /// Export live documents (or all verified notes) as versioned JSON.
+    ///
+    /// The default selects non-deleted, DOCUMENT-class notes. This JSON is
+    /// consumed by the W0 Notes-API reimport and by the field-level oracle diff.
+    Export {
+        path: PathBuf,
+        /// Write the JSON to this file instead of stdout.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Include design notes, special notes and likely deletion stubs.
+        #[arg(long)]
+        all_notes: bool,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("nsf-lens: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    match cli.command {
+        Command::Inspect { path, json } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let inspection = db.inspect();
+            if json {
+                print_json(&json!({
+                    "path": path.display().to_string(),
+                    "inspection": inspection,
+                }))
+            } else {
+                print_inspection(&path, &inspection);
+                Ok(())
+            }
+        }
+        Command::Check { paths, json } => {
+            if paths.is_empty() {
+                return Err("check requires at least one path".into());
+            }
+            let mut rows = Vec::new();
+            let mut failed = false;
+            for path in paths {
+                let result: Result<Inspection, String> = (|| {
+                    let bytes = read_file(&path)?;
+                    let db =
+                        Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                    Ok(db.inspect())
+                })();
+                match result {
+                    Ok(inspection) => {
+                        if !json {
+                            print_check_row(&path, &inspection);
+                        }
+                        rows.push(json!({
+                            "path": path.display().to_string(),
+                            "inspection": inspection,
+                        }));
+                    }
+                    Err(e) => {
+                        failed = true;
+                        if json {
+                            rows.push(json!({
+                                "path": path.display().to_string(),
+                                "error": e,
+                            }));
+                        } else {
+                            println!("{}\tERROR\t{}", path.display(), e);
+                        }
+                    }
+                }
+            }
+            if json {
+                print_json(&json!(rows))?;
+            }
+            if failed {
+                return Err("at least one file could not be opened".into());
+            }
+            Ok(())
+        }
+        Command::Notes {
+            path,
+            limit,
+            documents_only,
+            json,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let en = db
+                .enumerate_notes()
+                .map_err(|e| format!("{}: enumeration: {e}", path.display()))?;
+            let bdb = db.bucket_descriptor_block().ok().flatten();
+            let selected: Vec<&ResolvedNote> = en
+                .notes
+                .iter()
+                .filter(|n| !documents_only || n.header.note_class.is_document())
+                .take(limit)
+                .collect();
+            if json {
+                let notes: Vec<_> = selected
+                    .iter()
+                    .map(|n| {
+                        let walk = db.note_fields_walk(n);
+                        json!({
+                            "rrv_identifier": n.rrv_identifier,
+                            "file_offset": n.file_offset,
+                            "note_class": n.header.note_class,
+                            "note_class_name": n.header.note_class.name(),
+                            "unid": n.header.unid_hex(),
+                            "size": n.header.size,
+                            "status_flags": n.header.status_flags,
+                            "declared_items": n.header.number_of_note_items,
+                            "items_read": walk.items.len(),
+                            "header_count_adjusted": walk.header_count_adjusted,
+                            "likely_deletion_stub": n.header.is_likely_deletion_stub(),
+                            "modified": time_json(n.header.modification_time),
+                            "created": n.header.creation_time.and_then(time_json),
+                            "form": field_value(&db, bdb.as_ref(), n, "Form"),
+                            "subject": field_value(&db, bdb.as_ref(), n, "Subject"),
+                        })
+                    })
+                    .collect();
+                print_json(&json!({
+                    "path": path.display().to_string(),
+                    "verified_notes": en.notes.len(),
+                    "unresolved": en.unresolved,
+                    "shown": notes.len(),
+                    "notes": notes,
+                }))
+            } else {
+                println!(
+                    "{}: {} verified notes, {} unresolved",
+                    path.display(),
+                    en.notes.len(),
+                    en.unresolved
+                );
+                println!(
+                    "{:>10}  {:<9} {:<8} {:>5} {:>5} {:<24}  FORM / SUBJECT",
+                    "RRV", "OFFSET", "CLASS", "ITEMS", "READ", "MODIFIED"
+                );
+                for n in selected {
+                    let walk = db.note_fields_walk(n);
+                    let form = field_value(&db, bdb.as_ref(), n, "Form").unwrap_or_default();
+                    let subject = field_value(&db, bdb.as_ref(), n, "Subject").unwrap_or_default();
+                    let label = if subject.is_empty() {
+                        form
+                    } else if form.is_empty() {
+                        subject
+                    } else {
+                        format!("{form}: {subject}")
+                    };
+                    println!(
+                        "0x{:08X}  0x{:06X} {:<9} {:>5} {:>5} {:<24}  {}",
+                        n.rrv_identifier,
+                        n.file_offset,
+                        if n.header.is_likely_deletion_stub() {
+                            "DOCUMENT*"
+                        } else {
+                            n.header.note_class.name()
+                        },
+                        n.header.number_of_note_items,
+                        walk.items.len(),
+                        fmt_time(n.header.modification_time),
+                        clip(&label.replace('\n', " "), 80)
+                    );
+                }
+                Ok(())
+            }
+        }
+        Command::Show {
+            path,
+            note,
+            json,
+            max_chars,
+            full_body,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let en = db
+                .enumerate_notes()
+                .map_err(|e| format!("{}: enumeration: {e}", path.display()))?;
+            let want = parse_id(&note)?;
+            let found = en
+                .notes
+                .iter()
+                .find(|n| n.rrv_identifier == want)
+                .ok_or_else(|| {
+                    format!("no identity-verified note with RRV identifier 0x{want:08X}")
+                })?;
+            let bdb = db.bucket_descriptor_block().ok().flatten();
+            let walk = db.note_fields_walk(found);
+            let content = db.note_content(found);
+            if json {
+                let items: Vec<_> = walk
+                    .items
+                    .iter()
+                    .map(|it| {
+                        let kind = bdb
+                            .as_ref()
+                            .map(|b| b.field_kind(it.name_id))
+                            .unwrap_or(FieldKind::Unknown);
+                        json!({
+                            "name_id": it.name_id,
+                            "name": bdb.as_ref().and_then(|b| b.name(it.name_id)),
+                            "declared_kind": kind,
+                            "effective_kind": it.effective_kind(kind),
+                            "flags": it.type_flags,
+                            "type_word": it.type_word(),
+                            "value_length": it.value.len(),
+                            "rendered": clip(&it.render(kind), max_chars),
+                        })
+                    })
+                    .collect();
+                print_json(&json!({
+                    "path": path.display().to_string(),
+                    "rrv_identifier": found.rrv_identifier,
+                    "file_offset": found.file_offset,
+                    "header": found.header,
+                    "unid": found.header.unid_hex(),
+                    "items": items,
+                    "item_walk_stop": walk.stop,
+                    "unreached": walk.unreached,
+                    "non_summary_object_resolved": db.non_summary_object(found).is_some(),
+                    "content": content,
+                }))
+            } else {
+                println!("DB: {}", path.display());
+                println!(
+                    "RRV: 0x{:08X} at file offset 0x{:X}",
+                    found.rrv_identifier, found.file_offset
+                );
+                println!("UNID: {}", found.header.unid_hex());
+                println!(
+                    "Note class: 0x{:04X} ({}) | size {} | declared items {} | read {}",
+                    found.header.note_class.0,
+                    found.header.note_class.name(),
+                    found.header.size,
+                    found.header.number_of_note_items,
+                    walk.items.len()
+                );
+                println!(
+                    "Modified: {} | Created: {}",
+                    fmt_time(found.header.modification_time),
+                    found
+                        .header
+                        .creation_time
+                        .map(fmt_time)
+                        .unwrap_or_else(|| "(absent)".into())
+                );
+                if walk.header_count_adjusted {
+                    println!(
+                        "Note: header declares {} items, but only {} have valid descriptors; parser recovered the usable count from the BDB name table.",
+                        found.header.number_of_note_items,
+                        walk.items.len() + walk.unreached.len()
+                    );
+                }
+                let unexplained = walk
+                    .unreached
+                    .iter()
+                    .filter(|u| u.reason == nsf_core::UnreachedReason::Unexplained)
+                    .count();
+                if !matches!(walk.stop, nsf_core::ItemWalkStop::Complete) || unexplained > 0 {
+                    println!(
+                        "WARNING: item walk incomplete: {:?}; unexplained unreached: {}; absent values: {}",
+                        walk.stop,
+                        unexplained,
+                        walk.unreached.len().saturating_sub(unexplained)
+                    );
+                } else if !walk.unreached.is_empty() {
+                    println!(
+                        "Note: {} declared item(s) have no stored value or are non-summary values not resolved here.",
+                        walk.unreached.len()
+                    );
+                }
+                println!("\nFields:");
+                for it in &walk.items {
+                    let name = bdb
+                        .as_ref()
+                        .and_then(|b| b.name(it.name_id))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("0x{:04X}", it.name_id));
+                    let kind = bdb
+                        .as_ref()
+                        .map(|b| b.field_kind(it.name_id))
+                        .unwrap_or(FieldKind::Unknown);
+                    let rendered = clip(&it.render(kind), max_chars);
+                    if rendered.is_empty() {
+                        println!("  {name}: [{}]", kind.label());
+                    } else if rendered.contains('\n') {
+                        println!("  {name} [{}]:", kind.label());
+                        for line in rendered.lines() {
+                            println!("    {line}");
+                        }
+                    } else {
+                        println!("  {name} [{}] = {rendered}", kind.label());
+                    }
+                }
+                if let Some(ns) = db.non_summary_object(found) {
+                    println!(
+                        "\nNon-summary object: {} bytes (identity-verified)",
+                        ns.len()
+                    );
+                } else if found.header.non_summary_data_size > 0 {
+                    println!(
+                        "\nNon-summary data: declared {} bytes but not resolved/verified",
+                        found.header.non_summary_data_size
+                    );
+                }
+                if let Some(content) = content {
+                    println!(
+                        "CD records: {} | attachments referenced: {}",
+                        content.cd_record_count,
+                        content.attachments.len()
+                    );
+                    for a in &content.attachments {
+                        println!(
+                            "  attachment: {} ({:?}, {} bytes)",
+                            a.name,
+                            a.kind,
+                            a.data.len()
+                        );
+                    }
+                    if !content.body_text.is_empty() {
+                        let body = if full_body || max_chars == 0 {
+                            content.body_text.clone()
+                        } else {
+                            clip(&content.body_text, max_chars)
+                        };
+                        println!("Body:\n{body}");
+                    }
+                }
+                Ok(())
+            }
+        }
+        Command::Fields { path } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bdb = db
+                .bucket_descriptor_block()
+                .map_err(|e| format!("BDB: {e}"))?
+                .ok_or("database has no readable BDB")?;
+            println!("{:>5}  {:<12} NAME", "ID", "KIND");
+            for id in 0..bdb.unk_names.len() {
+                let id16 = u16::try_from(id).unwrap_or(u16::MAX);
+                println!(
+                    "{id:>5}  {:<12} {}",
+                    bdb.field_kind(id16).label(),
+                    bdb.unk_names[id]
+                );
+            }
+            Ok(())
+        }
+        Command::Export {
+            path,
+            output,
+            all_notes,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let export = export::build_export(&db, &path, all_notes)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let text = serde_json::to_string_pretty(&export).map_err(|e| e.to_string())?;
+            if let Some(output) = output {
+                std::fs::write(&output, text + "\n")
+                    .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
+                eprintln!(
+                    "exported {} document(s) to {}",
+                    export["selected_notes"].as_u64().unwrap_or(0),
+                    output.display()
+                );
+                Ok(())
+            } else {
+                print_json(&export)
+            }
+        }
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+fn print_json(value: &serde_json::Value) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn print_inspection(path: &Path, i: &Inspection) {
+    println!("File: {} ({} bytes)", path.display(), i.file_size);
+    println!(
+        "File header: LSIG {:02X} {:02X}, database header size {}",
+        i.file_header.signature[0], i.file_header.signature[1], i.file_header.db_header_size
+    );
+    println!(
+        "ODS: {} ({}) | database class 0x{:04X} | flags 0x{:04X} | DBID {}",
+        i.header.ods,
+        i.header.ods_label(),
+        i.header.database_class,
+        i.header.database_flags,
+        i.header.database_id.hex_id()
+    );
+    if let Some(info2) = i.info2 {
+        println!(
+            "Info2: trailer 0x{:08X} | BDB slots {:?} | superblock slots {:?}",
+            info2.trailer,
+            info2.bdbs.map(|b| (b.position_pages, b.size_bytes)),
+            info2.superblocks.map(|s| (s.position_pages, s.size_bytes))
+        );
+    }
+    println!(
+        "Superblocks: {} populated{}",
+        i.superblocks.len(),
+        i.freshest_superblock
+            .map(|s| format!(
+                " | freshest slot {} @ 0x{:X}, write_count {}, summary pages {}, body {} bytes",
+                s.slot,
+                s.file_offset,
+                s.header.write_count,
+                s.header.summary_descriptor_pages,
+                i.superblock_body_bytes
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "?".into())
+            ))
+            .unwrap_or_default()
+    );
+    println!(
+        "Summary bucket descriptors: {}",
+        i.summary_bucket_descriptors
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "unavailable".into())
+    );
+    if let Some(bdb) = &i.bdb {
+        println!(
+            "BDB: write_count {}, {} RRV descriptors, {} UNK field names",
+            bdb.write_count,
+            bdb.rrv_buckets.len(),
+            bdb.unk_names.len()
+        );
+    } else {
+        println!("BDB: unavailable");
+    }
+    println!(
+        "RRV buckets: {} (valid header {}, invalid {})",
+        i.rrv_buckets.len(),
+        i.valid_rrv_buckets,
+        i.invalid_rrv_buckets
+    );
+    println!("Status: {:?}", i.status);
+    if let Some(en) = &i.enumeration {
+        println!(
+            "Enumeration: {} entries = {} bucket-slot + {} file-position; verified {}; unresolved {}; DOCUMENT-class {} (likely deletion stubs {}, live-like {}); design {}",
+            en.rrv_entries,
+            en.bucket_slot_entries,
+            en.file_position_entries,
+            en.verified_notes,
+            en.unresolved,
+            en.document_notes,
+            en.likely_deletion_stubs,
+            en.live_document_notes,
+            en.design_notes
+        );
+        println!("Class histogram: {:?}", en.class_histogram);
+        println!("Withheld by reason: {:?}", en.withheld_by_reason);
+    }
+    if !i.diagnostics.is_empty() {
+        println!("Diagnostics:");
+        for d in &i.diagnostics {
+            println!("  - {d}");
+        }
+    }
+}
+
+fn print_check_row(path: &Path, i: &Inspection) {
+    let en = i.enumeration.as_ref();
+    println!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("?"),
+        i.header.ods,
+        status_name(i.status),
+        i.superblocks.len(),
+        i.valid_rrv_buckets,
+        en.map(|e| e.rrv_entries).unwrap_or(0),
+        en.map(|e| e.verified_notes).unwrap_or(0),
+        en.map(|e| e.live_document_notes).unwrap_or(0),
+    );
+}
+
+fn status_name(s: ContainerStatus) -> &'static str {
+    match s {
+        ContainerStatus::Readable => "READABLE",
+        ContainerStatus::Empty => "EMPTY",
+        ContainerStatus::OpaqueOrEncrypted => "OPAQUE_OR_ENCRYPTED",
+        ContainerStatus::UnsupportedOrCorrupt => "UNSUPPORTED_OR_CORRUPT",
+    }
+}
+
+fn parse_id(s: &str) -> Result<u32, String> {
+    let t = s.trim();
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).map_err(|e| format!("invalid hex identifier {s}: {e}"))
+    } else if t.chars().any(|c| c.is_ascii_hexdigit())
+        && t.chars().all(|c| c.is_ascii_hexdigit())
+        && t.len() >= 6
+    {
+        u32::from_str_radix(t, 16).map_err(|e| format!("invalid hex identifier {s}: {e}"))
+    } else {
+        t.parse::<u32>()
+            .map_err(|e| format!("invalid identifier {s} (use decimal or 0x... hex): {e}"))
+    }
+}
+
+fn field_value(
+    db: &Database,
+    bdb: Option<&nsf_core::Bdb>,
+    note: &ResolvedNote,
+    wanted_name: &str,
+) -> Option<String> {
+    for it in db.note_items(note) {
+        let Some(name) = bdb.and_then(|b| b.name(it.name_id)) else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case(wanted_name) {
+            let kind = bdb
+                .map(|b| b.field_kind(it.name_id))
+                .unwrap_or(FieldKind::Unknown);
+            return Some(it.render(kind));
+        }
+    }
+    None
+}
+
+fn clip(s: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return s.to_string();
+    }
+    let mut chars = s.chars();
+    let clipped: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{clipped}…")
+    } else {
+        clipped
+    }
+}
+
+fn fmt_time(t: Timedate) -> String {
+    t.as_clock()
+        .map(|c| c.iso8601())
+        .unwrap_or_else(|| format!("hex:{}", t.hex_id()))
+}
+
+fn time_json(t: Timedate) -> Option<serde_json::Value> {
+    t.as_clock().map(|c| {
+        json!({
+            "iso": c.iso8601(),
+            "unix_seconds_utc": c.unix_seconds_utc,
+            "centiseconds": c.centiseconds,
+            "tz_offset_minutes": c.tz_offset_minutes,
+        })
+    })
+}

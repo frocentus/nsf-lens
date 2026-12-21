@@ -1,0 +1,221 @@
+//! Note records and note classes.
+
+use crate::reader::{u16_at, u32_at};
+use crate::time::Timedate;
+use crate::{Error, Result};
+
+pub const NOTE_SIGNATURE: [u8; 2] = [0x04, 0x00];
+pub const NOTE_HEADER_SHORT_LEN: usize = 64;
+pub const NOTE_HEADER_LEN: usize = 100;
+pub const LEGACY_NOTE_HEADER_LEN: usize = 84;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(transparent)]
+pub struct NoteClass(pub u16);
+
+impl NoteClass {
+    pub const DOCUMENT: u16 = 0x0001;
+    pub const INFO: u16 = 0x0002;
+    pub const FORM: u16 = 0x0004;
+    pub const VIEW: u16 = 0x0008;
+    pub const ICON: u16 = 0x0010;
+    pub const DESIGN: u16 = 0x0020;
+    pub const ACL: u16 = 0x0040;
+    pub const HELP_INDEX: u16 = 0x0080;
+    pub const HELP: u16 = 0x0100;
+    pub const FILTER: u16 = 0x0200;
+    pub const FIELD: u16 = 0x0400;
+    pub const REPLFORMULA: u16 = 0x0800;
+    pub const PRIVATE: u16 = 0x1000;
+
+    pub fn is_document(self) -> bool {
+        self.0 & Self::DOCUMENT != 0
+    }
+
+    pub fn is_design(self) -> bool {
+        self.0
+            & (Self::FORM
+                | Self::VIEW
+                | Self::ICON
+                | Self::DESIGN
+                | Self::HELP
+                | Self::HELP_INDEX
+                | Self::FILTER
+                | Self::FIELD
+                | Self::REPLFORMULA
+                | Self::PRIVATE)
+            != 0
+    }
+
+    pub fn name(self) -> &'static str {
+        match self.0 {
+            Self::DOCUMENT => "DOCUMENT",
+            Self::INFO => "INFO",
+            Self::FORM => "FORM",
+            Self::VIEW => "VIEW",
+            Self::ICON => "ICON",
+            Self::DESIGN => "DESIGN",
+            Self::ACL => "ACL",
+            Self::HELP_INDEX => "HELP_INDEX",
+            Self::HELP => "HELP",
+            Self::FILTER => "FILTER",
+            Self::FIELD => "FIELD",
+            Self::REPLFORMULA => "REPLFORMULA",
+            Self::PRIVATE => "PRIVATE",
+            n if n & 0x8000 != 0 => "SPECIAL",
+            _ => "OTHER",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct NoteHeader {
+    pub size: u32,
+    pub rrv_identifier: u32,
+    pub file_identifier: Timedate,
+    pub note_identifier: Timedate,
+    pub sequence_number: u32,
+    pub sequence_time: Timedate,
+    pub status_flags: u16,
+    pub note_class: NoteClass,
+    pub modification_time: Timedate,
+    pub number_of_note_items: u16,
+    pub number_of_responses: u16,
+    pub non_summary_data_identifier: u32,
+    pub non_summary_data_size: u32,
+    pub access_time: Option<Timedate>,
+    pub creation_time: Option<Timedate>,
+    pub parent_note_identifier: Option<u32>,
+    pub folder_reference_count: Option<u32>,
+    pub folder_note_identifier: Option<u32>,
+    /// 64 for the compact header, 100 for the modern full header, 84 legacy.
+    pub header_len: u16,
+}
+
+impl NoteHeader {
+    pub fn parse_modern(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() < NOTE_HEADER_SHORT_LEN {
+            return Err(Error::TooShort {
+                structure: "note header",
+                offset: 0,
+                needed: NOTE_HEADER_SHORT_LEN,
+                available: bytes.len(),
+            });
+        }
+        if bytes[0..2] != NOTE_SIGNATURE {
+            return Err(Error::BadSignature {
+                structure: "note header",
+                offset: 0,
+                expected: NOTE_SIGNATURE,
+                found: [bytes[0], bytes[1]],
+            });
+        }
+        // The logical record size decides whether the 64-byte compact header
+        // or the full 100-byte header is present. A bucket slot can be padded
+        // beyond the declared note size; trailing slot bytes must not turn a
+        // compact deletion-stub header into a full header.
+        let declared_size = u32_at(bytes, 2) as usize;
+        let full = bytes.len() >= NOTE_HEADER_LEN && declared_size >= NOTE_HEADER_LEN;
+        Ok(Self {
+            size: declared_size as u32,
+            rrv_identifier: u32_at(bytes, 6),
+            file_identifier: Timedate::from_bytes(&bytes[10..18])?,
+            note_identifier: Timedate::from_bytes(&bytes[18..26])?,
+            sequence_number: u32_at(bytes, 26),
+            sequence_time: Timedate::from_bytes(&bytes[30..38])?,
+            status_flags: u16_at(bytes, 38),
+            note_class: NoteClass(u16_at(bytes, 40)),
+            modification_time: Timedate::from_bytes(&bytes[42..50])?,
+            number_of_note_items: u16_at(bytes, 50),
+            number_of_responses: u16_at(bytes, 54),
+            non_summary_data_identifier: u32_at(bytes, 56),
+            non_summary_data_size: u32_at(bytes, 60),
+            access_time: full
+                .then(|| Timedate::from_bytes(&bytes[64..72]))
+                .transpose()?,
+            creation_time: full
+                .then(|| Timedate::from_bytes(&bytes[72..80]))
+                .transpose()?,
+            parent_note_identifier: full.then(|| u32_at(bytes, 80)),
+            folder_reference_count: if full { Some(u32_at(bytes, 86)) } else { None },
+            folder_note_identifier: if full { Some(u32_at(bytes, 94)) } else { None },
+            header_len: if full {
+                NOTE_HEADER_LEN as u16
+            } else {
+                NOTE_HEADER_SHORT_LEN as u16
+            },
+        })
+    }
+
+    pub fn parse_legacy(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() < LEGACY_NOTE_HEADER_LEN {
+            return Err(Error::TooShort {
+                structure: "legacy note header",
+                offset: 0,
+                needed: LEGACY_NOTE_HEADER_LEN,
+                available: bytes.len(),
+            });
+        }
+        let mut h = Self::parse_modern(&bytes[..LEGACY_NOTE_HEADER_LEN])?;
+        h.access_time = Some(Timedate::from_bytes(&bytes[64..72])?);
+        h.creation_time = Some(Timedate::from_bytes(&bytes[72..80])?);
+        h.parent_note_identifier = Some(u32_at(bytes, 80));
+        h.folder_reference_count = None;
+        h.folder_note_identifier = None;
+        h.header_len = LEGACY_NOTE_HEADER_LEN as u16;
+        Ok(h)
+    }
+
+    pub fn unid_hex(&self) -> String {
+        format!(
+            "{}{}",
+            self.file_identifier.notes_hex_id(),
+            self.note_identifier.notes_hex_id()
+        )
+    }
+
+    /// A 64-byte DOCUMENT-class header with no items and no non-summary data
+    /// is the shape Notes uses for a deletion stub. This is a shape-based
+    /// classification, not a documented flag check; callers should render it
+    /// as "likely deletion stub", not as a live document.
+    pub fn is_likely_deletion_stub(&self) -> bool {
+        self.note_class.is_document()
+            && self.header_len == NOTE_HEADER_SHORT_LEN as u16
+            && self.number_of_note_items == 0
+            && self.non_summary_data_size == 0
+            && self.non_summary_data_identifier == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn padded_compact_header_stays_short() {
+        let mut buf = vec![0u8; 128];
+        buf[0..2].copy_from_slice(&NOTE_SIGNATURE);
+        buf[2..6].copy_from_slice(&64u32.to_le_bytes());
+        buf[40..42].copy_from_slice(&1u16.to_le_bytes());
+        let h = NoteHeader::parse_modern(&buf).unwrap();
+        assert_eq!(h.header_len, 64);
+        assert!(h.is_likely_deletion_stub());
+        assert!(h.creation_time.is_none());
+    }
+
+    #[test]
+    fn full_header_uses_declared_size_not_slot_padding() {
+        let mut buf = vec![0u8; 128];
+        buf[0..2].copy_from_slice(&NOTE_SIGNATURE);
+        buf[2..6].copy_from_slice(&100u32.to_le_bytes());
+        let h = NoteHeader::parse_modern(&buf).unwrap();
+        assert_eq!(h.header_len, 100);
+        assert!(!h.is_likely_deletion_stub());
+    }
+
+    #[test]
+    fn too_short_header_is_rejected() {
+        let buf = vec![0u8; NOTE_HEADER_SHORT_LEN - 1];
+        assert!(NoteHeader::parse_modern(&buf).is_err());
+    }
+}

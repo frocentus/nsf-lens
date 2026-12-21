@@ -1,0 +1,219 @@
+//! Experimental copy-only NSF writer work (W1/W2).
+//!
+//! Nothing in this crate touches an existing NSF in place. W1 starts with a
+//! byte-exact roundtrip of the decoded in-memory image: the reader owns a
+//! decoded copy; this crate re-encodes the bucket nibble layer into a fresh
+//! buffer and verifies that it is identical to the original raw input.
+
+use nsf_core::{Database, Error, FieldKind, Result};
+
+pub mod container;
+pub mod template;
+pub use template::synthetic_minimal_database;
+
+fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {
+    let mut changed = 0usize;
+    for &off in offsets {
+        let key = forced_key.unwrap_or_else(|| decoded[off as usize + 0x42] & 0x0F);
+        changed += nsf_core::scramble_bucket_nibbles(decoded, off, key)?;
+    }
+    Ok(changed)
+}
+
+/// Re-encode the nibble layer of all summary buckets in a decoded database.
+///
+/// The decoded buffer kept by [`Database`] still carries the bucket key
+/// nibble in the low half of byte `0x42` of every bucket's first block. It is
+/// therefore the key that was present in the raw source. Passing `None` keeps
+/// that key; `Some(n)` forces a nibble (for controlled compatibility tests).
+pub fn reencode_nibble_layer(db: &Database, forced_key: Option<u8>) -> Result<Vec<u8>> {
+    let mut out = db.bytes().to_vec();
+    let offsets = db.summary_bucket_offsets()?;
+    encode_buckets(&mut out, &offsets, forced_key)?;
+    Ok(out)
+}
+
+/// W1 proof for a size-preserving change: edit one unique text field in the
+/// reader's decoded private copy and re-encode the bucket nibble layer.
+///
+/// Only complete ASCII text at the stored item data bytes is replaced; item
+/// descriptors, lengths, checksums from higher layers and all other bytes are
+/// left as in the decoded image. The returned buffer is a new in-memory image
+/// and is never written to the source path.
+pub fn edit_text_field_same_length(
+    db: &Database,
+    rrv_identifier: u32,
+    field: &str,
+    new_value: &str,
+) -> Result<Vec<u8>> {
+    let bdb = db
+        .bucket_descriptor_block()?
+        .ok_or_else(|| Error::BadField {
+            structure: "W1 text edit",
+            offset: 0,
+            field: "BDB",
+            detail: "missing bucket descriptor block".into(),
+        })?;
+    let enumeration = db.enumerate_notes()?;
+    let note = enumeration
+        .notes
+        .iter()
+        .find(|n| n.rrv_identifier == rrv_identifier)
+        .ok_or_else(|| Error::BadField {
+            structure: "W1 text edit",
+            offset: u64::from(rrv_identifier),
+            field: "note",
+            detail: "RRV identifier not found".into(),
+        })?;
+    let base = db.bytes().as_ptr() as usize;
+    let walk = db.note_items_walk(note);
+    let mut target = None;
+    let mut match_count = 0usize;
+    for item in &walk.items {
+        if bdb.name(item.name_id) != Some(field) {
+            continue;
+        }
+        let kind = item.effective_kind(bdb.field_kind(item.name_id));
+        if kind != FieldKind::Text {
+            continue;
+        }
+        match_count += 1;
+        let data = item.data();
+        let offset = (data.as_ptr() as usize)
+            .checked_sub(base)
+            .ok_or_else(|| Error::BadField {
+                structure: "W1 text edit",
+                offset: u64::from(rrv_identifier),
+                field: "field",
+                detail: "item data is outside the decoded image".into(),
+            })?;
+        target = Some((offset, data.len()));
+    }
+    if match_count != 1 {
+        return Err(Error::BadField {
+            structure: "W1 text edit",
+            offset: u64::from(rrv_identifier),
+            field: "field",
+            detail: format!("field '{field}': expected one text item, found {match_count}"),
+        });
+    }
+    let (offset, len) = target.ok_or_else(|| Error::BadField {
+        structure: "W1 text edit",
+        offset: u64::from(rrv_identifier),
+        field: "field",
+        detail: format!("unique text field '{field}' not found"),
+    })?;
+    if !new_value.is_ascii() || new_value.len() != len {
+        return Err(Error::BadField {
+            structure: "W1 text edit",
+            offset: offset as u64,
+            field: "field",
+            detail: format!(
+                "field '{field}': W1 only replaces same-length ASCII text: old {len} bytes, new {} bytes",
+                new_value.len()
+            ),
+        });
+    }
+    let mut out = db.bytes().to_vec();
+    out[offset..offset + len].copy_from_slice(new_value.as_bytes());
+    let offsets = db.summary_bucket_offsets()?;
+    encode_buckets(&mut out, &offsets, None)?;
+    Ok(out)
+}
+
+/// W2a seed-based proof: replace one unique number item in the decoded copy.
+/// The value is stored as eight little-endian IEEE-754 bytes; lengths and
+/// descriptors stay unchanged before the bucket nibble layer is re-encoded.
+pub fn edit_number_field(
+    db: &Database,
+    rrv_identifier: u32,
+    field: &str,
+    new_value: f64,
+) -> Result<Vec<u8>> {
+    if !new_value.is_finite() {
+        return Err(Error::BadField {
+            structure: "W2 number edit",
+            offset: 0,
+            field: "value",
+            detail: "number must be finite".into(),
+        });
+    }
+    let bdb = db
+        .bucket_descriptor_block()?
+        .ok_or_else(|| Error::BadField {
+            structure: "W2 number edit",
+            offset: 0,
+            field: "BDB",
+            detail: "missing bucket descriptor block".into(),
+        })?;
+    let enumeration = db.enumerate_notes()?;
+    let note = enumeration
+        .notes
+        .iter()
+        .find(|n| n.rrv_identifier == rrv_identifier)
+        .ok_or_else(|| Error::BadField {
+            structure: "W2 number edit",
+            offset: u64::from(rrv_identifier),
+            field: "note",
+            detail: "RRV identifier not found".into(),
+        })?;
+    let base = db.bytes().as_ptr() as usize;
+    let walk = db.note_items_walk(note);
+    let mut target = None;
+    let mut match_count = 0usize;
+    for item in &walk.items {
+        if bdb.name(item.name_id) != Some(field) {
+            continue;
+        }
+        let kind = item.effective_kind(bdb.field_kind(item.name_id));
+        if kind != FieldKind::Number {
+            continue;
+        }
+        match_count += 1;
+        if item.as_number().is_none() {
+            return Err(Error::BadField {
+                structure: "W2 number edit",
+                offset: u64::from(rrv_identifier),
+                field: "field",
+                detail: format!("field '{field}' is not a valid number"),
+            });
+        }
+        let data = item.data();
+        if data.len() != 8 {
+            return Err(Error::BadField {
+                structure: "W2 number edit",
+                offset: u64::from(rrv_identifier),
+                field: "field",
+                detail: format!("field '{field}' has {} data bytes, expected 8", data.len()),
+            });
+        }
+        let offset = (data.as_ptr() as usize)
+            .checked_sub(base)
+            .ok_or_else(|| Error::BadField {
+                structure: "W2 number edit",
+                offset: u64::from(rrv_identifier),
+                field: "field",
+                detail: "item data is outside the decoded image".into(),
+            })?;
+        target = Some((offset, data.len()));
+    }
+    if match_count != 1 {
+        return Err(Error::BadField {
+            structure: "W2 number edit",
+            offset: u64::from(rrv_identifier),
+            field: "field",
+            detail: format!("field '{field}': expected one number item, found {match_count}"),
+        });
+    }
+    let (offset, len) = target.ok_or_else(|| Error::BadField {
+        structure: "W2 number edit",
+        offset: u64::from(rrv_identifier),
+        field: "field",
+        detail: format!("number field '{field}' not found"),
+    })?;
+    let mut out = db.bytes().to_vec();
+    out[offset..offset + len].copy_from_slice(&new_value.to_le_bytes());
+    let offsets = db.summary_bucket_offsets()?;
+    encode_buckets(&mut out, &offsets, None)?;
+    Ok(out)
+}

@@ -1,0 +1,1054 @@
+//! Top-level read-only database view and the RRV → bucket/slot → note walk.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+use crate::bdb::Bdb;
+use crate::bucket::Bucket;
+use crate::cd::parse_cd;
+use crate::header::{BdbSlot, DbHeader, Info2};
+use crate::item::{
+    declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
+    ItemWalkStop,
+};
+use crate::note::NoteHeader;
+use crate::reader::{slice, u16_at};
+use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
+use crate::superblock::{select_freshest, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN};
+use crate::{Error, NoteContent, Result};
+
+/// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
+/// timestamp-shaped time + two free-byte counters. Only the first u32 is used.
+const SUMMARY_DESCRIPTOR_LEN: usize = 14;
+const SUMMARY_RESIDENT_PREFIX: usize = 224;
+const SUMMARY_PAGE_HEADER_LEN: usize = 250;
+const SUMMARY_DESCRIPTORS_PER_PAGE: usize = 567;
+pub const MAX_WITHHELD_DETAIL: usize = 10_000;
+
+pub struct Database {
+    bytes: Vec<u8>,
+    header: DbHeader,
+    bdb_cache: OnceLock<std::result::Result<Option<Bdb>, Error>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ResolvedNote {
+    pub rrv_identifier: u32,
+    pub file_offset: u64,
+    pub header: NoteHeader,
+    /// Length of the containing bucket slot for bucket-slot records. `None`
+    /// for direct file-position records. Used only as a hard bound when the
+    /// note's declared `size` ends inside the last item value.
+    pub slot_len: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WithheldLocation {
+    FilePosition { file_position_pages: u32 },
+    FileOffset { byte_offset: u64 },
+    BucketSlot { bucket_index: u32, slot_index: u16 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WithheldReason {
+    IdentityMismatch {
+        found_identifier: u32,
+        found_note_class: u16,
+    },
+    NotANoteRecord {
+        found_signature: u16,
+    },
+    Unresolvable,
+}
+
+impl WithheldReason {
+    fn rank(self) -> u8 {
+        match self {
+            Self::Unresolvable => 0,
+            Self::NotANoteRecord { .. } => 1,
+            Self::IdentityMismatch { .. } => 2,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::IdentityMismatch { .. } => "identity_mismatch",
+            Self::NotANoteRecord { .. } => "not_a_note_record",
+            Self::Unresolvable => "unresolvable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct WithheldEntry {
+    pub rrv_identifier: u32,
+    pub location: WithheldLocation,
+    pub reason: WithheldReason,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Enumeration {
+    pub notes: Vec<ResolvedNote>,
+    pub unresolved: u64,
+    pub withheld: Vec<WithheldEntry>,
+    pub withheld_truncated: bool,
+    pub bucket_slot_entries: u64,
+    pub file_position_entries: u64,
+}
+
+impl Enumeration {
+    fn record(
+        &mut self,
+        rrv_identifier: u32,
+        location: WithheldLocation,
+        resolved: std::result::Result<ResolvedNote, WithheldReason>,
+    ) {
+        match resolved {
+            Ok(note) => self.notes.push(note),
+            Err(reason) => {
+                self.unresolved += 1;
+                if self.withheld.len() < MAX_WITHHELD_DETAIL {
+                    self.withheld.push(WithheldEntry {
+                        rrv_identifier,
+                        location,
+                        reason,
+                    });
+                } else {
+                    self.withheld_truncated = true;
+                }
+            }
+        }
+    }
+
+    pub fn total_entries(&self) -> u64 {
+        self.bucket_slot_entries + self.file_position_entries
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerStatus {
+    Readable,
+    Empty,
+    OpaqueOrEncrypted,
+    UnsupportedOrCorrupt,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct EnumerationSummary {
+    pub rrv_entries: u64,
+    pub bucket_slot_entries: u64,
+    pub file_position_entries: u64,
+    pub verified_notes: usize,
+    pub unresolved: u64,
+    pub document_notes: usize,
+    pub likely_deletion_stubs: usize,
+    pub live_document_notes: usize,
+    pub design_notes: usize,
+    pub class_histogram: BTreeMap<String, u64>,
+    pub withheld_by_reason: BTreeMap<String, u64>,
+    pub withheld_truncated: bool,
+}
+
+impl EnumerationSummary {
+    fn from_enumeration(en: &Enumeration) -> Self {
+        let mut class_histogram = BTreeMap::new();
+        let mut document_notes = 0usize;
+        let mut likely_deletion_stubs = 0usize;
+        let mut design_notes = 0usize;
+        for note in &en.notes {
+            if note.header.note_class.is_document() {
+                document_notes += 1;
+            }
+            if note.header.is_likely_deletion_stub() {
+                likely_deletion_stubs += 1;
+            }
+            if note.header.note_class.is_design() {
+                design_notes += 1;
+            }
+            let key = format!(
+                "0x{:04X} {}",
+                note.header.note_class.0,
+                note.header.note_class.name()
+            );
+            *class_histogram.entry(key).or_insert(0) += 1;
+        }
+        let mut withheld_by_reason = BTreeMap::new();
+        for w in &en.withheld {
+            *withheld_by_reason
+                .entry(w.reason.key().to_string())
+                .or_insert(0) += 1;
+        }
+        Self {
+            rrv_entries: en.total_entries(),
+            bucket_slot_entries: en.bucket_slot_entries,
+            file_position_entries: en.file_position_entries,
+            verified_notes: en.notes.len(),
+            unresolved: en.unresolved,
+            document_notes,
+            likely_deletion_stubs,
+            live_document_notes: document_notes.saturating_sub(likely_deletion_stubs),
+            design_notes,
+            class_histogram,
+            withheld_by_reason,
+            withheld_truncated: en.withheld_truncated,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Inspection {
+    pub file_size: usize,
+    pub file_header: crate::header::FileHeader,
+    pub header: DbHeader,
+    pub info2: Option<Info2>,
+    pub superblocks: Vec<SuperblockCopy>,
+    pub freshest_superblock: Option<SuperblockCopy>,
+    pub superblock_body_bytes: Option<usize>,
+    pub summary_bucket_descriptors: Option<usize>,
+    pub bdb: Option<Bdb>,
+    pub rrv_buckets: Vec<u64>,
+    pub valid_rrv_buckets: usize,
+    pub invalid_rrv_buckets: usize,
+    pub enumeration: Option<EnumerationSummary>,
+    pub status: ContainerStatus,
+    pub diagnostics: Vec<String>,
+}
+
+impl Database {
+    pub fn open(bytes: &[u8]) -> Result<Self> {
+        let header = DbHeader::parse(bytes)?;
+        let mut db = Self {
+            bytes: bytes.to_vec(),
+            header,
+            bdb_cache: OnceLock::new(),
+        };
+        // Bucket payloads from current Notes clients have a nibble-checksum
+        // layer. Decode a private copy before any bucket, RRV or note reader
+        // sees the bytes. Invalid buckets are left untouched; structural
+        // validation still happens later in the normal readers.
+        if let Ok(offsets) = db.summary_bucket_offsets() {
+            for offset in offsets {
+                let _ = crate::bucket::descramble_bucket_nibbles(&mut db.bytes, offset);
+            }
+        }
+        Ok(db)
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn header(&self) -> &DbHeader {
+        &self.header
+    }
+
+    pub fn info2(&self) -> Result<Info2> {
+        Info2::parse_at(&self.bytes)
+    }
+
+    /// All populated superblock copies, skipping slots that are empty or start
+    /// with 0xAA fill instead of the 0x0E 0x00 signature.
+    pub fn superblocks(&self) -> Result<Vec<SuperblockCopy>> {
+        let info = self.info2()?;
+        let mut out = Vec::with_capacity(4);
+        for (slot, s) in info.superblocks.iter().enumerate() {
+            let Some(off) = s.byte_offset() else {
+                continue;
+            };
+            let Ok(hdr) = slice(&self.bytes, off, SUPERBLOCK_HEADER_LEN, "superblock header")
+            else {
+                continue;
+            };
+            if hdr[0..2] != crate::superblock::SUPERBLOCK_SIGNATURE {
+                continue;
+            }
+            let header = Superblock::parse(hdr)?;
+            out.push(SuperblockCopy {
+                slot,
+                file_offset: off,
+                header,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn freshest_superblock(&self) -> Result<Option<SuperblockCopy>> {
+        Ok(select_freshest(&self.superblocks()?))
+    }
+
+    /// Decompress the chained CX body between the 100-byte header and the
+    /// 12-byte footer. The first four bytes of the region are a segment length.
+    pub fn superblock_body(&self, copy: &SuperblockCopy) -> Result<Vec<u8>> {
+        let total = copy.header.declared_size as usize;
+        if total < SUPERBLOCK_HEADER_LEN + 12 + 4 {
+            return Err(Error::BadField {
+                structure: "superblock body",
+                offset: copy.file_offset,
+                field: "declared size",
+                detail: format!("{total} too small"),
+            });
+        }
+        let comp_len = total - SUPERBLOCK_HEADER_LEN - 12;
+        let region = slice(
+            &self.bytes,
+            copy.file_offset + SUPERBLOCK_HEADER_LEN as u64,
+            comp_len,
+            "superblock compressed body",
+        )?;
+        crate::cx::decompress_cx_chain(region, copy.header.uncompressed_size as usize)
+    }
+
+    /// Raw 4-byte file positions from the global summary-bucket descriptor
+    /// map. Out-of-file entries become zero and will not resolve, rather than
+    /// aborting the whole enumeration.
+    fn summary_bucket_raw_fps(&self, copy: &SuperblockCopy, body: &[u8]) -> Result<Vec<u32>> {
+        let pages = copy.header.summary_descriptor_pages as usize;
+        if pages > 4096 {
+            return Err(Error::BadField {
+                structure: "summary bucket descriptor map",
+                offset: copy.file_offset,
+                field: "descriptor page count",
+                detail: format!("{pages} is implausible"),
+            });
+        }
+        let mut fps = Vec::new();
+        for page in 0..pages.saturating_sub(1) {
+            let at = page * SUMMARY_DESCRIPTOR_LEN;
+            let page_fp = body
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .ok_or(Error::TooShort {
+                    structure: "summary descriptor page index",
+                    offset: copy.file_offset,
+                    needed: at + 4,
+                    available: body.len(),
+                })?;
+            let page_off = u64::from(page_fp) << 8;
+            for k in 0..SUMMARY_DESCRIPTORS_PER_PAGE {
+                let o = page_off + (SUMMARY_PAGE_HEADER_LEN + k * SUMMARY_DESCRIPTOR_LEN) as u64;
+                let fp = usize::try_from(o)
+                    .ok()
+                    .and_then(|o| self.bytes.get(o..o + 4))
+                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .unwrap_or(0);
+                fps.push(fp);
+            }
+        }
+        let prefix = SUMMARY_RESIDENT_PREFIX + pages.saturating_sub(1) * SUMMARY_DESCRIPTOR_LEN;
+        let count = copy.header.number_of_summary_buckets as usize;
+        if count > 10_000_000 {
+            return Err(Error::BadField {
+                structure: "summary bucket descriptor map",
+                offset: copy.file_offset,
+                field: "summary bucket count",
+                detail: format!("{count} is implausible"),
+            });
+        }
+        for k in 0..count {
+            let at = prefix + k * SUMMARY_DESCRIPTOR_LEN;
+            let fp = body
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .unwrap_or(0);
+            fps.push(fp);
+        }
+        Ok(fps)
+    }
+
+    /// Byte offsets of the summary buckets in global `bucket_index` order.
+    pub fn summary_bucket_offsets(&self) -> Result<Vec<u64>> {
+        let Some(sb) = self.freshest_superblock()? else {
+            return Ok(Vec::new());
+        };
+        let body = self.superblock_body(&sb)?;
+        Ok(self
+            .summary_bucket_raw_fps(&sb, &body)?
+            .into_iter()
+            .map(|fp| u64::from(fp) << 8)
+            .collect())
+    }
+
+    /// Parse the freshest BDB. For modern ODS the two Info2 slots are both
+    /// tried and the valid one with the higher write count wins.
+    pub fn bucket_descriptor_block(&self) -> Result<Option<Bdb>> {
+        self.bdb_cache
+            .get_or_init(|| self.load_bucket_descriptor_block())
+            .clone()
+    }
+
+    fn cached_bdb(&self) -> Option<&Bdb> {
+        self.bdb_cache
+            .get_or_init(|| self.load_bucket_descriptor_block())
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+    }
+
+    fn load_bucket_descriptor_block(&self) -> Result<Option<Bdb>> {
+        if self.header.uses_byte_positions() {
+            if self.header.bdb_position == 0 {
+                return Ok(None);
+            }
+            return Ok(Some(Bdb::parse_legacy(
+                &self.bytes,
+                self.header.position_bytes(self.header.bdb_position),
+                self.header.bdb_size,
+            )?));
+        }
+        let info = self.info2()?;
+        let mut best: Option<Bdb> = None;
+        let mut first_error: Option<Error> = None;
+        let mut saw_slot = false;
+        for BdbSlot {
+            size_bytes,
+            position_pages,
+        } in info.bdbs
+        {
+            let Some(off) = (if position_pages == 0 || size_bytes == 0 {
+                None
+            } else {
+                Some(u64::from(position_pages) * 256)
+            }) else {
+                continue;
+            };
+            saw_slot = true;
+            match Bdb::parse_modern(&self.bytes, off, size_bytes) {
+                Ok(bdb) => {
+                    if best
+                        .as_ref()
+                        .map_or(true, |b| bdb.write_count > b.write_count)
+                    {
+                        best = Some(bdb);
+                    }
+                }
+                Err(e) => {
+                    if first_error.is_none() {
+                        first_error = Some(e);
+                    }
+                }
+            }
+        }
+        if best.is_none() && saw_slot {
+            if let Some(e) = first_error {
+                return Err(e);
+            }
+        }
+        Ok(best)
+    }
+
+    fn modern_rrv_layout(&self) -> Result<Option<(usize, BTreeSet<u64>)>> {
+        let sb_size = self
+            .freshest_superblock()?
+            .map(|s| s.header.rrv_bucket_size as usize)
+            .unwrap_or(0);
+        let rrv_size = if sb_size != 0 {
+            sb_size
+        } else {
+            self.header.rrv_bucket_size as usize
+        };
+        if rrv_size == 0 {
+            return Ok(None);
+        }
+        let mut offsets = BTreeSet::new();
+        if let Ok(Some(bdb)) = self.bucket_descriptor_block() {
+            offsets.extend(bdb.rrv_buckets.iter().map(|d| d.file_offset));
+        }
+        if self.header.data_rrv_position != 0 {
+            offsets.insert(u64::from(self.header.data_rrv_position) << 8);
+        }
+        if self.header.non_data_rrv_position != 0 {
+            offsets.insert(u64::from(self.header.non_data_rrv_position) << 8);
+        }
+        Ok(Some((rrv_size, offsets)))
+    }
+
+    fn note_at_modern(
+        &self,
+        expected: u32,
+        file_offset: u64,
+        slot_len: Option<u32>,
+    ) -> std::result::Result<ResolvedNote, WithheldReason> {
+        let Some(buf) = self.bytes.get(file_offset as usize..) else {
+            return Err(WithheldReason::Unresolvable);
+        };
+        let found_signature = u16::from_le_bytes([
+            buf.first().copied().unwrap_or(0),
+            buf.get(1).copied().unwrap_or(0),
+        ]);
+        match NoteHeader::parse_modern(buf) {
+            Ok(header) if header.rrv_identifier == expected => Ok(ResolvedNote {
+                rrv_identifier: expected,
+                file_offset,
+                header,
+                slot_len,
+            }),
+            Ok(header) => Err(WithheldReason::IdentityMismatch {
+                found_identifier: header.rrv_identifier,
+                found_note_class: header.note_class.0,
+            }),
+            Err(_) => Err(WithheldReason::NotANoteRecord { found_signature }),
+        }
+    }
+
+    fn note_at_legacy(
+        &self,
+        expected: u32,
+        file_offset: u64,
+        slot_len: Option<u32>,
+    ) -> std::result::Result<ResolvedNote, WithheldReason> {
+        let Some(buf) = self.bytes.get(file_offset as usize..) else {
+            return Err(WithheldReason::Unresolvable);
+        };
+        let found_signature = u16::from_le_bytes([
+            buf.first().copied().unwrap_or(0),
+            buf.get(1).copied().unwrap_or(0),
+        ]);
+        match NoteHeader::parse_legacy(buf) {
+            Ok(header) if header.rrv_identifier == expected => Ok(ResolvedNote {
+                rrv_identifier: expected,
+                file_offset,
+                header,
+                slot_len,
+            }),
+            Ok(header) => Err(WithheldReason::IdentityMismatch {
+                found_identifier: header.rrv_identifier,
+                found_note_class: header.note_class.0,
+            }),
+            Err(_) => Err(WithheldReason::NotANoteRecord { found_signature }),
+        }
+    }
+
+    fn resolve_bucket_slot(
+        &self,
+        raw_fps: &[u32],
+        bucket_index: u32,
+        slot_index: u16,
+        expected: u32,
+    ) -> std::result::Result<ResolvedNote, WithheldReason> {
+        let Some(ordinal) = (bucket_index as usize).checked_sub(1) else {
+            return Err(WithheldReason::Unresolvable);
+        };
+        let Some(&primary) = raw_fps.get(ordinal) else {
+            return Err(WithheldReason::Unresolvable);
+        };
+        let prev_high = ordinal
+            .checked_sub(1)
+            .and_then(|i| raw_fps.get(i))
+            .map(|f| f & 0x000F_0000)
+            .unwrap_or(0);
+        let next_high = raw_fps
+            .get(ordinal + 1)
+            .map(|f| f & 0x000F_0000)
+            .unwrap_or(0);
+        let candidates = [
+            primary,
+            primary & 0xFFFF_FFF0,
+            (primary & 0xFFF0_FFFF) | prev_high,
+            (primary & 0xFFF0_FFFF) | next_high,
+        ];
+        let mut best = WithheldReason::Unresolvable;
+        for fp in candidates {
+            let bucket_off = u64::from(fp) << 8;
+            let Some(buf) = self.bytes.get(bucket_off as usize..) else {
+                continue;
+            };
+            let Ok(bucket) = Bucket::parse(buf, bucket_off) else {
+                continue;
+            };
+            let Ok((slot, slot_off)) = bucket.slot(slot_index) else {
+                continue;
+            };
+            match self.note_at_modern(expected, slot_off, u32::try_from(slot.len()).ok()) {
+                Ok(note) => return Ok(note),
+                Err(e) => {
+                    if e.rank() > best.rank() {
+                        best = e;
+                    }
+                }
+            }
+        }
+        Err(best)
+    }
+
+    pub fn enumerate_notes(&self) -> Result<Enumeration> {
+        if self.header.uses_byte_positions() {
+            return Ok(self.enumerate_legacy());
+        }
+        let mut out = Enumeration::default();
+        let Some((rrv_bucket_size, offsets)) = self.modern_rrv_layout()? else {
+            return Ok(out);
+        };
+
+        let raw_fps = match self.freshest_superblock() {
+            Ok(Some(sb)) => match self.superblock_body(&sb) {
+                Ok(body) => self.summary_bucket_raw_fps(&sb, &body).unwrap_or_default(),
+                Err(_) => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        for off in offsets {
+            let Ok(bucket) = slice(&self.bytes, off, rrv_bucket_size, "RRV bucket") else {
+                continue;
+            };
+            let Ok((_, iter)) = RrvIter::new(bucket, off) else {
+                continue;
+            };
+            for entry in iter {
+                match entry.location {
+                    RrvLocation::FilePosition {
+                        file_position_pages,
+                    } => {
+                        out.file_position_entries += 1;
+                        let target = u64::from(file_position_pages) << 8;
+                        let r = self.note_at_modern(entry.rrv_identifier, target, None);
+                        out.record(
+                            entry.rrv_identifier,
+                            WithheldLocation::FilePosition {
+                                file_position_pages,
+                            },
+                            r,
+                        );
+                    }
+                    RrvLocation::BucketSlot {
+                        bucket_index,
+                        slot_index,
+                        nonsum: _,
+                    } => {
+                        out.bucket_slot_entries += 1;
+                        let r = self.resolve_bucket_slot(
+                            &raw_fps,
+                            bucket_index,
+                            slot_index,
+                            entry.rrv_identifier,
+                        );
+                        out.record(
+                            entry.rrv_identifier,
+                            WithheldLocation::BucketSlot {
+                                bucket_index,
+                                slot_index,
+                            },
+                            r,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn legacy_rrv_buckets(&self) -> Vec<(u64, LegacyRrvBucket<'_>)> {
+        let bucket_size = self.header.rrv_bucket_size as usize;
+        if bucket_size < crate::rrv::LEGACY_RRV_HEADER_LEN {
+            return Vec::new();
+        }
+        let mut offsets = vec![
+            self.header.data_rrv_position,
+            self.header.non_data_rrv_position,
+        ];
+        if let Ok(Some(bdb)) = self.bucket_descriptor_block() {
+            offsets.extend(
+                bdb.rrv_buckets
+                    .iter()
+                    .filter_map(|d| u32::try_from(d.file_offset).ok()),
+            );
+        }
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for start_raw in offsets {
+            let mut pos = u64::from(start_raw);
+            while pos != 0 && seen.insert(pos) {
+                let Ok(buf) = slice(&self.bytes, pos, bucket_size, "legacy RRV bucket") else {
+                    break;
+                };
+                let Ok(bucket) = LegacyRrvBucket::parse(buf, pos) else {
+                    break;
+                };
+                pos = u64::from(bucket.previous_bucket_position);
+                out.push((pos, bucket));
+            }
+        }
+        out
+    }
+
+    fn enumerate_legacy(&self) -> Enumeration {
+        let mut out = Enumeration::default();
+        for (_, bucket) in self.legacy_rrv_buckets() {
+            for (id, off) in bucket.entries() {
+                out.file_position_entries += 1;
+                let r = self.note_at_legacy(id, off, None);
+                out.record(id, WithheldLocation::FileOffset { byte_offset: off }, r);
+            }
+        }
+        out
+    }
+
+    pub fn note_record(&self, note: &ResolvedNote) -> Option<&[u8]> {
+        let start = usize::try_from(note.file_offset).ok()?;
+        let end = start.checked_add(note.header.size as usize)?;
+        self.bytes.get(start..end)
+    }
+
+    /// Record window used for item parsing. For a bucket-slot record the
+    /// slot's actual length is an allocation boundary: several real notes
+    /// declare a `size` two to four bytes shorter than the final value's
+    /// declared extent, while the remaining bytes still live inside that slot.
+    /// Without a slot there is no such proven boundary, so only `size` is used.
+    fn note_item_record(&self, note: &ResolvedNote) -> Option<&[u8]> {
+        if let Some(slot_len) = note.slot_len {
+            let start = usize::try_from(note.file_offset).ok()?;
+            // Usually the slot is at least as large as the declared note. A
+            // few records declare a note size slightly larger than the slot
+            // table entry while the value bytes legitimately continue to the
+            // declared end inside the bucket padding. Never shrink below the
+            // note's own size; never read beyond the larger of both bounds.
+            let len = (slot_len as usize).max(note.header.size as usize);
+            let end = start.checked_add(len)?;
+            return self.bytes.get(start..end);
+        }
+        self.note_record(note)
+    }
+
+    fn legacy_non_summary(&self, note: &ResolvedNote) -> Option<&[u8]> {
+        let size = note.header.non_summary_data_size as usize;
+        if note.header.non_summary_data_identifier == 0 || size == 0 {
+            return None;
+        }
+        let rec = self.note_record(note)?;
+        let declared = non_summary_total(rec, note.header.number_of_note_items, 84)?;
+        if declared != size {
+            return None;
+        }
+        let off = note.header.non_summary_data_identifier as usize;
+        self.bytes.get(off..off.checked_add(size)?)
+    }
+
+    /// Notes normally stores the item count in the note header. Some records
+    /// (observed after repair/compaction) retain a stale, too-large count while
+    /// only a shorter descriptor table precedes the values. Return the longest
+    /// prefix whose name IDs all exist in the UNK table.
+    fn effective_item_count(&self, record: &[u8], declared: u16, header_len: usize) -> (u16, bool) {
+        let Some(bdb) = self.cached_bdb() else {
+            return (declared, false);
+        };
+        let name_count = bdb.unk_names.len();
+        if name_count == 0 {
+            return (declared, false);
+        }
+        let plausible = |n: usize| -> bool {
+            let Some(end) = n.checked_mul(8).and_then(|v| header_len.checked_add(v)) else {
+                return false;
+            };
+            if end > record.len() {
+                return false;
+            }
+            (0..n).all(|i| usize::from(u16_at(record, header_len + i * 8)) < name_count)
+        };
+        if plausible(usize::from(declared)) {
+            return (declared, false);
+        }
+        for n in (0..usize::from(declared)).rev() {
+            if plausible(n) {
+                return (n as u16, true);
+            }
+        }
+        (declared, false)
+    }
+
+    fn modern_layout_for<'b>(
+        &'b self,
+        note: &ResolvedNote,
+        record: &'b [u8],
+        n: u16,
+        header_len: usize,
+    ) -> (Option<usize>, Option<&'b [u8]>) {
+        let table_end = header_len.saturating_add(usize::from(n) * 8);
+        let nsid = note.header.non_summary_data_identifier as usize;
+        let nssize = note.header.non_summary_data_size as usize;
+        if nsid != 0 && nssize != 0 {
+            if nsid >= table_end && nsid.checked_add(nssize).is_some_and(|e| e <= record.len()) {
+                // Non-summary values stored at a relative offset at the end of
+                // the note's own record (common for inline msgpack values).
+                return (Some(nsid - table_end), record.get(nsid..nsid + nssize));
+            }
+            if let Some(obj) = self.non_summary_object(note) {
+                if obj.len() >= 0x44 {
+                    let payload = &obj[0x44..];
+                    if let Some(total) = declared_item_bytes(record, n, header_len) {
+                        if total >= payload.len() {
+                            return (Some(total - payload.len()), Some(payload));
+                        }
+                    }
+                }
+            }
+            (None, None)
+        } else if nsid == 0 && nssize == 0 {
+            (declared_item_bytes(record, n, header_len), None)
+        } else {
+            (None, None)
+        }
+    }
+
+    /// Count values whose bytes contradict the field kind declared by the BDB
+    /// (for example a "text" value containing binary bytes). Used only to pick
+    /// between competing descriptor counts on an inconsistent note header.
+    fn invalid_typed_values(&self, walk: &ItemWalk<'_>) -> usize {
+        let Some(bdb) = self.cached_bdb() else {
+            return 0;
+        };
+        let mut invalid = 0usize;
+        for item in &walk.items {
+            if item.value.is_empty() {
+                continue;
+            }
+            let declared = bdb.field_kind(item.name_id);
+            let ok = match item.effective_kind(declared) {
+                crate::FieldKind::Text
+                | crate::FieldKind::Rfc822Text
+                | crate::FieldKind::Html
+                | crate::FieldKind::MimePart => {
+                    item.is_printable_text() || item.as_multiline_text().is_some()
+                }
+                crate::FieldKind::TextList => {
+                    item.as_text_list().is_some()
+                        || item.is_printable_text()
+                        || item.as_multiline_text().is_some()
+                }
+                crate::FieldKind::Number => item.as_number().is_some(),
+                crate::FieldKind::Time => item.as_timestamp().is_some(),
+                _ => true,
+            };
+            if !ok {
+                invalid += 1;
+            }
+        }
+        invalid
+    }
+
+    fn walk_is_clean(&self, walk: &ItemWalk<'_>) -> bool {
+        walk.stop == ItemWalkStop::Complete
+            && walk.unreached.is_empty()
+            && walk.external_bytes_used == walk.external_bytes_available
+            && self.invalid_typed_values(walk) == 0
+    }
+
+    pub fn note_items_walk(&self, note: &ResolvedNote) -> ItemWalk<'_> {
+        let Some(record) = self.note_item_record(note) else {
+            return ItemWalk {
+                items: Vec::new(),
+                claimed: note.header.number_of_note_items,
+                stop: ItemWalkStop::TableDoesNotFit {
+                    needed: 0,
+                    record_len: 0,
+                },
+                unreached: Vec::new(),
+                external_bytes_used: 0,
+                external_bytes_available: 0,
+                header_count_adjusted: false,
+            };
+        };
+        if self.header.uses_byte_positions() {
+            let ns = self.legacy_non_summary(note);
+            walk_items_at(record, note.header.number_of_note_items, 84, ns)
+        } else {
+            let declared = note.header.number_of_note_items;
+            let header_len = usize::from(note.header.header_len);
+            if declared == 0 {
+                return walk_items_adaptive(
+                    record,
+                    0,
+                    header_len,
+                    declared_item_bytes(record, 0, header_len),
+                    None,
+                );
+            }
+
+            let (upper, _) = self.effective_item_count(record, declared, header_len);
+            let mut fallback: Option<ItemWalk<'_>> = None;
+            for n in (1..=upper).rev() {
+                let (inline_sum, payload) = self.modern_layout_for(note, record, n, header_len);
+                let mut walk = walk_items_adaptive(record, n, header_len, inline_sum, payload);
+                if self.walk_is_clean(&walk) {
+                    if n != declared {
+                        // Keep both facts visible: what the header claimed and
+                        // how many descriptors actually produced a clean layout.
+                        walk.claimed = declared;
+                        walk.header_count_adjusted = true;
+                    }
+                    return walk;
+                }
+                if fallback.is_none() {
+                    walk.claimed = declared;
+                    walk.header_count_adjusted = n != declared;
+                    fallback = Some(walk);
+                }
+            }
+            fallback.unwrap_or_else(|| {
+                walk_items_adaptive(
+                    record,
+                    declared,
+                    header_len,
+                    declared_item_bytes(record, declared, header_len),
+                    None,
+                )
+            })
+        }
+    }
+
+    pub fn note_items(&self, note: &ResolvedNote) -> Vec<crate::NoteItem<'_>> {
+        self.note_items_walk(note).items
+    }
+
+    /// Compatibility alias for callers that want all field values: summary
+    /// items and values that had to be taken from the verified non-summary
+    /// object are now both part of [`Self::note_items_walk`].
+    pub fn note_fields_walk(&self, note: &ResolvedNote) -> ItemWalk<'_> {
+        self.note_items_walk(note)
+    }
+
+    /// Return the complete non-summary object only if its own header agrees
+    /// with the note's identifier and size.
+    pub fn non_summary_object(&self, note: &ResolvedNote) -> Option<&[u8]> {
+        if self.header.uses_byte_positions() {
+            return None;
+        }
+        let id = note.header.non_summary_data_identifier;
+        let size = note.header.non_summary_data_size as usize;
+        if id == 0 || size < 10 {
+            return None;
+        }
+        let off = usize::try_from(u64::from(id) << 8).ok()?;
+        let obj = self.bytes.get(off..off.checked_add(size)?)?;
+        let header_size = u32::from_le_bytes(obj[2..6].try_into().ok()?) as usize;
+        let header_rrv = u32::from_le_bytes(obj[6..10].try_into().ok()?);
+        if obj[0..2] != [0x10, 0x00] || header_size != size || header_rrv != note.rrv_identifier {
+            return None;
+        }
+        Some(obj)
+    }
+
+    pub fn note_content(&self, note: &ResolvedNote) -> Option<NoteContent> {
+        if self.header.uses_byte_positions() {
+            return None;
+        }
+        let obj = self.non_summary_object(note)?;
+        let content = parse_cd(obj, u64::from(note.header.non_summary_data_identifier) << 8);
+        (!content.is_empty()).then_some(content)
+    }
+
+    /// Non-fatal layered inspection for CLI/report use. It still never invents
+    /// content: failures are diagnostics and the enumeration may be partial.
+    pub fn inspect(&self) -> Inspection {
+        let mut diagnostics = Vec::new();
+        let info2 = match self.info2() {
+            Ok(i) => Some(i),
+            Err(e) => {
+                diagnostics.push(format!("Information2: {e}"));
+                None
+            }
+        };
+        if let Some(i) = info2 {
+            if i.trailer != 0 {
+                diagnostics.push(
+                    format!(
+                        "Info2 trailer is 0x{:08X} (undocumented; non-zero correlates with an opaque/encrypted container in this corpus)",
+                        i.trailer
+                    ),
+                );
+            }
+        }
+        let superblocks = match self.superblocks() {
+            Ok(v) => v,
+            Err(e) => {
+                diagnostics.push(format!("superblocks: {e}"));
+                Vec::new()
+            }
+        };
+        let freshest = select_freshest(&superblocks);
+        let mut superblock_body_bytes = None;
+        let mut summary_bucket_descriptors = None;
+        if let Some(sb) = freshest {
+            match self.superblock_body(&sb) {
+                Ok(body) => {
+                    superblock_body_bytes = Some(body.len());
+                    match self.summary_bucket_raw_fps(&sb, &body) {
+                        Ok(fps) => summary_bucket_descriptors = Some(fps.len()),
+                        Err(e) => diagnostics.push(format!("summary bucket map: {e}")),
+                    }
+                }
+                Err(e) => diagnostics.push(format!("superblock body: {e}")),
+            }
+        }
+        let bdb = match self.bucket_descriptor_block() {
+            Ok(v) => v,
+            Err(e) => {
+                diagnostics.push(format!("BDB: {e}"));
+                None
+            }
+        };
+        let rrv_buckets: Vec<u64> = match self.modern_rrv_layout() {
+            Ok(Some((_, offsets))) => offsets.into_iter().collect(),
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                diagnostics.push(format!("RRV layout: {e}"));
+                Vec::new()
+            }
+        };
+        let mut valid_rrv_buckets = 0usize;
+        let mut invalid_rrv_buckets = 0usize;
+        for &off in &rrv_buckets {
+            let valid = slice(&self.bytes, off, 32, "RRV bucket")
+                .ok()
+                .and_then(|b| RrvBucketHeader::parse(b, off).ok())
+                .is_some();
+            if valid {
+                valid_rrv_buckets += 1;
+            } else {
+                invalid_rrv_buckets += 1;
+            }
+        }
+        if invalid_rrv_buckets > 0 {
+            diagnostics.push(format!(
+                "{invalid_rrv_buckets} RRV bucket pointer(s) do not start with 06 20 (valid: {valid_rrv_buckets})"
+            ));
+        }
+        let (status, enumeration) = match self.enumerate_notes() {
+            Ok(en) => {
+                let summary = EnumerationSummary::from_enumeration(&en);
+                let status = if en.total_entries() == 0 {
+                    if info2.map(|i| i.trailer != 0).unwrap_or(false) || invalid_rrv_buckets > 0 {
+                        ContainerStatus::OpaqueOrEncrypted
+                    } else {
+                        ContainerStatus::Empty
+                    }
+                } else {
+                    ContainerStatus::Readable
+                };
+                (status, Some(summary))
+            }
+            Err(e) => {
+                diagnostics.push(format!("note enumeration: {e}"));
+                (ContainerStatus::UnsupportedOrCorrupt, None)
+            }
+        };
+        Inspection {
+            file_size: self.bytes.len(),
+            file_header: self.header.file_header,
+            header: self.header,
+            info2,
+            superblocks,
+            freshest_superblock: freshest,
+            superblock_body_bytes,
+            summary_bucket_descriptors,
+            bdb,
+            rrv_buckets,
+            valid_rrv_buckets,
+            invalid_rrv_buckets,
+            enumeration,
+            status,
+            diagnostics,
+        }
+    }
+}

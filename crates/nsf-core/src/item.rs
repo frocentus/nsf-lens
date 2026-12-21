@@ -1,0 +1,927 @@
+//! Note item descriptors and summary values.
+
+use crate::reader::u16_at;
+use crate::time::Timedate;
+
+pub const ITEM_DESCRIPTOR_LEN: usize = 8;
+pub const ITEM_SUMMARY: u16 = 0x0004;
+/// The value is sealed/encrypted (on `$FILE`: the referenced object is sealed).
+pub const ITEM_SEAL: u16 = 0x0002;
+/// The value is bare data of the UNK-declared kind instead of carrying a type word.
+pub const ITEM_NO_TYPE_WORD: u16 = 0x0008;
+pub const ITEM_PLACEHOLDER: u16 = 0x0100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    Text,
+    TextList,
+    Rfc822Text,
+    Number,
+    NumberRange,
+    Time,
+    TimeRange,
+    Formula,
+    RichText,
+    Object,
+    Html,
+    MimePart,
+    NoteRefList,
+    NoteLinkList,
+    Unknown,
+}
+
+impl FieldKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::TextList => "Text list",
+            Self::Rfc822Text => "RFC822 text",
+            Self::Number => "Number",
+            Self::NumberRange => "Number range",
+            Self::Time => "Time",
+            Self::TimeRange => "Time range",
+            Self::Formula => "Formula",
+            Self::RichText => "Rich text",
+            Self::Object => "Attachment/object",
+            Self::Html => "HTML",
+            Self::MimePart => "MIME part",
+            Self::NoteRefList => "Note reference list",
+            Self::NoteLinkList => "Doc link list",
+            Self::Unknown => "Unknown",
+        }
+    }
+
+    fn from_type_word(word: u16) -> Option<Self> {
+        Some(match word {
+            0x0001 => Self::RichText,
+            0x0003 => Self::Object,
+            0x0004 => Self::NoteRefList,
+            0x0007 => Self::NoteLinkList,
+            0x0015 => Self::Html,
+            0x0018 => Self::MimePart,
+            0x0300 => Self::Number,
+            0x0301 => Self::NumberRange,
+            0x0400 => Self::Time,
+            0x0401 => Self::TimeRange,
+            0x0500 => Self::Text,
+            0x0501 => Self::TextList,
+            0x0600 | 0x0601 => Self::Formula,
+            _ => return None,
+        })
+    }
+}
+
+/// Interpret the UNK table's `(item_class, item_type)` bytes.
+pub fn field_kind(item_class: u8, item_type: u8) -> FieldKind {
+    match item_class {
+        0x05 => match item_type {
+            0x01 => FieldKind::TextList,
+            0x02 => FieldKind::Rfc822Text,
+            _ => FieldKind::Text,
+        },
+        0x03 => match item_type {
+            0x01 => FieldKind::NumberRange,
+            _ => FieldKind::Number,
+        },
+        0x04 => match item_type {
+            0x01 => FieldKind::TimeRange,
+            _ => FieldKind::Time,
+        },
+        0x06 => FieldKind::Formula,
+        0x00 => match item_type {
+            0x01 => FieldKind::RichText,
+            0x03 => FieldKind::Object,
+            0x04 => FieldKind::NoteRefList,
+            0x07 => FieldKind::NoteLinkList,
+            0x15 => FieldKind::Html,
+            0x18 => FieldKind::MimePart,
+            _ => FieldKind::Unknown,
+        },
+        _ => FieldKind::Unknown,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NoteItem<'a> {
+    pub name_id: u16,
+    pub type_flags: u16,
+    pub value: &'a [u8],
+}
+
+fn is_empty_type_word(v: u16) -> bool {
+    matches!(
+        v,
+        0x0300 | 0x0301 | 0x0400 | 0x0401 | 0x0500 | 0x0501 | 0x0600 | 0x0601 | 0x0700
+    )
+}
+
+fn hex_summary(bytes: &[u8]) -> String {
+    let mut s = bytes
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if bytes.len() > 16 {
+        s.push_str(" ...");
+    }
+    s
+}
+
+impl<'a> NoteItem<'a> {
+    /// Value's own type word when flag `ITEM_NO_TYPE_WORD` is clear and the
+    /// first two bytes are a known Notes data type.
+    pub fn type_word(&self) -> Option<u16> {
+        if self.type_flags & ITEM_NO_TYPE_WORD != 0 {
+            return None;
+        }
+        // Avoid indexing when the value is shorter than two bytes.
+        if self.value.len() < 2 {
+            return None;
+        }
+        let w = u16_at(self.value, 0);
+        FieldKind::from_type_word(w).map(|_| w)
+    }
+
+    pub fn data(&self) -> &'a [u8] {
+        if self.type_word().is_some() {
+            &self.value[2..]
+        } else {
+            self.value
+        }
+    }
+
+    pub fn effective_kind(&self, field: FieldKind) -> FieldKind {
+        self.type_word()
+            .and_then(FieldKind::from_type_word)
+            .unwrap_or(field)
+    }
+
+    fn bare(&self) -> Self {
+        Self {
+            name_id: self.name_id,
+            type_flags: self.type_flags | ITEM_NO_TYPE_WORD,
+            value: self.data(),
+        }
+    }
+
+    pub fn as_text_list(&self) -> Option<Vec<String>> {
+        let v = self.data();
+        if v.len() < 4 {
+            return None;
+        }
+        let count = usize::from(u16_at(v, 0));
+        if count == 0 {
+            return None;
+        }
+        let header = 2usize.checked_add(count.checked_mul(2)?)?;
+        if header > v.len() {
+            return None;
+        }
+        let mut lengths = Vec::with_capacity(count);
+        let mut sum = 0usize;
+        for i in 0..count {
+            let len = usize::from(u16_at(v, 2 + i * 2));
+            sum = sum.checked_add(len)?;
+            lengths.push(len);
+        }
+        // Exact fit is the validation: bare concatenation has no delimiter.
+        if header.checked_add(sum)? != v.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(count);
+        let mut off = header;
+        for len in lengths {
+            let end = off + len;
+            out.push(String::from_utf8_lossy(&v[off..end]).into_owned());
+            off = end;
+        }
+        Some(out)
+    }
+
+    pub fn as_text(&self) -> String {
+        let v = self.data();
+        let mut out = String::with_capacity(v.len());
+        for &b in v {
+            match b {
+                0x20..=0x7E | b'\t' | b'\r' | b'\n' => out.push(b as char),
+                _ => out.push('.'),
+            }
+        }
+        out
+    }
+
+    pub fn is_printable_text(&self) -> bool {
+        let v = self.data();
+        !v.is_empty()
+            && v.iter()
+                .all(|&b| (0x20..0x7F).contains(&b) || matches!(b, b'\t' | b'\r' | b'\n'))
+    }
+
+    /// Decode a NUMBER value (little-endian IEEE-754 double) if it is finite.
+    pub fn as_number(&self) -> Option<f64> {
+        let data = self.data();
+        let value = f64::from_le_bytes(data.get(..8)?.try_into().ok()?);
+        value.is_finite().then_some(value)
+    }
+
+    /// Decode a TIME value if its eight bytes form a plausible Notes clock.
+    pub fn as_timestamp(&self) -> Option<Timedate> {
+        let data = self.data();
+        let t = Timedate::from_bytes(data.get(..8)?).ok()?;
+        t.as_clock().is_some().then_some(t)
+    }
+
+    pub fn as_multiline_text(&self) -> Option<String> {
+        let v = self.data();
+        let printable = v.iter().filter(|&&b| (0x20..0x7F).contains(&b)).count();
+        let texty = v
+            .iter()
+            .filter(|&&b| (0x20..0x7F).contains(&b) || matches!(b, 0 | b'\t' | b'\r' | b'\n'))
+            .count();
+        if printable < 8 || texty * 10 < v.len() * 9 || v.first() == Some(&0) {
+            return None;
+        }
+        let mut out = String::with_capacity(v.len());
+        for &b in v {
+            match b {
+                0 => out.push('\n'),
+                0x20..=0x7E | b'\t' | b'\r' | b'\n' => out.push(b as char),
+                _ => out.push('.'),
+            }
+        }
+        Some(out.trim_end_matches('\n').to_string())
+    }
+
+    fn as_range(&self, fmt: fn(&[u8]) -> String) -> Option<String> {
+        let v = self.data();
+        if v.len() < 4 {
+            return None;
+        }
+        let singles = usize::from(u16_at(v, 0));
+        let pairs = usize::from(u16_at(v, 2));
+        if singles + pairs == 0 || 4 + singles * 8 + pairs * 16 != v.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(singles + pairs);
+        let body = &v[4..];
+        for i in 0..singles {
+            out.push(fmt(&body[i * 8..i * 8 + 8]));
+        }
+        for i in 0..pairs {
+            let at = singles * 8 + i * 16;
+            out.push(format!(
+                "{} - {}",
+                fmt(&body[at..at + 8]),
+                fmt(&body[at + 8..at + 16])
+            ));
+        }
+        Some(out.join("; "))
+    }
+
+    pub fn display_value(&self) -> String {
+        if self.type_word().is_some() {
+            return self.bare().display_value();
+        }
+        if self.value.is_empty() {
+            return String::new();
+        }
+        if self.is_printable_text() {
+            return self.as_text();
+        }
+        match self.value.len() {
+            8 => {
+                if let Ok(t) = Timedate::from_bytes(self.value) {
+                    if let Some(c) = t.as_clock() {
+                        return c.iso8601();
+                    }
+                }
+                let f = f64::from_le_bytes(self.value.try_into().expect("length checked"));
+                if f == 0.0 || (f.is_finite() && f.abs() >= 1e-4 && f.abs() < 1e15) {
+                    return format_number(f);
+                }
+                hex_summary(self.value)
+            }
+            4 => u32::from_le_bytes(self.value.try_into().expect("length checked")).to_string(),
+            2 => {
+                let v = u16_at(self.value, 0);
+                if is_empty_type_word(v) {
+                    String::new()
+                } else {
+                    v.to_string()
+                }
+            }
+            1 => self.value[0].to_string(),
+            _ => hex_summary(self.value),
+        }
+    }
+
+    pub fn render(&self, kind: FieldKind) -> String {
+        if self.value.is_empty() {
+            return String::new();
+        }
+        if self.value.len() == 2 && is_empty_type_word(u16_at(self.value, 0)) {
+            return String::new();
+        }
+        if self.type_word().is_some() {
+            return self.bare().render(self.effective_kind(kind));
+        }
+        match kind {
+            FieldKind::TextList if self.as_text_list().is_some() => {
+                self.as_text_list().unwrap_or_default().join("; ")
+            }
+            FieldKind::Text
+            | FieldKind::TextList
+            | FieldKind::Rfc822Text
+            | FieldKind::Formula
+            | FieldKind::Html
+            | FieldKind::MimePart => {
+                if self.is_printable_text() {
+                    self.as_text()
+                } else if let Some(t) = self.as_multiline_text() {
+                    t
+                } else {
+                    hex_summary(self.value)
+                }
+            }
+            FieldKind::NumberRange if self.as_range(fmt_number_bytes).is_some() => {
+                self.as_range(fmt_number_bytes).unwrap_or_default()
+            }
+            FieldKind::TimeRange if self.as_range(fmt_time_bytes).is_some() => {
+                self.as_range(fmt_time_bytes).unwrap_or_default()
+            }
+            FieldKind::Number | FieldKind::NumberRange => {
+                if self.value.len() >= 8 {
+                    let f = f64::from_le_bytes(self.value[..8].try_into().expect("length checked"));
+                    if f.is_finite() {
+                        format_number(f)
+                    } else {
+                        hex_summary(self.value)
+                    }
+                } else {
+                    self.display_value()
+                }
+            }
+            FieldKind::Time | FieldKind::TimeRange => {
+                if self.value.len() >= 8 {
+                    if let Ok(t) = Timedate::from_bytes(&self.value[..8]) {
+                        if let Some(c) = t.as_clock() {
+                            return c.iso8601();
+                        }
+                    }
+                }
+                hex_summary(self.value)
+            }
+            FieldKind::RichText => "(rich text)".to_string(),
+            FieldKind::Object => "(attachment / object)".to_string(),
+            FieldKind::NoteRefList | FieldKind::NoteLinkList => hex_summary(self.value),
+            FieldKind::Unknown => self.display_value(),
+        }
+    }
+}
+
+fn format_number(f: f64) -> String {
+    if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 {
+        format!("{}", f as i64)
+    } else {
+        format!("{f}")
+    }
+}
+
+fn fmt_number_bytes(bytes: &[u8]) -> String {
+    if bytes.len() >= 8 {
+        format_number(f64::from_le_bytes(
+            bytes[..8].try_into().expect("length checked"),
+        ))
+    } else {
+        hex_summary(bytes)
+    }
+}
+
+fn fmt_time_bytes(bytes: &[u8]) -> String {
+    Timedate::from_bytes(bytes)
+        .ok()
+        .and_then(|t| t.as_clock())
+        .map(|c| c.iso8601())
+        .unwrap_or_else(|| hex_summary(bytes))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ItemWalkStop {
+    Complete,
+    TableDoesNotFit {
+        needed: usize,
+        record_len: usize,
+    },
+    ValueOverrunsRecord {
+        index: usize,
+        declared_size: usize,
+        remaining: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnreachedReason {
+    NoValueStored,
+    ValueInNonSummary,
+    Unexplained,
+}
+
+impl UnreachedReason {
+    fn classify(flags: u16) -> Self {
+        if flags & ITEM_PLACEHOLDER != 0 {
+            Self::NoValueStored
+        } else if flags & ITEM_SUMMARY == 0 {
+            Self::ValueInNonSummary
+        } else {
+            Self::Unexplained
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct UnreachedItem {
+    pub name_id: u16,
+    pub flags: u16,
+    pub reason: UnreachedReason,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ItemWalk<'a> {
+    #[serde(skip)]
+    pub items: Vec<NoteItem<'a>>,
+    pub claimed: u16,
+    pub stop: ItemWalkStop,
+    pub unreached: Vec<UnreachedItem>,
+    /// Bytes consumed from the verified non-summary payload (0 for legacy/flag walk).
+    pub external_bytes_used: usize,
+    /// Bytes available in that payload (0 when no verified payload was given).
+    pub external_bytes_available: usize,
+    /// True when the descriptor table was shorter than the note header claimed
+    /// and the usable count was recovered from the BDB name table.
+    pub header_count_adjusted: bool,
+}
+
+impl ItemWalk<'_> {
+    pub fn incomplete(&self) -> bool {
+        self.items.len() < usize::from(self.claimed)
+    }
+}
+
+pub fn non_summary_total(record: &[u8], count: u16, header_len: usize) -> Option<usize> {
+    let n = usize::from(count);
+    let table_end = header_len.checked_add(n.checked_mul(ITEM_DESCRIPTOR_LEN)?)?;
+    record.get(..table_end)?;
+    let mut total = 0usize;
+    for i in 0..n {
+        let p = header_len + i * ITEM_DESCRIPTOR_LEN;
+        let flags = u16_at(record, p + 2);
+        if flags & ITEM_SUMMARY == 0 {
+            total = total.checked_add(usize::from(u16_at(record, p + 4)))?;
+        }
+    }
+    Some(total)
+}
+
+/// Walk declared items. Descriptors are always `count * 8` bytes at
+/// `header_len`; only summary items consume bytes from the inline value area.
+/// `non_summary` supplies bare values for pre-Notes-5 records.
+pub fn walk_items_at<'a>(
+    record: &'a [u8],
+    count: u16,
+    header_len: usize,
+    non_summary: Option<&'a [u8]>,
+) -> ItemWalk<'a> {
+    let n = usize::from(count);
+    let Some(table_end) = header_len.checked_add(n.saturating_mul(ITEM_DESCRIPTOR_LEN)) else {
+        return empty_walk(count, header_len, record.len(), table_end(header_len, n));
+    };
+    if record.len() < table_end {
+        return empty_walk(count, header_len, record.len(), table_end);
+    }
+    let mut items = Vec::with_capacity(n);
+    let mut unreached = Vec::new();
+    let mut cursor = table_end;
+    let mut ns_cursor = 0usize;
+    let mut stop = ItemWalkStop::Complete;
+    for i in 0..n {
+        let d = header_len + i * ITEM_DESCRIPTOR_LEN;
+        let name_id = u16_at(record, d);
+        let type_flags = u16_at(record, d + 2);
+        let value_size = usize::from(u16_at(record, d + 4));
+        let summary = type_flags & ITEM_SUMMARY != 0;
+        let value = if !summary {
+            non_summary.and_then(|ns| {
+                let end = ns_cursor.checked_add(value_size)?;
+                let v = ns.get(ns_cursor..end)?;
+                ns_cursor = end;
+                Some(v)
+            })
+        } else if stop != ItemWalkStop::Complete {
+            None
+        } else {
+            let end = cursor.checked_add(value_size);
+            match end.and_then(|e| record.get(cursor..e)) {
+                Some(v) => {
+                    cursor += value_size;
+                    Some(v)
+                }
+                None => {
+                    stop = ItemWalkStop::ValueOverrunsRecord {
+                        index: i,
+                        declared_size: value_size,
+                        remaining: record.len().saturating_sub(cursor),
+                    };
+                    None
+                }
+            }
+        };
+        match value {
+            Some(value) => items.push(NoteItem {
+                name_id,
+                type_flags,
+                value,
+            }),
+            None => unreached.push(UnreachedItem {
+                name_id,
+                flags: type_flags,
+                reason: UnreachedReason::classify(type_flags),
+            }),
+        }
+    }
+    ItemWalk {
+        items,
+        claimed: count,
+        stop,
+        unreached,
+        external_bytes_used: 0,
+        external_bytes_available: 0,
+        header_count_adjusted: false,
+    }
+}
+
+/// Sum of every item descriptor's declared `value_size`.
+pub fn declared_item_bytes(record: &[u8], count: u16, header_len: usize) -> Option<usize> {
+    let n = usize::from(count);
+    let table_end = header_len.checked_add(n.checked_mul(ITEM_DESCRIPTOR_LEN)?)?;
+    record.get(..table_end)?;
+    let mut total = 0usize;
+    for i in 0..n {
+        let d = header_len + i * ITEM_DESCRIPTOR_LEN;
+        total = total.checked_add(usize::from(u16_at(record, d + 4)))?;
+    }
+    Some(total)
+}
+
+/// Pick which descriptors' values occupy the inline area so their declared
+/// sizes add up to `inline_sum`, preferring the assignment that disagrees least
+/// with the descriptors' `ITEM_SUMMARY` flags. Returns one bool per descriptor.
+fn choose_inline_items(
+    record: &[u8],
+    count: u16,
+    header_len: usize,
+    inline_sum: usize,
+) -> Option<Vec<bool>> {
+    let n = usize::from(count);
+    let tc = header_len.checked_add(n.checked_mul(ITEM_DESCRIPTOR_LEN)?)?;
+    record.get(..tc)?;
+    let mut sizes = Vec::with_capacity(n);
+    let mut flagged = Vec::with_capacity(n);
+    let mut base_cost = 0i32;
+    for i in 0..n {
+        let d = header_len + i * ITEM_DESCRIPTOR_LEN;
+        let size = usize::from(u16_at(record, d + 4));
+        let is_flag = u16_at(record, d + 2) & ITEM_SUMMARY != 0;
+        sizes.push(size);
+        flagged.push(is_flag);
+        if size > 0 && is_flag {
+            base_cost += 1;
+        }
+    }
+    let words = n.div_ceil(64);
+    // dp[sum] = (mismatch cost relative to flags, chosen-descriptor bitset).
+    let mut dp: Vec<Option<(i32, Vec<u64>)>> = vec![None; inline_sum.saturating_add(1)];
+    dp[0] = Some((base_cost, vec![0u64; words]));
+    for i in 0..n {
+        let size = sizes[i];
+        if size == 0 || size > inline_sum {
+            continue;
+        }
+        for sum in (0..=inline_sum - size).rev() {
+            let Some((cost, mask)) = dp[sum].clone() else {
+                continue;
+            };
+            // Including a flagged value removes one mismatch from the base;
+            // including an unflagged value adds one.
+            let new_cost = cost + if flagged[i] { -1 } else { 1 };
+            let better = dp[sum + size]
+                .as_ref()
+                .map_or(true, |(old, _)| new_cost < *old);
+            if better {
+                let mut new_mask = mask;
+                new_mask[i / 64] |= 1u64 << (i % 64);
+                dp[sum + size] = Some((new_cost, new_mask));
+            }
+        }
+    }
+    let (_, mask) = dp.into_iter().nth(inline_sum)??;
+    Some(
+        (0..n)
+            .map(|i| sizes[i] == 0 || (mask[i / 64] >> (i % 64)) & 1 != 0)
+            .collect(),
+    )
+}
+
+/// Modern-ODS item walk with layout reconciliation.
+///
+/// `inline_sum` is the number of bytes occupied by inline values after the
+/// descriptor table; `external_payload` holds the non-summary bytes that are
+/// not inline. Both can be derived exactly from the note:
+///
+/// - Inline non-summary form: the note header's non-summary identifier is a
+///   relative offset inside the note record, followed by `non_summary_size`
+///   bytes. `inline_sum = identifier - table_end`; payload is that tail.
+/// - External object form: the identifier is a 256-byte page number and
+///   `non_summary_size` is the total object size (68-byte header + payload).
+///   `inline_sum = sum(all declared sizes) - payload.len()`.
+///
+/// A minimal-mismatch subset-sum then reconciles real files where the
+/// `ITEM_SUMMARY` bit is stale: an unflagged `lastName` stored inline, an
+/// unflagged `$UpdatedBy` stored inline, or a duplicated flagged sealed item
+/// stored in the non-summary object. `None` falls back to the flag-only walk.
+pub fn walk_items_adaptive<'a>(
+    record: &'a [u8],
+    count: u16,
+    header_len: usize,
+    inline_sum: Option<usize>,
+    external_payload: Option<&'a [u8]>,
+) -> ItemWalk<'a> {
+    if let Some(target) = inline_sum {
+        // Inline values cannot occupy more bytes than the record window after
+        // its descriptor table. This also bounds the DP allocation against a
+        // corrupt note that declares gigantic value sizes.
+        let record_room = record
+            .len()
+            .saturating_sub(table_end(header_len, usize::from(count)));
+        if let (Some(total), Some(choice)) = (
+            declared_item_bytes(record, count, header_len),
+            (target <= record_room).then(|| choose_inline_items(record, count, header_len, target)),
+        ) {
+            let Some(choice) = choice else {
+                return walk_items_at(record, count, header_len, external_payload);
+            };
+            let pool_len = external_payload.map_or(0, <[u8]>::len);
+            if total.checked_sub(target) == Some(pool_len) {
+                let n = usize::from(count);
+                let table_end = table_end(header_len, n);
+                let mut items = Vec::with_capacity(n);
+                let mut unreached = Vec::new();
+                let mut cursor = table_end;
+                let mut ext_cursor = 0usize;
+                let mut stop = ItemWalkStop::Complete;
+                for (i, &inlined) in choice.iter().enumerate().take(n) {
+                    let d = header_len + i * ITEM_DESCRIPTOR_LEN;
+                    let name_id = u16_at(record, d);
+                    let type_flags = u16_at(record, d + 2);
+                    let size = usize::from(u16_at(record, d + 4));
+                    let value = if inlined {
+                        match cursor.checked_add(size).and_then(|e| record.get(cursor..e)) {
+                            Some(v) => {
+                                cursor += size;
+                                Some(v)
+                            }
+                            None => None,
+                        }
+                    } else if let Some(pool) = external_payload {
+                        match ext_cursor
+                            .checked_add(size)
+                            .and_then(|e| pool.get(ext_cursor..e))
+                        {
+                            Some(v) => {
+                                ext_cursor += size;
+                                Some(v)
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
+                    };
+                    match value {
+                        Some(value) => items.push(NoteItem {
+                            name_id,
+                            type_flags,
+                            value,
+                        }),
+                        None => {
+                            if stop == ItemWalkStop::Complete {
+                                stop = ItemWalkStop::ValueOverrunsRecord {
+                                    index: i,
+                                    declared_size: size,
+                                    remaining: if inlined {
+                                        record.len().saturating_sub(cursor)
+                                    } else {
+                                        pool_len.saturating_sub(ext_cursor)
+                                    },
+                                };
+                            }
+                            unreached.push(UnreachedItem {
+                                name_id,
+                                flags: type_flags,
+                                reason: UnreachedReason::Unexplained,
+                            });
+                        }
+                    }
+                }
+                return ItemWalk {
+                    items,
+                    claimed: count,
+                    stop,
+                    unreached,
+                    external_bytes_used: ext_cursor,
+                    external_bytes_available: pool_len,
+                    header_count_adjusted: false,
+                };
+            }
+        }
+    }
+    walk_items_at(record, count, header_len, external_payload)
+}
+
+fn table_end(header_len: usize, n: usize) -> usize {
+    header_len.saturating_add(n.saturating_mul(ITEM_DESCRIPTOR_LEN))
+}
+
+fn empty_walk(
+    count: u16,
+    header_len: usize,
+    record_len: usize,
+    needed: usize,
+) -> ItemWalk<'static> {
+    ItemWalk {
+        items: Vec::new(),
+        claimed: count,
+        stop: ItemWalkStop::TableDoesNotFit {
+            needed: table_end(header_len, usize::from(count)).max(needed),
+            record_len,
+        },
+        unreached: Vec::new(),
+        external_bytes_used: 0,
+        external_bytes_available: 0,
+        header_count_adjusted: false,
+    }
+}
+
+pub fn parse_items(record: &[u8], count: u16) -> Vec<NoteItem<'_>> {
+    walk_items_at(record, count, crate::note::NOTE_HEADER_LEN, None).items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(flags: u16, value: &[u8]) -> Vec<u8> {
+        let mut v = vec![0u8; crate::note::NOTE_HEADER_LEN];
+        v.extend_from_slice(&7u16.to_le_bytes());
+        v.extend_from_slice(&flags.to_le_bytes());
+        v.extend_from_slice(&(value.len() as u16).to_le_bytes());
+        v.extend_from_slice(&0u16.to_le_bytes());
+        v.extend_from_slice(value);
+        v
+    }
+
+    #[test]
+    fn text_list_requires_exact_lengths() {
+        let mut value = Vec::new();
+        value.extend_from_slice(&2u16.to_le_bytes());
+        value.extend_from_slice(&5u16.to_le_bytes());
+        value.extend_from_slice(&3u16.to_le_bytes());
+        value.extend_from_slice(b"AliceBob");
+        let r = record(ITEM_SUMMARY | ITEM_NO_TYPE_WORD, &value);
+        let walk = walk_items_at(&r, 1, crate::note::NOTE_HEADER_LEN, None);
+        assert_eq!(
+            walk.items[0].as_text_list().unwrap(),
+            vec!["Alice".to_string(), "Bob".to_string()]
+        );
+        let mut bad = value.clone();
+        *bad.last_mut().unwrap() = b'X';
+        assert!(walk_items_at(
+            &record(ITEM_SUMMARY | ITEM_NO_TYPE_WORD, &bad),
+            1,
+            crate::note::NOTE_HEADER_LEN,
+            None
+        )
+        .items[0]
+            .as_text_list()
+            .is_some());
+        bad.push(b'Y');
+        let r = record(ITEM_SUMMARY | ITEM_NO_TYPE_WORD, &bad);
+        let walk = walk_items_at(&r, 1, crate::note::NOTE_HEADER_LEN, None);
+        assert!(walk.items[0].as_text_list().is_none());
+    }
+
+    #[test]
+    fn non_summary_items_do_not_consume_inline_value_space() {
+        let mut rec = vec![0u8; crate::note::NOTE_HEADER_LEN];
+        for (id, flags, size) in [
+            (0x7Eu16, 0x0002u16, 7219u16),
+            (0x67, 0x0004, 5),
+            (0x6B, 0x0004, 3),
+        ] {
+            rec.extend_from_slice(&id.to_le_bytes());
+            rec.extend_from_slice(&flags.to_le_bytes());
+            rec.extend_from_slice(&size.to_le_bytes());
+            rec.extend_from_slice(&0u16.to_le_bytes());
+        }
+        rec.extend_from_slice(b"HelloEd!");
+        let w = walk_items_at(&rec, 3, crate::note::NOTE_HEADER_LEN, None);
+        assert_eq!(w.items.len(), 2);
+        assert_eq!(w.items[0].as_text(), "Hello");
+        assert_eq!(w.items[1].as_text(), "Ed!");
+        assert_eq!(w.unreached[0].reason, UnreachedReason::ValueInNonSummary);
+    }
+
+    #[test]
+    fn truncated_value_is_reported() {
+        let mut rec = record(ITEM_SUMMARY | ITEM_NO_TYPE_WORD, b"abcdef");
+        rec.truncate(rec.len() - 2);
+        let w = walk_items_at(&rec, 1, crate::note::NOTE_HEADER_LEN, None);
+        assert!(w.items.is_empty());
+        assert!(matches!(w.stop, ItemWalkStop::ValueOverrunsRecord { .. }));
+    }
+
+    #[test]
+    fn type_word_is_stripped_and_drives_kind() {
+        let mut value = 0x0500u16.to_le_bytes().to_vec();
+        value.extend_from_slice(b"hello");
+        let rec = record(ITEM_SUMMARY, &value);
+        let w = walk_items_at(&rec, 1, crate::note::NOTE_HEADER_LEN, None);
+        let it = w.items[0];
+        assert_eq!(it.type_word(), Some(0x0500));
+        assert_eq!(it.render(FieldKind::Unknown), "hello");
+    }
+
+    fn record_with(items: &[(u16, u16, &[u8])]) -> Vec<u8> {
+        let mut rec = vec![0u8; crate::note::NOTE_HEADER_LEN];
+        for (id, flags, value) in items {
+            rec.extend_from_slice(&id.to_le_bytes());
+            rec.extend_from_slice(&flags.to_le_bytes());
+            rec.extend_from_slice(&(value.len() as u16).to_le_bytes());
+            rec.extend_from_slice(&0u16.to_le_bytes());
+        }
+        for (_, _, value) in items {
+            rec.extend_from_slice(value);
+        }
+        rec
+    }
+
+    #[test]
+    fn adaptive_walk_puts_an_unflagged_inline_value_before_the_external_payload() {
+        // Real shape: items in descriptor order A, B (flagged 0 but stored
+        // inline), X (unflagged, stored at a relative tail offset).
+        let rec = record_with(&[
+            (1, ITEM_SUMMARY | ITEM_NO_TYPE_WORD, b"One"),
+            (2, 0, b"Tail"),
+            (3, ITEM_NO_TYPE_WORD, b"EXT"),
+        ]);
+        // table_end 124; inline region covers "OneTail" (7 bytes); external is "EXT".
+        let w = walk_items_adaptive(&rec, 3, crate::note::NOTE_HEADER_LEN, Some(7), Some(b"EXT"));
+        assert_eq!(w.stop, ItemWalkStop::Complete);
+        assert_eq!(w.items.len(), 3);
+        assert_eq!(w.items[0].as_text(), "One");
+        assert_eq!(w.items[1].as_text(), "Tail");
+        assert_eq!(w.items[2].as_text(), "EXT");
+        assert_eq!(w.external_bytes_used, 3);
+        assert_eq!(w.external_bytes_available, 3);
+    }
+
+    #[test]
+    fn adaptive_walk_reconciles_a_flagged_value_stored_externally() {
+        // A is inline. Both B and C are in the external pool; B wrongly has
+        // the SUMMARY flag set. The sizes make the assignment unambiguous.
+        let rec = record_with(&[
+            (1, ITEM_SUMMARY, b"Real"),
+            (2, ITEM_SUMMARY, b"in-pool-duplicate"),
+            (3, ITEM_SUMMARY, b"SKIP"),
+            (4, 0, b"tail"),
+        ]);
+        let pool = b"in-pool-duplicateSKIPtail";
+        let w = walk_items_adaptive(&rec, 4, crate::note::NOTE_HEADER_LEN, Some(4), Some(pool));
+        assert_eq!(w.items.len(), 4);
+        assert_eq!(w.items[1].as_text(), "in-pool-duplicate");
+        assert_eq!(w.items[2].as_text(), "SKIP");
+        assert_eq!(w.items[3].as_text(), "tail");
+        assert_eq!(w.external_bytes_used, pool.len());
+    }
+
+    #[test]
+    fn adaptive_walk_falls_back_when_no_layout_hint_exists() {
+        let rec = record_with(&[(1, ITEM_SUMMARY, b"abc"), (2, ITEM_NO_TYPE_WORD, b"def")]);
+        let w = walk_items_adaptive(&rec, 2, crate::note::NOTE_HEADER_LEN, None, Some(b"def"));
+        assert_eq!(w.items.len(), 2);
+        assert_eq!(w.items[0].as_text(), "abc");
+        assert_eq!(w.items[1].as_text(), "def");
+    }
+}

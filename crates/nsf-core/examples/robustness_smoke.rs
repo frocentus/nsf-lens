@@ -1,0 +1,101 @@
+//! Truncation and header-mutation smoke test over local fixtures.
+//! `cargo run -p nsf-core --example robustness_smoke -- corpus/fixtures`
+//!
+//! This is not a coverage-guided fuzzer; it catches panics/hangs on a small
+//! deterministic set of malformed inputs through the same public pipeline as
+//! `nsf-lens inspect`.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "corpus/fixtures".into());
+    let mut paths: Vec<_> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    paths.sort();
+
+    let mut cases = 0usize;
+    let mut panics = 0usize;
+    let mut opened = 0usize;
+    for path in &paths {
+        let original = std::fs::read(path)?;
+        let len = original.len();
+        let mut cuts = vec![
+            0,
+            1,
+            5,
+            6,
+            7,
+            9,
+            63,
+            64,
+            69,
+            127,
+            133,
+            134,
+            519,
+            520,
+            643,
+            644,
+            1023,
+            1024,
+            len / 2,
+            len.saturating_sub(1),
+            len,
+        ];
+        cuts.sort_unstable();
+        cuts.dedup();
+        for cut in cuts.into_iter().filter(|&n| n <= len) {
+            let bytes = &original[..cut];
+            cases += 1;
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                if let Ok(db) = nsf_core::Database::open(bytes) {
+                    let _ = db.inspect();
+                    true
+                } else {
+                    false
+                }
+            }));
+            match result {
+                Ok(did_open) => opened += usize::from(did_open),
+                Err(_) => {
+                    panics += 1;
+                    eprintln!("PANIC (truncated to {cut}) in {}", path.display());
+                }
+            }
+        }
+
+        // Mutate one byte at a time in the fixed header area and around the
+        // Information2 block; a mutated file is allowed to error, never panic.
+        let mutation_points: Vec<usize> = (0..len.min(1024)).step_by(61).collect();
+        for offset in mutation_points {
+            let mut mutated = original.clone();
+            mutated[offset] ^= 0xA5;
+            cases += 1;
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                if let Ok(db) = nsf_core::Database::open(&mutated) {
+                    let _ = db.inspect();
+                }
+            }));
+            if result.is_err() {
+                panics += 1;
+                eprintln!("PANIC (byte {offset} xor A5) in {}", path.display());
+            }
+        }
+    }
+    println!(
+        "robustness_smoke: files={} cases={} opened_after_truncation={} panics={}",
+        paths.len(),
+        cases,
+        opened,
+        panics
+    );
+    if panics == 0 {
+        Ok(())
+    } else {
+        Err(format!("{panics} panics").into())
+    }
+}

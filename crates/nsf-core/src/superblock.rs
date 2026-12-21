@@ -1,0 +1,107 @@
+//! Superblock header and footer (100 + body + 12 bytes).
+
+use crate::reader::{slice, u16_at, u32_at};
+use crate::time::Timedate;
+use crate::{Error, Result};
+
+pub const SUPERBLOCK_SIGNATURE: [u8; 2] = [0x0E, 0x00];
+pub const SUPERBLOCK_HEADER_LEN: usize = 100;
+pub const SUPERBLOCK_FOOTER_LEN: usize = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Superblock {
+    pub modification_time: Timedate,
+    pub uncompressed_size: u32,
+    pub number_of_summary_buckets: u32,
+    pub number_of_non_summary_buckets: u32,
+    pub number_of_bitmaps: u32,
+    pub rrv_bucket_size: u32,
+    pub data_rrv_position: u32,
+    pub rrv_identifier_low: u32,
+    pub rrv_identifier_high: u32,
+    pub bitmap_size: u32,
+    pub data_note_identifier_table_size: u32,
+    pub modified_note_log_size: u32,
+    pub folder_directory_object_size: u32,
+    pub flags: u16,
+    pub write_count: u32,
+    pub declared_size: u32,
+    pub compression_type: u16,
+    pub summary_descriptor_pages: u32,
+    pub non_summary_descriptor_pages: u32,
+    pub soft_deleted_entries: u32,
+    pub shared_template_information_size: u16,
+    pub number_of_form_names: u16,
+    pub form_bitmap_size: u32,
+}
+
+impl Superblock {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let h = slice(bytes, 0, SUPERBLOCK_HEADER_LEN, "superblock header")?;
+        if h[0..2] != SUPERBLOCK_SIGNATURE {
+            return Err(Error::BadSignature {
+                structure: "superblock header",
+                offset: 0,
+                expected: SUPERBLOCK_SIGNATURE,
+                found: [h[0], h[1]],
+            });
+        }
+        Ok(Self {
+            modification_time: Timedate::from_bytes(&h[2..10])?,
+            uncompressed_size: u32_at(h, 10),
+            number_of_summary_buckets: u32_at(h, 14),
+            number_of_non_summary_buckets: u32_at(h, 18),
+            number_of_bitmaps: u32_at(h, 22),
+            rrv_bucket_size: u32_at(h, 26),
+            data_rrv_position: u32_at(h, 30),
+            rrv_identifier_low: u32_at(h, 34),
+            rrv_identifier_high: u32_at(h, 38),
+            bitmap_size: u32_at(h, 42),
+            data_note_identifier_table_size: u32_at(h, 46),
+            modified_note_log_size: u32_at(h, 50),
+            folder_directory_object_size: u32_at(h, 54),
+            flags: u16_at(h, 58),
+            write_count: u32_at(h, 60),
+            declared_size: u32_at(h, 64),
+            compression_type: u16_at(h, 68),
+            summary_descriptor_pages: u32_at(h, 70),
+            non_summary_descriptor_pages: u32_at(h, 74),
+            soft_deleted_entries: u32_at(h, 78),
+            shared_template_information_size: u16_at(h, 82),
+            number_of_form_names: u16_at(h, 86),
+            form_bitmap_size: u32_at(h, 88),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct SuperblockFooter {
+    pub modification_time: Timedate,
+    pub checksum: u32,
+}
+
+impl SuperblockFooter {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let b = slice(bytes, 0, SUPERBLOCK_FOOTER_LEN, "superblock footer")?;
+        Ok(Self {
+            modification_time: Timedate::from_bytes(&b[0..8])?,
+            checksum: u32_at(b, 8),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct SuperblockCopy {
+    pub slot: usize,
+    pub file_offset: u64,
+    pub header: Superblock,
+}
+
+/// Select the copy with the greatest (Julian day, centiseconds) key. Ties keep
+/// the later slot, matching `max_by_key`'s behaviour in the baseline.
+pub fn select_freshest(copies: &[SuperblockCopy]) -> Option<SuperblockCopy> {
+    copies
+        .iter()
+        .max_by_key(|c| c.header.modification_time.sort_key())
+        .copied()
+}

@@ -1,0 +1,10 @@
+[package]
+name = "nsf-writer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Experimental, copy-only NSF roundtrip writer (W1/W2)."
+
+[dependencies]
+nsf-core = { path = "../nsf-core" }

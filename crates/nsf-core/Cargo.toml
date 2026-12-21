@@ -1,0 +1,10 @@
+[package]
+name = "nsf-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Read-only, bounds-checked Rust reader for Lotus Notes NSF containers"
+
+[dependencies]
+serde.workspace = true
