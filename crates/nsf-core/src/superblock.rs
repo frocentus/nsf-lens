@@ -74,6 +74,38 @@ impl Superblock {
     }
 }
 
+/// A 14-byte summary-bucket descriptor in a superblock descriptor page:
+/// file position in 256-byte pages, modification time, and the largest and
+/// second-largest free-space byte counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct SummaryBucketDescriptor {
+    pub file_position_pages: u32,
+    pub modification_time: Timedate,
+    pub largest_free_bytes: u8,
+    pub second_largest_free_bytes: u8,
+}
+
+impl SummaryBucketDescriptor {
+    pub const LEN: usize = 14;
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() < Self::LEN {
+            return Err(Error::TooShort {
+                structure: "summary bucket descriptor",
+                offset: 0,
+                needed: Self::LEN,
+                available: bytes.len(),
+            });
+        }
+        Ok(Self {
+            file_position_pages: u32_at(bytes, 0),
+            modification_time: Timedate::from_bytes(&bytes[4..12])?,
+            largest_free_bytes: bytes[12],
+            second_largest_free_bytes: bytes[13],
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct SuperblockFooter {
     pub modification_time: Timedate,

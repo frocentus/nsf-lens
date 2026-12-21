@@ -14,7 +14,9 @@ use crate::item::{
 use crate::note::NoteHeader;
 use crate::reader::{slice, u16_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
-use crate::superblock::{select_freshest, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN};
+use crate::superblock::{
+    select_freshest, SummaryBucketDescriptor, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN,
+};
 use crate::{Error, NoteContent, Result};
 
 /// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
@@ -369,6 +371,43 @@ impl Database {
             .into_iter()
             .map(|fp| u64::from(fp) << 8)
             .collect())
+    }
+
+    /// Decode the summary-bucket descriptors of the freshest superblock,
+    /// including modification time and the two largest-free-byte counters.
+    pub fn summary_bucket_descriptors(&self) -> Result<Vec<SummaryBucketDescriptor>> {
+        let Some(sb) = self.freshest_superblock()? else {
+            return Ok(Vec::new());
+        };
+        if sb.header.summary_descriptor_pages == 0 {
+            return Ok(Vec::new());
+        }
+        let body = self.superblock_body(&sb)?;
+        let at = SUMMARY_RESIDENT_PREFIX
+            + (sb.header.summary_descriptor_pages as usize - 1) * SUMMARY_DESCRIPTOR_LEN;
+        let count = sb.header.number_of_summary_buckets as usize;
+        if count > 1_000_000 {
+            return Err(Error::BadField {
+                structure: "summary bucket descriptors",
+                offset: sb.file_offset,
+                field: "count",
+                detail: format!("{count} is implausible"),
+            });
+        }
+        let mut out = Vec::with_capacity(count);
+        for idx in 0..count {
+            let start = at + idx * SummaryBucketDescriptor::LEN;
+            let slice = body
+                .get(start..start + SummaryBucketDescriptor::LEN)
+                .ok_or(Error::TooShort {
+                    structure: "summary bucket descriptor",
+                    offset: sb.file_offset,
+                    needed: start + SummaryBucketDescriptor::LEN,
+                    available: body.len(),
+                })?;
+            out.push(SummaryBucketDescriptor::parse(slice)?);
+        }
+        Ok(out)
     }
 
     /// Parse the freshest BDB. For modern ODS the two Info2 slots are both
