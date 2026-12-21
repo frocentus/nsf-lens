@@ -769,3 +769,27 @@ sowie Access/Creation/Parent/Folder-Felder). Ein Test serialisiert die Header
 der Notes aus dem Seed und vergleicht sie nach `NoteHeader::parse_modern`.
 Reservierte Lückenbytes werden dabei bewusst null gesetzt. Stand: 24 Core-Tests
 + 8 Writer-Tests = **32 Unit-Tests**.
+
+## 13. Kontrollierte C-API-Diffs (Notes 9.0.1 SDK / Notes 14.5 Runtime)
+
+Mit portablem MSVC, `NotesInitExtended(argc, argv)` und `argv[1]=C:\HCL\Notes\notes.ini` wurden native Proben gebaut. `NSFDbCreate(path, 0xFF01, TRUE)` erzeugte eine 327.680-Byte-ODS-55-Datei. `NSFNoteCreate` + `NSFItemSetText("TextA","Hallo")` + `NSFItemSetNumber("NumberA",42)` + `NSFNoteUpdate(0)` liefen fehlerfrei; die Datei blieb zunaechst 327.680 Byte. Erst ein frischer Notes-COM-Prozess flushte sie auf 458.752 Byte.
+
+Drei Snapshots (A leer, B nach C-API-Note, C nach Notes-Flush) wurden verglichen:
+
+| Feld | A | B | C |
+|---|---:|---:|---:|
+| frischer Superblock-Slot | 0 @ 0x800 | 1 @ 0xF800 | 1 @ 0xF800 |
+| write_count | 2 | 5 | 9 |
+| summary_descriptor_pages | 0 | 1 | 1 |
+| number_of_summary_buckets | 0 | 1 | 1 |
+| body uncompressed | 22946 | 35248 | 35253 |
+| data_note_identifier_table_size | 18 | 18 | 23 |
+| data_rrv_position | 0 | 1232 | 1232 |
+| BDB write_count | - | 3 | 6 |
+| BDB UNK names | - | 3 | 12 |
+
+Geaenderte Bytes: A->B 5.936 (204 Runs), B->C 3.877 (649 Runs), A->C 9.155 (793 Runs). Vor dem Flush sind neue Summary/BDB/RRV-Strukturen bereits angelegt. Nach Flush ergaenzt Notes insbesondere UNK-Feldnamen und Data-Note-Identifier-Tabelle. Bitmap-Groesse (4096) und number_of_bitmaps (1) bleiben konstant.
+
+Geaenderte fruehe Header-Werte (32 Bit LE, Offset 0x18 usw.) wurden als Rohwerte erfasst; die Zuordnung zu benannten DBINFO-Erweiterungsfeldern ist noch offen. Die C-API-Note traegt nach dem Flush Klassenbyte 0x0000/Flags 0x0206; `NSFNoteSetInfo(_NOTE_CLASS)` und `NSFNoteGetInfo` lieferten in-memory 1, gespeichert blieb die Klasse 0. Ein `"Form"`-Feld aenderte daran nichts.
+
+Snapshots und Proben liegen ignoriert unter `out/capi`; Repository-Tests bleiben unveraendert bei 32.
