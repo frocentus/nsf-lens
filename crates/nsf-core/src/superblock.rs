@@ -106,6 +106,42 @@ impl SummaryBucketDescriptor {
     }
 }
 
+/// Body offset of the allocation bitmap observed in Notes-14.5/ODS-55
+/// C-API-written superblocks. The serialized image is 4096 bytes; a zero bit
+/// means allocated, a one bit means free (verified with 1/2/3-note series).
+pub const ALLOCATION_BITMAP_BODY_OFFSET: usize = 0x2032;
+pub const ALLOCATION_BITMAP_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, Copy)]
+pub struct AllocationBitmap<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> AllocationBitmap<'a> {
+    pub fn parse(body: &'a [u8]) -> Result<Self> {
+        let end = ALLOCATION_BITMAP_BODY_OFFSET + ALLOCATION_BITMAP_BYTES;
+        let bytes = body
+            .get(ALLOCATION_BITMAP_BODY_OFFSET..end)
+            .ok_or(Error::TooShort {
+                structure: "allocation bitmap",
+                offset: 0,
+                needed: end,
+                available: body.len(),
+            })?;
+        Ok(Self { bytes })
+    }
+
+    pub fn is_allocated(&self, block_index: u32) -> Option<bool> {
+        let block = usize::try_from(block_index).ok()?;
+        let byte = *self.bytes.get(block / 8)?;
+        Some(((byte >> (block % 8)) & 1) == 0)
+    }
+
+    pub fn allocated_count(&self) -> usize {
+        self.bytes.iter().map(|b| 8 - b.count_ones() as usize).sum()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct SuperblockFooter {
     pub modification_time: Timedate,

@@ -44,6 +44,7 @@ pub use item::{
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{
-    SummaryBucketDescriptor, Superblock, SuperblockCopy, SuperblockFooter, SUPERBLOCK_SIGNATURE,
+    AllocationBitmap, SummaryBucketDescriptor, Superblock, SuperblockCopy, SuperblockFooter,
+    ALLOCATION_BITMAP_BODY_OFFSET, ALLOCATION_BITMAP_BYTES, SUPERBLOCK_SIGNATURE,
 };
 pub use time::{DecodedTimedate, Timedate};
