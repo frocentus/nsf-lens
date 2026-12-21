@@ -793,3 +793,7 @@ Geaenderte Bytes: A->B 5.936 (204 Runs), B->C 3.877 (649 Runs), A->C 9.155 (793 
 Geaenderte fruehe Header-Werte (32 Bit LE, Offset 0x18 usw.) wurden als Rohwerte erfasst; die Zuordnung zu benannten DBINFO-Erweiterungsfeldern ist noch offen. Die C-API-Note traegt nach dem Flush Klassenbyte 0x0000/Flags 0x0206; `NSFNoteSetInfo(_NOTE_CLASS)` und `NSFNoteGetInfo` lieferten in-memory 1, gespeichert blieb die Klasse 0. Ein `"Form"`-Feld aenderte daran nichts.
 
 Snapshots und Proben liegen ignoriert unter `out/capi`; Repository-Tests bleiben unveraendert bei 32.
+
+### 13.1 Zuordnung der geaenderten DBINFO-Felder
+
+Die fruehen geaenderten Headerwerte (Datei-Offset = DBINFO-Offset + 6) lassen sich teilweise sicher zuordnen: `0x18` entspricht DBINFO+18 `available_non_data_rrv_id` (A=274, B=278, C=314); `0x3e` DBINFO+56 `data_rrv_position` (0 -> 1232); `0x42` DBINFO+60 `first_data_rrv_id` (0 -> 2294); `0x46` DBINFO+64 `available_data_rrv_id` (0 -> 2298); `0x68` DBINFO+98 Zahl der allozierten RRVs (3 -> 5 -> 14); `0x70` DBINFO+106 Non-Bucket-Allokationen (13 -> 16 -> 24). Die DWORDs bei `0x22` und `0x88` sind Timedates und entsprechen der Bucket-Modifikationszeit. Weitere geaenderte Woerter (`0xac`, `0x15c`, `0x1c4`, `0x2ec`, `0x3b6`, `0x3d4`) sind noch nicht benannten DBINFO-Erweiterungsfeldern zuzuordnen.
