@@ -747,3 +747,15 @@ bzw. `decompress_cx_chain` exakt zurückgelesen. Das ist noch kein allgemeiner
 LZ-Kompressor, aber ein nützlicher Baustein für überwiegend mit Null gefüllte
 Superblock-/BDB-Bereiche. Stand: 24 Core-Tests plus 6 Writer-Tests =
 **30 Unit-Tests**.
+
+### 12.4 Vollständiger Superblock-Block
+
+`serialize_superblock` setzt Header, run-komprimierten CX-Body und Footer
+(XOR-32-Prüfsumme) zu einem Superblock aus einem unkomprimierten Body zusammen.
+Der Test nimmt den Body des frischen Seeds, baut den Block neu und liest ihn mit
+`Superblock::parse`, `decompress_cx_chain` und `SuperblockFooter::parse` zurück;
+Body und Prüfsumme stimmen überein. Der Test validiert den eigenen Parser, nicht
+die Notes-Akzeptanz eines neu erzeugten Gesamtcontainers (die noch fehlt). Der
+run-CX-Encoder verkleinert vor allem Nullregionen, ist aber noch kein
+allgemeiner LZ-Kompressor. Stand: 24 Core-Tests + 7 Writer-Tests =
+**31 Unit-Tests**.

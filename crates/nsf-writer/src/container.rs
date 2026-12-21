@@ -129,6 +129,53 @@ pub fn serialize_superblock_header(s: &Superblock) -> [u8; 100] {
     h
 }
 
+/// Build one complete superblock block (header + run-compressed CX body +
+/// footer with XOR-32 checksum) from an uncompressed body.
+///
+/// The caller is responsible for placing the returned bytes into a superblock
+/// slot of at least the returned length. Footer time equals header modification
+/// time; the reader accepts that and uses header time for freshness.
+pub fn serialize_superblock(header: &Superblock, body: &[u8]) -> Result<Vec<u8>> {
+    let mut h = *header;
+    h.uncompressed_size = u32::try_from(body.len()).map_err(|_| Error::BadField {
+        structure: "superblock serializer",
+        offset: 0,
+        field: "body length",
+        detail: "exceeds u32".into(),
+    })?;
+    h.compression_type = 1;
+    let mut compressed = nsf_core::compress_cx_chain_runs(body);
+    while compressed.len() % 4 != 0 {
+        compressed.push(0);
+    }
+    let declared = 100usize
+        .checked_add(compressed.len())
+        .and_then(|v| v.checked_add(12))
+        .ok_or_else(|| Error::BadField {
+            structure: "superblock serializer",
+            offset: 0,
+            field: "declared size",
+            detail: "overflow".into(),
+        })?;
+    h.declared_size = u32::try_from(declared).map_err(|_| Error::BadField {
+        structure: "superblock serializer",
+        offset: 0,
+        field: "declared size",
+        detail: "exceeds u32".into(),
+    })?;
+    let mut out = vec![0u8; declared];
+    out[..100].copy_from_slice(&serialize_superblock_header(&h));
+    out[100..100 + compressed.len()].copy_from_slice(&compressed);
+    let footer = declared - 12;
+    put_time(&mut out, footer, h.modification_time);
+    let mut checksum = 0u32;
+    for chunk in compressed.chunks_exact(4) {
+        checksum ^= u32::from_le_bytes(chunk.try_into().unwrap());
+    }
+    put_u32(&mut out, footer + 8, checksum);
+    Ok(out)
+}
+
 /// Serialize a modern RRV bucket (ODS >= 41). Unused slots are zero entries;
 /// the reader treats both zero and the all-ones tombstone as empty. The
 /// checksum is the XOR-32 of the complete entry area, which matches both RRV
@@ -374,5 +421,27 @@ mod tests {
             serialized.len() < 4096,
             "literal CX BDB must fit its 4096-byte slot"
         );
+    }
+
+    #[test]
+    fn superblock_block_roundtrips_through_reader_parser_and_cx() {
+        let seed = embedded_seed_bytes().unwrap();
+        let db = Database::open(&seed).unwrap();
+        let copy = db.freshest_superblock().unwrap().unwrap();
+        let body = db.superblock_body(&copy).unwrap();
+        let block = serialize_superblock(&copy.header, &body).unwrap();
+        let parsed = Superblock::parse(&block).unwrap();
+        assert_eq!(parsed.uncompressed_size, body.len() as u32);
+        assert_eq!(parsed.compression_type, 1);
+        assert_eq!(parsed.declared_size as usize, block.len());
+        let region = &block[100..block.len() - 12];
+        let roundtrip = nsf_core::decompress_cx_chain(region, body.len()).unwrap();
+        assert_eq!(roundtrip, body);
+        let footer = nsf_core::SuperblockFooter::parse(&block[block.len() - 12..]).unwrap();
+        let mut checksum = 0u32;
+        for chunk in region.chunks_exact(4) {
+            checksum ^= u32::from_le_bytes(chunk.try_into().unwrap());
+        }
+        assert_eq!(footer.checksum, checksum);
     }
 }

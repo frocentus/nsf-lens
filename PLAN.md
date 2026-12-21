@@ -274,3 +274,7 @@ serialisiert.
 
 `compress_cx_runs` ergänzt CX-Backreferences für wiederholte Einzelbytes; der
 Roundtrip-Test deckt kurze, lange Null-/0xAA-Läufe und gemischte Daten ab.
+
+`serialize_superblock` baut aus Superblock-Header und unkomprimiertem Body einen
+kompletten Block inklusive run-CX-Encoding und XOR-32-Footer; der Parser-
+Roundtrip von Header, Body und Footer ist getestet.
