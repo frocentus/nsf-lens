@@ -106,11 +106,13 @@ impl SummaryBucketDescriptor {
     }
 }
 
-/// Body offset of the active allocation bitmap observed in Notes-14.5/ODS-55
-/// C-API-written superblocks. The 4096-byte body window has a first 2048-byte
-/// half whose bits change with allocations; the second half stayed constant
-/// (only its final 128 bits were zero) in the 1/2/3-note series.
-/// A zero bit means allocated, a one bit means free.
+/// Candidate body offset of an allocation-bitmap-like region in
+/// Notes-14.5/ODS-55 C-API-written superblocks.
+///
+/// This is NOT a confirmed on-disk rule: the first 2048 bytes of the 4096-byte
+/// window changed with additions, but its bits did not correlate with known
+/// allocated file blocks (superblock/BDB/summary/RRV). Treat the parsed bits as
+/// an experimental candidate only.
 pub const ALLOCATION_BITMAP_BODY_OFFSET: usize = 0x2032;
 pub const ALLOCATION_BITMAP_BYTES: usize = 2048;
 
