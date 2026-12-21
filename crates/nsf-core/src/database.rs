@@ -636,6 +636,52 @@ impl Database {
                 }
             }
         }
+        // Summary buckets carry their own slot table.  Fresh C-API/Notes
+        // writes can leave the data RRV entries tombstoned while the actual
+        // DOCUMENT records remain live in summary-bucket slots.  RRV scanning
+        // alone therefore misses those notes; walk the summary buckets too and
+        // skip records already reported through an RRV reference.
+        let mut seen_ids: BTreeSet<u32> = out
+            .notes
+            .iter()
+            .map(|n| n.header.rrv_identifier)
+            .chain(out.withheld.iter().map(|w| w.rrv_identifier))
+            .collect();
+        for (ordinal, &fp) in raw_fps.iter().enumerate() {
+            let bucket_off = u64::from(fp) << 8;
+            let Some(buf) = self.bytes.get(bucket_off as usize..) else {
+                continue;
+            };
+            let Ok(bucket) = Bucket::parse(buf, bucket_off) else {
+                continue;
+            };
+            let count = bucket.header().number_of_slots.min(u32::from(u16::MAX));
+            for slot_no in 1..=count {
+                let Ok((slot, slot_off)) = bucket.slot(slot_no as u16) else {
+                    continue;
+                };
+                let Ok(header) = NoteHeader::parse_modern(slot) else {
+                    continue;
+                };
+                if !seen_ids.insert(header.rrv_identifier) {
+                    continue;
+                }
+                out.bucket_slot_entries += 1;
+                let resolved = self.note_at_modern(
+                    header.rrv_identifier,
+                    slot_off,
+                    Some(u32::try_from(slot.len()).unwrap_or(u32::MAX)),
+                );
+                out.record(
+                    header.rrv_identifier,
+                    WithheldLocation::BucketSlot {
+                        bucket_index: (ordinal as u32).saturating_add(1),
+                        slot_index: slot_no as u16,
+                    },
+                    resolved,
+                );
+            }
+        }
         Ok(out)
     }
 
