@@ -759,3 +759,13 @@ die Notes-Akzeptanz eines neu erzeugten Gesamtcontainers (die noch fehlt). Der
 run-CX-Encoder verkleinert vor allem Nullregionen, ist aber noch kein
 allgemeiner LZ-Kompressor. Stand: 24 Core-Tests + 7 Writer-Tests =
 **31 Unit-Tests**.
+
+### 12.5 Note-Header-Serialisierer
+
+`serialize_note_header` schreibt die vom Reader modellierten Felder eines
+64-Byte-kompakten oder 100-Byte-vollen Note-Headers (Signatur, Größe, RRV-ID,
+OIDs/Zeiten, Flags, Klasse, Item-/Responseanzahl, Non-Summary-Identifier/Größe
+sowie Access/Creation/Parent/Folder-Felder). Ein Test serialisiert die Header
+der Notes aus dem Seed und vergleicht sie nach `NoteHeader::parse_modern`.
+Reservierte Lückenbytes werden dabei bewusst null gesetzt. Stand: 24 Core-Tests
++ 8 Writer-Tests = **32 Unit-Tests**.

@@ -278,3 +278,7 @@ Roundtrip-Test deckt kurze, lange Null-/0xAA-Läufe und gemischte Daten ab.
 `serialize_superblock` baut aus Superblock-Header und unkomprimiertem Body einen
 kompletten Block inklusive run-CX-Encoding und XOR-32-Footer; der Parser-
 Roundtrip von Header, Body und Footer ist getestet.
+
+`serialize_note_header` schreibt die modellierten Felder des kompakten
+64-Byte- und des vollen 100-Byte-Note-Headers; der Parser-Roundtrip ist an den
+Seed-Notes getestet.

@@ -5,8 +5,8 @@
 //! field at its documented offset; no NSF seed/template bytes are read here.
 
 use nsf_core::{
-    Bdb, DbHeader, Error, Info2, Result, RrvBucketDescriptor, RrvBucketKind, RrvLocation,
-    Superblock, Timedate,
+    Bdb, DbHeader, Error, Info2, NoteHeader, Result, RrvBucketDescriptor, RrvBucketKind,
+    RrvLocation, Superblock, Timedate,
 };
 
 fn put_u16(out: &mut [u8], offset: usize, value: u16) {
@@ -322,6 +322,43 @@ pub fn serialize_bdb(bdb: &Bdb) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Serialize a modern note header (64-byte compact or 100-byte full form)
+/// from the parsed `NoteHeader` model. Unknown gap/reserved bytes are zero.
+pub fn serialize_note_header(h: &NoteHeader) -> Result<Vec<u8>> {
+    let len = h.header_len as usize;
+    if len != 64 && len != 100 {
+        return Err(Error::BadField {
+            structure: "note header serializer",
+            offset: 0,
+            field: "header length",
+            detail: format!("{len} is not 64 or 100"),
+        });
+    }
+    let mut out = vec![0u8; len];
+    out[0..2].copy_from_slice(&nsf_core::NOTE_SIGNATURE);
+    put_u32(&mut out, 2, h.size);
+    put_u32(&mut out, 6, h.rrv_identifier);
+    put_time(&mut out, 10, h.file_identifier);
+    put_time(&mut out, 18, h.note_identifier);
+    put_u32(&mut out, 26, h.sequence_number);
+    put_time(&mut out, 30, h.sequence_time);
+    put_u16(&mut out, 38, h.status_flags);
+    put_u16(&mut out, 40, h.note_class.0);
+    put_time(&mut out, 42, h.modification_time);
+    put_u16(&mut out, 50, h.number_of_note_items);
+    put_u16(&mut out, 54, h.number_of_responses);
+    put_u32(&mut out, 56, h.non_summary_data_identifier);
+    put_u32(&mut out, 60, h.non_summary_data_size);
+    if len == 100 {
+        put_time(&mut out, 64, h.access_time.unwrap_or_default());
+        put_time(&mut out, 72, h.creation_time.unwrap_or_default());
+        put_u32(&mut out, 80, h.parent_note_identifier.unwrap_or(0));
+        put_u32(&mut out, 86, h.folder_reference_count.unwrap_or(0));
+        put_u32(&mut out, 94, h.folder_note_identifier.unwrap_or(0));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,5 +480,18 @@ mod tests {
             checksum ^= u32::from_le_bytes(chunk.try_into().unwrap());
         }
         assert_eq!(footer.checksum, checksum);
+    }
+
+    #[test]
+    fn note_header_serializer_roundtrips_through_parser() {
+        let seed = embedded_seed_bytes().unwrap();
+        let db = Database::open(&seed).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        assert!(!notes.is_empty());
+        for note in notes.iter().take(3) {
+            let bytes = serialize_note_header(&note.header).unwrap();
+            let reparsed = NoteHeader::parse_modern(&bytes).unwrap();
+            assert_eq!(reparsed, note.header);
+        }
     }
 }
