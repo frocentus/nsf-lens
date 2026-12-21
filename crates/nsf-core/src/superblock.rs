@@ -106,11 +106,13 @@ impl SummaryBucketDescriptor {
     }
 }
 
-/// Body offset of the allocation bitmap observed in Notes-14.5/ODS-55
-/// C-API-written superblocks. The serialized image is 4096 bytes; a zero bit
-/// means allocated, a one bit means free (verified with 1/2/3-note series).
+/// Body offset of the active allocation bitmap observed in Notes-14.5/ODS-55
+/// C-API-written superblocks. The 4096-byte body window has a first 2048-byte
+/// half whose bits change with allocations; the second half stayed constant
+/// (only its final 128 bits were zero) in the 1/2/3-note series.
+/// A zero bit means allocated, a one bit means free.
 pub const ALLOCATION_BITMAP_BODY_OFFSET: usize = 0x2032;
-pub const ALLOCATION_BITMAP_BYTES: usize = 4096;
+pub const ALLOCATION_BITMAP_BYTES: usize = 2048;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AllocationBitmap<'a> {
@@ -185,7 +187,7 @@ mod tests {
         let bitmap = AllocationBitmap::parse(&body).unwrap();
         assert!(!bitmap.is_allocated(0).unwrap()); // one bit = free
         assert!(bitmap.is_allocated(1).unwrap()); // zero bit = allocated
-        assert_eq!(bitmap.allocated_count(), 32_768 - 1);
+        assert_eq!(bitmap.allocated_count(), 16_384 - 1);
         assert!(AllocationBitmap::parse(&body[..body.len() - 1]).is_err());
     }
 }
