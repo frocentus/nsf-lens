@@ -831,3 +831,7 @@ Rund 62 frische C-API-Datenbanken in mehreren Familien, jeweils eigener Pfad und
 - Summary-Deskriptor-Free-Zaehler: largest_free/second_largest_free aendern sich mit Textlaenge (z.B. 3/26 bei5, 4/50 bei2000, 5/106 bei4000, 6/116 bei32000), aber nicht mit Feldanzahl (3/22 vs3/19).
 
 Fazit: 0x30B0 ist weder eine einfache globale Allocation-Bitmap (Feldanzahl/Notes erhoehen Belegung ohne Bit-Aenderung) noch eine reine Textzaehlung (Update 1000->5000 bleibt427, Schrumpfen bleibt523). Es koennte ein High-Water-/Bucket-Allokationszustand sein. Die exakte Semantik bleibt offen; Parser bleibt experimentell.
+
+### 15.2 Automatisierte Fenster-Suche ueber Body und gesamte Datei
+
+Ein praefixsummenbasierter Scan aller 2048-Byte-Fenster (Schritt 1 im Superblock-Body, Schritt 256 in der physischen Datei) suchte nach monoton mit der Textlaenge wachsenden Nullbitzahlen (Laengen 5/1000/1500/2000/3000/4000/8000/12000/20000/32000). Im Body lieferten grosse Bereiche um 0x1000–0x1475 zwar grosse Spannen, aber nicht-monotone Werte (Textbytes bzw. deren Kompression). Kein physisches 2048-Byte-Fenster der Datei war ueber die vier Laengen 5/2000/5000/20000 monoton. Der einzige klar monoton steigende Body-Kandidat bleibt 0x30B0 (427/459/523/643). Ein neuer unabhaengiger Bitmap-Fund ergab sich nicht.
