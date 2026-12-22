@@ -1346,7 +1346,7 @@ in diesem Schritt unverändert.
 - Feldnamen mussten in der Datenbank schon vorkommen (behoben in Abschnitt 24). Namen
   mit `$` sind gesperrt; neue
   Dokumente haben deshalb kein `$UpdatedBy`.
-- Datumswerte, Rich-Text, Anhänge und Antwortdokumente fehlen.
+- Datumswerte (behoben in Abschnitt 25), Rich-Text, Anhänge und Antwortdokumente fehlen.
 - Eine Datenbank, die noch nie ein Dokument enthielt, wird abgelehnt.
 - Replikation und Volltextindex sind nicht geprüft.
 
@@ -1427,7 +1427,8 @@ angehoben ist. Der Writer bleibt auch dort bei den kleineren.
 - Das Verzeichnis der Universal-IDs wächst bis 512 Einträge, das reicht für etwa 36.000
   bis 50.000 Dokumente (geschätzt). Danach wird abgelehnt.
 - Der Superblock und der BDB-Block müssen in ihren vorhandenen Platz passen.
-- Weiterhin gelten: nur ODS 55, nur Text, Textlisten und Zahlen, und die Datenbank muss
+- Weiterhin gelten: nur ODS 55, nur Text, Textlisten und Zahlen (Datumswerte:
+  Abschnitt 25), und die Datenbank muss
   schon einmal ein Dokument enthalten haben. Neue Feldnamen: Abschnitt 24.
 - Replikation und Volltextindex sind nicht geprüft.
 
@@ -1511,3 +1512,56 @@ eigenen Leser gelesen:
 Die drei fehlenden Einträge hatten kein einziges Feld. Anders sind nur `$Flags`, `$Daos`
 und `$LargeSummary`, die Notes beim Umwandeln selbst setzt. Sechs der sieben Ergebnisse
 hat der Writer danach bearbeitet (24.2); die siebte enthält keine Dokumente.
+
+## 25. Schreiben: Datumswerte (2026-12-22)
+
+`FieldValue::Time` schreibt ein Datum, eine Uhrzeit oder einen Zeitpunkt,
+`FieldValue::TimeList` Listen und Zeiträume. Vorlage waren rund 50 Werte, die Notes selbst
+gespeichert hat, darunter Zeitzonen, Grenzen des Kalenders und Zeiträume.
+
+### 25.1 Vergleich mit Notes
+
+`edit_many` erzeugte zwei Datenbanken mit zufälligen Datumswerten neben Texten und Zahlen:
+Datum 1753 bis 2954, Zeitpunkte 1980 bis 2101, Abstand zu UTC bis ±12:45 Stunden. Der Vergleich
+rechnet die erwarteten Zeitpunkte mit Windows in die Ortszeit um, nicht mit `nsf-core`:
+
+| Prüfung | Datei 1 | Datei 2 |
+|---|---:|---:|
+| Werte gleich in Notes | 1.971/1.971 | 2.541/2.541 |
+| davon Datumsfelder | 191 | 217 |
+| alte Ansichtseinträge | 0 | 0 |
+| nach Arbeit in Notes, `ncompact` und `nfixup` gleich | 1.971 | 2.541 |
+
+`nfixup` meldete nichts. In einem Dokument mit allen Formen rechnen `@Year`, `@Hour`,
+`@Adjust`, `@Date` und Vergleiche richtig, die Suche nach Datum findet es, und eine nach
+Datum sortierte Ansicht reiht es zwischen Dokumenten von Notes ein.
+
+`edit_sample` in Kopien von zwölf vorhandenen Datenbanken, jedes dritte ergänzte Feld ein
+Datum: 0 andere Items verändert, 87.744 Items gleich zwischen Notes und Leser, 1 anders
+(dasselbe wie in 24.2, auch in der unbearbeiteten Datei).
+
+### 25.2 Leser
+
+- Datum ohne Uhrzeit, Uhrzeit ohne Datum und leere Werte gab der Leser bisher als Bytes
+  aus, ebenso Zeitpunkte ab 2269. Jetzt stehen sie als ISO 8601 in `show` und `export`.
+- `export` gibt auch Datumslisten und Zeiträume aus. In den 18 Testdatenbanken kommen
+  dadurch 5.279 Werte dazu; die übrigen 143.861 Felder sind unverändert.
+- Der 29. Februar 2000 wurde als 1. März ausgegeben. Ein Test prüft jetzt jeden Tag von
+  1753 bis 9999.
+- 838 Datumsfelder bleiben im Export `null`: Fast alle bestehen aus Nullbytes.
+
+### 25.3 Grenzen
+
+Der Writer lehnt ab:
+
+- Zeitpunkte ohne Abstand zu UTC oder mit einem, der keine Viertelstunde trifft,
+- Jahre vor 1753, weil Notes dort nach dem julianischen Kalender zählt,
+- Zeiträume, deren Ende vor dem Anfang liegt (außer bei Uhrzeiten) oder deren Enden
+  verschiedene Formen haben,
+- leere Einträge in Listen.
+
+Stehen in einer Liste auch Zeiträume, kommen sie wie in Notes hinter die Einzelwerte.
+`@Elements` zählt sie dort nicht mit, auch nicht bei Listen, die Notes selbst anlegt.
+Ein Datumsfeld lässt sich nicht in eine Liste ändern, weil der Feldtyp bleibt.
+
+91 Tests laufen durch.

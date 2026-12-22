@@ -107,6 +107,8 @@ pub(crate) fn type_word(kind: FieldKind) -> u16 {
     match kind {
         FieldKind::Number => 0x0300,
         FieldKind::TextList => 0x0501,
+        FieldKind::Time => 0x0400,
+        FieldKind::TimeRange => 0x0401,
         _ => 0x0500,
     }
 }

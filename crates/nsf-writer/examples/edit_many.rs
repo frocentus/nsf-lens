@@ -4,7 +4,8 @@
 //! `edit_many <source.nsf> <new.nsf> <new truth.tsv> <edits> [longest text] [new documents] [new names]`
 //! New documents are created between the edits and then edited like the others.
 //! With new names, every new document gets one of that many further fields, and
-//! some edits add one to an existing document.
+//! some edits add one to an existing document. Half of these fields are dates; the
+//! truth file has them as text in ISO 8601 behind a character U+0002.
 //! Expects the database of `scripts/create-edit-seed.ps1`. The truth file is
 //! checked in Notes by `scripts/check-edits.ps1`.
 
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use nsf_core::{Database, NoteClass};
-use nsf_writer::{add_field, create_document, edit::now, set_field, FieldValue};
+use nsf_writer::{add_field, create_document, edit::now, set_field, FieldValue, TimeEntry};
 
 const ALPHABET: &[&str] = &[
     "a", "e", " ", "n", "ä", "ö", "ü", "ß", "€", "–", "ł", "Ω", "Ж", "漢", "か", "한", "😀", "\n",
@@ -63,13 +64,52 @@ struct Extra {
     name: String,
     number: f64,
     texts: Vec<String>,
+    dates: Vec<String>,
+    entries: Vec<TimeEntry>,
+}
+
+/// A date, a time or a moment in ISO 8601.
+fn date(random: &mut Random, form: usize, year: usize) -> String {
+    let day = format!(
+        "{year}-{:02}-{:02}",
+        1 + random.below(12),
+        1 + random.below(28)
+    );
+    let [h, m, s] = [24, 60, 60].map(|n| random.below(n));
+    let time = format!("{h:02}:{m:02}:{s:02}");
+    let sign = ["-", "+"][random.below(2)];
+    let (hours, minutes) = (random.below(13), 15 * random.below(4));
+    match form {
+        0 => day,
+        1 => time,
+        _ => format!("{day}T{time}{sign}{hours:02}:{minutes:02}"),
+    }
+}
+
+/// A single value or a range, which ends two years later.
+fn date_entry(random: &mut Random) -> String {
+    let form = random.below(3);
+    let year = [1753 + random.below(1200), 1980 + random.below(120)][form / 2];
+    let start = date(random, form, year);
+    match random.below(3) {
+        0 => format!("{start}/{}", date(random, form, year + 2)),
+        _ => start,
+    }
 }
 
 impl Extra {
     fn new(random: &mut Random, names: usize) -> Self {
         let n = random.below(names);
         let start = ["Größe", "Preis netto ", "Zusatz_", "ÀÉ"][n % 4];
+        let count = [0, 1 + random.below(3)][random.below(2)];
+        let mut dates: Vec<_> = (0..count).map(|_| date_entry(random)).collect();
+        let entry = |d: &String| TimeEntry::from_iso8601(d).expect("a valid date");
+        let entries = dates.iter().map(entry).collect();
+        // Notes keeps ranges behind single values.
+        dates.sort_by_key(|d| d.contains('/'));
         Self {
+            dates,
+            entries,
             name: format!("{start}{n}"),
             number: random.below(1_000_000) as f64 / 8.0 - 1000.0,
             texts: (0..random.below(4)).map(|_| random.text(20)).collect(),
@@ -82,6 +122,13 @@ impl Extra {
 
     /// The type changes from document to document.
     fn value<'a>(&'a self, list: &'a [&'a str]) -> (FieldValue<'a>, String) {
+        if !self.dates.is_empty() {
+            let value = match self.entries[..] {
+                [TimeEntry::One(time)] if self.number > 0.0 => FieldValue::Time(time),
+                _ => FieldValue::TimeList(&self.entries),
+            };
+            return (value, format!("\u{2}{}", self.dates.join("\u{1}")));
+        }
         match list {
             [] => (FieldValue::Number(self.number), self.number.to_string()),
             [text] => (FieldValue::Text(text), (*text).to_owned()),

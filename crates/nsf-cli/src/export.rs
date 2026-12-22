@@ -1,11 +1,11 @@
 use std::path::Path;
 
-use nsf_core::{Database, FieldKind, NoteItem, Rfc822Value, Timedate};
+use nsf_core::{Database, FieldKind, NoteItem, Rfc822Value, TimeEntry, Timedate};
 use serde_json::{json, Value};
 
 fn time_value(t: Timedate) -> Value {
     json!({
-        "iso": t.as_clock().map(|c| c.iso8601()),
+        "iso": t.iso8601().filter(|iso| !iso.is_empty()),
         "raw_hex": t.hex_id(),
     })
 }
@@ -25,7 +25,19 @@ fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
             .unwrap_or(Value::Null),
         FieldKind::Number => item.as_number().map(|n| json!(n)).unwrap_or(Value::Null),
         FieldKind::Time => item.as_timestamp().map(time_value).unwrap_or(Value::Null),
-        // Formula/binary types, rich text, object references and range values
+        FieldKind::TimeRange => item
+            .as_time_list()
+            .map(|entries| {
+                let entry = |entry: &TimeEntry| match *entry {
+                    TimeEntry::One(t) => time_value(t),
+                    TimeEntry::Range(start, end) => {
+                        json!({"start": time_value(start), "end": time_value(end)})
+                    }
+                };
+                entries.iter().map(entry).collect()
+            })
+            .unwrap_or(Value::Null),
+        // Formula/binary types, rich text, object references and number ranges
         // are kept as a marker in the field list but not losslessly exported yet.
         _ => Value::Null,
     }

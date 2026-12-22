@@ -6,6 +6,17 @@ param([Parameter(Mandatory = $true)][string]$DatabasePath,
 # edit_many. With -View it also refreshes that view and compares its first
 # column with the documents. Use on copies only.
 $ErrorActionPreference = 'Stop'
+$invariant = [Globalization.CultureInfo]::InvariantCulture
+
+# How Notes shows a value in ISO 8601: moments in the local time zone, in the
+# date format of this computer. Windows does the conversion, not nsf-core.
+function Show-Time([string]$Iso) {
+    $culture = [Globalization.CultureInfo]::CurrentCulture.DateTimeFormat
+    if ($Iso -notmatch '-') { return [datetime]::ParseExact($Iso, 'HH:mm:ss', $invariant).ToString($culture.LongTimePattern) }
+    if ($Iso -notmatch 'T') { return [datetime]::ParseExact($Iso, 'yyyy-MM-dd', $invariant).ToString($culture.ShortDatePattern) }
+    $local = [datetimeoffset]::ParseExact($Iso, "yyyy-MM-dd'T'HH:mm:sszzz", $invariant).LocalDateTime
+    $local.ToString("$($culture.ShortDatePattern) $($culture.LongTimePattern)")
+}
 $session = New-Object -Com 'Lotus.NotesSession'
 $session.Initialize()
 $db = $session.GetDatabase('', (Resolve-Path -LiteralPath $DatabasePath).Path, $false)
@@ -21,8 +32,16 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $TruthPath)
         else { $bad++; "universal ID of $id leads to $($doc.NoteID)" }
         continue
     }
+    if ($expected.StartsWith([string][char]2)) {
+        $expected = ($expected.Substring(1).Split([char]1) | ForEach-Object {
+            ($_.Split('/') | ForEach-Object { Show-Time $_ }) -join '-' }) -join ';'
+        $item = $db.GetDocumentByID($id).GetFirstItem($field)
+        if ($item.Type -eq 1024 -and $item.Text -ceq $expected) { $ok++ }
+        else { $bad++; if ($bad -le 3) { "differs: $id $field, '$($item.Text)' instead of '$expected'" } }
+        continue
+    }
     $values = @($db.GetDocumentByID($id).GetItemValue($field))
-    $got = if ($values[0] -is [double]) { $values[0].ToString([Globalization.CultureInfo]::InvariantCulture) }
+    $got = if ($values[0] -is [double]) { $values[0].ToString($invariant) }
            else { ($values | ForEach-Object { ([string]$_).Replace("`r`n", "`n") }) -join [char]1 }
     if ($got -ceq $expected) { $ok++ }
     else { $bad++; if ($bad -le 3) { "differs: $id $field, $($got.Length) instead of $($expected.Length) characters" } }

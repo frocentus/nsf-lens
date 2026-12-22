@@ -120,8 +120,9 @@ foreach ($noteId in ($orDocs.Keys | Sort-Object)) {
             continue
         }
 
-        # 1282 is a mail header field: text, or a time for date headers.
-        $isTime = @($candidateIndexes | Where-Object { $null -ne $efields[$_].value -and $efields[$_].value.iso }).Count -gt 0
+        # 1282 is a mail header field: text, or a time for date headers. Date
+        # lists are not compared here.
+        $isTime = @($candidateIndexes | Where-Object { $null -ne $efields[$_].value -and $efields[$_].value -isnot [array] -and $efields[$_].value.iso }).Count -gt 0
         if ($type -eq 1280 -or $type -eq 1074 -or ($type -eq 1282 -and -not $isTime)) {
             $stats.export_fields_compared++
             $originalOracleTexts = @($items | ForEach-Object { Normalize-Text ([string]$_.text) } | Select-Object -Unique)

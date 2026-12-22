@@ -8,7 +8,42 @@ pub struct Timedate {
     pub inner_1: u32,
 }
 
+/// 14 September 1752, the first day Notes counts in the Gregorian calendar.
+const FIRST_GREGORIAN_DAY: u32 = 2_361_222;
+/// 31 December 9999.
+const LAST_DAY: u32 = 5_373_484;
+const TICKS_PER_DAY: u32 = 8_640_000;
+const NO_DAY: u32 = 0x00FF_FFFF;
+/// Julian day of 1 January 1970.
+const UNIX_EPOCH_DAY: i64 = 2_440_588;
+
+/// An entry of a date list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeEntry {
+    One(Timedate),
+    Range(Timedate, Timedate),
+}
+
+impl TimeEntry {
+    /// Reads a value like [`Timedate::from_iso8601`], or two with `/` between
+    /// them as a range.
+    pub fn from_iso8601(text: &str) -> Option<Self> {
+        Some(match text.split_once('/') {
+            Some((start, end)) => {
+                Self::Range(Timedate::from_iso8601(start)?, Timedate::from_iso8601(end)?)
+            }
+            None => Self::One(Timedate::from_iso8601(text)?),
+        })
+    }
+}
+
 impl Timedate {
+    /// A date value that contains neither a date nor a time.
+    pub const EMPTY: Self = Self {
+        inner_0: u32::MAX,
+        inner_1: u32::MAX,
+    };
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < 8 {
             return Err(crate::Error::TooShort {
@@ -58,8 +93,12 @@ impl Timedate {
     /// True for TIMEDATEs whose Julian day and time-of-day are in a plausible
     /// clock range. Opaque identifiers often fail this test.
     pub fn as_clock(&self) -> Option<DecodedTimedate> {
-        let jdn = self.inner_1 & 0x00FF_FFFF;
-        if !(2_400_000..=2_550_000).contains(&jdn) || self.inner_0 >= 8_640_000 {
+        self.clock_between(2_400_000, 2_550_000)
+    }
+
+    fn clock_between(&self, first: u32, last: u32) -> Option<DecodedTimedate> {
+        let jdn = self.inner_1 & NO_DAY;
+        if !(first..=last).contains(&jdn) || self.inner_0 >= TICKS_PER_DAY {
             return None;
         }
         let east = self.inner_1 & 0x4000_0000 != 0;
@@ -68,13 +107,97 @@ impl Timedate {
         let abs_minutes = hours * 60 + quarter_hours * 15;
         let tz_offset_minutes = if east { abs_minutes } else { -abs_minutes };
         let unix_seconds_utc =
-            (i64::from(jdn) - 2_440_588) * 86_400 + i64::from(self.inner_0 / 100);
+            (i64::from(jdn) - UNIX_EPOCH_DAY) * 86_400 + i64::from(self.inner_0 / 100);
         Some(DecodedTimedate {
             unix_seconds_utc,
             centiseconds: (self.inner_0 % 100) as u8,
             tz_offset_minutes,
             dst: self.inner_1 & 0x8000_0000 != 0,
         })
+    }
+
+    /// A date without a time of day.
+    pub fn is_date_only(&self) -> bool {
+        self.inner_0 == u32::MAX
+            && (FIRST_GREGORIAN_DAY..=LAST_DAY).contains(&(self.inner_1 & NO_DAY))
+    }
+
+    /// A time of day without a date. It has no time zone.
+    pub fn is_time_only(&self) -> bool {
+        self.inner_0 < TICKS_PER_DAY && self.inner_1 & NO_DAY == NO_DAY
+    }
+
+    /// The value of a date field: `2024-07-15`, `14:30:05.00`, a moment with
+    /// its offset, or nothing for [`Self::EMPTY`].
+    ///
+    /// `None` for other contents and for days before 14 September 1752, which
+    /// Notes counts in the Julian calendar.
+    pub fn iso8601(&self) -> Option<String> {
+        if *self == Self::EMPTY {
+            return Some(String::new());
+        }
+        if self.is_date_only() {
+            let days = i64::from(self.inner_1 & NO_DAY) - UNIX_EPOCH_DAY;
+            let (year, month, day) = civil_from_days(days);
+            return Some(format!("{year:04}-{month:02}-{day:02}"));
+        }
+        if self.is_time_only() {
+            let secs = self.inner_0 / 100;
+            return Some(format!(
+                "{:02}:{:02}:{:02}.{:02}",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60,
+                self.inner_0 % 100
+            ));
+        }
+        self.clock_between(FIRST_GREGORIAN_DAY, LAST_DAY)
+            .map(|c| c.iso8601())
+    }
+
+    /// Reads `2024-07-15`, `14:30`, `14:30:05.12` or a moment such as
+    /// `2024-07-15T14:30:05+02:00`, with `Z` for UTC.
+    ///
+    /// A moment needs its offset from UTC, in steps of a quarter of an hour as
+    /// Notes stores it. Years run from 1753 to 9999.
+    pub fn from_iso8601(text: &str) -> Option<Self> {
+        let Some((date, rest)) = text.split_once('T') else {
+            return match text.contains(':') {
+                true => Some(Self {
+                    inner_0: parse_ticks(text)?,
+                    inner_1: u32::MAX,
+                }),
+                false => Some(Self {
+                    inner_0: u32::MAX,
+                    inner_1: parse_day(text)?,
+                }),
+            };
+        };
+        let (time, zone, offset_minutes) = match rest.strip_suffix('Z') {
+            Some(time) => (time, 0, 0),
+            None => {
+                let (time, offset) = rest.split_at(rest.rfind(['+', '-'])?);
+                let (hours, minutes) = offset[1..].split_once(':')?;
+                let (hours, minutes) = (digits(hours, 2)?, digits(minutes, 2)?);
+                if hours > 14 || minutes > 45 || minutes % 15 != 0 {
+                    return None;
+                }
+                let east = offset.starts_with('+') && hours + minutes > 0;
+                let zone = hours << 24 | (minutes / 15) << 28 | u32::from(east) << 30;
+                let minutes = i64::from(hours * 60 + minutes);
+                (time, zone, if east { minutes } else { -minutes })
+            }
+        };
+        let per_day = i64::from(TICKS_PER_DAY);
+        let ticks = i64::from(parse_day(date)?) * per_day + i64::from(parse_ticks(time)?)
+            - offset_minutes * 6000;
+        let day = u32::try_from(ticks / per_day).ok()?;
+        (FIRST_GREGORIAN_DAY..=LAST_DAY)
+            .contains(&day)
+            .then_some(Self {
+                inner_0: (ticks % per_day) as u32,
+                inner_1: day | zone,
+            })
     }
 
     /// Monotonic key for fresh-superblock selection (JDN, then time-of-day).
@@ -114,12 +237,51 @@ impl DecodedTimedate {
     }
 }
 
+/// A number of exactly `len` decimal digits.
+fn digits(text: &str, len: usize) -> Option<u32> {
+    let valid = text.len() == len && text.bytes().all(|b| b.is_ascii_digit());
+    valid.then(|| text.parse().ok())?
+}
+
+/// The Julian day of `2024-07-15`.
+fn parse_day(text: &str) -> Option<u32> {
+    let mut parts = text.splitn(3, '-');
+    let year = digits(parts.next()?, 4)?;
+    let month = digits(parts.next()?, 2)?;
+    let day = digits(parts.next()?, 2)?;
+    if year < 1753 || !(1..=12).contains(&month) {
+        return None;
+    }
+    let years = i64::from(year) - i64::from(month <= 2);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day.checked_sub(1)?;
+    let days =
+        years * 365 + years / 4 - years / 100 + years / 400 + i64::from(day_of_year) - 719_468;
+    // A day the month does not have would come back as another date.
+    (civil_from_days(days) == (i64::from(year), month, day))
+        .then(|| u32::try_from(days + UNIX_EPOCH_DAY).ok())?
+}
+
+/// Hundredths of a second since midnight of `14:30`, `14:30:05` or `14:30:05.12`.
+fn parse_ticks(text: &str) -> Option<u32> {
+    let (text, hundredths) = match text.split_once('.') {
+        Some((text, h)) if text.len() == 8 => (text, digits(h, 2)?),
+        Some(_) => return None,
+        None => (text, 0),
+    };
+    let mut parts = text.splitn(3, ':');
+    let hours = digits(parts.next()?, 2)?;
+    let minutes = digits(parts.next()?, 2)?;
+    let seconds = parts.next().map_or(Some(0), |s| digits(s, 2))?;
+    (hours < 24 && minutes < 60 && seconds < 60)
+        .then_some(((hours * 60 + minutes) * 60 + seconds) * 100 + hundredths)
+}
+
 /// Howard Hinnant's civil-from-days algorithm, proleptic Gregorian calendar.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_097) / 365;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let mut y = i64::from(yoe) + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
@@ -152,6 +314,83 @@ mod tests {
             inner_1: 2_440_588 | 0x4000_0000,
         };
         assert!(t.as_clock().unwrap().iso8601().starts_with("1970-01-01"));
+    }
+
+    #[test]
+    fn date_values_are_the_ones_notes_stores() {
+        // Written by Notes for the same values.
+        for (iso, bytes) in [
+            ("2024-07-15", [0xFF, 0xFF, 0xFF, 0xFF, 0x5B, 0x8B, 0x25, 0]),
+            ("2000-02-29", [0xFF, 0xFF, 0xFF, 0xFF, 0x94, 0x68, 0x25, 0]),
+            ("1858-01-01", [0xFF, 0xFF, 0xFF, 0xFF, 0xC1, 0x9D, 0x24, 0]),
+            ("9999-12-31", [0xFF, 0xFF, 0xFF, 0xFF, 0x2C, 0xFE, 0x51, 0]),
+            ("14:30:05.00", [0x94, 0xA8, 0x4F, 0, 0xFF, 0xFF, 0xFF, 0xFF]),
+            (
+                "2024-07-15T12:30:05.00+00:00",
+                [0x14, 0xAC, 0x44, 0, 0x5B, 0x8B, 0x25, 0],
+            ),
+            (
+                "2024-07-15T07:30:05.00-05:00",
+                [0x14, 0xAC, 0x44, 0, 0x5B, 0x8B, 0x25, 0x05],
+            ),
+            (
+                "2024-07-15T18:00:05.00+05:30",
+                [0x14, 0xAC, 0x44, 0, 0x5B, 0x8B, 0x25, 0x65],
+            ),
+            (
+                "2999-12-31T23:59:59.00+01:00",
+                [0x5C, 0x57, 0x7E, 0, 0x13, 0xFB, 0x2A, 0x41],
+            ),
+        ] {
+            let time = Timedate::from_bytes(&bytes).unwrap();
+            assert_eq!(time.iso8601().as_deref(), Some(iso));
+            assert_eq!(Timedate::from_iso8601(iso), Some(time), "{iso}");
+        }
+        assert_eq!(Timedate::EMPTY.iso8601().as_deref(), Some(""));
+        // 1 March 1700 in the Julian calendar.
+        let old = Timedate::from_bytes(&[0xFF, 0xFF, 0xFF, 0xFF, 0x9B, 0xBC, 0x23, 0]).unwrap();
+        assert_eq!(old.iso8601(), None);
+    }
+
+    #[test]
+    fn every_day_survives_the_conversion() {
+        for day in FIRST_GREGORIAN_DAY + 109..=LAST_DAY {
+            let date = Timedate {
+                inner_0: u32::MAX,
+                inner_1: day,
+            };
+            let iso = date.iso8601().unwrap();
+            assert_eq!(Timedate::from_iso8601(&iso), Some(date), "{iso}");
+        }
+    }
+
+    #[test]
+    fn unclear_dates_are_refused() {
+        for text in [
+            "",
+            "2024-02-30",
+            "2023-02-29",
+            "2024-13-01",
+            "2024-00-10",
+            "2024-01-00",
+            "1752-12-31",
+            "24-01-01",
+            "+024-01-01",
+            "15.07.2024",
+            "24:00",
+            "14:60",
+            "14:30.5",
+            "14:30:05.1",
+            "2024-07-15T14:30:05",
+            "2024-07-15T14:30:05+02",
+            "2024-07-15T14:30:05+15:00",
+            "2024-07-15T14:30:05+02:10",
+            "2024-07-15 14:30:05Z",
+            "9999-12-31T23:00:00-02:00",
+            "ä:ö",
+        ] {
+            assert_eq!(Timedate::from_iso8601(text), None, "{text}");
+        }
     }
 
     #[test]

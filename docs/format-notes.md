@@ -251,6 +251,15 @@ Dateien abgeleitet; alle 9.010 geprüften Einträge passen.
   Nur wenn die Längen die Wertlänge exakt ausfüllen, wird der Wert als Liste
   akzeptiert. Numerische Werte sind little-endian IEEE-754 `f64`; TIMEDATE ist
   zwei `u32` (Centisekunden seit Mitternacht UTC; untere 24 Bit JDN + TZ/DST-Bits).
+- Datumswerte (`0x0400`): Nur Datum hat `FFFFFFFF` als erstes Wort, das oberste Byte ist
+  0. Nur Uhrzeit hat `FFFFFFFF` als zweites Wort und zählt ohne Zeitzone. Leer sind acht
+  Byte `FF`. In Gestaltungselementen kommen auch acht Nullbytes vor.
+- Zeitzone im obersten Byte: Bit 0–3 Stunden, 4–5 Viertelstunden, 6 östlich, 7 Zone mit
+  Sommerzeit. Bit 7 steht auch im Winter, die Stunden nennen immer die Normalzeit. Es
+  ändert den Zeitpunkt nicht.
+- Vor dem 14.09.1752 zählt Notes im julianischen Kalender.
+- Datumslisten und Zeiträume (`0x0401`): `u16` Einzelwerte, `u16` Zeiträume, dann alle
+  Einzelwerte zu 8 Byte, dahinter die Zeiträume zu 16 Byte.
 - Lange HTML-Werte (`0x0015`) stehen in mehreren gleichnamigen Items; das erste
   beginnt mit 76 Nullbytes, das letzte endet mit einem.
 

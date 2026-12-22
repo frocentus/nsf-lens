@@ -212,8 +212,8 @@ from-zero-Serializer für Superblöcke, BDB, RRV und Bitmaps.
 
 ### W3: Werte ändern und Dokumente anlegen
 
-`nsf_writer::set_field` ersetzt Texte, Textlisten und Zahlen durch Werte beliebiger
-Länge, auch mit Umlauten. Die Quelldatei bleibt unverändert, eine vorhandene Zieldatei
+`nsf_writer::set_field` ersetzt Texte, Textlisten, Zahlen und Datumswerte durch Werte
+beliebiger Länge, auch mit Umlauten. Die Quelldatei bleibt unverändert, eine vorhandene Zieldatei
 wird nicht überschrieben:
 
 ```powershell
@@ -236,10 +236,18 @@ cargo run --release -p nsf-writer --example set_field -- --add quelle.nsf neu.ns
 cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.nsf Form text Kunde Name text "Müller" Tags list "neu|wichtig"
 ```
 
-Notes findet es in Ansichten und über seine Universal-ID und kann es weiterbearbeiten.
+Datumswerte stehen in ISO 8601: `date` für einen Wert, `dates` für Listen und Zeiträume.
+Ein Zeitpunkt braucht den Abstand zu UTC, damit er eindeutig ist:
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.nsf Form text Termin Tag date 2024-07-15 Beginn date 2024-07-15T14:30:00+02:00 Urlaub dates "2024-08-01/2024-08-14|2024-12-24"
+```
+
+Notes findet neue Dokumente in Ansichten und über ihre Universal-ID und kann sie
+weiterbearbeiten.
 Feldnamen, die es in der Datenbank noch nicht gibt, werden eingetragen; ein Tippfehler
 erzeugt also ein neues Feld. Ein Feld darf höchstens 32 KB lang sein, ein Dokument knapp
-64 KB. Zahlen und Grenzen: Messprotokoll, Abschnitte 21 bis 24.
+64 KB. Zahlen und Grenzen: Messprotokoll, Abschnitte 21 bis 25.
 
 Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes in einer Kopie um:
 
@@ -280,7 +288,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 87 Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 91 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;

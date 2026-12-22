@@ -13,8 +13,8 @@ use crate::names::{fold, type_word};
 use crate::pages::HEADER_USED_BUCKETS;
 use nsf_core::{
     encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, NoteItem, ResolvedNote,
-    Result, SuperblockCopy, SuperblockLayout, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
-    ITEM_PLACEHOLDER, ITEM_SEALED, ITEM_SUMMARY, RRV_HEADER_LEN,
+    Result, SuperblockCopy, SuperblockLayout, TimeEntry, Timedate, ITEM_COMPRESSED,
+    ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEALED, ITEM_SUMMARY, RRV_HEADER_LEN,
 };
 
 const SUPPORTED_ODS: u32 = 55;
@@ -35,6 +35,11 @@ pub enum FieldValue<'a> {
     Text(&'a str),
     TextList(&'a [&'a str]),
     Number(f64),
+    /// A date, a time of day, a moment ([`Timedate::from_iso8601`]) or
+    /// [`Timedate::EMPTY`].
+    Time(Timedate),
+    /// Ranges go behind the single values, as in Notes.
+    TimeList(&'a [TimeEntry]),
 }
 
 pub(crate) fn refuse(field: &str, detail: impl Into<String>) -> Error {
@@ -101,6 +106,55 @@ fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn encode_time(field: &str, time: Timedate) -> Result<[u8; 8]> {
+    if time.iso8601().is_none() {
+        return Err(refuse(field, "is not a date Notes and the reader agree on"));
+    }
+    let mut out = [0; 8];
+    put_time(&mut out, 0, time);
+    Ok(out)
+}
+
+fn encode_time_list(field: &str, entries: &[TimeEntry]) -> Result<Vec<u8>> {
+    if entries.is_empty() {
+        return Err(refuse(field, "a date list needs an entry"));
+    }
+    let (mut singles, mut ranges) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let times = match *entry {
+            TimeEntry::One(time) => vec![time],
+            TimeEntry::Range(start, end) => vec![start, end],
+        };
+        if times.contains(&Timedate::EMPTY) {
+            return Err(refuse(field, "a date list cannot have empty entries"));
+        }
+        if let [start, end] = times[..] {
+            let form = |t: Timedate| (t.is_date_only(), t.is_time_only());
+            if form(start) != form(end) {
+                return Err(refuse(field, "both ends of a range need the same form"));
+            }
+            // A range of times may pass midnight.
+            if !start.is_time_only() && end.sort_key() < start.sort_key() {
+                return Err(refuse(field, "a range ends before it starts"));
+            }
+        }
+        let out = if times.len() == 1 {
+            &mut singles
+        } else {
+            &mut ranges
+        };
+        for time in times {
+            out.extend_from_slice(&encode_time(field, time)?);
+        }
+    }
+    let mut out = vec![0; 4];
+    put_u16(&mut out, 0, singles.len() / 8, "date list")?;
+    put_u16(&mut out, 2, ranges.len() / 16, "date list")?;
+    out.append(&mut singles);
+    out.append(&mut ranges);
+    Ok(out)
+}
+
 pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldKind, Vec<u8>)> {
     let encoded = match value {
         FieldValue::Text(text) => (FieldKind::Text, encode_text(field, text)?),
@@ -119,6 +173,8 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldK
             texts.iter().for_each(|t| out.extend_from_slice(t));
             (FieldKind::TextList, out)
         }
+        FieldValue::Time(time) => (FieldKind::Time, encode_time(field, time)?.to_vec()),
+        FieldValue::TimeList(entries) => (FieldKind::TimeRange, encode_time_list(field, entries)?),
     };
     if encoded.1.len() + 2 > MAX_VALUE {
         return Err(refuse(field, "value is longer than Notes allows (32 KB)"));
@@ -905,6 +961,71 @@ mod tests {
         let raw = set_field(&db, NOTE, "Zusätzlich", FieldValue::Number(7.0), None).unwrap();
         let changed = items(&Database::open(&raw).unwrap());
         assert_eq!(changed[old.len()].2, 7f64.to_le_bytes());
+    }
+
+    #[test]
+    fn dates_are_stored_as_notes_stores_them() {
+        let time = |text: &str| Timedate::from_iso8601(text).unwrap();
+        let entry = |text: &str| TimeEntry::from_iso8601(text).unwrap();
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let moment = [0x14, 0xAC, 0x44, 0, 0x5B, 0x8B, 0x25, 0x41];
+        let day = |last| [0xFF, 0xFF, 0xFF, 0xFF, last, 0x8B, 0x25, 0];
+        // Mixed as in the C API: single values first, then the ranges.
+        let mixed = ["2024-07-15/2024-07-16", "2024-07-15T13:30:05+01:00"].map(entry);
+        let mut list = vec![1, 0, 1, 0];
+        list.extend([moment, day(0x5B), day(0x5C)].concat());
+        for (value, kind, data) in [
+            (
+                FieldValue::Time(time("2024-07-15T13:30:05+01:00")),
+                FieldKind::Time,
+                moment.to_vec(),
+            ),
+            (
+                FieldValue::Time(Timedate::EMPTY),
+                FieldKind::Time,
+                vec![0xFF; 8],
+            ),
+            (FieldValue::TimeList(&mixed), FieldKind::TimeRange, list),
+        ] {
+            // Once under a new name and once under one of another type.
+            for name in ["Datum", "TextA"] {
+                let fields = [("Form", FieldValue::Text("x")), (name, value)];
+                let new = crate::create_document(&db, &fields, TIME).unwrap();
+                let db = Database::open(&new.image).unwrap();
+                let notes = db.enumerate_notes().unwrap().notes;
+                let note = notes.iter().find(|n| n.rrv_identifier == new.note_id);
+                let walk = db.note_items_walk(note.unwrap());
+                let item = &walk.items[1];
+                let bdb = db.bucket_descriptor_block().unwrap().unwrap();
+                assert_eq!(item.effective_kind(bdb.field_kind(item.name_id)), kind);
+                assert_eq!(item.data(), data);
+                let raw = set_field(&db, new.note_id, name, value, None);
+                assert!(raw.is_ok());
+                assert!(set_field(&db, new.note_id, name, FieldValue::Text("x"), None).is_err());
+            }
+        }
+        for bad in [
+            &[][..],
+            &["2024-07-16/2024-07-15"],
+            &["2024-07-16/14:30"],
+            &["2024-07-16", "2024-07-15T13:30:05Z/2024-07-15T13:30:04Z"],
+        ] {
+            let list: Vec<_> = bad.iter().map(|t| entry(t)).collect();
+            let list = FieldValue::TimeList(&list);
+            assert!(
+                add_field(&db, NOTE, "Datum", list, None).is_err(),
+                "{bad:?}"
+            );
+        }
+        let empty = [TimeEntry::One(Timedate::EMPTY)];
+        assert!(add_field(&db, NOTE, "Datum", FieldValue::TimeList(&empty), None).is_err());
+        let julian = Timedate {
+            inner_0: u32::MAX,
+            inner_1: 2_342_043,
+        };
+        assert!(add_field(&db, NOTE, "Datum", FieldValue::Time(julian), None).is_err());
+        let night = [entry("22:00/06:00")];
+        assert!(add_field(&db, NOTE, "Datum", FieldValue::TimeList(&night), None).is_ok());
     }
 
     #[test]

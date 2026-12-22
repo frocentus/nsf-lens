@@ -20,14 +20,15 @@ beliebige Länge, in einer neuen Datei und nur für ODS 55. Ansichten, `nfixup` 
 `nsf_writer::create_document` legt neue Dokumente an (Abschnitt 22). Beide belegen bei
 Bedarf neuen Platz: Buckets, Kartenseiten, Bitmaps, RRV-Buckets und Seiten im
 Verzeichnis der Universal-IDs (Abschnitt 23). `nsf_writer::add_field` ergänzt Felder;
-neue Feldnamen werden in die Namenstabelle eingetragen (Abschnitt 24).
+neue Feldnamen werden in die Namenstabelle eingetragen (Abschnitt 24). Datumswerte,
+Datumslisten und Zeiträume: Abschnitt 25.
 
 **Entschieden:** Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes vorher um
 (Abschnitt 24.4).
 
 Nächste Schritte:
 
-1. Weitere Feldtypen (Datum) und Werte außerhalb des Records.
+1. Werte außerhalb des Records (lange Texte, Rich-Text).
 2. Das erste Dokument in einer Datenbank, die noch nie eines enthielt.
 
 ## Was der Leser bereits über den Schreibpfad gelernt hat

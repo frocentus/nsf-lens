@@ -304,4 +304,5 @@ Reihenfolge ab hier – Lesen vor Schreiben:
 4. **Schreiben:** ~~LMBCS-Encoder, Allocation-Bitmap, Werte mit anderer Länge.~~
    Erledigt für ODS 55, siehe `docs/validation.md`, Abschnitt 21. ~~Neue
    Dokumente~~: Abschnitt 22. ~~Neue Buckets~~: Abschnitt 23. ~~Neue
-   Feldnamen~~: Abschnitt 24. Danach: Datumswerte (Reihenfolge in `docs/writer-roadmap.md`).
+   Feldnamen~~: Abschnitt 24. ~~Datumswerte~~: Abschnitt 25.
+   Danach: Werte außerhalb des Records (Reihenfolge in `docs/writer-roadmap.md`).

@@ -17,6 +17,7 @@ mod pages;
 pub mod template;
 pub use create::{create_document, Created};
 pub use edit::{add_field, set_field, FieldValue};
+pub use nsf_core::{TimeEntry, Timedate};
 pub use template::synthetic_minimal_database;
 
 fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {

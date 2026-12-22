@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use crate::cx::decompress_cx;
 use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
 use crate::reader::{u16_at, u32_at};
-use crate::time::Timedate;
+use crate::time::{TimeEntry, Timedate};
 
 pub const ITEM_DESCRIPTOR_LEN: usize = 8;
 pub const ITEM_SUMMARY: u16 = 0x0004;
@@ -330,11 +330,35 @@ impl<'a> NoteItem<'a> {
         value.is_finite().then_some(value)
     }
 
-    /// Decode a TIME value if its eight bytes form a plausible Notes clock.
+    /// Decode a TIME value: a moment, only a date, only a time, or empty.
     pub fn as_timestamp(&self) -> Option<Timedate> {
         let data = self.data();
         let t = Timedate::from_bytes(data.get(..8)?).ok()?;
-        t.as_clock().is_some().then_some(t)
+        t.iso8601().is_some().then_some(t)
+    }
+
+    /// The entries of a date list. Notes stores ranges behind single values.
+    pub fn as_time_list(&self) -> Option<Vec<TimeEntry>> {
+        let v = self.data();
+        if v.len() < 4 {
+            return None;
+        }
+        let (singles, pairs) = (usize::from(u16_at(v, 0)), usize::from(u16_at(v, 2)));
+        if 4 + singles * 8 + pairs * 16 != v.len() {
+            return None;
+        }
+        let times = v[4..]
+            .chunks_exact(8)
+            .map(|b| {
+                Timedate::from_bytes(b)
+                    .ok()
+                    .filter(|t| t.iso8601().is_some())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let (one, two) = times.split_at(singles);
+        let one = one.iter().map(|&t| TimeEntry::One(t));
+        let two = two.chunks_exact(2).map(|t| TimeEntry::Range(t[0], t[1]));
+        Some(one.chain(two).collect())
     }
 
     pub fn as_multiline_text(&self) -> Option<String> {
@@ -446,7 +470,7 @@ impl<'a> NoteItem<'a> {
             FieldKind::Rfc822Text if self.as_rfc822().is_some() => match self.as_rfc822() {
                 Some(Rfc822Value::Text(text)) => text,
                 Some(Rfc822Value::List(entries)) => entries.join("; "),
-                Some(Rfc822Value::Time(t)) => t.as_clock().map(|c| c.iso8601()).unwrap_or_default(),
+                Some(Rfc822Value::Time(t)) => t.iso8601().unwrap_or_default(),
                 None => String::new(),
             },
             FieldKind::Text
@@ -482,11 +506,7 @@ impl<'a> NoteItem<'a> {
             }
             FieldKind::Time | FieldKind::TimeRange => {
                 if self.value.len() >= 8 {
-                    if let Ok(t) = Timedate::from_bytes(&self.value[..8]) {
-                        if let Some(c) = t.as_clock() {
-                            return c.iso8601();
-                        }
-                    }
+                    return fmt_time_bytes(&self.value[..8]);
                 }
                 hex_summary(self.value)
             }
@@ -520,8 +540,7 @@ fn fmt_number_bytes(bytes: &[u8]) -> String {
 fn fmt_time_bytes(bytes: &[u8]) -> String {
     Timedate::from_bytes(bytes)
         .ok()
-        .and_then(|t| t.as_clock())
-        .map(|c| c.iso8601())
+        .and_then(|t| t.iso8601())
         .unwrap_or_else(|| hex_summary(bytes))
 }
 

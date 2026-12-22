@@ -1,5 +1,6 @@
 //! Lengthens text fields all over a database and checks with the reader that
-//! nothing else changed. Also adds fields with new names, and creates documents.
+//! nothing else changed. Also adds fields with new names (texts and dates), and
+//! creates documents.
 //!
 //! `edit_sample <source.nsf> <new.nsf> <edits> [changed.tsv] [new documents]`
 //! lists the changed fields (note ID, name) so that Notes' view of all others can
@@ -10,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
 use nsf_core::{Database, FieldKind, NoteClass};
-use nsf_writer::{add_field, create_document, edit::now, set_field, FieldValue};
+use nsf_writer::{add_field, create_document, edit::now, set_field, FieldValue, Timedate};
 
 type Items = BTreeMap<u32, Vec<(String, u16, Vec<u8>)>>;
 
@@ -92,9 +93,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     for i in 0..if documents.is_empty() { 0 } else { edits } {
         let id = documents[i * 7 % documents.len()];
-        let (field, value) = (format!("Zusatz {}", i % 40), format!("neu für {id:X}"));
+        let (mut field, mut value) = (format!("Zusatz {}", i % 40), format!("neu für {id:X}"));
+        let mut date = None;
+        if i % 3 == 0 {
+            field = format!("Datum {}", i % 40);
+            value = format!("{}-07-15T14:30:05.00+02:00", 1980 + i % 70);
+            date = Timedate::from_iso8601(&value);
+        }
         let db = Database::open(&image)?;
-        match add_field(&db, id, &field, FieldValue::Text(&value), Some(now()?)) {
+        let new_value = date.map_or(FieldValue::Text(&value), FieldValue::Time);
+        match add_field(&db, id, &field, new_value, Some(now()?)) {
             Ok(new) => {
                 image = new;
                 added.entry(id).or_default().push((field, value));
@@ -150,7 +158,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("an item is missing".into());
         }
         for (item, (field, value)) in new[old.len()..].iter().zip(expected) {
-            let text = nsf_core::try_decode_lmbcs(&item.2);
+            let text = match field.starts_with("Datum") {
+                true => Timedate::from_bytes(&item.2)?.iso8601(),
+                false => nsf_core::try_decode_lmbcs(&item.2),
+            };
             if item.0 != *field || text.as_ref() != Some(value) {
                 return Err(format!("note {id:X} has another added field").into());
             }
