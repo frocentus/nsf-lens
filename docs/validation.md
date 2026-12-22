@@ -805,3 +805,13 @@ Die C-API-Serie mit Notes-Flush zeigte: Notes COM meldete drei Dokumente, unser 
 ### 14.1 Allocation-Bitmap aus Serienexperiment
 
 In den geflushten shared-1..3-Bodies liegt bei Body-Offset 0x2032 ein 4096-Byte-Bereich. Nullbits (0 = belegt, 1 = frei) wachsen mit jeder geflushten C-API-Note: 316 -> 377 -> 437, mit neuen strukturierten Runs 193-222/224-225/227-255 bzw. 257-286/289/291-319. Die ersten Runs (0-7, 9-127, 129-158, 161-191) bleiben konstant. Das bestaetigt den Bereich als Allocation-Bitmap-Kandidaten und die Semantik 0=belegt/1=frei. Die genaue Zuordnung der ca. 60 zusaetzlichen Bloecke pro C-API-Note zu Summary/RRV/Log-Strukturen sowie die Ableitung der Startadresse aus allgemeinen Headerfeldern bleiben offen.
+
+## 15. Systematische Matrix frischer C-API-Datenbanken
+
+Je Fall wurde eine neue Datenbank per NSFDbCreate angelegt, per C-API Note(s) gesetzt, von frischem Notes COM geoeffnet/geflusht und anschliessend verglichen. Variiert wurden Notenanzahl (0,1,2,3), TextA-Laenge (5,100,500,2000,5000,20000; 50000 wurde von NSFNoteUpdate mit Fehler 561 abgelehnt), NumberA und Form.
+
+- Dokumente/verifizierte Notes wachsen mit der Notenanzahl wie erwartet.
+- Der bisherige Kandidat bei Body-Offset 0x2032 ist widerlegt: die geflushte leere DB hat 1419 Nullbits, mit 1 Note nur 188; Textlaenge/Number/Form aendern die Bits nicht, nur die Notenanzahl (188/249/309). Das ist keine allgemeine Allocation-Bitmap.
+- Ein zweiter 2048-Byte-Bereich ab Body-Offset 0x30B0 korreliert dagegen stark mit der Textmenge: Nullbits 427 (Laenge 5/100/500), 459 (2000), 523 (5000), 643 (20000). Der wachsende Nullbit-Run endet bei 431 -> 463 -> 527 -> 655; bei 20000 wird er durch freie Luecken 312-319 geteilt. Bei 2/3 Noten ohne geaenderte Textmenge bleibt er 427; Number/Form aendern ihn nicht. Das ist ein deutlich besserer Allocation-Bitmap-Kandidat, die Abbildung der Bitpositionen auf Dateibloecke ist aber noch offen.
+
+Rohdaten: out/capi/matrix/*.pre.nsf, *.post.nsf, *.sbbody und *.oracle.json (ignoriert).
