@@ -815,3 +815,19 @@ Je Fall wurde eine neue Datenbank per NSFDbCreate angelegt, per C-API Note(s) ge
 - Ein zweiter 2048-Byte-Bereich ab Body-Offset 0x30B0 korreliert dagegen stark mit der Textmenge: Nullbits 427 (Laenge 5/100/500), 459 (2000), 523 (5000), 643 (20000). Der wachsende Nullbit-Run endet bei 431 -> 463 -> 527 -> 655; bei 20000 wird er durch freie Luecken 312-319 geteilt. Bei 2/3 Noten ohne geaenderte Textmenge bleibt er 427; Number/Form aendern ihn nicht. Das ist ein deutlich besserer Allocation-Bitmap-Kandidat, die Abbildung der Bitpositionen auf Dateibloecke ist aber noch offen.
 
 Rohdaten: out/capi/matrix/*.pre.nsf, *.post.nsf, *.sbbody und *.oracle.json (ignoriert).
+
+### 15.1 Erweiterte systematische Matrix (Feldanzahl, Feldname, Fuellbyte, Saves, Update, Delete)
+
+Rund 62 frische C-API-Datenbanken in mehreren Familien, jeweils eigener Pfad und Notes-COM-Flush:
+
+- Textlaengen 0..32000 (20 Faelle): alle erfolgreich bis 32000; Superblock-Body-Groesse, Summary-Bucket-Zahl, Non-Summary-Zahl und Log-Groesse bleiben konstant.
+- Feldanzahl 1/2/4/8/16/32 bei gleicher Gesamttextmenge: UNK-Tabelle waechst 12->74, der Nullbit-Kandidat 0x30B0 bleibt konstant 427; nichtleere Dateibloecke wachsen 813->829.
+- Feldnamen TextA/Body/Subject/Form/Title/X/VeryLongCustomFieldName/$Body: 0x30B0 bleibt 427.
+- Fuellbytes A/B/Space/FF bei Laenge 3000: 0x30B0 bleibt 459 (nur Textmenge zaehlt).
+- Saves 1/2/3/5: 0x30B0 bleibt 427, obwohl nichtleere Bloecke zunehmen.
+- Notes 4/5 mit Textlaenge 200: 0x30B0 bleibt 427; Notes COM zaehlt korrekt 4/5 Dokumente.
+- Update 1000->1000 / 5000->1000: z30b0 bleibt 427 bzw. 523 (Schrumpfen senkt nicht). Update 1000->5000: 427 (obwohl TextA gespeichert 5000 Byte hat). Update 1000->20000: Datei waechst auf 524288, number_of_summary_buckets 1->2, body bleibt 35253, z30b0=675.
+- Delete einer 1000-Byte-Note: docs=0, z30b0 bleibt 427. Delete einer 10000-Byte-Note: bleibt643.
+- Summary-Deskriptor-Free-Zaehler: largest_free/second_largest_free aendern sich mit Textlaenge (z.B. 3/26 bei5, 4/50 bei2000, 5/106 bei4000, 6/116 bei32000), aber nicht mit Feldanzahl (3/22 vs3/19).
+
+Fazit: 0x30B0 ist weder eine einfache globale Allocation-Bitmap (Feldanzahl/Notes erhoehen Belegung ohne Bit-Aenderung) noch eine reine Textzaehlung (Update 1000->5000 bleibt427, Schrumpfen bleibt523). Es koennte ein High-Water-/Bucket-Allokationszustand sein. Die exakte Semantik bleibt offen; Parser bleibt experimentell.
