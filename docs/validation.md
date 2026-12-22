@@ -857,3 +857,7 @@ Messung mit eigenem C-Programm ueber Notes 14.5: alloc+free ist stets 458752. Be
 ### 15.7 NSFDbSpaceUsageScaled und Fensterabgleich
 
 NSFDbSpaceUsageScaled liefert Granularitaet 256 Byte. Gemessene allokierte/freie Granule: Laenge5 1537/255, 1000 1541/251, 2000 1545/247, 5000 1557/235, 20000 1616/176, 32000 1663/129, fields1 1541/251, fields32 1544/248; Summe stets 1792 (=458752/256). Eine Suche ueber alle Startpositionen des Superblock-Body nach Fenstern der Breiten 224,256,512,1024,2048,4096, deren Nullbitzahl exakt den free- bzw. allocated-Granulen ueber sechs Laengen entspricht, fand keinen Treffer. Die bisherigen Body-Kandidaten sind also keine einfache 1-Bit-pro-256-Byte-Granule-Allocation-Bitmap.
+
+### 15.8 DBCOMPACT-Symbolflags
+
+Auf Kopien einer 458752-Byte-DB mit geloeschter langer Note wurden NSFDbCompactExtended-Optionen getestet: 0 (base), DBCOMPACT_RECOVER_SPACE_ONLY=0x400000, DBCOMPACT_RECOVER_ALL_SPACE=0x4000000, ENABLE_FORM_BKT_OPT=0x20000, NO_INPLACE=0x100, NO_INDEXES=1. base/RECOVER_ONLY/RECOVER_ALL blieben 458752 (Aenderungen 0/18/27 Bytes), form_bkt und no_inplace meldeten Zielgroesse393216, Datei blieb aber458752 (viele Body-Aenderungen), noindexes wurde327680. RECOVER_SPACE_ONLY aenderte nur 18 Bytes: u.a. DBINFO-Checksummen/Zeiten, Superblock-Header/Body Bytes bei 0x25e0/0x115e0/0x40012/0x40038/0x400fc; RECOVER_ALL 27 Bytes. Die Bitmap-Korrektur allein veraendert also wenige Bytes in mehreren Kopien/Orten; kein vollstaendiges Bitmap-Verstaendnis, aber ein stark eingegrenzter Differenzfall.
