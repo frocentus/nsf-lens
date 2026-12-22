@@ -13,6 +13,7 @@ fn exercise(db: &nsf_core::Database) {
         for file in db.file_objects(&note) {
             let _ = db.read_file_object(&file);
         }
+        let _ = db.rich_text(&note);
         for entity in db.mime_content(&note).entities {
             if let Ok(data) = db.read_mime_entity(&entity) {
                 let _ = entity.text(&data);

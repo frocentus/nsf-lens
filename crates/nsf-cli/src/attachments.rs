@@ -6,7 +6,8 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use nsf_core::{
-    Database, FileCompression, FileObject, MimeEntity, MimeKind, MimeSource, ResolvedNote,
+    AttachmentKind, Database, FileCompression, FileObject, MimeEntity, MimeKind, MimeSource,
+    ResolvedNote,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -54,6 +55,8 @@ pub enum Selection {
     Files,
     /// Every MIME part.
     MimeParts,
+    /// Images embedded in rich text.
+    Images,
 }
 
 /// Read the selected content of the selected notes. With `target` it is written
@@ -93,6 +96,25 @@ pub fn run(
                 let data = db.read_file_object(&file).map_err(|e| e.to_string());
                 out.add(describe(&file), n, &file.name, data, target)?;
             }
+        }
+        if selection == Selection::Images {
+            for field in db.rich_text(n) {
+                let images = field
+                    .attachments
+                    .into_iter()
+                    .filter(|a| a.kind == AttachmentKind::Image);
+                for image in images {
+                    let name = format!("{}_{}", field.item_name, image.name);
+                    let row =
+                        json!({ "name": name, "source": "rich_text", "item": field.item_name });
+                    let data = match image.complete {
+                        true => Ok(image.data),
+                        false => Err("image data is incomplete".to_string()),
+                    };
+                    out.add(row, n, &name, data, target)?;
+                }
+            }
+            continue;
         }
         let mime = db.mime_content(n);
         for (number, entity) in mime.entities.iter().enumerate() {

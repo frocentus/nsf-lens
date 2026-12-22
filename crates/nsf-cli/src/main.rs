@@ -94,6 +94,23 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List the images embedded in rich text, or extract them.
+    ///
+    /// Includes the images of design elements unless --documents-only is given.
+    Images {
+        path: PathBuf,
+        /// Only this note: RRV identifier, decimal or 0x-prefixed hex.
+        #[arg(long)]
+        note: Option<String>,
+        /// Only notes whose class has the DOCUMENT bit (0x0001).
+        #[arg(long)]
+        documents_only: bool,
+        /// Write the images to DIR/<note id>/<name>. DIR must be new or empty.
+        #[arg(long, value_name = "DIR")]
+        extract: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// List the MIME parts of notes, or extract them.
     ///
     /// Text parts are written in their original character set; `export` and
@@ -293,7 +310,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 })?;
             let bdb = db.bucket_descriptor_block().ok().flatten();
             let walk = db.note_fields_walk(found);
-            let content = db.note_content(found);
+            let content = db.rich_text(found);
             let files = db.file_objects(found);
             let mime = db.mime_content(found);
             if json {
@@ -327,7 +344,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     "item_walk_stop": walk.stop,
                     "unreached": walk.unreached,
                     "non_summary_object_resolved": db.non_summary_object(found).is_some(),
-                    "content": content,
+                    "rich_text": content,
                     "mime": attachments::mime_json(&db, found),
                     "attached_files": files.iter().map(attachments::describe).collect::<Vec<_>>(),
                 }))
@@ -410,9 +427,17 @@ fn run(cli: Cli) -> Result<(), String> {
                         ns.len()
                     );
                 } else if found.header.non_summary_data_size > 0 {
+                    // Small values are stored behind the summary values.
+                    let read = matches!(walk.stop, nsf_core::ItemWalkStop::Complete)
+                        && walk.unreached.is_empty();
                     println!(
-                        "\nNon-summary data: declared {} bytes but not resolved/verified",
-                        found.header.non_summary_data_size
+                        "\nNon-summary data: {} bytes, {}",
+                        found.header.non_summary_data_size,
+                        if read {
+                            "stored in the note record"
+                        } else {
+                            "not resolved/verified"
+                        }
                     );
                 }
                 if !files.is_empty() {
@@ -446,13 +471,16 @@ fn run(cli: Cli) -> Result<(), String> {
                         println!("Message text ({kind}):\n{}", clip(&text, limit));
                     }
                 }
-                if let Some(content) = content {
+                for field in &content {
                     println!(
-                        "CD records: {} | attachments referenced: {}",
-                        content.cd_record_count,
-                        content.attachments.len()
+                        "\nRich text {}: {} record(s)",
+                        attachments::printable(&field.item_name),
+                        field.record_count
                     );
-                    for a in &content.attachments {
+                    if field.unread_bytes > 0 {
+                        println!("  INCOMPLETE: {} bytes not read", field.unread_bytes);
+                    }
+                    for a in &field.attachments {
                         let name = attachments::printable(&a.name);
                         match a.kind {
                             AttachmentKind::Image => {
@@ -461,13 +489,9 @@ fn run(cli: Cli) -> Result<(), String> {
                             AttachmentKind::File => println!("  file: {name}"),
                         }
                     }
-                    if !content.body_text.is_empty() {
-                        let body = if full_body || max_chars == 0 {
-                            content.body_text.clone()
-                        } else {
-                            clip(&content.body_text, max_chars)
-                        };
-                        println!("Body:\n{body}");
+                    if !field.text.trim().is_empty() {
+                        let limit = if full_body { 0 } else { max_chars };
+                        println!("{}", clip(field.text.trim_matches('\n'), limit));
                     }
                 }
                 Ok(())
@@ -573,50 +597,72 @@ fn run(cli: Cli) -> Result<(), String> {
             documents_only,
             extract,
             json,
-        } => {
-            let bytes = read_file(&path)?;
-            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let note = note.as_deref().map(parse_id).transpose()?;
-            let found = attachments::run(
-                &db,
-                Selection::Files,
-                note,
-                documents_only,
-                extract.as_deref(),
-            )
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-            let total = found.rows.len();
-            if json {
-                print_json(&json!({
-                    "path": path.display().to_string(),
-                    "attachments": found.rows,
-                    "failed": found.failed,
-                }))?;
-            } else {
-                for row in &found.rows {
-                    let text = |key: &str| row[key].as_str().unwrap_or("");
-                    println!(
-                        "0x{}  {:>12}  {}  {}",
-                        text("note_id"),
-                        row["size"],
-                        attachments::printable(text("name")),
-                        match row["error"].as_str() {
-                            Some(e) => format!("NOT READ: {e}"),
-                            None => format!("sha256 {}", text("sha256")),
-                        }
-                    );
-                }
-                println!("{total} attachment(s), {} not read", found.failed);
-            }
-            if found.failed > 0 {
-                return Err(format!(
-                    "{} of {total} attachment(s) could not be read",
-                    found.failed
-                ));
-            }
-            Ok(())
-        }
+        } => list_files(&path, Selection::Files, note, documents_only, extract, json),
+        Command::Images {
+            path,
+            note,
+            documents_only,
+            extract,
+            json,
+        } => list_files(
+            &path,
+            Selection::Images,
+            note,
+            documents_only,
+            extract,
+            json,
+        ),
     }
+}
+
+/// The `attachments` and `images` commands.
+fn list_files(
+    path: &Path,
+    selection: Selection,
+    note: Option<String>,
+    documents_only: bool,
+    extract: Option<PathBuf>,
+    json: bool,
+) -> Result<(), String> {
+    let (key, what) = match selection {
+        Selection::Images => ("images", "image(s)"),
+        _ => ("attachments", "attachment(s)"),
+    };
+    let bytes = read_file(path)?;
+    let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let note = note.as_deref().map(parse_id).transpose()?;
+    let found = attachments::run(&db, selection, note, documents_only, extract.as_deref())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let total = found.rows.len();
+    if json {
+        print_json(&json!({
+            "path": path.display().to_string(),
+            key: found.rows,
+            "failed": found.failed,
+        }))?;
+    } else {
+        for row in &found.rows {
+            let text = |key: &str| row[key].as_str().unwrap_or("");
+            println!(
+                "0x{}  {:>12}  {}  {}",
+                text("note_id"),
+                row["size"],
+                attachments::printable(text("name")),
+                match row["error"].as_str() {
+                    Some(e) => format!("NOT READ: {e}"),
+                    None => format!("sha256 {}", text("sha256")),
+                }
+            );
+        }
+        println!("{total} {what}, {} not read", found.failed);
+    }
+    if found.failed > 0 {
+        return Err(format!(
+            "{} of {total} {what} could not be read",
+            found.failed
+        ));
+    }
+    Ok(())
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {

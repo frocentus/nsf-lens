@@ -22,7 +22,8 @@ einem fertigen Produkt oder einem NSF-Writer.
 - identitätsgeprüfte Note-Enumeration (`RRV-Kennung == Note-Header-Kennung`),
 - typisierte Felder (Text, Textliste, Zahl, Datum/Zeitraum, Formel, …),
 - HTML-/Non-Summary-Felder, adaptive Item-Zuordnung bei unzuverlässigen Flags,
-- CD-Stream: Rich-Text und eingebettete Bilder (provisorisch),
+- Rich-Text je Feld: Text, eingebettete Bilder, Dateiverweise,
+- komprimierte Werte (Design- und Dokumentkomprimierung),
 - klare Meldungen für nicht lesbare/vermutlich verschlüsselte Container.
 
 `nsf-lens` ist die CLI dazu:
@@ -34,6 +35,9 @@ nsf-lens notes <datei.nsf> [--documents-only] [--limit N] [--json]
 nsf-lens show <datei.nsf> <rrv-id dezimal|0xhex> [--json] [--full-body]
 nsf-lens fields <datei.nsf>
 nsf-lens export <datei.nsf> [--output datei.json] [--all-notes]
+nsf-lens attachments <datei.nsf> [--extract DIR] [--note ID] [--documents-only] [--json]
+nsf-lens mime <datei.nsf> [--extract DIR] [--note ID] [--documents-only] [--json]
+nsf-lens images <datei.nsf> [--extract DIR] [--note ID] [--documents-only] [--json]
 ```
 
 ## Schnellstart
@@ -56,6 +60,7 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 .\target\release\nsf-lens.exe show corpus\fixtures\help145_client.nsf 0x8FA
 .\target\release\nsf-lens.exe attachments corpus\fixtures\mail145.ntf --extract out\anhaenge
 .\target\release\nsf-lens.exe mime mail.nsf --extract out\mime
+.\target\release\nsf-lens.exe images corpus\fixtures\mail145.ntf --extract out\bilder
 ```
 
 `show --json` liefert strukturierte Feldinformationen; `--max-chars 0` hebt die
@@ -69,6 +74,10 @@ schränken die Auswahl ein. Ist ein Anhang nicht lesbar, endet der Befehl mit Fe
 `mime` listet mit denselben Optionen alle Teile von MIME-Mails (Texte, HTML,
 Dateien). Textteile werden im ursprünglichen Zeichensatz geschrieben; `show` und
 `export` wandeln sie nach UTF-8 um.
+`images` listet mit denselben Optionen die Bilder aus Rich-Text-Feldern, ohne
+`--documents-only` auch die von Gestaltungselementen.
+`show` und `export` (Schlüssel `rich_text`) geben jedes Rich-Text-Feld einzeln aus.
+Tabellenzellen trennt ein Tabulator, Tabellenzeilen ein Zeilenumbruch.
 
 **Wichtig:** Das sind lokale Testdaten. `corpus/`, `out/` und `references/` sind
 gitignoriert; die Dokumentation enthält nur Zähler und technische IDs, keine
@@ -111,6 +120,11 @@ selbst als unaufgelöst gemeldet (`alog4.ntf`), 0 unerklärt. Details:
 
 Dateianhänge werden gelesen, unkomprimiert sowie mit Huffman und LZ1: **208 von
 208** haben denselben SHA-256 wie die von Notes extrahierte Datei (Abschnitt 17).
+
+Rich-Text: Alle **10.023** verglichenen Items haben dieselben CD-Records wie in
+Notes, und alle **2.761** von Notes als DXL exportierten Bilder sind bytegleich.
+Texte unterscheiden sich höchstens in Leerzeichen, Tabulatoren und Umbrüchen
+(Abschnitt 19).
 
 ### Ursache der früheren Roh-/API-Abweichung: Nibble-Schicht geklärt
 
@@ -225,7 +239,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 40 Unit-Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 59 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -255,8 +269,9 @@ Varianten lief ohne Panic.
 - **Non-Summary-Buckets:** Werte mit Slot-Adresse (`0x81……`, bisher nur in
   `alog4.ntf`, ODS 43) werden als `value_in_non_summary` gemeldet, nicht gelesen.
 - **Anhänge:** Verschlüsselte Dateien werden als solche gemeldet, nicht gelesen.
-  Das ältere Objektformat (Signatur `0x0007`, vor ODS 43) wird nicht extrahiert. Eingebettete Bilder werden gesammelt, ihre Bytes
-  sind noch nicht gegen Notes geprüft.
+  Das ältere Objektformat (Signatur `0x0007`, vor ODS 43) wird nicht extrahiert.
+- **Rich-Text:** Ausgegeben werden Text, Bilder und Dateiverweise. Schriftstile,
+  Links, Abschnitte und alte Notes-Bitmaps werden nicht ausgewertet.
 - **MIME:** Verschlüsselte Teile (`$SealData`) werden gemeldet, nicht gelesen.
   Gemeinsam genutzte Objekte (Flag 8) werden als nicht unterstützt gemeldet.
 - **Kein Fuzzing abgeschlossen.** Truncation-/Einheitentests sind vorhanden; ein

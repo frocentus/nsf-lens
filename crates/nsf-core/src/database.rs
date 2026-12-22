@@ -6,11 +6,11 @@ use std::sync::OnceLock;
 use crate::attachment::{decode_payload, object_payload, AttachmentError, FileObject};
 use crate::bdb::Bdb;
 use crate::bucket::Bucket;
-use crate::cd::parse_cd;
+use crate::cd::{parse_rich_text, walk_cd};
 use crate::header::{BdbSlot, DbHeader, Info2};
 use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
-    ItemWalkStop, ITEM_SEALED,
+    ItemWalkStop, ITEM_COMPRESSED, ITEM_PLACEHOLDER, ITEM_SEALED,
 };
 use crate::lmbcs::try_decode_lmbcs;
 use crate::mime::{decode_transfer, Collector, MimeContent, MimeEntity, MimeError, MimePart};
@@ -20,7 +20,7 @@ use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
     select_freshest, SummaryBucketDescriptor, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN,
 };
-use crate::{Error, FieldKind, MimeKind, MimeSource, NoteContent, Result};
+use crate::{Error, FieldKind, MimeKind, MimeSource, Result, RichText};
 
 /// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
 /// timestamp-shaped time + two free-byte counters. Only the first u32 is used.
@@ -907,7 +907,12 @@ impl Database {
         };
         let mut invalid = 0usize;
         for item in &walk.items {
-            if item.data().is_empty() {
+            if item.type_flags & (ITEM_SEALED | ITEM_COMPRESSED) == ITEM_COMPRESSED
+                && item.is_damaged()
+            {
+                invalid += 1;
+            }
+            if item.data().is_empty() || item.type_flags & ITEM_SEALED != 0 {
                 continue;
             }
             let declared = bdb.field_kind(item.name_id);
@@ -922,9 +927,8 @@ impl Database {
                     item.as_strict_text().is_some() || item.as_multiline_text().is_some()
                 }
                 crate::FieldKind::Rfc822Text => item.as_rfc822().is_some(),
-                crate::FieldKind::MimePart => {
-                    item.type_flags & ITEM_SEALED != 0 || MimePart::parse(item.data()).is_ok()
-                }
+                crate::FieldKind::MimePart => MimePart::parse(item.data()).is_ok(),
+                crate::FieldKind::RichText => walk_cd(item.data()).unread == 0,
                 crate::FieldKind::TextList => {
                     item.data() == [0, 0] // an empty list
                         || item.as_text_list().is_some()
@@ -1104,13 +1108,33 @@ impl Database {
         Some(obj)
     }
 
-    pub fn note_content(&self, note: &ResolvedNote) -> Option<NoteContent> {
-        if self.header.uses_byte_positions() {
-            return None;
+    /// The rich text fields of a note in item order. Encrypted items are left out.
+    pub fn rich_text(&self, note: &ResolvedNote) -> Vec<RichText> {
+        let Ok(Some(bdb)) = self.bucket_descriptor_block() else {
+            return Vec::new();
+        };
+        let items = self.note_items_walk(note).items;
+        let mut fields: Vec<(u16, Vec<&[u8]>)> = Vec::new();
+        for item in &items {
+            if item.effective_kind(bdb.field_kind(item.name_id)) != FieldKind::RichText
+                || item.type_flags & (ITEM_SEALED | ITEM_PLACEHOLDER) != 0
+            {
+                continue;
+            }
+            match fields.iter_mut().find(|(id, _)| *id == item.name_id) {
+                Some((_, values)) => values.push(item.data()),
+                None => fields.push((item.name_id, vec![item.data()])),
+            }
         }
-        let obj = self.non_summary_object(note)?;
-        let content = parse_cd(obj, u64::from(note.header.non_summary_data_identifier) << 8);
-        (!content.is_empty()).then_some(content)
+        fields
+            .iter()
+            .map(|(id, values)| {
+                let mut field = parse_rich_text(bdb.name(*id).unwrap_or_default(), values);
+                let damaged = items.iter().filter(|i| i.name_id == *id && i.is_damaged());
+                field.unread_bytes += damaged.map(|i| i.value.len()).sum::<usize>();
+                field
+            })
+            .collect()
     }
 
     /// The files attached to a note, from its `$FILE` items. A `$FILE` item

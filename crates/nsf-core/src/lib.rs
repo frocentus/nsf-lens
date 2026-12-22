@@ -30,7 +30,7 @@ mod time;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
-pub use cd::{walk_cd, Attachment, AttachmentKind, CdRecord, NoteContent};
+pub use cd::{parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, RichText};
 pub use cx::{
     compress_cx_chain_literals, compress_cx_chain_runs, compress_cx_literals, compress_cx_runs,
     decompress_cx, decompress_cx_chain,
@@ -43,8 +43,8 @@ pub use error::{Error, Result};
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
-    ItemWalk, ItemWalkStop, NoteItem, Rfc822Value, UnreachedReason, ITEM_NO_TYPE_WORD,
-    ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
+    ItemWalk, ItemWalkStop, NoteItem, Rfc822Value, UnreachedReason, ITEM_COMPRESSED,
+    ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 pub use lmbcs::{decode_lmbcs, try_decode_lmbcs};
 pub use mime::{MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};

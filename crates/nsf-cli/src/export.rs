@@ -72,6 +72,7 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
                 "raw_length": item.value.len(),
                 "value_offset": (item.value.as_ptr() as usize)
                     .checked_sub(buffer_start),
+                "damaged": item.is_damaged(),
                 "value": export_value(item, kind),
             }));
         }
@@ -82,6 +83,7 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
             "note_class": note.header.note_class,
             "form": form,
             "fields": fields,
+            "rich_text": db.rich_text(note),
             "mime": crate::attachments::mime_json(db, note),
             "attached_files": db
                 .file_objects(note)

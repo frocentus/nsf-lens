@@ -1056,3 +1056,77 @@ MIME-Dateien, dazu 20.000 beschädigte MIME-Items: 0 Panics.
 
 - Gemeinsam genutzte Objekte (Flag 8) und Teile vom Typ 4: kein Testfall vorhanden.
 - HTML-Items mit 76 führenden Nullbytes gibt `export` als Rohwert aus.
+
+## 19. Rich-Text (2026-12-22)
+
+### 19.1 Gefundene Fehler
+
+- Absätze wurden nie erkannt: Der Leser suchte `0x6D` (`CDDECSFIELD`) statt `0x81`
+  und brach stattdessen nach jedem Textlauf um.
+- Er las das Non-Summary-Objekt als einen einzigen Strom statt je Item.
+- **Komprimierte Werte** (Flag `0x8000`) wurden ohne Meldung als Rohbytes
+  ausgegeben. Im Korpus betrifft das nur `mail145.ntf`. Das Format wurde an
+  1.230 Wertpaaren (gespeichert und von Notes entpackt) bestätigt.
+- `show` nannte gelesene Werte „not resolved“, wenn sie im Note-Record liegen.
+
+### 19.2 Testdatei mit bekanntem Inhalt
+
+`scripts/create-richtext-seed.ps1` legt zehn Dokumente an: Umlaute und andere
+Schriften, Stilwechsel, Umbrüche, eine Tabelle, ein Text aus 4.000 Absätzen
+(sieben Items), ein leeres Feld und vier Bilder (GIF, JPEG, PNG). Eine zweite Kopie
+wurde mit `ncompact -c -n -v` komprimiert.
+
+| Prüfung | unkomprimiert | komprimiert |
+|---|---:|---:|
+| Texte gegen die Vorgabe | 10/10 | 10/10 |
+| Bilder gegen die Vorgabe (SHA-256) | 4/4 | 4/4 |
+
+Umbrüche am Textende zählen bei diesem Vergleich nicht.
+
+### 19.3 Vergleich mit Notes
+
+`scripts/richtext-oracle.ps1` lässt Notes die CD-Records aller Rich-Text-Items
+durchlaufen und den Text umwandeln. Verglichen wird je Item, mit SHA-256 über alle
+Records, in den 18 Korpusdateien und beiden Testdateien, für alle Notes-Klassen:
+
+| Prüfung | Items |
+|---|---:|
+| verglichen | 10.023 |
+| CD-Records bytegleich | 10.023 |
+| Text zeichengleich | 9.118 (davon 1.631 nicht leer) |
+| Text nur in Leerraum verschieden | 905 |
+| Text sonst verschieden | 0 |
+
+Alle 905 Abweichungen betreffen Felder mit Tabellen: 811 Items enthalten selbst
+Tabellen-Records, bei den übrigen 94 (15 Masken) beginnt die Tabelle in einem
+anderen Item desselben Felds. Notes füllt Tabellen mit zusätzlichen Tabulatoren
+und Umbrüchen auf; das wird nicht nachgebildet.
+
+Nicht verglichen: 50 Notes, die Notes nicht öffnet, und neun Notes in
+`alog4.ntf` mit Werten, die der Leser als ungelesen meldet (Abschnitt 16).
+
+`scripts/images-oracle.ps1` exportiert die Notes als DXL und vergleicht jedes Bild:
+
+| Prüfung | Bilder |
+|---|---:|
+| in DXL enthalten | 2.761 |
+| davon bytegleich gelesen | 2.761 |
+| zusätzlich gelesen | 513 |
+
+Die zusätzlichen Bilder stehen in Items `$ImageData0000` bis `$ImageData0007`, die
+der DXL-Vergleich nicht erfasst. Ihre Records sind bytegleich mit Notes, und Größe
+und Segmentzahl passen zum Header.
+
+Alle 23 Dateiverweise im Text nennen eine Datei, die an derselben Note hängt.
+
+### 19.4 Regression
+
+Werte (568, 333, 190), Anhänge (208/208) und MIME (59/59) sind unverändert. Von
+8.863 Notes unterscheiden sich 294 vom vorigen Stand, alle in `mail145.ntf` und nur
+in komprimierten Items (1.422 Werte). Robustheit: 684 Fälle im Korpus, 152 mit den
+vier Testdateien und 20.000 beschädigte CD-Ströme, 0 Panics.
+
+### 19.5 Offen
+
+- Stile, Links, Abschnitte und alte Notes-Bitmaps (`0x95` bis `0x98`) werden nicht
+  ausgewertet.

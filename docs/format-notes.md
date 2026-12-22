@@ -125,17 +125,37 @@ empirisch (aus der Sherlock-Baseline übernommen):
 - Lange HTML-Werte (`0x0015`) stehen in mehreren gleichnamigen Items; das erste
   beginnt mit 76 Nullbytes, das letzte endet mit einem.
 
+## Komprimierte Werte
+
+Mit Design- oder Dokumentkomprimierung tragen Items das Flag `0x8000`. Der
+gespeicherte Wert besteht dann aus
+
+- dem Typwort (`u16`), sofern Flag `0x0008` es nicht ausschließt,
+- `u32` Originalgröße, einschließlich des Typworts, falls vorhanden,
+- einem CX-Strom, wie ihn auch Superblock und BDB verwenden.
+
+Passt die Größe nach dem Entpacken nicht, gilt der Wert als beschädigt.
+
 ## Rich-Text / CD-Stream
 
-- Der Non-Summary-Objekt-Payload beginnt typischerweise mit CD-Records ab
-  Objekt-Offset `0x44` (68 Byte).
+- Jedes Item vom Typ `0x0001` enthält eine eigene Folge vollständiger CD-Records.
+  Lange Felder verteilen sich auf mehrere gleichnamige Items; ihre Records werden
+  aneinandergehängt. Auch Tabellen können über Itemgrenzen reichen.
 - Record-Rahmung: `[sig:u8][0xFF][u16 len]` (4 Byte), `[sig:u8][0x00][u32 len]`
   (6 Byte) oder `[sig:u8][len:u8]` (2 Byte). `len` schließt den Header ein;
   Records sind auf gerade Grenzen ausgerichtet.
-- `CDTEXT` (Sig `0x85`): erste 4 Byte FONTID, danach Text (hier ASCII-basiert).
-  `CDPARAGRAPH` (`0x6D`) erzeugt einen Absatzumbruch. Images: Header `0x7D`,
-  Segmente `0x7C` (Größe `u16` bei +0, Daten ab +4). Datei-Hotspots `0xA9` mit
-  Typ 4 liefern nur einen Namen; die Bytes stehen im `$FILE`-Objekt.
+- `CDTEXT` (`0x85`): 4 Byte FONTID, danach LMBCS. NUL steht für einen
+  Zeilenumbruch. Ein Record ist ein Textlauf mit einheitlichem Stil, kein Absatz.
+- `CDPARAGRAPH` (`0x81`) beginnt einen Absatz. `0x6D` ist entgegen früherer
+  Annahme kein Absatz, sondern `CDDECSFIELD`.
+- Tabellen: `0xA3` Beginn, `0xA4` Zelle (`u8` Zeile, `u8` Spalte), `0xA5` Ende.
+- Bilder: Header `0x7D` (`u16` Typ, Breite, Höhe; `u32` Größe, Segmentzahl),
+  Segmente `0x7C` (`u16` Datengröße, `u16` Segmentgröße, Daten). Größe und
+  Segmentzahl können beide null sein, obwohl Segmente folgen. Header mit Größe
+  null und ohne Segmente sind häufig (1.199 im Korpus) und enthalten kein Bild.
+- Datei-Hotspots `0xA9` mit Typ 4 liefern nur einen Namen; die Bytes stehen im
+  `$FILE`-Objekt.
+- Leere Platzhalter-Items (Flag `0x0100`) führt Notes nicht als Rich-Text auf.
 
 ## Dateianhänge
 

@@ -1,5 +1,8 @@
 //! Note item descriptors and summary values.
 
+use std::sync::OnceLock;
+
+use crate::cx::decompress_cx;
 use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
 use crate::reader::{u16_at, u32_at};
 use crate::time::Timedate;
@@ -15,6 +18,9 @@ pub const ITEM_SEALED: u16 = 0x0010;
 /// The value is bare data of the UNK-declared kind instead of carrying a type word.
 pub const ITEM_NO_TYPE_WORD: u16 = 0x0008;
 pub const ITEM_PLACEHOLDER: u16 = 0x0100;
+/// The value is stored compressed: type word (unless `ITEM_NO_TYPE_WORD`), `u32`
+/// original size including that type word, CX stream. Not in the C API.
+pub const ITEM_COMPRESSED: u16 = 0x8000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,11 +122,14 @@ pub enum Rfc822Value {
     Time(Timedate),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct NoteItem<'a> {
     pub name_id: u16,
     pub type_flags: u16,
+    /// The value as stored; see [`Self::data`] for its content.
     pub value: &'a [u8],
+    /// Decompressed value, filled on first use; `None` if it is damaged.
+    unpacked: OnceLock<Option<Vec<u8>>>,
 }
 
 fn is_empty_type_word(v: u16) -> bool {
@@ -149,6 +158,15 @@ fn hex_summary(bytes: &[u8]) -> String {
 }
 
 impl<'a> NoteItem<'a> {
+    pub fn new(name_id: u16, type_flags: u16, value: &'a [u8]) -> Self {
+        Self {
+            name_id,
+            type_flags,
+            value,
+            unpacked: OnceLock::new(),
+        }
+    }
+
     /// Value's own type word when flag `ITEM_NO_TYPE_WORD` is clear and the
     /// first two bytes are a known Notes data type.
     pub fn type_word(&self) -> Option<u16> {
@@ -163,12 +181,40 @@ impl<'a> NoteItem<'a> {
         FieldKind::from_type_word(w).map(|_| w)
     }
 
-    pub fn data(&self) -> &'a [u8] {
+    /// The value without type word, decompressed if necessary. Empty if a
+    /// compressed value is damaged; see [`Self::is_damaged`].
+    pub fn data(&self) -> &[u8] {
+        if self.type_flags & ITEM_COMPRESSED != 0 {
+            self.unpacked().unwrap_or_default()
+        } else {
+            self.stored_data()
+        }
+    }
+
+    /// Is this a compressed value that cannot be decompressed?
+    pub fn is_damaged(&self) -> bool {
+        self.type_flags & ITEM_COMPRESSED != 0 && self.unpacked().is_none()
+    }
+
+    fn stored_data(&self) -> &'a [u8] {
         if self.type_word().is_some() {
             &self.value[2..]
         } else {
             self.value
         }
+    }
+
+    fn unpacked(&self) -> Option<&[u8]> {
+        self.unpacked
+            .get_or_init(|| {
+                let stored = self.stored_data();
+                let type_word = self.value.len() - stored.len();
+                let size = u32_at(stored.get(..4)?, 0) as usize;
+                let size = size.checked_sub(type_word)?;
+                let data = decompress_cx(&stored[4..], size).ok()?;
+                (data.len() == size).then_some(data)
+            })
+            .as_deref()
     }
 
     pub fn effective_kind(&self, field: FieldKind) -> FieldKind {
@@ -177,12 +223,13 @@ impl<'a> NoteItem<'a> {
             .unwrap_or(field)
     }
 
-    fn bare(&self) -> Self {
-        Self {
-            name_id: self.name_id,
-            type_flags: self.type_flags | ITEM_NO_TYPE_WORD,
-            value: self.data(),
-        }
+    fn bare(&self) -> NoteItem<'_> {
+        self.with_value(self.data())
+    }
+
+    fn with_value<'b>(&self, value: &'b [u8]) -> NoteItem<'b> {
+        let flags = (self.type_flags | ITEM_NO_TYPE_WORD) & !ITEM_COMPRESSED;
+        NoteItem::new(self.name_id, flags, value)
     }
 
     pub fn as_text_list(&self) -> Option<Vec<String>> {
@@ -253,10 +300,7 @@ impl<'a> NoteItem<'a> {
         if DESCRIPTOR_LEN + lengths.iter().sum::<usize>() != v.len() {
             return None;
         }
-        let native = Self {
-            value: &v[DESCRIPTOR_LEN..DESCRIPTOR_LEN + lengths[0]],
-            ..self.bare()
-        };
+        let native = self.with_value(&v[DESCRIPTOR_LEN..DESCRIPTOR_LEN + lengths[0]]);
         let flags = u32_at(v, 2);
         if flags & FORMAT_MASK == FORMAT_DATE {
             native.as_timestamp().map(Rfc822Value::Time)
@@ -379,7 +423,10 @@ impl<'a> NoteItem<'a> {
         if self.value.len() == 2 && is_empty_type_word(u16_at(self.value, 0)) {
             return String::new();
         }
-        if self.type_word().is_some() {
+        if self.is_damaged() {
+            return "(damaged compressed value)".into();
+        }
+        if self.type_word().is_some() || self.type_flags & ITEM_COMPRESSED != 0 {
             return self.bare().render(self.effective_kind(kind));
         }
         match kind {
@@ -609,11 +656,7 @@ pub fn walk_items_at<'a>(
             }
         };
         match value {
-            Some(value) => items.push(NoteItem {
-                name_id,
-                type_flags,
-                value,
-            }),
+            Some(value) => items.push(NoteItem::new(name_id, type_flags, value)),
             None => unreached.push(UnreachedItem {
                 name_id,
                 flags: type_flags,
@@ -779,11 +822,7 @@ pub fn walk_items_adaptive<'a>(
                         None
                     };
                     match value {
-                        Some(value) => items.push(NoteItem {
-                            name_id,
-                            type_flags,
-                            value,
-                        }),
+                        Some(value) => items.push(NoteItem::new(name_id, type_flags, value)),
                         None => {
                             if stop == ItemWalkStop::Complete {
                                 stop = ItemWalkStop::ValueOverrunsRecord {
@@ -927,7 +966,7 @@ mod tests {
         value.extend_from_slice(b"hello");
         let rec = record(ITEM_SUMMARY, &value);
         let w = walk_items_at(&rec, 1, crate::note::NOTE_HEADER_LEN, None);
-        let it = w.items[0];
+        let it = &w.items[0];
         assert_eq!(it.type_word(), Some(0x0500));
         assert_eq!(it.render(FieldKind::Unknown), "hello");
     }
@@ -992,5 +1031,32 @@ mod tests {
         assert_eq!(w.items.len(), 2);
         assert_eq!(w.items[0].as_text(), "abc");
         assert_eq!(w.items[1].as_text(), "def");
+    }
+
+    #[test]
+    fn compressed_values_are_unpacked_and_checked() {
+        let stream = crate::cx::compress_cx_runs(b"Text mit      Luecken");
+        let bare = [&21u32.to_le_bytes(), &stream[..]].concat();
+        let flags = ITEM_COMPRESSED | ITEM_NO_TYPE_WORD;
+        let item = NoteItem::new(1, flags, &bare);
+        assert_eq!(item.data(), b"Text mit      Luecken");
+        assert_eq!(item.render(FieldKind::Text), "Text mit      Luecken");
+        // With a type word, which stays uncompressed and counts for the size.
+        let typed = [&[0, 5], &23u32.to_le_bytes()[..], &stream].concat();
+        let item = NoteItem::new(1, ITEM_COMPRESSED, &typed);
+        assert_eq!(item.effective_kind(FieldKind::Unknown), FieldKind::Text);
+        assert_eq!(item.data(), b"Text mit      Luecken");
+        assert!(!item.is_damaged());
+
+        for damaged in [
+            &bare[..3],
+            &bare[..12],
+            &[&22u32.to_le_bytes(), &stream[..]].concat(),
+        ] {
+            let item = NoteItem::new(1, flags, damaged);
+            assert!(item.is_damaged());
+            assert!(item.data().is_empty());
+            assert_eq!(item.render(FieldKind::Text), "(damaged compressed value)");
+        }
     }
 }

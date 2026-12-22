@@ -153,7 +153,7 @@ mit Hash-/Backup-Nachweis und Notes-Öffnungstest.
 | H2 RRV → Bucket/Slot → Note mit Identitätsprüfung | **bestätigt** | 17 lesbare Ausgangs-Fixtures: nach Nibble-Decodierung 7.235 verifizierte Notes aus 7.860 RRV-Einträgen (Sherlock-Baseline ohne Decoding: 7.184). Nach Entschlüsselung zusätzlich 41 + 20 Live-Dokumente, NoteID-Mengen deckungsgleich mit Notes COM. |
 | H3 Feldnamen aus BDB/UNK | **bestätigt** | 108 bzw. 85 Feldnamen in den entschlüsselten Anwendungs-DBs; typische Formulare und Werte stimmen mit COM überein. |
 | H4 Items typisiert und direkt lesbar | **bestätigt nach Korrektur** | 7.235 von 7.235 Notes (100 %) mit vollständigem Item-Walk. `ITEM_SUMMARY` allein reicht nicht: Inline-/Non-Summary-Layout muss über Offset/Größen abgeglichen werden; Itemanzahl im Header kann veraltet sein. |
-| H5 Rich-Text/Anhänge über CD-Stream | **teilweise bestätigt** | Text eines Help-Dokuments stimmt nach Whitespace-/®-Normalisierung exakt mit `NotesItem.Text` überein (871 Zeichen). Eingebettete Bilder werden gesammelt. `$FILE`-Anhänge (unkomprimiert, Huffman, LZ1) sind **bestätigt**: 208/208 per SHA-256 gegen Notes. |
+| H5 Rich-Text/Anhänge über CD-Stream | **bestätigt** | 10.023 Rich-Text-Items haben dieselben CD-Records wie in Notes, Texte weichen nur in Leerraum ab; 2.761/2.761 Bilder sind bytegleich. `$FILE`-Anhänge (unkomprimiert, Huffman, LZ1) sind **bestätigt**: 208/208 per SHA-256 gegen Notes. |
 | H6 Notes COM als Oracle | **bestätigt mit Korrektur** | Nicht `Notes.NotesSession`, sondern `New-Object -Com 'Lotus.NotesSession'` + `.Initialize()` funktioniert in Windows PowerShell. |
 | H7 Schreiben separat | **bestätigt** | Kein NSF-Writer implementiert. Nach Entschlüsselung war ein Notes-seitiges `db.Compact()` nötig, bevor die Dokument-RRV vollständig auf Platte war. Siehe Writer-Roadmap. |
 
@@ -298,8 +298,8 @@ Reihenfolge ab hier – Lesen vor Schreiben:
    `docs/validation.md`, Abschnitt 17. Die als `not_a_note_record` gemeldeten
    RRV-Einträge sind Objekte (Signatur `0x001B`).
 2. **Non-Summary-Buckets** (Slot-Adresse `0x81……`), Testfall `alog4.ntf`.
-3. **Rich-Text-Werte** gegen COM vergleichen. ~~MIME~~ ist erledigt, siehe
-   `docs/validation.md`, Abschnitt 18.
+3. ~~**Rich-Text- und MIME-Werte** gegen Notes vergleichen.~~ Erledigt, siehe
+   `docs/validation.md`, Abschnitte 18 und 19.
 4. **Schreiben:** LMBCS-Encoder, danach W2 weiter. Die Suche nach der
    Allocation-Bitmap ist ergebnislos geblieben; vor weiterem Aufwand klären, ob
    Notes eine Datei auch mit neu aufzubauender Bitmap akzeptiert.

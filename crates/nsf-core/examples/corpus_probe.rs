@@ -83,22 +83,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => {}
                 }
             }
-            if let Some(content) = db.note_content(note) {
-                if content.cd_record_count > 0 {
-                    cd_notes += 1;
-                    cd_records += content.cd_record_count;
-                    if content.attachments.is_empty() {
-                        continue;
+            let content = db.rich_text(note);
+            let records: usize = content.iter().map(|c| c.record_count).sum();
+            if records > 0 {
+                cd_notes += 1;
+                cd_records += records;
+                let before = attach_imgs + attach_files;
+                for a in content.iter().flat_map(|c| &c.attachments) {
+                    match a.kind {
+                        nsf_core::AttachmentKind::Image => attach_imgs += 1,
+                        nsf_core::AttachmentKind::File => attach_files += 1,
                     }
-                    attach_notes += 1;
-                    for a in content.attachments {
-                        match a.kind {
-                            nsf_core::AttachmentKind::Image => attach_imgs += 1,
-                            nsf_core::AttachmentKind::File => attach_files += 1,
-                        }
-                        attach_bytes += a.data.len();
-                    }
+                    attach_bytes += a.data.len();
                 }
+                attach_notes += usize::from(attach_imgs + attach_files > before);
             }
         }
         let status = match inspect.status {
