@@ -301,6 +301,6 @@ Reihenfolge ab hier – Lesen vor Schreiben:
    Erledigt, siehe `docs/validation.md`, Abschnitt 20.
 3. ~~**Rich-Text- und MIME-Werte** gegen Notes vergleichen.~~ Erledigt, siehe
    `docs/validation.md`, Abschnitte 18 und 19.
-4. **Schreiben:** LMBCS-Encoder, danach W2 weiter. Die Suche nach der
-   Allocation-Bitmap ist ergebnislos geblieben; vor weiterem Aufwand klären, ob
-   Notes eine Datei auch mit neu aufzubauender Bitmap akzeptiert.
+4. **Schreiben:** ~~LMBCS-Encoder, Allocation-Bitmap, Werte mit anderer Länge.~~
+   Erledigt für ODS 55, siehe `docs/validation.md`, Abschnitt 21. Danach: neue
+   Dokumente, dann neue Buckets (Reihenfolge in `docs/writer-roadmap.md`).

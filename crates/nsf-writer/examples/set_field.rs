@@ -1,0 +1,37 @@
+//! Changes one field in a copy of a database; the length may differ.
+//!
+//! `set_field <source.nsf> <new.nsf> <note-id-hex> <field> <text|number|list> <value>...`
+//! The source is only read and an existing output file is never overwritten.
+
+use std::io::Write as _;
+
+use nsf_writer::{set_field, FieldValue};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [source, output, note, field, kind, values @ ..] = &args[..] else {
+        return Err(
+            "usage: set_field <source> <new file> <note id> <field> <text|number|list> <value>..."
+                .into(),
+        );
+    };
+    let note = u32::from_str_radix(note.trim_start_matches("0x"), 16)?;
+    let list: Vec<&str> = values.iter().map(String::as_str).collect();
+    let value = match (kind.as_str(), &list[..]) {
+        ("text", [v]) => FieldValue::Text(v),
+        ("number", [v]) => FieldValue::Number(v.parse()?),
+        ("list", _) => FieldValue::TextList(&list),
+        _ => return Err("unknown type or wrong number of values".into()),
+    };
+    let raw = std::fs::read(source)?;
+    let db = nsf_core::Database::open(&raw)?;
+    let now = nsf_writer::edit::now()?;
+    let edited = set_field(&db, note, field, value, Some(now))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?;
+    file.write_all(&edited)?;
+    println!("wrote {} bytes to {output}", edited.len());
+    Ok(())
+}

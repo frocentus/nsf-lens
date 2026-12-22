@@ -34,6 +34,30 @@ Konstanten sind als solche markiert.
   Backreference-Tokens, `run`-kodierte Längen/Offsets, Endemarke Länge ≥ `0x102`).
   Der Superblock-Body kann aus mehreren CX-Segmenten bestehen; im Body folgt
   jedem Segment `u32` Länge voraus.
+- Notes liest beim Superblock nur Ströme, die drei Regeln einhalten: Rückverweise
+  sind höchstens 256 Byte lang, sie überlappen sich nicht mit ihrem Ziel (Abstand ≥
+  Länge), und vor der Endemarke steht ein Literal.
+- Superblock-Block: Header 100 Byte, `u32` Stromlänge, Strom, Footer 12 Byte, ohne
+  Endmarke und Auffüllung. Prüfsumme: XOR über alle `u32` von Länge und Strom, das
+  letzte Wort mit Nullen ergänzt.
+- Aufbau des Superblock-Bodys: Summary-Karte (8206 Byte), Non-Summary-Karte (8198,
+  falls vorhanden), je Bitmap ein Deskriptor (20), aktuelle Kopie des Daten-RRV-
+  Buckets, letzte Bitmap, `data_note_identifier_table`, Log geänderter Notes,
+  Ordnerverzeichnis. Die Größen stehen im Superblock-Header.
+- Daten-RRV-Bucket: Maßgeblich ist die Kopie im Body. Der Bucket in der Datei an
+  `data_rrv_position` kann veraltet sein und dann nur `FFFFFFFF` enthalten. Die
+  Prüfsumme (+18, XOR der Einträge) gilt nur in der Datei; im Body ist sie 0.
+- Allocation-Bitmap: ein Bit je 256-Byte-Seite, 0 = belegt, 1 = frei. Deskriptor:
+  +0 Seite der Bitmap in der Datei, +12 XOR-32 der Bitmap. Nur die letzte Bitmap
+  steht im Body, frühere in der Datei.
+- Log geänderter Notes: `u32` Kapazität, `u32` nächster Eintrag, `u32` höchster
+  benutzter Eintrag; danach ein Ringpuffer. Eintrag: TIMEDATE, Note-ID, `u16` Art
+  (`02` vorhandenes Dokument, `12` vorhandene Design-Note, ohne Bit `02` neu). In
+  ODS 55 ist er 94 Byte lang, mit `FFFF` bei +62 und der Originator-ID bei +66, in
+  ODS 43 nur 14 Byte.
+- Zeiten im Dateikopf: Datei-Offset 34 ist die neueste Änderungszeit aller Buckets,
+  Offset `0x88` die des neuesten Dokuments. Ansichten aktualisieren sich nur, wenn
+  beide mitgeführt werden.
 - BDB (modern): Header 66 Byte, Signatur `01 00`, Version 2, Compression 1 (CX),
   `uncompressed_size` +6, `write_count` +10, `stored_size` +14, UNK-Anzahl +26,
   UNK-Textgröße +34, RRV-Deskriptor-Anzahl +38; Footer 12 Byte. Der dekomprimierte
@@ -50,9 +74,16 @@ Konstanten sind als solche markiert.
   `10`/`11`/`12`/`13` CP932/949/950/936 (zwei Bytes; verdoppeltes Präfix = ein
   Byte), `14` UTF-16BE (`14 F6 hh` steht für Low-Byte null). `00` ist in
   Notes-Text ein Zeilenumbruch.
+- Beim Schreiben wählt Notes die Gruppe eines Zeichens in dieser Reihenfolge:
+  CP850-Byte ohne Präfix, dann `01` bis `06`, `08`, `0B`, `10` bis `13`, sonst
+  `14`. Einige Symbole überspringen `02`, einige Zeichen stehen immer in `14`.
+  Bei Griechisch, Hebräisch, Kyrillisch, CP852 und den Zwei-Byte-Gruppen kann
+  außerdem die Gruppe des vorigen Zeichens weiter gelten. Die genauen Regeln
+  stehen in `encode_lmbcs`.
 - Moderner Note-Record: Header, Itemtabelle, Inline-Werte (ggf. Non-Summary im
-  Record), dann optional 8 Byte Trailer und Auffüllung auf 4 Byte. Nach den
-  Werten bleiben also höchstens 11 Byte.
+  Record), 4 Byte je Antwortdokument und höchstens 11 unbenutzte Byte. Stehen
+  Non-Summary-Werte im Record, folgen 68 weitere Nullbytes, und
+  `non_summary_data_identifier` ist ein Offset im Record.
 - RRV-Bucket: Signatur `06`, Header-Größe `0x20`, Initial-ID bei +6; danach
   8-Byte-Einträge. Bit 31 clear: direkte Dateiposition in Seiten (leer: 0 oder
   `0x7FFFFFFF`). Bit 31 set: Bucket-Index in den unteren 24 Bit, Slot in den
@@ -75,6 +106,14 @@ empirisch (aus der Sherlock-Baseline übernommen):
 - Slot-Tabelle eines Buckets: 66-Byte-Header (`02`), `slot_count` +44,
   `footer_size` +50, `size` +6. Einträge stehen rückwärts vor dem Footer:
   `(offset: u16, size: u16)` relativ zum Bucket; RRV-Slots sind 1-basiert.
+- Weitere Header-Felder: Änderungszeit +10, Ende der Daten +40, freie Bytes +42.
+  Die Daten beginnen bei 68, Records sind auf 4 Byte ausgerichtet, freie Slots sind
+  `(0, 0)`. Frei = `size` − `footer_size` − 4 × Slots − 68 − Summe der Slotgrößen.
+- Karteneintrag: Seite, TIMEDATE bei +4, Größenklasse +12 (3 = 8, 4 = 16, 6 = 62 KB),
+  freie Bytes / 256 bei +13.
+- Je 27 Einträge haben ab Byte 14 der Seite eine Gruppe von 10 Byte: neueste Zeit,
+  größter freier Platz (+8), +9 null oder derselbe Wert. In der letzten Gruppe
+  steht 248. Bei +4 steht die neueste Zeit der Seite.
 - Die Auflösung probiert bei Gruppenmarkern zusätzlich die low nibble bzw.
   Bits 16–19 aus Nachbar-Dekriptoren. Akzeptiert wird nur eine Note, deren
   RRV-Kennung exakt der erwarteten entspricht.

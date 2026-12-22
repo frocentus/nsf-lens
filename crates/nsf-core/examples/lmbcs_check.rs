@@ -1,36 +1,64 @@
-//! Compares the LMBCS decoder with a mapping dumped by `scripts/lmbcs-oracle.ps1`.
+//! Compares the LMBCS decoder and encoder with what Notes does.
 //!
-//! `cargo run -p nsf-core --example lmbcs_check -- out/lmbcs/encode.tsv`
+//! `lmbcs_check encode.tsv [strings.tsv]`; the files come from
+//! `scripts/lmbcs-oracle.ps1` and `scripts/lmbcs-strings-oracle.ps1`.
 
-use std::collections::BTreeMap;
+use nsf_core::{decode_lmbcs, encode_lmbcs};
 
-fn main() {
-    let path = std::env::args().nth(1).expect("encode.tsv path");
-    let text = std::fs::read_to_string(path).expect("read");
-    let (mut ok, mut bad) = (0usize, BTreeMap::<u8, Vec<String>>::new());
-    for line in text.lines() {
-        let mut f = line.split('\t');
-        let cp = u32::from_str_radix(f.next().unwrap(), 16).unwrap();
-        let hex = f.next().unwrap();
-        let bytes: Vec<u8> = (0..hex.len() / 2)
-            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
-            .collect();
-        let got = nsf_core::decode_lmbcs(&bytes);
-        if got.chars().eq(char::from_u32(cp)) {
-            ok += 1;
-        } else {
-            bad.entry(bytes[0])
-                .or_default()
-                .push(format!("U+{cp:04X}={hex}->{got:?}"));
+fn bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex"))
+        .collect()
+}
+
+fn check(what: &str, rows: impl Iterator<Item = (String, Vec<u8>)>) {
+    let (mut total, mut decoded, mut encoded) = (0, 0, 0);
+    let mut examples = Vec::new();
+    for (text, lmbcs) in rows {
+        total += 1;
+        let read = decode_lmbcs(&lmbcs) == text;
+        let wrote = encode_lmbcs(&text) == lmbcs;
+        decoded += usize::from(read);
+        encoded += usize::from(wrote);
+        if !(read && wrote) && examples.len() < 8 {
+            examples.push(format!(
+                "{text:?} Notes {lmbcs:02x?} ours {:02x?}",
+                encode_lmbcs(&text)
+            ));
         }
     }
-    println!("matched {ok}");
-    for (group, list) in bad {
-        println!(
-            "group {group:02X}: {} differ, e.g. {:?} .. {:?}",
-            list.len(),
-            &list[..list.len().min(4)],
-            list.last()
+    println!("{what}: {total}, decoded alike {decoded}, encoded alike {encoded}");
+    for e in examples {
+        println!("  {e}");
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    let mut args = std::env::args().skip(1);
+    let read = |p: String| std::fs::read_to_string(p);
+    let characters = read(args.next().expect("encode.tsv path"))?;
+    check(
+        "characters",
+        characters.lines().map(|l| {
+            let mut f = l.trim_start_matches('\u{FEFF}').split('\t');
+            let c = u32::from_str_radix(f.next().expect("character"), 16).expect("hex");
+            let c = char::from_u32(c).expect("scalar");
+            (c.to_string(), bytes(f.next().expect("bytes")))
+        }),
+    );
+    if let Some(path) = args.next() {
+        let strings = read(path)?;
+        check(
+            "strings",
+            strings.lines().map(|l| {
+                let (units, lmbcs) = l.split_once('\t').expect("two columns");
+                let units: Vec<u16> = bytes(units)
+                    .chunks_exact(2)
+                    .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                    .collect();
+                (String::from_utf16(&units).expect("UTF-16"), bytes(lmbcs))
+            }),
         );
     }
+    Ok(())
 }

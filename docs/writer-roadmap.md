@@ -14,6 +14,17 @@ Kopie wieder bytegenaue Rohbytes (22/22 Rohinputs identisch), und
 `edit_text_field_same_length` liefert eine auf einer Kopie Notes-lesbare
 gleichlange Textänderung. Details: `docs/validation.md`, Abschnitte 9 und 11.
 
+**Nachtrag W3:** `nsf_writer::set_field` ändert Texte, Textlisten und Zahlen auf
+beliebige Länge, in einer neuen Datei und nur für ODS 55. Ansichten, `nfixup` und
+`ncompact` kommen damit zurecht (`docs/validation.md`, Abschnitt 21).
+
+Nächste Schritte:
+
+1. Neue Dokumente in vorhandene Buckets schreiben: freier RRV-Eintrag, neue
+   Originator-ID, `data_note_identifier_table`.
+2. Neue Buckets anlegen: Seiten in der Allocation-Bitmap belegen, Karte erweitern.
+3. Weitere Feldtypen und Werte außerhalb des Records.
+
 ## Was der Leser bereits über den Schreibpfad gelernt hat
 
 - ODS 20 und ODS 43/52/55 haben verschiedene Adressierungs- und Wertlayouts. Ein
@@ -112,11 +123,11 @@ Reader/Writer nicht geöffnet; nur Kopien in Workspace-Verzeichnissen.
 - Die Bucket-Nibble-Prüfsumme (512-Byte-Blöcke, Offset `0x42`, Tabelle am
   Bucket-Ende) ist geklärt und im Reader implementiert (`docs/validation.md`,
   Abschnitt 10).
-- Genaue Prüfsummenregeln (XOR-32 über welche Bereiche) und wie Notes sie beim
-  Öffnen erzwingt.
-- Layout und Pflege der Allocation-Bitmaps, freier Bucket-/Blockketten und der
-  `data_note_identifier_table`/des Modified-Note-Logs.
-- Erwartete Superblock-Konsistenz (mehrere Kopien, Write-Count, Zeitstempel).
+- Prüfsummen, Allocation-Bitmap, Freiplatz und Log geänderter Notes sind geklärt
+  (`docs/validation.md`, Abschnitt 21). Offen sind die Pflege der
+  `data_note_identifier_table` und das Anlegen neuer Buckets.
+- `set_field` ersetzt nur die neueste Superblock-Kopie. Notes nimmt das an; wie es bei
+  einer beschädigten Kopie auf ältere zurückgreift, ist nicht geprüft.
 - Welche Notes-Version/Ods ein Writer als Ziel deklariert und wie er von Notes
   mit älteren/neueren Versionen behandelt wird.
 - Ob ein minimaler eigener Writer realistisch ist oder ob ein Notes-API-/DXL-

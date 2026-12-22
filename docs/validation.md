@@ -739,6 +739,9 @@ null. Stand: 23 Core-Tests plus 6 Writer-Tests = **29 Unit-Tests**.
 
 ### 12.3 Einfacher Run-CX-Encoder
 
+> Überholt durch Abschnitt 21.3: Notes liest solche Ströme nicht. `compress_cx`
+> ersetzt den Run-Encoder.
+
 `compress_cx_runs` und `compress_cx_chain_runs` in `nsf-core::cx` erweitern den
 Literal-Encoder um CX-Backreferences mit Abstand 1 für Folgen von mindestens drei
 gleichen Bytes (maximal 257 Byte je Lauf). Der Test umfasst leere, kurze, lange
@@ -803,6 +806,9 @@ Die fruehen geaenderten Headerwerte (Datei-Offset = DBINFO-Offset + 6) lassen si
 Die C-API-Serie mit Notes-Flush zeigte: Notes COM meldete drei Dokumente, unser Parser nur zwei. Die Note-IDs 0x8F6/0x8FA/0x8FE waren im Daten-RRV-Bucket bei 0x4D000 als FFFFFFFF-Tombstones vorhanden. Der Summary-Bucket 0x4B000 enthielt jedoch fuenf Slots, darunter die drei DOCUMENT-Records (Klasse 0x0001) korrekt. `Database::enumerate_notes` durchsucht nun zusaetzlich die Slot-Tabellen aller Summary-Buckets aus der Descriptor-Karte, ueberspringt per RRV-Identifier bereits gemeldete Records und ordnet neue Records als BucketSlot mit Bucket-/Slot-Index ein. Regression am Snapshot shared-3.nsf: Enumeration 12 Eintraege, 5 verifizierte Notes (3 DOCUMENT), Notes COM 3 Dokumente. Der Seed bleibt bei 4 Eintraegen/1 DOCUMENT. Die oeffentlichen Statistiken `bucket_slot_entries` und `rrv_entries` zaehlen die zusaetzlich entdeckten Summary-Slots mit.
 
 ### 14.1 Allocation-Bitmap aus Serienexperiment
+
+> Geklärt in Abschnitt 21.2: Der Bereich ist die Allocation-Bitmap, seine Lage
+> folgt aus dem Superblock-Header.
 
 In den geflushten shared-1..3-Bodies liegt bei Body-Offset 0x2032 ein 4096-Byte-Bereich. Nullbits (0 = belegt, 1 = frei) wachsen mit jeder geflushten C-API-Note: 316 -> 377 -> 437, mit neuen strukturierten Runs 193-222/224-225/227-255 bzw. 257-286/289/291-319. Die ersten Runs (0-7, 9-127, 129-158, 161-191) bleiben konstant. Das bestaetigt den Bereich als Allocation-Bitmap-Kandidaten und die Semantik 0=belegt/1=frei. Die genaue Zuordnung der ca. 60 zusaetzlichen Bloecke pro C-API-Note zu Summary/RRV/Log-Strukturen sowie die Ableitung der Startadresse aus allgemeinen Headerfeldern bleiben offen.
 
@@ -1180,3 +1186,92 @@ Felder als `00 00` aus; sie sind jetzt leer.
   lesbaren Dateien sind nach dem Roundtrip bytegleich.
 - Robustheit: 684 Fälle im Korpus, 266 mit den neuen Dateien, 152 mit den früheren
   Testdateien, 0 Panics.
+
+## 21. Schreiben: Werte beliebiger Länge (2026-12-22)
+
+`nsf_writer::set_field` ersetzt einen Text, eine Textliste oder eine Zahl in einem
+vorhandenen Dokument. Das Ergebnis ist immer eine neue Datei. Geprüft ist nur ODS 55;
+andere Versionen werden abgelehnt.
+
+### 21.1 Text nach LMBCS
+
+`encode_lmbcs` erzeugt dieselben Bytes wie Notes: **129.023 von 129.023** Zeichen und
+**60.000 von 60.000** zufällig gemischte Zeichenketten sind gleich
+(`scripts/lmbcs-oracle.ps1`, `scripts/lmbcs-strings-oracle.ps1`, `lmbcs_check`).
+
+### 21.2 Verwaltungsdaten
+
+- **Allocation-Bitmap:** In 15 Dateien sind alle bekannten Strukturen als belegt
+  markiert. `set_field` belegt keine neuen Seiten; die Bitmap bleibt gleich.
+- **Freiplatz der Buckets:** Die Formel stimmt für 578 Buckets aus 23 Dateien.
+- **Superblock-Body:** Die Aufteilung geht in 24 Dateien genau auf.
+- **RRV:** Der aktuelle Daten-RRV-Bucket steht im Superblock. Der Leser benutzt ihn
+  jetzt; an den 8.863 Notes des Korpus ändert das nichts.
+
+### 21.3 Superblock-Kompression
+
+Notes meldete zuerst „Super block corrupt“ und „Bitmap checksum incorrect“. Ursachen
+waren eine Endmarke, die Notes nicht schreibt, und Rückverweise, die Notes anders
+liest als unser Decoder. Die drei Regeln in den Formatnotizen gelten für alle 67.409
+Rückverweise aus 50 echten Strömen. Seitdem kommt keine Meldung mehr.
+
+### 21.4 Ansichten
+
+Geänderte Werte waren sofort richtig lesbar, Ansichten zeigten aber die alten. Die
+Gegenprobe mit einer von Notes geänderten Datei zeigte die neuen; der Test war also
+gültig. Es fehlte die Zeit des neuesten Dokuments im Dateikopf (`0x88`). Sie stimmt in
+allen 19 geprüften Dateien mit der neuesten Dokumentzeit überein.
+
+`nupdall` sah die Änderungen schon vorher, sofern die Bucket-Zeiten stimmten. Das Log
+geänderter Notes war dafür nicht nötig, wird aber wie von Notes geführt.
+
+### 21.5 Vergleich mit Notes
+
+Zufällige Änderungen in einer Testdatei mit 120 Dokumenten
+(`scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`):
+
+| Änderungen | in anderen Bucket verschoben | kein Platz | Werte gleich | alte Ansichtseinträge |
+|---:|---:|---:|---:|---:|
+| 80 | 2 | 0 | 72/72 | 0 |
+| 400 | 10 | 199 | 134/134 | 0 |
+| 800 | 11 | 552 | 149/149 | 0 |
+
+`nfixup -F -V` meldet in keiner der drei Dateien einen Fehler. Notes konnte danach je
+50 Dokumente anlegen und eines löschen; die geänderten Werte blieben gleich. Nach
+`ncompact -c` stimmten sie ebenfalls. (Bei der ersten Datei lief `ncompact` vor dem
+Anlegen, weil parallel gestartete Notes-Programme sich störten.)
+
+`edit_sample` ändert Textfelder in Kopien vorhandener Datenbanken:
+
+| Prüfung | Ergebnis |
+|---|---:|
+| Datenbanken | 5 |
+| geänderte Felder | 273 |
+| Notes in diesen Dateien | 2.805 |
+| andere Items verändert (eigener Leser) | 0 |
+| Items bytegleich zwischen Notes und Leser | 51.019 |
+| Items mit anderem Wert | 0 |
+| nur vom Leser gezeigt | 69 |
+
+Die 69 Items sind die Objektverweise aus Abschnitt 20.2, unverändert gegenüber den
+Originalen. Eine Note öffnet Notes auch im Original nicht.
+
+### 21.6 Regression
+
+- 68 Tests, `clippy` ohne Hinweise.
+- 8.863 Notes des Korpus: Items und Werte unverändert. Rohwerte der acht weiteren
+  Vorlagen ebenfalls.
+- Nibble-Roundtrip: 27 von 27 lesbaren Dateien bytegleich.
+- Robustheit: 988 Fälle, 0 Panics.
+
+### 21.7 Grenzen
+
+- Ohne Platz in einem vorhandenen Bucket wird die Änderung abgelehnt. In einer vollen
+  Testdatei traf das über die Hälfte der Versuche.
+- Abgelehnt werden auch verschlüsselte, signierte, komprimierte und mehrfach
+  vorhandene Felder sowie Werte außerhalb des Note-Records.
+- Andere Feldtypen, neue Felder, neue Dokumente und neue Buckets fehlen noch.
+- `$UpdatedBy` und `$Revisions` werden nicht fortgeschrieben. Replikation und
+  Volltextindex sind nicht geprüft.
+- Notes-Programme bei Prüfungen nur nacheinander starten. Parallel gestartet meldete
+  eines „Shared Memory from a previous Notes/Domino run“ und brach ab.

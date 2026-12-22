@@ -6,6 +6,8 @@
 //! algorithm notes and the validation corpus are described in
 //! `docs/format-notes.md`.
 
+use std::collections::HashMap;
+
 use crate::{Error, Result};
 
 const MAX_RUN_WIDTH: u32 = 9;
@@ -153,39 +155,75 @@ fn write_cx_eos(writer: &mut BitWriter) {
     writer.write_bits(1, 8);
 }
 
-/// Small CX compressor that emits literals plus distance-1 back-references for
-/// runs of at least three identical bytes. It is deliberately simple but enough
-/// to keep zero-filled superblock/BDB regions small while the real writer is
-/// being built. Output roundtrips through [`decompress_cx`].
-pub fn compress_cx_runs(input: &[u8]) -> Vec<u8> {
+/// Compress bytes into one CX stream that Notes can read.
+///
+/// Follows three rules that hold for all streams in superblocks Notes wrote: a
+/// back-reference is at most 256 bytes long, it does not overlap the bytes it
+/// produces, and the last byte is a literal. Notes misreads streams that break
+/// them, although the format could express that. The mode is theirs as well.
+pub fn compress_cx(input: &[u8]) -> Vec<u8> {
+    const MODE: u32 = 4;
+    const MIN_LENGTH: usize = 3;
+    const MAX_LENGTH: usize = 256;
+    const MAX_DISTANCE: usize = 0x8000;
+    const MAX_TRIES: usize = 64;
+
     let mut writer = BitWriter::new();
-    writer.write_bits(7, 3);
-    let mut i = 0usize;
-    while i < input.len() {
-        let mut run = 1usize;
-        while i + run < input.len() && input[i + run] == input[i] && run < 257 {
-            run += 1;
+    writer.write_bits(MODE, 3);
+    // Latest position of each three-byte sequence, and the one before each.
+    let mut latest: HashMap<[u8; 3], usize> = HashMap::new();
+    let mut previous = vec![usize::MAX; input.len()];
+    let mut at = 0usize;
+    while at < input.len() {
+        let limit = (input.len() - at - 1).min(MAX_LENGTH);
+        let (mut length, mut distance) = (0, 0);
+        if limit >= MIN_LENGTH {
+            let mut candidate = latest
+                .get(&[input[at], input[at + 1], input[at + 2]])
+                .copied();
+            for _ in 0..MAX_TRIES {
+                let Some(start) = candidate.filter(|c| at - c <= MAX_DISTANCE) else {
+                    break;
+                };
+                let same = (0..limit.min(at - start))
+                    .take_while(|&i| input[start + i] == input[at + i])
+                    .count();
+                if same > length {
+                    (length, distance) = (same, at - start);
+                }
+                candidate = Some(previous[start]).filter(|&p| p != usize::MAX);
+            }
         }
-        if i > 0 && input[i] == input[i - 1] && run >= 3 {
+        if length >= MIN_LENGTH {
             writer.write_bit(1); // back-reference
-            writer.write_bit(0); // explicit run length
-            write_cx_run(&mut writer, (run - 2) as u32);
-            writer.write_bit(1); // no high distance byte
-            writer.write_bits(1, 8); // distance 1
-            i += run;
+            writer.write_bit(0); // explicit length
+            write_cx_run(&mut writer, (length - 2) as u32);
+            if distance > 0xFF {
+                writer.write_bit(0);
+                write_cx_run(&mut writer, (distance >> 8) as u32);
+            } else {
+                writer.write_bit(1);
+            }
+            writer.write_bits((distance & 0xFF) as u32, 8);
         } else {
+            length = 1;
             writer.write_bit(0);
-            writer.write_bits(u32::from(input[i]), 8);
-            i += 1;
+            writer.write_bits(u32::from(input[at]), 8);
         }
+        for (i, key) in input.windows(3).enumerate().skip(at).take(length) {
+            if let Some(p) = latest.insert([key[0], key[1], key[2]], i) {
+                previous[i] = p;
+            }
+        }
+        at += length;
     }
     write_cx_eos(&mut writer);
     writer.data
 }
 
-/// Wrap one run-compressed CX stream in a length-prefixed chain.
-pub fn compress_cx_chain_runs(input: &[u8]) -> Vec<u8> {
-    let segment = compress_cx_runs(input);
+/// Wrap one compressed CX stream in a length-prefixed chain.
+pub fn compress_cx_chain(input: &[u8]) -> Vec<u8> {
+    let segment = compress_cx(input);
     let mut out = Vec::with_capacity(segment.len() + 8);
     out.extend_from_slice(&(segment.len() as u32).to_le_bytes());
     out.extend_from_slice(&segment);
@@ -395,12 +433,50 @@ mod tests {
         mixed.extend(b"tail");
         mixed.extend(vec![0xAAu8; 1000]);
         for data in [b"".as_slice(), b"aaa", b"aaaab", &mixed] {
-            let encoded = compress_cx_runs(data);
+            let encoded = compress_cx(data);
             let decoded = decompress_cx(&encoded, data.len().max(1)).unwrap();
             assert_eq!(decoded, data);
             assert!(encoded.len() <= compress_cx_literals(data).len() + 2);
-            let chained = compress_cx_chain_runs(data);
+            let chained = compress_cx_chain(data);
             assert_eq!(decompress_cx_chain(&chained, data.len()).unwrap(), data);
         }
+    }
+
+    /// Notes reads no stream with overlapping or longer back-references, or one
+    /// that ends with a back-reference.
+    #[test]
+    fn compressed_streams_follow_the_rules_of_notes() {
+        let mut data = vec![0u8; 3000];
+        data.extend((0..4000u32).map(|i| ((i * i) >> 7) as u8));
+        data.extend_from_within(1000..6000);
+        data.extend([7; 5]);
+        let stream = compress_cx(&data);
+        assert_eq!(decompress_cx(&stream, data.len()).unwrap(), data);
+        assert!(stream.len() < data.len());
+        assert_eq!(stream[0] & 7, 4);
+        let mut reader = BitReader::new(&stream, 3);
+        let mut last_is_literal = false;
+        loop {
+            if reader.read_bit().unwrap() == 0 {
+                reader.read_bits(8).unwrap();
+                last_is_literal = true;
+                continue;
+            }
+            assert_eq!(reader.read_bit().unwrap(), 0);
+            let length = reader.read_run().unwrap() + 2;
+            if length >= 0x102 {
+                break;
+            }
+            let far = reader.read_bit().unwrap() == 0;
+            let high = if far {
+                reader.read_run().unwrap() << 8
+            } else {
+                0
+            };
+            let distance = high | reader.read_bits(8).unwrap();
+            assert!(length <= 256 && distance >= length, "{length} {distance}");
+            last_is_literal = false;
+        }
+        assert!(last_is_literal);
     }
 }

@@ -144,10 +144,11 @@ pub fn serialize_superblock(header: &Superblock, body: &[u8]) -> Result<Vec<u8>>
         detail: "exceeds u32".into(),
     })?;
     h.compression_type = 1;
-    let mut compressed = nsf_core::compress_cx_chain_runs(body);
-    while compressed.len() % 4 != 0 {
-        compressed.push(0);
-    }
+    // One segment that fills the space up to the footer. Notes rejects the
+    // superblock as corrupt if an end mark or padding follows.
+    let stream = nsf_core::compress_cx(body);
+    let mut compressed = (stream.len() as u32).to_le_bytes().to_vec();
+    compressed.extend_from_slice(&stream);
     let declared = 100usize
         .checked_add(compressed.len())
         .and_then(|v| v.checked_add(12))
@@ -169,8 +170,10 @@ pub fn serialize_superblock(header: &Superblock, body: &[u8]) -> Result<Vec<u8>>
     let footer = declared - 12;
     put_time(&mut out, footer, h.modification_time);
     let mut checksum = 0u32;
-    for chunk in compressed.chunks_exact(4) {
-        checksum ^= u32::from_le_bytes(chunk.try_into().unwrap());
+    for chunk in compressed.chunks(4) {
+        let mut word = [0u8; 4]; // a partial last word counts as if zero-filled
+        word[..chunk.len()].copy_from_slice(chunk);
+        checksum ^= u32::from_le_bytes(word);
     }
     put_u32(&mut out, footer + 8, checksum);
     Ok(out)
@@ -482,8 +485,8 @@ mod tests {
         assert_eq!(roundtrip, body);
         let footer = nsf_core::SuperblockFooter::parse(&block[block.len() - 12..]).unwrap();
         let mut checksum = 0u32;
-        for chunk in region.chunks_exact(4) {
-            checksum ^= u32::from_le_bytes(chunk.try_into().unwrap());
+        for (i, &b) in region.iter().enumerate() {
+            checksum ^= u32::from(b) << (8 * (i % 4));
         }
         assert_eq!(footer.checksum, checksum);
     }

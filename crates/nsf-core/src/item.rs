@@ -1046,7 +1046,7 @@ mod tests {
 
     #[test]
     fn compressed_values_are_unpacked_and_checked() {
-        let stream = crate::cx::compress_cx_runs(b"Text mit      Luecken");
+        let stream = crate::cx::compress_cx(b"Text mit      Luecken");
         let bare = [&21u32.to_le_bytes(), &stream[..]].concat();
         let flags = ITEM_COMPRESSED | ITEM_NO_TYPE_WORD;
         let item = NoteItem::new(1, flags, &bare);

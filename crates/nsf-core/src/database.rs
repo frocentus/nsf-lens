@@ -1,5 +1,6 @@
 //! Top-level read-only database view and the RRV → bucket/slot → note walk.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -18,7 +19,8 @@ use crate::note::NoteHeader;
 use crate::reader::{slice, u16_at, u32_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
-    select_freshest, SummaryBucketDescriptor, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN,
+    select_freshest, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,
+    SuperblockLayout, SUPERBLOCK_HEADER_LEN,
 };
 use crate::{Error, FieldKind, MimeKind, MimeSource, Result, RichText};
 
@@ -591,6 +593,52 @@ impl Database {
         Ok(Some((rrv_size, offsets)))
     }
 
+    /// The newest data RRV bucket as the superblock holds it, with the file
+    /// offset it belongs to. Notes writes the bucket in the file only later, so
+    /// there it can still consist of deletion marks.
+    fn resident_rrv_bucket(&self) -> Option<(u64, Vec<u8>)> {
+        let copy = self.freshest_superblock().ok()??;
+        let body = self.superblock_body(&copy).ok()?;
+        let layout = SuperblockLayout::new(&copy.header, body.len()).ok()?;
+        let offset = u64::from(copy.header.data_rrv_position) << 8;
+        let bucket = body.get(layout.rrv_bucket)?;
+        let header = RrvBucketHeader::parse(bucket, offset).ok()?;
+        (offset != 0 && header.initial_rrv_identifier == copy.header.rrv_identifier_low)
+            .then(|| (offset, bucket.to_vec()))
+    }
+
+    /// The current contents of all RRV buckets, by file offset.
+    pub fn rrv_buckets(&self) -> Result<BTreeMap<u64, Cow<'_, [u8]>>> {
+        let Some((size, offsets)) = self.modern_rrv_layout()? else {
+            return Ok(BTreeMap::new());
+        };
+        let mut buckets: BTreeMap<_, _> = offsets
+            .into_iter()
+            .filter_map(|o| Some((o, slice(&self.bytes, o, size, "RRV bucket").ok()?.into())))
+            .collect();
+        if let Some((offset, bucket)) = self.resident_rrv_bucket() {
+            buckets.insert(offset, bucket.into());
+        }
+        Ok(buckets)
+    }
+
+    /// Which pages of the file are in use according to the newest superblock.
+    pub fn allocation_map(&self) -> Result<Option<AllocationMap>> {
+        let Some(copy) = self.freshest_superblock()? else {
+            return Ok(None);
+        };
+        let body = self.superblock_body(&copy)?;
+        let layout = SuperblockLayout::new(&copy.header, body.len())?;
+        let mut bits = Vec::new();
+        let offsets = layout.bitmap_offsets(&body);
+        for &offset in offsets.iter().take(offsets.len().saturating_sub(1)) {
+            let size = copy.header.bitmap_size as usize;
+            bits.extend_from_slice(slice(&self.bytes, offset, size, "allocation bitmap")?);
+        }
+        bits.extend_from_slice(&body[layout.bitmap]);
+        Ok(Some(AllocationMap { bits }))
+    }
+
     fn note_at_modern(
         &self,
         expected: u32,
@@ -704,9 +752,10 @@ impl Database {
             return Ok(self.enumerate_legacy());
         }
         let mut out = Enumeration::default();
-        let Some((rrv_bucket_size, offsets)) = self.modern_rrv_layout()? else {
+        if self.modern_rrv_layout()?.is_none() {
             return Ok(out);
-        };
+        }
+        let buckets = self.rrv_buckets()?;
 
         let raw_fps = match self.freshest_superblock() {
             Ok(Some(sb)) => match self.superblock_body(&sb) {
@@ -715,10 +764,7 @@ impl Database {
             },
             _ => Vec::new(),
         };
-        for off in offsets {
-            let Ok(bucket) = slice(&self.bytes, off, rrv_bucket_size, "RRV bucket") else {
-                continue;
-            };
+        for (&off, bucket) in &buckets {
             let Ok((_, iter)) = RrvIter::new(bucket, off) else {
                 continue;
             };
@@ -762,11 +808,10 @@ impl Database {
                 }
             }
         }
-        // Summary buckets carry their own slot table.  Fresh C-API/Notes
-        // writes can leave the data RRV entries tombstoned while the actual
-        // DOCUMENT records remain live in summary-bucket slots.  RRV scanning
-        // alone therefore misses those notes; walk the summary buckets too and
-        // skip records already reported through an RRV reference.
+        // Summary buckets carry their own slot table. If the superblock's RRV
+        // bucket cannot be read, the one in the file may still lack the newest
+        // notes; walk the summary buckets too and skip records already
+        // reported through an RRV reference.
         let mut seen_ids: BTreeSet<u32> = out
             .notes
             .iter()
@@ -1317,14 +1362,8 @@ impl Database {
                 }
                 return positions;
             }
-            let Ok(Some((bucket_size, offsets))) = self.modern_rrv_layout() else {
-                return positions;
-            };
-            for offset in offsets {
-                let Ok(bucket) = slice(&self.bytes, offset, bucket_size, "RRV bucket") else {
-                    continue;
-                };
-                let Ok((_, entries)) = RrvIter::new(bucket, offset) else {
+            for (offset, bucket) in self.rrv_buckets().unwrap_or_default() {
+                let Ok((_, entries)) = RrvIter::new(&bucket, offset) else {
                     continue;
                 };
                 positions.extend(

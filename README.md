@@ -9,7 +9,7 @@ einem fertigen Produkt oder einem NSF-Writer.
 - Plan und fortgeschriebene Annahmen: [PLAN.md](PLAN.md)
 - Messprotokoll mit allen Zahlen und offenen Abweichungen: [docs/validation.md](docs/validation.md)
 - Formatdetails: [docs/format-notes.md](docs/format-notes.md)
-- Schreibpfad (noch nicht implementiert): [docs/writer-roadmap.md](docs/writer-roadmap.md)
+- Schreibpfad (experimentell, nur auf Kopien): [docs/writer-roadmap.md](docs/writer-roadmap.md)
 
 ## Was der Prototyp kann
 
@@ -210,6 +210,20 @@ W1-Text-/Zahländerungen aus und schreibt eine neue ODS-55-Datei
 Das ist ein self-contained **Template-basierter** Generator – weiterhin kein
 from-zero-Serializer für Superblöcke, BDB, RRV und Bitmaps.
 
+### W3: Werte ändern
+
+`nsf_writer::set_field` ersetzt Texte, Textlisten und Zahlen durch Werte beliebiger
+Länge, auch mit Umlauten. Die Quelldatei bleibt unverändert, eine vorhandene Zieldatei
+wird nicht überschrieben:
+
+```powershell
+cargo run --release -p nsf-writer --example set_field -- quelle.nsf neu.nsf 8F6 TextA text "Größer und länger"
+```
+
+Notes liest die Werte, Ansichten zeigen sie, `nfixup` findet keine Fehler. Das gilt für
+ODS 55 und nur, solange ein vorhandener Bucket Platz hat. Neue Felder und Dokumente
+sind noch nicht möglich. Zahlen und Grenzen: Messprotokoll, Abschnitt 21.
+
 ## Notes COM als Oracle
 
 Notes ist auf diesem Rechner installiert und kann über COM befragt werden. Der in
@@ -234,7 +248,7 @@ Sicherheitshinweise stehen im Messprotokoll.
 ```text
 crates/nsf-core/         Bibliothek (Bytes, Header, CX, BDB, RRV, Buckets, Notes, Items, CD)
 crates/nsf-cli/          CLI `nsf-lens`
-crates/nsf-writer/       Experimentelle W1-Roundtrip-/Editierschicht (kein stabiler Writer)
+crates/nsf-writer/       Experimentell: Roundtrip und Werte ändern (kein stabiler Writer)
 crates/nsf-core/examples/ Entwickler-Proben (Korpusstatistik, Hilfsdiagnosen)
 scripts/                 Inventar, Fixture-Kopie, Notes-Oracle, Feldvergleich, W0-Import/Verify
 docs/                    Messprotokoll, Formatnotizen, Writer-Roadmap
@@ -243,7 +257,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 61 Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 68 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -253,9 +267,8 @@ Varianten lief ohne Panic.
 
 ## Grenzen dieses Schnitts
 
-- **W0/W1/W2b statt allgemeinem NSF-Writer.** W0 importiert über die Notes-API;
-  W1 kann die decodierte In-Memory-Kopie bytegenau re-encodieren und gleich lange
-  Text-/Zahlwerte ändern. W2b erzeugt eine neue Datei aus einem eingebetteten,
+- **Kein allgemeiner NSF-Writer.** W0 importiert über die Notes-API; W1 kann die
+  decodierte In-Memory-Kopie bytegenau re-encodieren; W3 ändert vorhandene Werte. W2b erzeugt eine neue Datei aus einem eingebetteten,
   von Notes stammenden Template. Superblöcke, BDB, RRV-Buckets, Bitmaps und freie
   Buckets werden nicht von Grund auf neu aufgebaut; W2 im engeren Sinn bleibt
   offen.
@@ -269,7 +282,7 @@ Varianten lief ohne Panic.
   überwiegend aus der UNK-Tabelle und Item-Flags abgeleitet; das ist für die
   gezeigten Felder validiert, aber keine vollständige Notes-Formula-Engine.
 - **Text:** LMBCS wird nach UTF-8 decodiert (Abschnitt 16.2 im Messprotokoll).
-  Formelwerte werden weiterhin nur als Kennung ausgegeben. Der Writer kann noch kein LMBCS erzeugen.
+  Formelwerte werden weiterhin nur als Kennung ausgegeben.
 - **Non-Summary-Buckets** (ODS 43): Gelesen wird eine einseitige Bucket-Karte.
   Mehrseitige Karten (sehr große alte Dateien) kommen in den Testdaten nicht vor;
   `inspect` meldet sie, und die betroffenen Werte gelten als ungelesen.

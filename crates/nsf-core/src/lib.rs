@@ -32,7 +32,7 @@ pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
 pub use cd::{parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, RichText};
 pub use cx::{
-    compress_cx_chain_literals, compress_cx_chain_runs, compress_cx_literals, compress_cx_runs,
+    compress_cx, compress_cx_chain, compress_cx_chain_literals, compress_cx_literals,
     decompress_cx, decompress_cx_chain,
 };
 pub use database::{
@@ -46,12 +46,12 @@ pub use item::{
     ItemWalk, ItemWalkStop, NoteItem, Rfc822Value, UnreachedReason, ITEM_COMPRESSED,
     ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
-pub use lmbcs::{decode_lmbcs, try_decode_lmbcs};
+pub use lmbcs::{decode_lmbcs, encode_lmbcs, try_decode_lmbcs};
 pub use mime::{MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{
-    AllocationBitmap, SummaryBucketDescriptor, Superblock, SuperblockCopy, SuperblockFooter,
-    ALLOCATION_BITMAP_BODY_OFFSET, ALLOCATION_BITMAP_BYTES, SUPERBLOCK_SIGNATURE,
+    AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy, SuperblockFooter,
+    SuperblockLayout, SUPERBLOCK_SIGNATURE,
 };
 pub use time::{DecodedTimedate, Timedate};

@@ -106,46 +106,82 @@ impl SummaryBucketDescriptor {
     }
 }
 
-/// Candidate body offset of an allocation-bitmap-like region in
-/// Notes-14.5/ODS-55 C-API-written superblocks.
-///
-/// A systematic fresh-database matrix showed that the earlier `0x2032`
-/// candidate tracks note/object count (and is not an allocation map). This
-/// `0x30B0` window instead grows its zero-bit prefix with text volume (427,
-/// 459, 523 and 643 zero bits for 5/2000/5000/20000-byte text) while staying
-/// unchanged for extra equally-sized notes. The semantics `0 = allocated,
-/// 1 = free` and the bit-to-file-block mapping are still an experimental
-/// candidate, not a confirmed on-disk rule.
-pub const ALLOCATION_BITMAP_BODY_OFFSET: usize = 0x30B0;
-pub const ALLOCATION_BITMAP_BYTES: usize = 2048;
+const SUMMARY_MAP_LEN: usize = 8206;
+const NON_SUMMARY_MAP_LEN: usize = 8198;
+const BITMAP_DESCRIPTOR_LEN: usize = 20;
 
-#[derive(Debug, Clone, Copy)]
-pub struct AllocationBitmap<'a> {
-    bytes: &'a [u8],
+/// Where the parts of an uncompressed superblock body start.
+///
+/// The bucket maps come first, then one descriptor per allocation bitmap, the
+/// newest data RRV bucket, the last allocation bitmap and three tables. Their
+/// sizes from the header must add up to the body, or the layout is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuperblockLayout {
+    pub bitmap_descriptors: std::ops::Range<usize>,
+    /// The current state of the RRV bucket at `data_rrv_position`; empty if the
+    /// superblock holds none. The bucket in the file can be out of date.
+    pub rrv_bucket: std::ops::Range<usize>,
+    pub bitmap: std::ops::Range<usize>,
+    /// Ring buffer of the latest changed notes, which views are updated from.
+    pub modified_note_log: std::ops::Range<usize>,
 }
 
-impl<'a> AllocationBitmap<'a> {
-    pub fn parse(body: &'a [u8]) -> Result<Self> {
-        let end = ALLOCATION_BITMAP_BODY_OFFSET + ALLOCATION_BITMAP_BYTES;
-        let bytes = body
-            .get(ALLOCATION_BITMAP_BODY_OFFSET..end)
-            .ok_or(Error::TooShort {
-                structure: "allocation bitmap",
+impl SuperblockLayout {
+    pub fn new(header: &Superblock, body_len: usize) -> Result<Self> {
+        let maps = SUMMARY_MAP_LEN * usize::from(header.summary_descriptor_pages > 0)
+            + NON_SUMMARY_MAP_LEN * usize::from(header.non_summary_descriptor_pages > 0);
+        let descriptors = maps.saturating_add(
+            (header.number_of_bitmaps as usize).saturating_mul(BITMAP_DESCRIPTOR_LEN),
+        );
+        let rrv = descriptors.saturating_add(header.rrv_bucket_size as usize);
+        let bitmap = rrv.saturating_add(header.bitmap_size as usize);
+        let log = bitmap.saturating_add(header.data_note_identifier_table_size as usize);
+        let log_end = log.saturating_add(header.modified_note_log_size as usize);
+        let end = log_end.saturating_add(header.folder_directory_object_size as usize);
+        if end != body_len {
+            return Err(Error::BadField {
+                structure: "superblock body",
                 offset: 0,
-                needed: end,
-                available: body.len(),
-            })?;
-        Ok(Self { bytes })
+                field: "part sizes",
+                detail: format!("add up to {end} bytes, the body has {body_len}"),
+            });
+        }
+        Ok(Self {
+            bitmap_descriptors: maps..descriptors,
+            rrv_bucket: descriptors..rrv,
+            bitmap: rrv..bitmap,
+            modified_note_log: log..log_end,
+        })
     }
 
-    pub fn is_allocated(&self, block_index: u32) -> Option<bool> {
-        let block = usize::try_from(block_index).ok()?;
-        let byte = *self.bytes.get(block / 8)?;
-        Some(((byte >> (block % 8)) & 1) == 0)
+    /// File offsets of the allocation bitmaps. The last one has a current copy
+    /// in the body.
+    pub fn bitmap_offsets(&self, body: &[u8]) -> Vec<u64> {
+        body.get(self.bitmap_descriptors.clone())
+            .unwrap_or_default()
+            .chunks_exact(BITMAP_DESCRIPTOR_LEN)
+            .map(|d| u64::from(u32_at(d, 0)) << 8)
+            .collect()
+    }
+}
+
+/// Which 256-byte pages of the file are in use: one bit per page, lowest bit
+/// first, set for a free page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllocationMap {
+    pub(crate) bits: Vec<u8>,
+}
+
+impl AllocationMap {
+    /// `None` for a page that no bitmap covers.
+    pub fn is_allocated(&self, page: u64) -> Option<bool> {
+        let byte = self.bits.get(usize::try_from(page / 8).ok()?)?;
+        Some(byte >> (page % 8) & 1 == 0)
     }
 
-    pub fn allocated_count(&self) -> usize {
-        self.bytes.iter().map(|b| 8 - b.count_ones() as usize).sum()
+    /// Number of pages the bitmaps cover.
+    pub fn pages(&self) -> u64 {
+        self.bits.len() as u64 * 8
     }
 }
 
@@ -186,13 +222,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allocation_bitmap_uses_zero_for_allocated_and_one_for_free() {
-        let mut body = vec![0u8; ALLOCATION_BITMAP_BODY_OFFSET + ALLOCATION_BITMAP_BYTES];
-        body[ALLOCATION_BITMAP_BODY_OFFSET] = 0b0000_0001;
-        let bitmap = AllocationBitmap::parse(&body).unwrap();
-        assert!(!bitmap.is_allocated(0).unwrap()); // one bit = free
-        assert!(bitmap.is_allocated(1).unwrap()); // zero bit = allocated
-        assert_eq!(bitmap.allocated_count(), 16_384 - 1);
-        assert!(AllocationBitmap::parse(&body[..body.len() - 1]).is_err());
+    fn allocation_map_uses_zero_for_allocated_and_one_for_free() {
+        let map = AllocationMap {
+            bits: vec![0b0000_0001, 0b1000_0000],
+        };
+        assert_eq!(map.is_allocated(0), Some(false));
+        assert_eq!(map.is_allocated(1), Some(true));
+        assert_eq!(map.is_allocated(14), Some(true));
+        assert_eq!(map.is_allocated(15), Some(false));
+        assert_eq!(map.is_allocated(16), None);
+        assert_eq!(map.pages(), 16);
+    }
+
+    #[test]
+    fn layout_must_account_for_the_whole_body() {
+        let mut raw = vec![0u8; SUPERBLOCK_HEADER_LEN];
+        raw[..2].copy_from_slice(&SUPERBLOCK_SIGNATURE);
+        for (at, v) in [(22, 1u32), (26, 4096), (42, 4096), (46, 18), (70, 1)] {
+            raw[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut header = Superblock::parse(&raw).unwrap();
+        let layout = SuperblockLayout::new(&header, 16_436).unwrap();
+        assert_eq!(layout.rrv_bucket, 8226..12_322);
+        assert_eq!(layout.bitmap, 12_322..16_418);
+        let mut body = vec![0u8; 16_436];
+        body[8206] = 7;
+        assert_eq!(layout.bitmap_offsets(&body), [0x700]);
+        assert!(SuperblockLayout::new(&header, 16_437).is_err());
+        header.number_of_bitmaps = u32::MAX;
+        header.bitmap_size = u32::MAX;
+        assert!(SuperblockLayout::new(&header, 16_436).is_err());
     }
 }
