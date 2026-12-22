@@ -1,158 +1,76 @@
-# Vom Lesen zum Schreiben – Roadmap und Voraussetzungen
+# Writing NSF files: state and open points
 
-Der Rust-Reader und die CLI sind absichtlich **read-only**. Die folgenden Schritte
-beschreiben den Weg zum Schreiben; W0 ist als separater Notes-API-Prototyp
-umgesetzt. W1 ist als experimentelle `nsf-writer`-Crate für den bytegenauen
-Nibble-Roundtrip und gleichlange Textänderungen umgesetzt; die weitergehende
-strukturelle Serialisierung und W2–W3 sind noch Roadmap.
+`nsf-core` and the `nsf-lens` command are read-only by design. Everything that writes is in the separate,
+experimental crate `nsf-writer`. It never changes a file in place but returns the contents of a new one.
 
-**Nachtrag W0:** `scripts/notes-import.ps1` und `scripts/verify-w0.ps1` importieren
-App-A mit 41 Dokumenten/512 Feldern und App-B mit 20 Dokumenten/300
-Feldern; jedes importierte Feld wurde mit frischem Notes-COM-Oracle verifiziert.
-**Nachtrag W1:** `nsf-writer::reencode_nibble_layer` erzeugt aus der decodierten
-Kopie wieder bytegenaue Rohbytes (22/22 Rohinputs identisch), und
-`edit_text_field_same_length` liefert eine auf einer Kopie Notes-lesbare
-gleichlange Textänderung. Details: `docs/validation.md`, Abschnitte 9 und 11.
+**Decided:** only ODS 55 is written. Notes converts older databases first ([measurement log](validation.md),
+section 24.4).
 
-**Nachtrag W3:** `nsf_writer::set_field` ändert Texte, Textlisten und Zahlen auf
-beliebige Länge, in einer neuen Datei und nur für ODS 55. Ansichten, `nfixup` und
-`ncompact` kommen damit zurecht (`docs/validation.md`, Abschnitt 21).
-`nsf_writer::create_document` legt neue Dokumente an (Abschnitt 22). Beide belegen bei
-Bedarf neuen Platz: Buckets, Kartenseiten, Bitmaps, RRV-Buckets und Seiten im
-Verzeichnis der Universal-IDs (Abschnitt 23). `nsf_writer::add_field` ergänzt Felder;
-neue Feldnamen werden in die Namenstabelle eingetragen (Abschnitt 24). Datumswerte,
-Datumslisten und Zeiträume: Abschnitt 25. Lange Texte, Rich-Text und das erste Dokument
-einer leeren Datenbank: Abschnitt 26. `nsf_writer::delete_document` löscht Dokumente mit
-Löschvermerk für die Replikation (Abschnitt 27). `nsf_writer::attach_file` hängt Dateien
-an (Abschnitt 28), `nsf_writer::create_response` legt Antwortdokumente an (Abschnitt 29).
+## What works
 
-**Entschieden:** Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes vorher um
-(Abschnitt 24.4).
+The work was planned in stages. Section numbers refer to the [measurement log](validation.md).
 
-Die geplanten Schritte sind damit umgesetzt. Bekannte Lücken, noch ohne Reihenfolge:
+| Stage | Contents | State |
+|---|---|---|
+| W0 | export and re-import through the Notes API (`scripts/notes-import.ps1`, `scripts/verify-w0.ps1`) | done, section 9 |
+| W1 | byte-exact round trip of the nibble layer, text changes of equal length | done, section 11 |
+| W2 | new file from an embedded template created by Notes (`generate_minimal`) | done, sections 11.5 and 11.6 |
+| W2 | new file from scratch, without a template | only building blocks, section 12 |
+| W3 | changes to existing databases | done for the operations below |
 
-- Verschlüsselte Dokumente und Felder in signierten Dokumenten ändern.
-- Anhänge komprimieren, einzelne Anhänge entfernen, MIME-Inhalte schreiben.
-- Dokumente, die Notes wegen ihrer Größe anders ablegt (etwa mehr als 15.800 Antworten).
+Operations on existing databases (W3):
 
-## Was der Leser bereits über den Schreibpfad gelernt hat
+| Function | Purpose | Section |
+|---|---|---|
+| `set_field` | replace texts, text lists and numbers with values of any length | 21 |
+| `create_document` | create documents | 22 |
+| all | allocate space: buckets, map pages, bitmaps, RRV buckets, universal ID index | 23 |
+| `add_field` | add fields, including new field names | 24 |
+| `set_field`, `add_field`, `create_document` | dates, lists of dates and ranges | 25 |
+| the same | long texts, rich text, first document of an empty database | 26 |
+| `delete_document` | delete documents and leave deletion stubs for replication | 27 |
+| `attach_file` | attach files | 28 |
+| `create_response` | create response documents | 29 |
 
-- ODS 20 und ODS 43/52/55 haben verschiedene Adressierungs- und Wertlayouts. Ein
-  Writer braucht mindestens ein ODS-Profil (realistisch: zunächst nur ODS 55).
-- Datei-Header-Größe, DBINFO, `Information2`, Superblock-Kopien, BDB, Summary-
-  Deskriptor-Karte, RRV-Buckets, Bucket-Slot-Tabellen und Note-Header greifen
-  ineinander. Eine neue Note ist kein isolierter Append.
-- Der beobachtete Zwischenzustand nach dem Deaktivieren der Verschlüsselung zeigt:
-  Ein gültiger Header und eine kleinere Datei bedeuten nicht, dass alle Notizen
-  erreichbar sind. Notes schrieb die Dokument-RRV erst nach `db.Compact()` bzw.
-  beim vollständigen Schließen. Ein Writer muss einen vollständig konsistenten
-  Commit erzeugen und mit Notes prüfen.
-- Notes ist selbst ein Schreiber: Beim Öffnen von Kopien änderten sich Metadaten
-  und Datei-Hashes; ein nicht sauber beendeter Notes-Prozess konnte von der Platte
-  abweichende Werte liefern. Tests brauchen deshalb definierte Snapshots,
-  Hashes und einen frischen Notes-Prozess.
+Views, `nfixup`, `ncompact` and replication accept the results.
 
-## Empfohlene Stufen
+## Known gaps
 
-### W0 – Schreiben über die Notes-API (zuerst, risikoarm)
+The planned steps are done. These points are open, in no particular order:
 
-Ziel: Daten aus einem NSF in ein neues NSF schreiben, ohne NSF-Bytes selbst zu
-manipulieren.
+- Change encrypted documents and signed fields.
+- Compress attachments, remove single attachments, write MIME contents.
+- Write images, tables, links and colors in rich text.
+- Documents that Notes stores differently because of their size, for example with more than about 15,800
+  responses.
+- Create a database from scratch, without a template from Notes.
+- `$UpdatedBy` and `$Revisions` are not maintained.
 
-1. Mit `Lotus.NotesSession` + `Initialize()` eine **Kopie** öffnen.
-2. Mit `NotesDatabase.CreateCopy()` eine leere Zieldatenbank aus einem geprüften
-   Template/einer leeren Quell-DB erzeugen. `CreateCopy` kopiert Design und ACL,
-   aber keine Dokumente (in diesem Lauf: 0 Dokumente; das ist dokumentiertes
-   Verhalten).
-3. Dokumente feldweise lesen und über `CreateDocument`/`ReplaceItemValue`/`Save`
-   in die Ziel-DB schreiben. Rich-Text, Anhänge und Leserlisten sind eigene
-   Typfälle; mit einfachen Text-/Zahlenfeldern beginnen.
-4. Ergebnis mit `AllDocuments`, Stichprobenfeldern und erneutem Öffnen verifizieren.
+All limits for users are listed on the [usage page](usage.md#limits-when-writing).
 
-Dieser Weg trainiert die Feld-/Semantikmapping-Schicht und liefert einen
-Roundtrip-Referenzpfad, schreibt aber keine NSF-Struktur.
+Not verified:
 
-### W1 – Synthetische Writer-Fixtures im Speicher
+- the full-text index,
+- whether Notes still accepts the signature of a signed document after a file was attached,
+- how Notes falls back to an older superblock copy if the newest one is damaged.
 
-Eigene Einheiten zum Serialisieren der bereits gelesenen Strukturen bauen:
+## What makes writing difficult
 
-- `Information2`, Superblock-Body (inkl. CX-Komprimierung/Prüfsumme),
-- BDB mit RRV-Deskriptoren und UNK-Tabelle,
-- Summary-Bucket mit Slot-Tabelle, RRV-Bucket, Note-Record mit Item-Werten.
+- Header, DBINFO, `Information2`, superblock copies, BDB, bucket map, RRV buckets, slot tables and note headers
+  depend on each other. A new note is not an isolated append.
+- A valid header does not mean that all notes can be reached. After encryption was switched off, Notes wrote the
+  document RRV only with `db.Compact()` or when it closed completely.
+- Notes writes too: opening a copy changes metadata and file hash, and a Notes process that is still running can
+  show values that differ from the disk. Tests therefore need defined snapshots, hashes and a new Notes process.
 
-Zuerst nur **im Speicher** und gegen den eigenen Parser; danach eine neue Datei in
-`out/` schreiben. Jede Struktur bekommt einen Roundtrip-Test und Malformed-Tests.
-Noch keine Änderung an bestehenden NSF-Dateien.
+## Safety rules
 
-### W2 – Neue, minimale NSF in einer Wegwerfkopie
+1. Never change a database in place and never overwrite an existing file. Originals in the Notes data directory are
+   only copied, not opened.
+2. Notes must have closed the file while the writer reads it. Use a new Notes process to check the result.
+3. Check every new operation with Notes itself: number of documents, note IDs, fields, `nfixup`, and again after
+   `ncompact`. The project's own reader is not enough.
+4. Refuse what is not understood instead of guessing.
 
-Ein Writer erzeugt eine neue Datei (nicht In-place) mit einer kleinen,
-wohldefinierten Dokumentmenge. Benötigt werden mindestens:
-
-- gültige Größen-/Positionsbeziehungen aller oben genannten Ebenen,
-- freie/belegte Buckets und Bitmaps, soweit Notes sie beim Öffnen prüft,
-- korrekte RRV-/Bucket-Referenzen und Identitätskennungen,
-- Superblock-/BDB-/Bucket-Prüfsummen und Kandidatenkopien,
-- Verhalten mit dem Journal/Transaktionszustand, das Notes beim Öffnen erwartet.
-
-Abnahme: Notes öffnet die Datei ohne Reparaturdialog, `AllDocuments.Count` und
-alle Testfelder stimmen, Schließen/erneutes Öffnen ändert die Erwartung nicht.
-Bis dahin bleibt der Writer ein Experiment in einem eigenen Crate/Feature, nie
-Teil des stabilen `nsf-lens`-Kommandos.
-
-### W3 – Änderungen an bestehenden Datenbanken
-
-Erst nach W2: Schreiben in eine **Kopie** einer bestehenden DB (z. B. neues
-Dokument, Feld ändern, Anhang hinzufügen). Dafür sind zusätzlich zu lösen:
-
-- Bucket-Auswahl/Neuanlage, Freispeicher, Bitmap-/Reserved-Bereiche,
-- Aktualisierung der RRV-/Summary-Deskriptor-Karten und aller relevanten Zähler,
-- Transaktions-/Wiederanlaufverhalten, Dateisperren, Journal,
-- View-Indizes, Volltextindex, Replikationsmetadaten und `$UpdatedBy`/`$Revisions`.
-  Notes kann Indizes neu aufbauen; der Writer darf sich nicht darauf verlassen,
-  dass sein minimaler Datensatz für Ansichten ausreicht.
-
-In-place-Schreiben auf produktive Datenbanken ist ausdrücklich **nicht** Teil der
-Roadmap für diesen Prototyp. Originale unter `%NOTES_DATA_DIR%` werden vom
-Reader/Writer nicht geöffnet; nur Kopien in Workspace-Verzeichnissen.
-
-## Sicherheitsregeln für jeden Schreibschritt
-
-1. Vorher Hash und Größe sichern; nie eine vorhandene Datei überschreiben.
-2. In eine neue temporäre Datei schreiben, erst nach erfolgreicher Validierung
-   atomar umbenennen.
-3. Notes muss auf der Kopie geschlossen sein, solange der Writer schreibt; danach
-   eine frische Notes-Instanz zum Öffnen verwenden.
-4. Abnahme mit unabhängigem Notes-COM (Dokumentzahl, NoteIDs, Felder) und eigenem
-   Reader; Abweichungen blockieren den Commit.
-5. Verschlüsselung, ACL-/Signatur-/Leserfelder und ID-Dateien sind zunächst
-   außerhalb des Umfangs. Dafür reichen reine Container-Kenntnisse nicht.
-
-## Offene technische Fragen vor W2
-
-- Die Bucket-Nibble-Prüfsumme (512-Byte-Blöcke, Offset `0x42`, Tabelle am
-  Bucket-Ende) ist geklärt und im Reader implementiert (`docs/validation.md`,
-  Abschnitt 10).
-- Prüfsummen, Allocation-Bitmap, Freiplatz und Log geänderter Notes sind geklärt
-  (`docs/validation.md`, Abschnitt 21), ebenso die `data_note_identifier_table` und das
-  Verzeichnis der Universal-IDs (Abschnitt 22) und das Anlegen neuer
-  Buckets (Abschnitt 23).
-- `set_field` ersetzt nur die neueste Superblock-Kopie. Notes nimmt das an; wie es bei
-  einer beschädigten Kopie auf ältere zurückgreift, ist nicht geprüft.
-- Welche Notes-Version/Ods ein Writer als Ziel deklariert und wie er von Notes
-  mit älteren/neueren Versionen behandelt wird.
-- Ob ein minimaler eigener Writer realistisch ist oder ob ein Notes-API-/DXL-
-  Export/Import als dauerhafter Schreibweg vorzuziehen ist. Für den Produktnutzen
-  ist W0 oft die robustere Wahl; der Roh-Writer bleibt ein Forschungsziel.
-
-W0 und die W1-Roundtrip-Schicht sind umgesetzt und verifiziert. Die W2a/W2b-
-Vorstufen erzeugen per W1-Edit + Re-Encoding aus einem Notes-COM-Minimal-Seed
-eine neue, von Notes akzeptierte Kopie mit synthetischen Text-/Zahlenwerten;
-W2b bettet den Seed RLE-komprimiert im Crate ein und benötigt zur Laufzeit
-weder Quelldatei noch Notes. Die nächste konkrete Arbeit ist die strukturelle
-Serialisierung der Containerobjekte für einen echten from-zero-W2-Writer sowie
-eine Bestandsaufnahme der Block-/Bitmap-Strukturen aus den Superblock-Bodies;
-parallel bleiben Mutationstests für den Reader sinnvoll. Der erste eigene
-Serialisierer auf dem from-zero-Weg ist ein CX-Literal-Encoder
-(`compress_cx_literals`) mit Roundtrip-Tests; die eigentlichen Container-
-Serialisierer für W2 sind noch zu bauen.
+For work that Notes can do itself, the way through the Notes API (W0) is often more robust. The writer is for cases
+in which Notes is not available, and for research.

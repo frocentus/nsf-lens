@@ -1,311 +1,262 @@
-# NSF-Lens – Plan, Annahmen und Nachweise
+# NSF-Lens: plan, assumptions and evidence
 
-Stand: 2026-12-22. Dieser Plan wird nach jedem Prototyp anhand der Messergebnisse
-fortgeschrieben. Er ist kein Versprechen, dass ein Format vollständig beherrscht wird:
-Jede Aussage bekommt eine Probe, eine Quelle und – wo möglich – einen unabhängigen
-Vergleich.
+This is the plan the project started with on 2026-12-21, together with what became of it. Sections 1 to 8 are the
+original plan, sections 9 to 13 the notes on the first prototypes. They are kept as a record and are partly
+superseded. The current state is in [section 14](#14-current-state).
 
-## 1. Ziel und Grenze des ersten Schnitts
+The plan does not promise full command of the format: every statement gets a probe, a source and, where possible, an
+independent comparison.
 
-Ziel ist eine in Rust geschriebene, sicher benutzbare **Lesebibliothek und CLI für
-HCL/IBM-Notes-NSF-Dateien**, die zuerst an den lokalen Notes-Daten geprüft wird.
-Schreiben ist ausdrücklich ein späterer Schnitt. Dieser Schnitt legt dafür nur die
-notwendigen Datenstrukturen und Sicherheitsinvarianten an; er schreibt **keine**
-Originaldatenbank und noch keine NSF-Datei.
+## 1. Goal and scope of the first stage
 
-Leitplanken:
+The goal is a **library and command line program for reading HCL/IBM Notes NSF files**, written in Rust and safe to use,
+checked first against the local Notes data. Writing is explicitly a later stage. This stage only lays down the data
+structures and safety invariants it needs; it writes to **no** original database and creates no NSF file yet.
 
-- `%NOTES_DATA_DIR%` wird ausschließlich gelesen. Geparst und getestet wird auf
-  kontrollierten Kopien im Workspace; Hashes werden vorher/nachher verglichen.
-- Kein „best effort“-Raten bei Identität oder Typen: Ein Treffer wird nur akzeptiert,
-  wenn NoteID bzw. RRV-Kennung und Struktur zusammenpassen. Was nicht belegt werden kann,
-  wird als `Unsupported`/`Unresolved` mit Offset gemeldet, nicht als Inhalt ausgegeben.
-- Alle Dateizugriffe sind gegen Überläufe und übergroße Längen gesichert. Fehlerhafte
-  Eingaben dürfen keinen Panic und keine riesigen Allokationen auslösen.
-- Keine neuen Abhängigkeiten ohne konkreten Zweck. Der Kern bleibt rein Rust und
-  unabhängig von einer installierten Notes-Installation.
-- Lokale Inhalte (Namen, Mails, Anhänge) sind Testdaten, keine öffentlichen Fixtures.
-  Ins Repository kommen nur Code, Dokumentation und synthetische/öffentliche Fixtures.
+Guidelines:
 
-## 2. Ausgangslage
+- `%NOTES_DATA_DIR%` is only read. Parsing and testing is done on controlled copies in the workspace; hashes are
+  compared before and after.
+- No best-effort guessing about identity or types: a match is only accepted if note ID or RRV identifier and structure
+  agree. What cannot be proven is reported as `Unsupported`/`Unresolved` with its offset, not returned as content.
+- All file accesses are protected against overflows and excessive lengths. Faulty input must cause neither a panic nor
+  huge allocations.
+- No new dependencies without a concrete purpose. The core stays pure Rust and independent of an installed Notes.
+- Local contents (names, mails, attachments) are test data, not public fixtures. Only code, documentation and synthetic
+  or public fixtures go into the repository.
 
-Bekannt sind zwei komplementäre Vorarbeiten:
+## 2. Starting point
 
-| Quelle | Stärke | Für uns kritisch zu prüfen |
+Two complementary earlier projects are known:
+
+| Source | Strength | What we have to check |
 |---|---|---|
-| [Sherlock NSF Parser](https://github.com/Sherlock-Forensics/sherlock-nsf-parser) | reiner Rust-Leser, Identity-gating, Items, CD-Stream, Anhänge | Version/Stand, Abdeckung der lokalen ODS-Generation, noch offene Encryption-Erkennung, nur lesend |
-| [libyal/libnsfdb](https://github.com/libyal/libnsfdb) | Formatdokumentation und C-Referenz für Header, Superblock, BDB, RRV, Buckets, Items, Kompression | dokumentiert teils ältere ODS-Stände; experimenteller Status |
+| [Sherlock NSF Parser](https://github.com/Sherlock-Forensics/sherlock-nsf-parser) | pure Rust reader, identity gating, items, CD stream, attachments | version and state, coverage of the local ODS versions, detection of encryption still open, read-only |
+| [libyal/libnsfdb](https://github.com/libyal/libnsfdb) | format documentation and C reference for header, superblock, BDB, RRV, buckets, items, compression | partly documents older ODS versions; experimental status |
 
-Beide werden als Referenz bzw. Vergleichsoracle verwendet, nicht ungeprüft als Wahrheit.
-Die lokale HCL-Notes-Installation kann – falls COM/Notes das zulässt – als unabhängiges
-Oracle für Datenbankmetadaten, Dokumentzahlen und ausgewählte Felder dienen. Ein
-Notes-Oracle ist wertvoller als ein weiterer Parser, weil es die proprietäre
-Implementierung selbst befragt.
+Both are used as a reference or for comparison, not as unchecked truth. The local HCL Notes installation can serve as an
+independent oracle for database metadata, document counts and selected fields, if COM and Notes allow it. A Notes oracle is
+worth more than another parser because it asks the proprietary implementation itself.
 
-## 3. Hypothesen und ihre Prüfungen
+## 3. Hypotheses and how they are checked
 
-Jede Hypothese bekommt einen Status: `offen`, `bestätigt`, `eingeschränkt`, `widerlegt`.
-Messwerte und verwendete Dateien werden in `docs/validation.md` protokolliert.
+Every hypothesis gets a status: `open`, `confirmed`, `restricted`, `refuted`. Measurements and the files used are recorded in
+`docs/validation.md`.
 
-| ID | Hypothese | Kleine Probe / Abbruchkriterium |
+| ID | Hypothesis | Small probe / stop criterion |
 |---|---|---|
-| H1 | Die lokalen NSF-Dateien haben unterschiedliche, aber mit den Dokumenten beschreibbare ODS-Versionen und Containerlayouts. | Header mehrerer `.nsf`/`.ntf` lesen, Version, Dateilänge, RRV-/BDB-Positionen tabellieren. |
-| H2 | Der Weg `DBINFO → RRV → Bucket/Slot → Note` findet die Dokumente; die NoteID am Ziel bestätigt den Treffer. | Daten- und Nichtdaten-RRV auszählen, Auflösungsquote messen, Stichproben mit Notes vergleichen. Abbruch, wenn Identität nicht überprüfbar ist. |
-| H3 | Feldnamen und -typen kommen aus der Unique-Name-Key-Tabelle des BDB, nicht aus geratenen IDs. | Bekannte Felder (z. B. Form, Subject) an mehreren DBs auflösen; gegen Notes-Feldliste prüfen. |
-| H4 | Zusammenfassungs-Items sind typisiert und überwiegend direkt lesbar; lange Inhalte liegen im Non-Summary-Stream und sind ggf. komprimiert. | Item-Walk mit Längen-/Endgrenzen implementieren; Text-, Zahlen-, Datums- und Listenwerte gegen Oracle prüfen. |
-| H5 | Rich-Text und Anhänge sind über CD-Records und Objekt-Items erreichbar; nicht jede Kompression/Variante ist sofort abgedeckt. | Einen bekannten Text und einen Anhang aus einer Testkopie rekonstruieren; SHA-1/Bytevergleich; nicht unterstützte Fälle sauber melden. |
-| H6 | Die installierte Notes-Version stellt ein unabhängiges Oracle bereit (COM oder CLI), ohne die Produktionsdaten zu verändern. | Nur Kopien öffnen; Metadaten und Dokumentzahl auslesen. Falls nicht verfügbar: als Einschränkung dokumentieren und andere Quellen nutzen. |
-| H7 | Für einen späteren Schreiber reichen Lesen + Dokumentation nicht; Allokation, freie Listen/Transaktionen, Bucket-Neuaufbau und Notes-Kompatibilität müssen separat nachgewiesen werden. | Einen Schreib-Spike nur auf einer Wegwerfdatei planen; erste Voraussetzungen (Header-Flags, freie Blöcke, Journal) aus den Daten ableiten. Kein Schreiben in diesem Schnitt. |
+| H1 | The local NSF files have different ODS versions and container layouts, which can be described with the documents. | Read the headers of several `.nsf`/`.ntf`, tabulate version, file length, RRV and BDB positions. |
+| H2 | The path `DBINFO → RRV → bucket/slot → note` finds the documents; the note ID at the target confirms the match. | Count data and non-data RRVs, measure the resolution rate, compare samples with Notes. Stop if identity cannot be checked. |
+| H3 | Field names and types come from the unique name key table of the BDB, not from guessed IDs. | Resolve known fields (such as Form, Subject) in several databases; check against the field list in Notes. |
+| H4 | Summary items are typed and mostly directly readable; long contents are in the non-summary stream and may be compressed. | Implement an item walk with length and end limits; check text, number, date and list values against the oracle. |
+| H5 | Rich text and attachments can be reached through CD records and object items; not every compression or variant is covered right away. | Reconstruct a known text and an attachment from a test copy; compare SHA-1 and bytes; report unsupported cases clearly. |
+| H6 | The installed Notes version provides an independent oracle (COM or CLI) without changing production data. | Only open copies; read metadata and document count. If not available: document the restriction and use other sources. |
+| H7 | Reading and documentation are not enough for a later writer; allocation, free lists and transactions, rebuilding buckets and compatibility with Notes have to be proven separately. | Plan a writing spike on a throwaway file only; derive the first requirements (header flags, free blocks, journal) from the data. No writing in this stage. |
 
-## 4. Architektur (Vorschlag, wird an Messungen angepasst)
+## 4. Architecture (proposal, adapted to measurements)
 
 ```
 nsf-lens/
   crates/
-    nsf-core/   Bibliothek: bounded reader, Strukturen, Decoder, Provenienz
-    nsf-cli/    CLI: inspect, notes, show, check, extract (nur lesend)
-  docs/         Plan, Messprotokoll, Formatnotizen, Schreib-Roadmap
-  scripts/      reproduzierbare Korpus-/Oracle-Läufe (PowerShell)
-  tests/        synthetische Fixtures; lokale Korpusläufe nur explizit/ignoriert
-  references/   geklonte Vorarbeiten (nicht Teil des Ergebnisses; .gitignore)
+    nsf-core/   library: bounded reader, structures, decoders, provenance
+    nsf-cli/    CLI: inspect, notes, show, check, extract (read-only)
+  docs/         plan, measurement log, format notes, writing roadmap
+  scripts/      reproducible corpus and oracle runs (PowerShell)
+  tests/        synthetic fixtures; local corpus runs only explicitly/ignored
+  references/   cloned earlier projects (not part of the result; .gitignore)
 ```
 
-Schichten im Kern:
+Layers in the core:
 
-1. **Bytes/Slices**: checked little-endian reads, explizite Grenzen, keine Panics.
-2. **Container**: File-Header, DB-Header, DBINFO-Erweiterungen, Superblock-Auswahl,
-   BDB/BDT, RRV, Bucket-Index/Slot-Tabelle.
-3. **Records**: Note-Header, Item-Walk (Summary), Non-Summary/CD-Stream, Werte/Typen.
-4. **Anwendung**: stabile Ansicht (`Inspect`, `Notes`, `Show`, `Check`) mit
-   Herkunftsangaben (Datei-Offset, NoteID/UNID, NameID) und expliziten Warnungen.
+1. **Bytes and slices**: checked little-endian reads, explicit limits, no panics.
+2. **Container**: file header, database header, DBINFO extensions, superblock selection, BDB/BDT, RRV, bucket index and slot
+   table.
+3. **Records**: note header, item walk (summary), non-summary/CD stream, values and types.
+4. **Application**: stable views (`Inspect`, `Notes`, `Show`, `Check`) with provenance (file offset, note ID/UNID, name ID) and
+   explicit warnings.
 
-Die ersten Prototypen sind absichtlich klein und einzeln ausführbar. Sie werden erst
-zusammengeführt, wenn ihre Annahmen belegt sind:
+The first prototypes are deliberately small and can be run one by one. They are only merged once their assumptions are proven:
 
-- **P0 Inventar**: Hashes, Größen, Magic/ODS, Testkopie.
-- **P1 Referenz**: Sherlock auf Kopien; Ausgabe/Fehler und Abdeckung als Baseline.
-- **P2 Rohstrukturen**: eigener Rust-Prototyp liest Header, Info2, Superblock, BDB/UNK
-  und RRV; Vergleich der Zahlen mit Sherlock/Doku.
-- **P3 Auflösung**: Bucket/Slot → Note; Identitätsprüfung; Item-Namen und -Werte.
-- **P4 Inhalt**: Non-Summary/CD, Rich-Text, Anhang, Kompression; nur so weit wie
-  verifizierbar. Nicht abgedeckte Varianten werden mit Grund ausgewiesen.
+- **P0 inventory**: hashes, sizes, magic/ODS, test copy.
+- **P1 reference**: Sherlock on copies; output, errors and coverage as a baseline.
+- **P2 raw structures**: our own Rust prototype reads header, Info2, superblock, BDB/UNK and RRV; compare the counts with
+  Sherlock and the documentation.
+- **P3 resolution**: bucket/slot → note; identity check; item names and values.
+- **P4 contents**: non-summary/CD, rich text, attachment, compression; only as far as it can be verified. Variants not covered are
+  reported with a reason.
 
-## 5. Test- und Nachweisstrategie
+## 5. Tests and evidence
 
-- **Unit/Property-artig**: handgebaute Bytes für Grenzen, Überläufe, abgeschnittene
-  Strukturen; Parser darf nur `Result` liefern.
-- **Differentielle Tests**: eigene Ergebnisse gegen Sherlock (Rust) und – wo möglich –
-  libnsfdb/Notes-COM; Abweichungen werden erklärt, nicht weggeglättet.
-- **Korpusläufe**: alle lesbaren `.nsf` im Testset; je Datei ODS, Containergrößen,
-  RRV-/Bucket-Zahlen, Note-Klassen, Auflösungsquote, Fehler. Keine personenbezogenen
-  Inhalte in Berichte übernehmen (nur Zähler und Feldnamen).
-- **Roundtrip ist für Lesen nicht anwendbar**: Ersatzweise müssen Werte gegen das
-  Notes-Oracle und Rohbytes/Checksummen geprüft werden. Ein späterer Writer braucht
-  echte Notes-Öffnungstests und ist deshalb ein eigener Meilenstein.
-- **Sicherheit**: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`;
-  zusätzlich Truncation-/Mutationstests über die lokalen Kopien (nur lesend).
+- **Unit and property style**: handmade bytes for limits, overflows and truncated structures; the parser may only return
+  `Result`.
+- **Differential tests**: our results against Sherlock (Rust) and, where possible, libnsfdb and Notes COM; differences are
+  explained, not smoothed over.
+- **Corpus runs**: all readable `.nsf` in the test set; per file ODS, container sizes, RRV and bucket counts, note classes,
+  resolution rate, errors. No personal contents in reports (only counts and field names).
+- **A round trip does not apply to reading**: values have to be checked against the Notes oracle, and raw bytes and checksums
+  as well. A later writer needs real tests of opening the file in Notes and is therefore a milestone of its own.
+- **Safety**: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`; also truncation and mutation tests on the local
+  copies (read-only).
 
-## 6. Arbeitsreihenfolge und Entscheidungspunkte
+## 6. Order of work and decision points
 
-1. **Plan + Inventar** (dieser Schritt): Datenpfade, Hashes, Kopie, keine Änderungen
-   im Notes-Datenverzeichnis. Ergebnis: Korpusübersicht.
-2. **Vorarbeiten prüfen**: beide Repos auf Stand/Umfang lesen; Sherlock-Baseline
-   bauen und auf Kopien laufen lassen. Entscheidung: eigene Implementierung gegen
-   die dokumentierten Strukturen (nicht bloßes Wrapper-Crate), weil Schreiben und
-   Fehlerkontrolle eigenen Code brauchen.
-3. **P2/P3**: low-level Rust-Kern + CLI-Skelett; Zahlen gegen Baseline/Doku.
-   Entscheidungspunkt: falls eine ODS-Variante nicht verstanden wird, wird sie
-   ausgewiesen und nicht in die Tiefe geraten.
-4. **P4**: Items, Werte, Text/Anhänge; Notes-Oracle oder Sherlock als Gegenprobe.
-   Entscheidungspunkt: fertig für diesen Schnitt, wenn Metadaten, Feldnamen/Typen,
-   typische Skalarwerte und mindestens ein Non-Summary-Inhalt belegt sind; der Rest
-   steht als klar benannte Lücke im Bericht.
-5. **Härtung/Doku**: Tests, Beispielaufrufe, Messbericht, Schreib-Roadmap.
+1. **Plan and inventory** (this step): data paths, hashes, copy, no changes in the Notes data directory. Result: overview of the
+   corpus.
+2. **Check earlier projects**: read both repositories for state and scope; build the Sherlock baseline and run it on copies.
+   Decision: our own implementation against the documented structures (not just a wrapper crate), because writing and error
+   control need our own code.
+3. **P2/P3**: low-level Rust core and CLI skeleton; counts against baseline and documentation. Decision point: an ODS variant that
+   is not understood is reported, not guessed at.
+4. **P4**: items, values, text and attachments; Notes oracle or Sherlock as a cross-check. Decision point: this stage is done when
+   metadata, field names and types, typical scalar values and at least one non-summary content are proven; the rest is reported as a
+   clearly named gap.
+5. **Hardening and documentation**: tests, example calls, measurement report, writing roadmap.
 
-## 7. Schreibpfad – bewusst noch nicht implementiert
+## 7. Writing: deliberately not implemented yet
 
-Ein NSF-Schreiber ist nicht „Parser rückwärts“. Er braucht mindestens:
+An NSF writer is not a parser run backwards. It needs at least:
 
-- Kenntnis der Ziel-ODS und der von Notes erwarteten Header-/Superblock-Redundanz,
-- Bucket- und Blockallokation, Freispeicher, RRV-/UNK-Aktualisierung und gültige
-  Längen/Prüfsummen,
-- Verhalten bei geöffneten Datenbanken/Journal/Transaktionen und Replikationsmetadaten,
-- Validierung durch echtes Notes/Domino (nicht nur durch den eigenen Parser).
+- knowledge of the target ODS and of the header and superblock redundancy that Notes expects,
+- bucket and block allocation, free space, RRV and UNK updates, and valid lengths and checksums,
+- behavior with open databases, journal and transactions, and replication metadata,
+- validation by a real Notes or Domino (not only by our own parser).
 
-Roadmap: zuerst **Export/Reimport über die Notes-API** (risikoarm, kein NSF-Schreiben),
-dann **neue, minimale NSF in einer Wegwerfkopie** mit Header + Design + wenigen Notes,
-erst danach In-place-Änderungen bestehender Datenbanken. Jeder Schritt nur auf Kopien,
-mit Hash-/Backup-Nachweis und Notes-Öffnungstest.
+Roadmap: first **export and re-import through the Notes API** (low risk, no NSF writing), then **new, minimal NSF in a throwaway
+copy** with header, design and a few notes, and only then in-place changes to existing databases. Every step on copies only, with
+hashes, backups and a test of opening the file in Notes.
 
-## 8. Ergebnistypen dieses Sprints
+## 8. Results of this sprint
 
-- dieses Plan-Dokument mit fortgeschriebenen Status,
-- Rust-Workspace mit `nsf-core` und `nsf-cli`,
-- `docs/validation.md`: Messwerte, Oracle-Vergleiche, bewiesene und widerlegte Annahmen,
-- `docs/writer-roadmap.md`: konkrete nächste Schritte für den Schreibpfad,
-- Tests und ein reproduzierbarer Beispielaufruf auf einer Testkopie.
+- this plan with updated statuses,
+- Rust workspace with `nsf-core` and `nsf-cli`,
+- `docs/validation.md`: measurements, oracle comparisons, proven and refuted assumptions,
+- `docs/writer-roadmap.md`: concrete next steps for writing,
+- tests and a reproducible example call on a test copy.
 
-## 9. Fortschreibung nach den Prototypen (2026-12-21)
+## 9. Update after the prototypes (2026-12-21)
 
-| Annahme | Ergebnis | Beleg |
+| Assumption | Result | Evidence |
 |---|---|---|
-| H1 unterschiedliche ODS/Header-Größen | **bestätigt** | 50 Dateien: ODS 20/43/52/55, DB-Header 768/1024/2048 Byte; Info2 liegt bei den geprüften modernen Dateien weiter bei Offset 520. |
-| H2 RRV → Bucket/Slot → Note mit Identitätsprüfung | **bestätigt** | 17 lesbare Ausgangs-Fixtures: nach Nibble-Decodierung 7.235 verifizierte Notes aus 7.860 RRV-Einträgen (Sherlock-Baseline ohne Decoding: 7.184). Nach Entschlüsselung zusätzlich 41 + 20 Live-Dokumente, NoteID-Mengen deckungsgleich mit Notes COM. |
-| H3 Feldnamen aus BDB/UNK | **bestätigt** | 108 bzw. 85 Feldnamen in den entschlüsselten Anwendungs-DBs; typische Formulare und Werte stimmen mit COM überein. |
-| H4 Items typisiert und direkt lesbar | **bestätigt nach Korrektur** | 7.235 von 7.235 Notes (100 %) mit vollständigem Item-Walk. `ITEM_SUMMARY` allein reicht nicht: Inline-/Non-Summary-Layout muss über Offset/Größen abgeglichen werden; Itemanzahl im Header kann veraltet sein. |
-| H5 Rich-Text/Anhänge über CD-Stream | **bestätigt** | 10.023 Rich-Text-Items haben dieselben CD-Records wie in Notes, Texte weichen nur in Leerraum ab; 2.761/2.761 Bilder sind bytegleich. `$FILE`-Anhänge (unkomprimiert, Huffman, LZ1) sind **bestätigt**: 208/208 per SHA-256 gegen Notes. |
-| H6 Notes COM als Oracle | **bestätigt mit Korrektur** | Nicht `Notes.NotesSession`, sondern `New-Object -Com 'Lotus.NotesSession'` + `.Initialize()` funktioniert in Windows PowerShell. |
-| H7 Schreiben separat | **bestätigt** | Kein NSF-Writer implementiert. Nach Entschlüsselung war ein Notes-seitiges `db.Compact()` nötig, bevor die Dokument-RRV vollständig auf Platte war. Siehe Writer-Roadmap. |
+| H1 different ODS and header sizes | **confirmed** | 50 files: ODS 20/43/52/55, database header 768/1024/2048 bytes; in the modern files checked, Info2 is still at offset 520. |
+| H2 RRV → bucket/slot → note with identity check | **confirmed** | 17 readable original fixtures: after nibble decoding 7,235 verified notes from 7,860 RRV entries (Sherlock baseline without decoding: 7,184). After decryption another 41 + 20 live documents, sets of note IDs identical to Notes COM. |
+| H3 field names from BDB/UNK | **confirmed** | 108 and 85 field names in the decrypted application databases; typical forms and values agree with COM. |
+| H4 items typed and directly readable | **confirmed after a correction** | 7,235 of 7,235 notes (100 %) with a complete item walk. `ITEM_SUMMARY` alone is not enough: inline and non-summary layout has to be matched by offset and sizes; the item count in the header can be outdated. |
+| H5 rich text and attachments through the CD stream | **confirmed** | 10,023 rich text items have the same CD records as in Notes, texts only differ in whitespace; 2,761/2,761 images are byte-identical. `$FILE` attachments (uncompressed, Huffman, LZ1) are **confirmed**: 208/208 by SHA-256 against Notes. |
+| H6 Notes COM as an oracle | **confirmed with a correction** | Not `Notes.NotesSession` but `New-Object -Com 'Lotus.NotesSession'` + `.Initialize()` works in Windows PowerShell. |
+| H7 writing separately | **confirmed** | No NSF writer implemented. After decryption, a `db.Compact()` by Notes was needed before the document RRV was complete on disk. See the writing roadmap. |
 
-Die ausführlichen Messwerte stehen in [`docs/validation.md`](docs/validation.md), die
-Schreibvoraussetzungen in [`docs/writer-roadmap.md`](docs/writer-roadmap.md).
+The detailed measurements are in [`docs/validation.md`](docs/validation.md), the requirements for writing in
+[`docs/writer-roadmap.md`](docs/writer-roadmap.md).
 
-## 10. Fortsetzung: Feld-Oracle und W0 (gleicher Tag)
+## 10. Continued: field oracle and W0 (same day)
 
-- **Paket 1.1 umgesetzt und geklärt:** `nsf-lens export` schreibt versioniertes
-  JSON; `scripts/notes-oracle.ps1 -AllItems` exportiert alle Notes-Items;
-  `scripts/compare-oracle.ps1` vergleicht Dokumente, UNIDs, Feldnamen, Texte,
-  Textlisten und Zahlen automatisch. Nach der Nibble-Decodierung (Abschnitt 11)
-  stimmen 812 von 818 vergleichbaren Business-Werten überein, 0 Werte weichen ab;
-  6 Werte sind vorhanden, aber ihr BDB-Name fehlt (`deaktiviert`).
-- **Paket 1.2 umgesetzt:** Alle 7.235 verifizierten Notes der 17 lesbaren
-  Ausgangs-Fixtures haben jetzt einen vollständigen Item-Walk – vorher 7.178
-  (dann 7.184 nach der Itemanzahl-Recovery).
-  Ursache der letzten Lücken: zu große Header-Itemanzahl plus dahinter liegende
-  Wertbytes sowie ein Slot, der kleiner als die deklarierte Note war.
-- **W0 umgesetzt:** `scripts/notes-import.ps1` erzeugt über `CreateCopy` ein leeres
-  Ziel-NSF und schreibt Dokumente per Notes COM; `db.Compact()` ist Teil des
-  Commits. `scripts/verify-w0.ps1` prüft den Zielstand unabhängig über ein frisches
-  Notes-COM-Oracle. App-A: 41 Dokumente, 512 Felder, 512/512 korrekt.
-  App-B: 20 Dokumente, 300 Felder, 300/300 korrekt. Nicht unterstützte,
-  doppelte, namenlose und Systemfelder werden gezählt und nicht still verändert.
+- **Package 1.1 done and explained:** `nsf-lens export` writes versioned JSON; `scripts/notes-oracle.ps1 -AllItems` exports all Notes
+  items; `scripts/compare-oracle.ps1` automatically compares documents, UNIDs, field names, texts, text lists and numbers. After
+  nibble decoding (section 11), 812 of 818 comparable business values agree and 0 values differ; 6 values are present but their BDB
+  name is missing (`deaktiviert`).
+- **Package 1.2 done:** all 7,235 verified notes of the 17 readable original fixtures now have a complete item walk, previously 7,178
+  (then 7,184 after recovering the item count). Cause of the last gaps: an item count in the header that is too large, with value bytes
+  behind it, and a slot that was smaller than the declared note.
+- **W0 done:** `scripts/notes-import.ps1` creates an empty target NSF with `CreateCopy` and writes documents through Notes COM;
+  `db.Compact()` is part of the commit. `scripts/verify-w0.ps1` checks the target independently with a new Notes COM oracle. App-A: 41
+  documents, 512 fields, 512/512 correct. App-B: 20 documents, 300 fields, 300/300 correct. Unsupported, duplicate, nameless and system
+  fields are counted and not changed silently.
 
-## 11. Nächster Schritt umgesetzt: Nibble-Schicht geklärt
+## 11. Next step done: nibble layer explained
 
-Ein kontrolliertes Notes-COM-Experiment (`GetDbDirectory().CreateDatabase(...)`,
-frische DB, ein Dokument mit Text-/Zahlenfeldern) reproduzierte die Abweichung:
-Das Wort `Beispieltext` stand roh als `Safhbearbeiter` in der Datei, Notes COM
-las aber `Beispieltext`. Die Abweichung tritt an **jedem 512-Byte-Block bei
-Offset `0x42`** auf. Dort ist die untere Nibble durch eine bucketweite Schlüssel-
-nibble ersetzt; die Originalnibbles stehen gepackt und in umgekehrter
-Blockreihenfolge in einem Table am Bucket-Ende. Die Tabelle wird durch den
-`footer_size`-Bereich gedeckt; die Slot-Tabelle bleibt davor unverändert.
+A controlled Notes COM experiment (`GetDbDirectory().CreateDatabase(...)`, new database, one document with text and number fields)
+reproduced the difference: the word `Sachbearbeiter` was stored in the file as `Safhbearbeiter`, but Notes COM read `Sachbearbeiter`. The
+difference occurs in **every 512-byte block at offset `0x42`**. There the low nibble is replaced by a key nibble that is the same for the
+whole bucket; the original nibbles are packed in a table at the end of the bucket, in reverse block order. The table is covered by the
+`footer_size` area; the slot table in front of it stays unchanged.
 
-`crates/nsf-core/src/bucket.rs::descramble_bucket_nibbles` stellt die Nibbles
-in der privaten `Vec<u8>`-Kopie von `Database` wieder her. Validiert wurde:
+`crates/nsf-core/src/bucket.rs::descramble_bucket_nibbles` restores the nibbles in the private `Vec<u8>` copy of `Database`. This was
+validated:
 
-- Einzelexperimente mit einem 12.000-Byte-Muster: 20 Abweichungen an genau
-  `offset % 512 == 0x42`; die Tabelle enthielt alle 23 Originalnibbles inklusive
-  der Fälle, in denen Schlüssel und Original zufällig gleich waren.
-- Gezielte Ein-Byte-Änderungen an anderen Positionen änderten die rohe
-  Schlüsselnibble nicht; eine Änderung am Originalbyte wurde von Notes korrekt
-  gelesen und die Tabelle wurde beim Neu-Schreiben konsistent aktualisiert.
-- Eine manuelle Änderung der Schlüsselnibble führt bei Notes zu
-  „Bucket is corrupt“; die Schicht ist also eine echte Prüfsumme, keine
-  willkürliche Anzeigetransformation.
-- Nach der Decodierung: 812/818 Business-Werte verglichen, 0 Wertabweichungen,
-  6 nur fehlende BDB-Namen; UNIDs 61/61 exakt. Der Korpus steigt von 7.184 auf
-  **7.235 verifizierte Notes** und 2.518 auf **2.539 Dokumente**; alle 7.235 haben
-  vollständigen Item-Walk, 0 `items_stop`/`unexplained`.
-- 18 Unit-Tests (zwei neue synthetische Bucket-Tests), Clippy `-D warnings` sauber.
+- Single experiments with a 12,000-byte pattern: 20 differences exactly at `offset % 512 == 0x42`; the table contained all 23 original
+  nibbles, including the cases in which key and original happened to be equal.
+- Targeted one-byte changes at other positions did not change the raw key nibble; a change of the original byte was read correctly by
+  Notes, and the table was updated consistently when it was rewritten.
+- Changing the key nibble by hand makes Notes report "Bucket is corrupt"; so the layer is a real check, not an arbitrary transformation.
+- After decoding: 812/818 business values compared, 0 values differ, 6 only lack their BDB name; UNIDs 61/61 exact. The corpus goes from
+  7,184 to **7,235 verified notes** and from 2,518 to **2,539 documents**; all 7,235 have a complete item walk, 0
+  `items_stop`/`unexplained`.
+- 18 unit tests (two new synthetic bucket tests), Clippy `-D warnings` clean.
 
-Der Decoder wirkt in den geprüften Dateien mit passender Bucket-Tabelle
-(ODS 52/55; die ODS-20/43-Fixtures blieben zahlenmäßig unverändert). Als
-offen bleiben nur die 6 fehlenden UNK-Namen (`deaktiviert` in NameID 107) und die
-allgemeine ASCII-Darstellung mehrbytiger Nicht-ASCII-Zeichen.
+The decoder takes effect in the checked files with a matching bucket table (ODS 52/55; the counts of the ODS 20/43 fixtures stayed the
+same). Still open are only the 6 missing UNK names (`deaktiviert` in name ID 107) and the general ASCII display of multi-byte non-ASCII
+characters.
 
-## 12. W1: Nibble-Encoder und In-Memory-Roundtrip
+## 12. W1: nibble encoder and in-memory round trip
 
-- `scramble_bucket_nibbles` ist das Gegenstück zu `descramble_bucket_nibbles`.
-  Neue Unit-Tests prüfen alle Blöcke, Tabellenpackung, und dass der zweite
-  Encode-Lauf wieder dieselben Rohbytes liefert (21 Tests insgesamt).
-- Die experimentelle Crate `crates/nsf-writer` (Workspace-Member, nicht Teil der
-  stabilen `nsf-lens`-CLI) enthält `reencode_nibble_layer`. Für 22 Rohinputs
-  ergibt decode → reencode **byte-identische** Dateien (SHA-256 gleich). Mit
-  erzwungenen Schlüsseln (5 im Minimalfall, 7 in App-A) öffnet ein frischer
-  Notes-Prozess die Kopie ohne Bucket-Fehler; die Oracle-Werte bleiben gleich.
-- `edit_text_field_same_length` ändert ein Textfeld in der decodierten Kopie und
-  baut die Nibble-Tabelle neu. Notes liest die geänderten Werte
-  `Xachbearbeiter` (1 geändertes Byte) und `Saxhbearbeiter` (2 Bytes, inklusive
-  Tabellennibble) nach frischem Prozess und erneutem Öffnen unverändert.
-- **Grenze:** W1 deckt den bytegenauen In-Memory-Roundtrip und gleichlange
-  Textänderungen ab. Die eigenständige Serialisierung von Information2,
-  Superblöcken, BDB, RRV-Buckets und neu anzulegenden Summary-Buckets sowie W2
-  (neue NSF von Grund auf) bleiben offen. W1 ist kein bytegenauer NSF-Writer aus
-  typisierten Objekten.
-- **W2a-Vorstufe:** Aus dem Notes-COM-erzeugten Minimal-Seed
-  (`scripts/create-minimal-seed.ps1`) erzeugt `seed_variant` eine neue Datei mit
-  synthetischen Text-/Zahlenwerten (10 geänderte Bytes). Ein frischer
-  Notes-Prozess liest `TextA=Test1`, `TextE=Synthetic`,
-  `TextF=Testbearbeiter`, `NumberA=42`, auch nach zweitem Öffnen. Das validiert
-  die Schreibkette auf einer Kopie, ersetzt aber keinen from-zero-Container.
-- **W2b, eingebettetes Template:** `nsf-writer/templates/minimal1.rle.hex`
-  (ca. 18 KB) enthält den Notes-COM-Seed RLE-komprimiert (9.024 Byte). Zwei
-  neue Unit-Tests prüfen Expansion/Parsen und Determinismus.
-  `generate_minimal <ziel>` erzeugt ohne externe Quelldatei und ohne Notes zur
-  Laufzeit eine neue ODS-55-Datei mit synthetischem Dokument; SHA-256-Präfix
-  `ADA90393755465EE…`. Frisches Notes-COM liest
-  alle synthetischen Werte. Das ist self-contained, aber weiterhin
-  template-basiert und **kein** from-zero-Writer.
+- `scramble_bucket_nibbles` is the counterpart of `descramble_bucket_nibbles`. New unit tests check all blocks, the packing of the table, and
+  that a second encoding returns the same raw bytes (21 tests in total).
+- The experimental crate `crates/nsf-writer` (workspace member, not part of the stable `nsf-lens` CLI) contains `reencode_nibble_layer`. For
+  22 raw inputs, decode → re-encode gives **byte-identical** files (same SHA-256). With forced keys (5 in the minimal case, 7 in App-A) a new
+  Notes process opens the copy without bucket errors; the oracle values stay the same.
+- `edit_text_field_same_length` changes a text field in the decoded copy and rebuilds the nibble table. Notes reads the changed values
+  `Xachbearbeiter` (1 changed byte) and `Saxhbearbeiter` (2 bytes, including the table nibble) unchanged after a new process and opening the
+  file again.
+- **Limit:** W1 covers the byte-exact in-memory round trip and text changes of equal length. Serializing Information2, superblocks, BDB, RRV
+  buckets and new summary buckets independently, and W2 (new NSF from scratch), stay open. W1 is not a byte-exact NSF writer from typed
+  objects.
+- **W2a, first step:** from the minimal seed created by Notes COM (`scripts/create-minimal-seed.ps1`), `seed_variant` creates a new file with
+  synthetic text and number values (10 changed bytes). A new Notes process reads `TextA=Test1`, `TextE=Synthetic`, `TextF=Testbearbeiter`,
+  `NumberA=42`, also after opening it a second time. This validates the writing chain on a copy but does not replace a container made from
+  scratch.
+- **W2b, embedded template:** `nsf-writer/templates/minimal1.rle.hex` (about 18 KB) contains the Notes COM seed with RLE compression (9,024
+  bytes). Two new unit tests check expansion, parsing and determinism. `generate_minimal <target>` creates a new ODS 55 file with a synthetic
+  document at run time, without an external source file and without Notes; SHA-256 prefix `ADA90393755465EE…`. A new Notes COM process reads all
+  synthetic values. This is self-contained, but still based on a template and **not** a writer from scratch.
 
-## 13. W2 from-zero: CX-Literal-Encoder als erster Baustein
+## 13. W2 from scratch: CX literal encoder as the first building block
 
-`compress_cx_literals` und `compress_cx_chain_literals` in `nsf-core::cx` sind
-die ersten eigenen Schreib-Serialisierer: Modus 7, `0 + 8 Bit`-Literale,
-Standard-Endmarker, optional als length-prefixierte Kette. Zwei Roundtrip-Tests
-mit dem Reader-Decompressor decken leer, kurz, binär und 1 KiB ab. Es folgen
-Datei-Header/Info2, Superblock-Body, BDB/UNK, RRV-Buckets, Summary-Bucket mit
-Slot-/Nibble-Tabelle, Note-Record sowie Bitmaps/Freispeicher. Erst danach kann
-eine neue Datei ohne Vorlage entstehen und gegen Notes geprüft werden.
+`compress_cx_literals` and `compress_cx_chain_literals` in `nsf-core::cx` are the first serializers of our own: mode 7, `0 + 8 bit` literals,
+standard end marker, optionally as a length-prefixed chain. Two round-trip tests with the reader's decompressor cover empty, short, binary and
+1 KiB input. File header/Info2, superblock body, BDB/UNK, RRV buckets, summary bucket with slot and nibble tables, note record, and bitmaps and
+free space are to follow. Only then can a new file be created without a template and checked with Notes.
 
-Ergänzend serialisiert `nsf-writer::container` die bekannten Datei-/DBINFO- und
-Info2-Felder sowie den 100-Byte-Superblock-Header; die Parser-Roundtrips sind
-getestet. Gegen den Seed ist der Superblock-Header byte-identisch; im Datei-
-Header bleiben 63 Erweiterungsbytes unmodelliert und werden nicht kopiert.
+In addition, `nsf-writer::container` serializes the known file, DBINFO and Info2 fields and the 100-byte superblock header; the parser round
+trips are tested. Compared with the seed, the superblock header is byte-identical; in the file header, 63 extension bytes are not modeled and not
+copied.
 
-`serialize_rrv_bucket` erzeugt moderne RRV-Buckets (Header, Einträge, Logik-
-codes, XOR-32-Prüfsumme) aus `RrvLocation`-Listen. Der Writer-Test vergleicht die
-geparsten Einträge beider Seed-Buckets nach Serialisierung und Rückparse.
+`serialize_rrv_bucket` creates modern RRV buckets (header, entries, logic codes, XOR-32 checksum) from lists of `RrvLocation`. The writer test
+compares the parsed entries of both seed buckets after serializing and parsing them again.
 
-`serialize_bdb` baut BDB-Deskriptoren, UNK-Tabelle und Feldnamtexte und
-komprimiert den Body literal-only; der Parser-Roundtrip liefert das gleiche
-`Bdb`-Modell. Zusätzliche BDB-Headerfelder außerhalb des Modells sind noch nicht
-serialisiert.
+`serialize_bdb` builds BDB descriptors, UNK table and field name texts and compresses the body with literals only; the parser round trip returns the
+same `Bdb` model. Further BDB header fields outside the model are not serialized yet.
 
-`compress_cx_runs` ergänzt CX-Backreferences für wiederholte Einzelbytes; der
-Roundtrip-Test deckt kurze, lange Null-/0xAA-Läufe und gemischte Daten ab.
+`compress_cx_runs` adds CX back-references for repeated single bytes; the round-trip test covers short and long runs of zeros and 0xAA, and mixed
+data.
 
-`serialize_superblock` baut aus Superblock-Header und unkomprimiertem Body einen
-kompletten Block inklusive run-CX-Encoding und XOR-32-Footer; der Parser-
-Roundtrip von Header, Body und Footer ist getestet.
+`serialize_superblock` builds a complete block from superblock header and uncompressed body, including run CX encoding and XOR-32 footer; the parser
+round trip of header, body and footer is tested.
 
-`serialize_note_header` schreibt die modellierten Felder des kompakten
-64-Byte- und des vollen 100-Byte-Note-Headers; der Parser-Roundtrip ist an den
-Seed-Notes getestet.
+`serialize_note_header` writes the modeled fields of the compact 64-byte and the full 100-byte note header; the parser round trip is tested with the
+seed notes.
 
-## 14. Stand 2026-12-22 und nächste Schritte
+## 14. Current state
 
-Korrigiert (Belege in `docs/validation.md`, Abschnitt 16):
+As of 2026-12-22. Two statements above had to be corrected (evidence in `docs/validation.md`, section 16):
 
-- **H3** galt nur fast: Der letzte Feldname jeder modernen Datei fehlte.
-- **H4** galt nicht für 100 Notes, deren Itemliste still verkürzt wurde. Die
-  Angaben „100 %“ in den Abschnitten 9–11 sind damit überholt.
-- LMBCS wird decodiert; Umlaute stimmen exakt mit Notes überein.
+- **H3** was only almost true: the last field name of every modern file was missing. This also explains the missing name `deaktiviert`.
+- **H4** was not true for 100 notes whose item list was silently shortened. The "100 %" in sections 9 to 11 is therefore superseded.
 
-Reihenfolge ab hier – Lesen vor Schreiben:
+**H7** is outdated: `nsf-writer` now changes existing ODS 55 databases, always into a new file.
 
-1. ~~**`$FILE`-Anhänge** lesen, inklusive Huffman/LZ1.~~ Erledigt, siehe
-   `docs/validation.md`, Abschnitt 17. Die als `not_a_note_record` gemeldeten
-   RRV-Einträge sind Objekte (Signatur `0x001B`).
-2. ~~**Non-Summary-Buckets** (Slot-Adresse `0x81……`), Testfall `alog4.ntf`.~~
-   Erledigt, siehe `docs/validation.md`, Abschnitt 20.
-3. ~~**Rich-Text- und MIME-Werte** gegen Notes vergleichen.~~ Erledigt, siehe
-   `docs/validation.md`, Abschnitte 18 und 19.
-4. **Schreiben:** ~~LMBCS-Encoder, Allocation-Bitmap, Werte mit anderer Länge.~~
-   Erledigt für ODS 55, siehe `docs/validation.md`, Abschnitt 21. ~~Neue
-   Dokumente~~: Abschnitt 22. ~~Neue Buckets~~: Abschnitt 23. ~~Neue
-   Feldnamen~~: Abschnitt 24. ~~Datumswerte~~: Abschnitt 25.
-   ~~Lange Texte, Rich-Text, leere Datenbanken~~: Abschnitt 26.
-   ~~Dokumente löschen~~: Abschnitt 27. ~~Anhänge hinzufügen~~: Abschnitt 28.
-   ~~Antwortdokumente~~: Abschnitt 29. Die Liste der nächsten Schritte in
-   `docs/writer-roadmap.md` ist damit abgearbeitet.
+What was done since, with the sections of `docs/validation.md`:
+
+| Step | Section |
+|---|---|
+| Decode and encode LMBCS; umlauts agree exactly with Notes | 16, 21 |
+| Read attachments, including Huffman and LZ1 | 17 |
+| Read MIME mails | 18 |
+| Compare rich text and images with Notes | 19 |
+| Read non-summary buckets; compare the raw values of all items | 20 |
+| Change values to any length | 21 |
+| Create documents, allocate space, add field names | 22, 23, 24 |
+| Write dates, long texts and rich text; empty databases | 25, 26 |
+| Delete documents, attach files, create responses | 27, 28, 29 |
+
+Everything planned is done. The open points for writing are in [`docs/writer-roadmap.md`](docs/writer-roadmap.md#known-gaps), the limits for users in
+[`docs/usage.md`](docs/usage.md#limits-when-reading).

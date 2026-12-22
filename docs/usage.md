@@ -1,0 +1,192 @@
+# Usage
+
+This page describes all commands for reading and writing, and their limits. For a quick start see
+the [README](../README.md).
+
+- [Reading with `nsf-lens`](#reading-with-nsf-lens)
+- [Writing with `nsf-writer`](#writing-with-nsf-writer)
+- [Limits when reading](#limits-when-reading)
+- [Limits when writing](#limits-when-writing)
+
+## Reading with `nsf-lens`
+
+| Command | Purpose |
+|---|---|
+| `inspect <file>` | structure, version and state of a database |
+| `check <file>...` | check several databases, one line per file |
+| `notes <file>` | list notes |
+| `show <file> <note-id>` | show the fields and rich text of a note |
+| `fields <file>` | all field names of the database |
+| `export <file>` | write documents as JSON |
+| `attachments <file>` | list or save attached files |
+| `images <file>` | list or save images from rich text |
+| `mime <file>` | list or save the parts of MIME mails |
+
+`nsf-lens <command> --help` shows all options. All commands except `fields` and `export` accept
+`--json`; `export` always writes JSON.
+
+**Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
+`0x8FA`; without `0x` the number is decimal.
+
+### List and show notes
+
+```powershell
+nsf-lens notes database.nsf --documents-only --limit 100
+nsf-lens show database.nsf 0x8FA --full-body --max-chars 0
+```
+
+- Without `--limit`, `notes` shows 30 entries. `--documents-only` leaves out design elements.
+- `show` shortens long values to 240 characters; `--max-chars 0` turns that off. `--full-body` prints
+  the whole rich text instead of a preview.
+- In rich text, a tab separates the cells of a table and a line break its rows.
+
+### Export as JSON
+
+```powershell
+nsf-lens export database.nsf --output documents.json
+```
+
+This exports all documents that are not deleted. `--all-notes` adds design elements and deletion stubs.
+Rich text is listed per field under the key `rich_text`.
+
+### Save attachments, images and MIME parts
+
+```powershell
+nsf-lens attachments database.nsf
+nsf-lens attachments database.nsf --extract attachments --note 0x8FA
+nsf-lens images database.nsf --extract images --documents-only
+nsf-lens mime mail.nsf --extract mails
+```
+
+- Without `--extract` the command only lists, with size and SHA-256.
+- With `--extract` it writes files to `<folder>\<note-id>\<name>`. The folder must be new or empty.
+- `--note` selects a single note, `--documents-only` only documents.
+- `mime` saves texts in their original character set. `show` and `export` convert them to UTF-8.
+- If something cannot be read, the command ends with an error.
+
+## Writing with `nsf-writer`
+
+`nsf-writer` is a library. For the command line there are example programs, which are run from the
+project folder.
+
+> **Experimental.** Only work with copies that are not open in Notes, and check the result in Notes
+> before you use it.
+
+All programs read a source file and write a new file. The source stays unchanged, and an existing target
+file is never overwritten. Note IDs are always hexadecimal here, with or without `0x`.
+
+Only the ODS 55 format is written. `nsf-lens inspect` shows the version. Notes converts older databases in
+a copy. The path has to be complete:
+
+```powershell
+& "C:\HCL\Notes\ncompact.exe" -c "C:\path\to\copy.nsf"
+```
+
+### Change or add a field
+
+```powershell
+cargo run --release -p nsf-writer --example set_field -- source.nsf new.nsf 8F6 Name text "Larger and longer"
+```
+
+`--add` adds a field that the document does not have yet:
+
+```powershell
+cargo run --release -p nsf-writer --example set_field -- --add source.nsf new.nsf 8F6 Size number 42
+```
+
+### Create a document
+
+The two files are followed by any number of fields, each with name, type and value:
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- source.nsf new.nsf Form text Customer Name text "Miller" Tags list "new|important"
+```
+
+With `--response-to` it becomes a response to an existing document:
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- --response-to 8F6 source.nsf new.nsf Form text Response Body richtext "Agreed."
+```
+
+Field names that the database does not have yet are created. A typing error therefore creates a new field.
+
+### Field types
+
+| Type | Value | Example |
+|---|---|---|
+| `text` | text | `"Miller"` |
+| `number` | number with a decimal point | `42.5` |
+| `list` | text list | `"new\|important"` |
+| `date` | a date, a time or a moment | `2024-07-15`, `14:30`, `2024-07-15T14:30:00+02:00` |
+| `dates` | list of dates, ranges with `/` | `"2024-08-01/2024-08-14\|2024-12-24"` |
+| `richtext` | rich text from the command line | `"Agreed."` |
+| `richtextfile` | rich text from a UTF-8 text file | `letter.txt` |
+| `longtext` | long text that does not count towards the document size | `"..."` |
+
+- With `create_document`, `|` separates the entries of a list. With `set_field`, each entry is an argument of
+  its own.
+- A moment needs its offset from UTC to be unambiguous.
+- Fields of type `longtext` do not appear in views.
+- Bold, italic and font size are only available through the library (`TextRun`).
+
+### Attach files
+
+```powershell
+cargo run --release -p nsf-writer --example attach_file -- source.nsf new.nsf 8F6 Body invoice.pdf photo.jpg
+```
+
+`Body` is the rich text field that gets a link to the files. With `-` instead of a field name they appear below
+the document.
+
+### Delete documents
+
+```powershell
+cargo run --release -p nsf-writer --example delete_document -- source.nsf new.nsf 8F6 8FA
+```
+
+Documents are deleted for good, including their attachments. What remains is a deletion stub, with which
+replication deletes the document in other replicas as well. Responses to the document stay, as in Notes.
+
+## Limits when reading
+
+- **Encryption:** encrypted databases, attachments and MIME parts are reported as such but not read.
+- **Rich text:** text, images and links to files are returned. Text styles, links, sections and old Notes
+  bitmaps are not evaluated.
+- **Formulas** only appear as a marker, not as source text.
+- **Notes logic:** forms, views, access rights and signatures are not evaluated. Whoever can read the file
+  therefore also sees documents with reader fields.
+- **Very old attachments** from before ODS 43 (signature `0x0007`) cannot be saved.
+- **MIME parts** shared by several notes are reported as not supported.
+- **Very large ODS 43 files** can have a non-summary bucket map of several pages. `inspect` reports this; the
+  values concerned count as unread.
+
+## Limits when writing
+
+The writer refuses with an error message what it cannot handle safely.
+
+| Item | Maximum |
+|---|---|
+| Field (`text`, `list`, `longtext`) | 32 KB |
+| Document without rich text, `longtext` and attachments | just under 64 KB |
+| Rich text field | about 7 MB |
+| Files per document | 256, each below 2 GB (tested up to 20 MB) |
+| Responses to a document | about 15,800, fewer for large documents |
+| Documents per database | an estimated 36,000 to 50,000 |
+
+- **Signed and encrypted contents** cannot be changed.
+- **Rich text** is always replaced as a whole, including images and links. Images, tables, links and colors
+  cannot be written, nor can MIME contents.
+- **Field names** must not start with `$` and can have at most 250 characters. New names can only contain
+  Western European characters.
+- **Field type:** it stays the same when a field is changed. A date therefore cannot become a list of dates.
+- **Dates** before 1753 are refused.
+- **Attachments** are not compressed, and a file name can only occur once per document. Single attachments
+  cannot be removed.
+- **Responses:** an existing document cannot be turned into a response later. Fields of the parent document
+  are not copied.
+- **Design elements and profile documents** can neither be deleted nor get responses.
+- **Deleted contents** can remain in unused parts of the file until Notes compacts it.
+- **A new database** cannot be created from scratch. An existing one is needed, which can be empty.
+
+The evidence and measurements are in the [measurement log](validation.md), sections 16 to 20 for reading and
+21 to 29 for writing.

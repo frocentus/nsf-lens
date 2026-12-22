@@ -4,5 +4,5 @@
 /out/
 *.tmp
 
-# Lokale Testdaten und Oracle-Ausgaben enthalten persönliche Inhalte.
+# Local test data and oracle output contain personal content.
 /oracle/

@@ -1,33 +1,32 @@
 # NSF-Lens
 
-NSF-Lens liest Datenbanken von HCL Notes und Domino (`.nsf`, `.ntf`), ohne dass Notes installiert
-sein muss. Das Projekt ist in Rust geschrieben und besteht aus einem Kommandozeilenprogramm und
-zwei Bibliotheken. Eine davon kann Datenbanken auch ändern.
+NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without needing Notes to be installed. It is
+written in Rust and consists of a command line program and two libraries. One of them can also change databases.
 
-> **Status:** Prototyp. Das Lesen ist an vielen Datenbanken mit Notes 14.5 verglichen. Das Schreiben
-> ist experimentell und nur für Kopien gedacht.
+> **Status:** prototype. Reading has been compared with Notes 14.5 on many databases. Writing is experimental and
+> only meant for copies.
 
-## Funktionen
+## Features
 
-**Lesen** (ODS 20, 43, 52 und 55)
+**Reading** (ODS 20, 43, 52 and 55)
 
-- Dokumente und Gestaltungselemente auflisten, Felder anzeigen
-- Rich-Text und MIME-Mails als Text ausgeben
-- Dateianhänge, Bilder und MIME-Teile speichern
-- Dokumente als JSON exportieren
+- List documents and design elements, show fields
+- Print rich text and MIME mails as text
+- Save attachments, images and MIME parts
+- Export documents as JSON
 
-**Schreiben** (nur ODS 55, immer in eine neue Datei)
+**Writing** (ODS 55 only, always to a new file)
 
-- Dokumente und Antwortdokumente anlegen
-- Felder ändern und ergänzen: Text, Listen, Zahlen, Datumswerte, Rich-Text
-- Dateien anhängen
-- Dokumente löschen, auch für die Replikation
+- Create documents and response documents
+- Change and add fields: text, lists, numbers, dates, rich text
+- Attach files
+- Delete documents, including the deletion stubs for replication
 
-ODS ist die Version des Dateiformats; `nsf-lens inspect` zeigt sie an.
+ODS is the version of the file format; `nsf-lens inspect` shows it.
 
 ## Installation
 
-Voraussetzung ist [Rust](https://www.rust-lang.org/tools/install) ab Version 1.75.
+[Rust](https://www.rust-lang.org/tools/install) 1.75 or later is required.
 
 ```powershell
 git clone https://github.com/frocentus/nsf-lens.git
@@ -41,46 +40,46 @@ cd nsf-lens
 cargo install --path crates/nsf-cli
 ```
 
-Danach steht der Befehl `nsf-lens` zur Verfügung. Fehlt unter Windows der Linker, hilft der Hinweis
-unter [Bauen und testen](docs/entwicklung.md#bauen-und-testen).
+After that, the command `nsf-lens` is available. If the linker is missing on Windows, see
+[Build and test](docs/development.md#build-and-test).
 
-## Schnellstart
+## Quick start
 
-Überblick über eine Datenbank:
+Get an overview of a database:
 
 ```powershell
-nsf-lens inspect datenbank.nsf
+nsf-lens inspect database.nsf
 ```
 
-Dokumente auflisten und eines davon anzeigen:
+List the documents and show one of them:
 
 ```powershell
-nsf-lens notes datenbank.nsf --documents-only
-```
-
-```powershell
-nsf-lens show datenbank.nsf 0x8FA
-```
-
-Alle Dokumente als JSON exportieren und Anhänge speichern:
-
-```powershell
-nsf-lens export datenbank.nsf --output dokumente.json
+nsf-lens notes database.nsf --documents-only
 ```
 
 ```powershell
-nsf-lens attachments datenbank.nsf --extract anhaenge
+nsf-lens show database.nsf 0x8FA
 ```
 
-Ein Dokument anlegen. Das Ergebnis steht in `neu.nsf`, die Quelle bleibt unverändert:
+Export all documents as JSON and save the attachments:
 
 ```powershell
-cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.nsf Form text Kunde Name text "Müller"
+nsf-lens export database.nsf --output documents.json
 ```
 
-Alle Befehle, Optionen und Feldtypen erklärt die [Anleitung](docs/anleitung.md).
+```powershell
+nsf-lens attachments database.nsf --extract attachments
+```
 
-## Als Bibliothek verwenden
+Create a document. The result is in `new.nsf`, the source stays unchanged:
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- source.nsf new.nsf Form text Customer Name text "Miller"
+```
+
+The [usage page](docs/usage.md) explains all commands, options and field types.
+
+## Use as a library
 
 ```toml
 [dependencies]
@@ -93,55 +92,54 @@ use nsf_core::Database;
 use nsf_writer::{create_document, edit::now, FieldValue};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let bytes = std::fs::read("quelle.nsf")?;
+    let bytes = std::fs::read("source.nsf")?;
     let db = Database::open(&bytes)?;
 
-    // Note-ID und Universal-ID aller Dokumente ausgeben
+    // Print the note ID and universal ID of all documents
     for note in db.enumerate_notes()?.notes {
         if note.header.note_class.is_document() && !note.header.is_likely_deletion_stub() {
             println!("{:X} {}", note.rrv_identifier, note.header.unid_hex());
         }
     }
 
-    // Dokument anlegen und als neue Datei speichern
+    // Create a document and save it as a new file
     let fields = [
-        ("Form", FieldValue::Text("Kunde")),
-        ("Umsatz", FieldValue::Number(1200.0)),
+        ("Form", FieldValue::Text("Customer")),
+        ("Revenue", FieldValue::Number(1200.0)),
     ];
     let created = create_document(&db, &fields, now()?)?;
-    std::fs::write("neu.nsf", created.image)?;
+    std::fs::write("new.nsf", created.image)?;
     Ok(())
 }
 ```
 
-## Einschränkungen
+## Limitations
 
-- Verschlüsselte Datenbanken und Inhalte werden erkannt, aber nicht entschlüsselt.
-- Masken, Ansichten, Zugriffsrechte und Signaturen werden nicht ausgewertet.
-- Geschrieben wird nur ODS 55. Ältere Datenbanken muss Notes vorher umwandeln.
-- Signierte Felder lassen sich nicht ändern.
-- Neue Datenbanken lassen sich nicht von Grund auf erzeugen, nur aus einer vorhandenen.
+- Encrypted databases and contents are detected but not decrypted.
+- Forms, views, access rights and signatures are not evaluated.
+- Only ODS 55 is written. Older databases have to be converted by Notes first.
+- Signed fields cannot be changed.
+- New databases cannot be created from scratch, only from an existing one.
 
-Alle Einschränkungen und Größengrenzen stehen in der Anleitung:
-[beim Lesen](docs/anleitung.md#grenzen-beim-lesen) und
-[beim Schreiben](docs/anleitung.md#grenzen-beim-schreiben).
+The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and
+[writing](docs/usage.md#limits-when-writing).
 
-## Dokumentation
+## Documentation
 
-| Dokument | Inhalt |
+| Document | Contents |
 |---|---|
-| [Anleitung](docs/anleitung.md) | alle Befehle, Feldtypen und Grenzen |
-| [Entwicklung](docs/entwicklung.md) | Aufbau, Tests, Vergleich mit Notes |
-| [Formatnotizen](docs/format-notes.md) | wie NSF-Dateien aufgebaut sind |
-| [Messprotokoll](docs/validation.md) | was wie geprüft wurde, mit Ergebnissen |
-| [Roadmap zum Schreiben](docs/writer-roadmap.md) | Entscheidungen und offene Punkte |
+| [Usage](docs/usage.md) | all commands, field types and limits |
+| [Development](docs/development.md) | layout, tests, comparison with Notes |
+| [Format notes](docs/format-notes.md) | how NSF files are structured |
+| [Measurement log](docs/validation.md) | what was checked how, with results |
+| [Writing: state and open points](docs/writer-roadmap.md) | what works, decisions, known gaps |
+| [Plan](PLAN.md) | the original plan and what became of its assumptions |
 
-## Lizenz
+## License
 
-NSF-Lens steht unter der [Apache-Lizenz 2.0](LICENSE-APACHE). Teile des Lesers sind vom
-[Sherlock NSF Parser](https://github.com/Sherlock-Forensics/sherlock-nsf-parser) (Apache-2.0)
-abgeleitet. Als Formatreferenz diente außerdem [libnsfdb](https://github.com/libyal/libnsfdb), ohne
-Code daraus zu übernehmen. Einzelheiten stehen in [NOTICE.md](NOTICE.md).
+NSF-Lens is licensed under the [Apache License 2.0](LICENSE-APACHE). Parts of the reader are derived from the
+[Sherlock NSF Parser](https://github.com/Sherlock-Forensics/sherlock-nsf-parser) (Apache-2.0).
+[libnsfdb](https://github.com/libyal/libnsfdb) served as a format reference; none of its code was used. Details are in
+[NOTICE.md](NOTICE.md).
 
-„Lotus Notes“, „Domino“ und „HCL“ sind Marken ihrer jeweiligen Inhaber. Dieses Projekt ist nicht mit
-HCL verbunden.
+"Lotus Notes", "Domino" and "HCL" are trademarks of their respective owners. This project is not affiliated with HCL.

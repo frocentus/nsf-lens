@@ -1,38 +1,44 @@
-# Messprotokoll und Annahmenprüfung
+# Measurement log
 
-Stand: 2026-12-21. Alle Zahlen sind mit dem Build dieses Snapshots gemessen. Lokale
-Inhalte (Feldwerte, Namen, Body-Texte) bleiben in `corpus/` und `out/` und sind nicht
-Teil des Repositories. Dieses Dokument enthält nur Zähler, Strukturbefunde und
-Beispiel-IDs.
+This log records what was checked, how, and with which result. It is chronological: later
+sections correct earlier ones, and a section describes the state at the time it was
+written. For the current state see the [usage page](usage.md), the
+[format notes](format-notes.md) and [writer-roadmap.md](writer-roadmap.md).
 
-## 1. Korpus
+- Sections 1 to 15 were written on 2026-12-21, sections 16 to 29 on 2026-12-22.
+- Local content (field values, names, body texts) stays in `corpus/` and `out/` and is not
+  part of the repository. This document contains only counts, structural findings and
+  example IDs. Two private databases are called App-A and App-B.
+- Some example words were replaced before publication, so single examples do not match the
+  described change byte by byte.
 
-`scripts/inventory.ps1` inventarisierte 50 Dateien unter `%NOTES_DATA_DIR%`:
+## 1. Corpus
 
-| Merkmal | Verteilung |
+`scripts/inventory.ps1` inventoried 50 files under `%NOTES_DATA_DIR%`:
+
+| Property | Distribution |
 |---|---|
-| Endung | 10 × `.nsf`, 40 × `.ntf` |
-| ODS | 20: 5 Dateien, 43: 12, 52: 23, 55: 10 |
-| Datei-Header-Größe | 768: 5, 1024: 35, 2048: 10 |
-| LSIG | bei allen `1A 00` |
+| Extension | 10 × `.nsf`, 40 × `.ntf` |
+| ODS | 20: 5 files, 43: 12, 52: 23, 55: 10 |
+| File header size | 768: 5, 1024: 35, 2048: 10 |
+| LSIG | `1A 00` in all of them |
 
-Die Datei-Header-Größe ist **nicht** die ODS-Version. Für die Tests wurden 18 Dateien
-(183,5 MiB) nach `corpus/fixtures` kopiert: alle zehn `.nsf` aus dem Stammverzeichnis
-sowie acht Templates, die alle vier ODS-Varianten abdecken. Ein SHA-256-Manifest liegt
-lokal in `corpus/fixture-manifest.csv`. Die übrigen Dateien wurden nur inventarisiert,
-nicht kopiert.
+The file header size is **not** the ODS version. For the tests, 18 files (183.5 MiB)
+were copied to `corpus/fixtures`: all ten `.nsf` files from the root directory plus
+eight templates that cover all four ODS variants. A SHA-256 manifest is kept locally in
+`corpus/fixture-manifest.csv`. The remaining files were only inventoried, not copied.
 
-## 2. Referenz-Baseline (Sherlock NSF Parser 0.1.23)
+## 2. Reference baseline (Sherlock NSF Parser 0.1.23)
 
-Quelle: <https://github.com/Sherlock-Forensics/sherlock-nsf-parser>, Commit
-`5e3ee051e072d11f73677f2a65f35ed759aca5c3`, Apache-2.0. Gebaut mit dem
-GNU-Rust-Toolchain, da auf dem Rechner kein MSVC-Linker konfiguriert ist.
+Source: <https://github.com/Sherlock-Forensics/sherlock-nsf-parser>, commit
+`5e3ee051e072d11f73677f2a65f35ed759aca5c3`, Apache-2.0. Built with the GNU Rust
+toolchain, because no MSVC linker is configured on the machine.
 
-Ein erster Baseline-Lauf überschrieb Ausgaben wegen gleicher `BaseName` (z. B.
-`log.nsf` und `log.ntf`). Die folgenden korrigierten Werte stammen aus einem Lauf mit
-eindeutigen Dateinamen.
+A first baseline run overwrote outputs because of identical `BaseName` values (e.g.
+`log.nsf` and `log.ntf`). The following corrected values come from a run with unique
+file names.
 
-| Datei | ODS | RRV-Einträge | verifizierte Notes | Live-Dokumente |
+| File | ODS | RRV entries | verified notes | live documents |
 |---|---:|---:|---:|---:|
 | AgentRunner.nsf | 55 | 29 | 19 | 0 |
 | alog4.ntf | 43 | 21 | 14 | 0 |
@@ -40,12 +46,12 @@ eindeutigen Dateinamen.
 | bookmark.ntf | 52 | 794 | 677 | 0 |
 | dba4.ntf | 20 | 14 | 12 | 0 |
 | defaultdesigns.ntf | 52 | 234 | 222 | 0 |
-| App-A.nsf (Originalzustand, verschlüsselt) | 55 | 0 | 0 | 0 |
+| App-A.nsf (original state, encrypted) | 55 | 0 | 0 | 0 |
 | headline.nsf | 55 | 132 | 123 | 0 |
 | help145_admin.nsf | 55 | 2119 | 2072 | 2010 |
 | help145_client.nsf | 55 | 616 | 579 | 507 |
 | help145_designer.nsf | 55 | 99 | 72 | 0 |
-| app-b.nsf (Originalzustand, verschlüsselt) | 55 | 0 | 0 | 0 |
+| app-b.nsf (original state, encrypted) | 55 | 0 | 0 | 0 |
 | imapcl5.ntf | 20 | 44 | 39 | 1 |
 | log.nsf | 55 | 366 | 357 | 0 |
 | log.ntf | 52 | 368 | 357 | 0 |
@@ -53,254 +59,243 @@ eindeutigen Dateinamen.
 | mailbox.ntf | 52 | 253 | 231 | 0 |
 | names.nsf | 55 | 480 | 432 | 0 |
 
-Summen: **7.860 RRV-Einträge**, **7.184 identitätsgeprüfte Notes**, **2.518
-Dokumentklassen-Notes** (davon 2.517 in den beiden Hilfedatenbanken, eine in
-`imapcl5.ntf`). Die 0 bei App-A/app-b sind kein Beweis für leere
-Datenbanken; siehe Abschnitt 5.
+Totals: **7,860 RRV entries**, **7,184 identity-checked notes**, **2,518 document-class
+notes** (2,517 of them in the two help databases, one in `imapcl5.ntf`). The 0 for
+App-A/app-b is not proof of empty databases; see section 5.
 
-Sherlock dokumentiert selbst, dass es Verschlüsselung nicht erkennt und keine Items
-bzw. Bodies für die beiden Dateien liefert. Das war der wichtigste Ausgangsbefund:
-Die beiden für die Praxis interessanten Anwendungsdatenbanken waren für die
-Referenzimplementierung stumm.
+Sherlock itself documents that it does not detect encryption and returns no items or
+bodies for the two files. That was the most important initial finding: the two
+application databases that matter in practice were silent for the reference
+implementation.
 
-## 3. Eigener Rust-Parser: Containerebene
+## 3. Own Rust parser: container level
 
-Der Kern (`crates/nsf-core`) liest:
+The core (`crates/nsf-core`) reads:
 
-- LSIG/Datei-Header, DBINFO-Kernfelder, Information2 mit vier Superblock-Slots und
-  zwei BDB-Slots;
-- Superblock-Header/Footer, CX-Dekomprimierung (einzelne Ströme und length-prefixed
-  Ketten);
-- BDB (moderne komprimierte und pre-Notes-5-Variante), RRV-Bucket-Deskriptoren,
-  UNK-Feldnamen und Feldtypen;
-- globale Summary-Bucket-Deskriptor-Karte; RRV-Einträge; Bucket-Header und
-  rückwärts gespeicherte Slot-Tabelle; Note-Header; Identitätsprüfung gegen die
-  RRV-Kennung;
-- Legacy-ODS-20-Kette über `previous_bucket_position` und direkte Dateioffsets.
+- LSIG/file header, DBINFO core fields, Information2 with four superblock slots and
+  two BDB slots;
+- superblock header/footer, CX decompression (single streams and length-prefixed
+  chains);
+- BDB (modern compressed and pre-Notes-5 variant), RRV bucket descriptors, UNK field
+  names and field types;
+- global summary bucket descriptor map; RRV entries; bucket headers and the slot table
+  stored backwards; note headers; identity check against the RRV identifier;
+- legacy ODS 20 chain via `previous_bucket_position` and direct file offsets.
 
-Ergebnis auf den 18 Ausgangs-Fixtures: **alle Zählungen (RRV-Einträge, verifizierte
-Notes, Live-Dokumente) stimmen für jede Datei mit der korrigierten
-Sherlock-Baseline überein** – Summe 7.860 / 7.184 / 2.518. Das ist der
-differentielle Nachweis für die Container- und Auflösungsschicht. Zusätzlich wurde
-jede Datei über Notes-Header, Klassenhistogramm und Bucket-Header-Struktur geprüft;
-bei den 17 lesbaren Dateien gibt es 7.184 verifizierte Records, die übrigen Einträge
-sind erwartete Nicht-Notes-Objekte (überwiegend Signatur `0x001B`).
+Result on the 18 initial fixtures: **all counts (RRV entries, verified notes, live
+documents) match the corrected Sherlock baseline for every file** – total 7,860 / 7,184
+/ 2,518. This is the differential proof for the container and resolution layer. In
+addition, every file was checked via note headers, class histogram and bucket header
+structure; the 17 readable files contain 7,184 verified records, and the remaining
+entries are expected non-note objects (predominantly signature `0x001B`).
 
-Die beiden Ausgangs-Fixtures von App-A und app-b werden als
-`OPAQUE_OR_ENCRYPTED` klassifiziert statt als leere lesbare Datenbank:
+The two initial fixtures of App-A and app-b are classified as `OPAQUE_OR_ENCRYPTED`
+instead of as an empty readable database:
 
-- App-A: Info2-Trailer `0x81010000`, Daten-RRV bei Seite 1792 beginnt nicht
-  mit `06 20`; BDB-/Bucket-Bereiche sind nicht als klare Strukturen lesbar.
-- app-b: derselbe Trailer, Daten-RRV bei Seite 2560 beginnt mit `ED 60 ...`.
-- Im gesamten 50-Dateien-Inventar kommt `0x81010000` nur bei diesen beiden Dateien
-  vor; alle anderen haben dort `0`. Das ist ein starkes Korrelat, **kein**
-  dokumentiertes Encryption-Flag. Der Code nennt das Feld deshalb neutral
-  `trailer` und die Klassifikation `OpaqueOrEncrypted`.
-- Die Prüfung ist strukturell: Ein Info2-Trailer ungleich null zusammen mit keinen
-  gültigen RRV-Einträgen bzw. ungültigen RRV-Headern führt zu dieser Klasse.
-  Ein verschlüsselter Container mit zufällig weiterhin gültig aussehender
-  RRV-Struktur würde so nicht sicher erkannt; die Erkennung ist also ein
-  nachweisbasierter Hinweis, keine Entschlüsselungsfunktion.
+- App-A: Info2 trailer `0x81010000`, the data RRV at page 1792 does not start with
+  `06 20`; BDB/bucket areas are not readable as clear structures.
+- app-b: the same trailer, the data RRV at page 2560 starts with `ED 60 ...`.
+- In the entire 50-file inventory, `0x81010000` occurs only in these two files; all
+  others have `0` there. This is a strong correlate, **not** a documented encryption
+  flag. The code therefore gives the field the neutral name `trailer` and the
+  classification the name `OpaqueOrEncrypted`.
+- The check is structural: a non-zero Info2 trailer together with no valid RRV entries
+  or with invalid RRV headers leads to this class. An encrypted container whose RRV
+  structure happens to still look valid would not be detected reliably this way; the
+  detection is therefore an evidence-based hint, not a decryption function.
 
-Ein Zwischenstand nach dem Deaktivieren der Verschlüsselung zeigte, dass auch ein
-formal gültiger Container unvollständig sein kann: Bei App-A war der Trailer
-bereits 0 und der RRV-Header gültig, der Daten-RRV-Bucket aber komplett mit `FF`
-gefüllt. Der Parser sah dann 64 Design-Notes und 0 Dokumente, während Notes COM
-bereits 41 Dokumente auflistete. Ohne Oracle ist dieser Zustand nicht von einer
-absichtlich dokumentlosen Datenbank zu unterscheiden. Das unterstreicht: Für
-kritische Extraktionen muss der Plattenstand gegen Notes geprüft werden.
+An intermediate state after encryption was disabled showed that even a formally valid
+container can be incomplete: in App-A the trailer was already 0 and the RRV header
+valid, but the data RRV bucket was filled entirely with `FF`. The parser then saw 64
+design notes and 0 documents, while Notes COM already listed 41 documents. Without an
+oracle, this state cannot be distinguished from a database that intentionally has no
+documents. This underlines the point: for critical extractions, the on-disk state must
+be checked against Notes.
 
-## 4. Feld- und Inhaltsauszug
+## 4. Field and content extraction
 
-### 4.1 Warum die naive Item-Regel nicht reicht
+### 4.1 Why the naive item rule is not enough
 
-Die Auswertung der 7.184 Notes ergab drei reale Layoutbesonderheiten:
+The evaluation of the 7,184 notes revealed three real layout peculiarities:
 
-1. **`ITEM_SUMMARY` ist nicht bei jeder Note eine verlässliche Speicherort-Angabe.**
-   In App-B-Kontakten kann `Form` mit Flags `0x0000` oder `$UpdatedBy` mit
-   `0x0040` trotzdem inline stehen; umgekehrt kann ein doppeltes versiegeltes
-   `Body`-Item mit Summary-Bit im Non-Summary-Bereich liegen. Ein naiver
-   Flag-Walk liefert dort verschobene, also falsche Felder.
-2. **Non-Summary kann innerhalb des Note-Records liegen.** Der Non-Summary-Identifier
-   ist nicht immer eine Seitenzahl (`identifier << 8` → Objekt mit 68-Byte-Header).
-   Bei den Kontakten zeigt er auf einen **relativen Offset im Note-Record**; die Werte
-   stehen hinter den Inline-Werten. `non_summary_size` ist dann die Länge genau dieses
-   Bereichs. Beide Formen werden anhand der Grenzen und des verifizierten Headers
-   unterschieden.
-3. **Der Header kann eine zu große Item-Zahl tragen.** Bei App-A-Note `0x90E`
-   standen im Header 26 Items, tatsächlich folgten aber nur 21 valide Deskriptoren;
-   danach begannen direkt die Werte. Der Parser erkennt die längste Deskriptorfolge,
-   deren Name-IDs alle in der UNK-Tabelle existieren (Rückfall auf die BDB-Namensliste)
-   und markiert die Korrektur mit `header_count_adjusted`. Die 21 Felder stimmen
-   danach mit Notes COM überein (u. a. `Form=FormExample`, `status=Abgelehnt`).
+1. **`ITEM_SUMMARY` is not a reliable indication of the storage location for every note.**
+   In App-B contacts, `Form` with flags `0x0000` or `$UpdatedBy` with `0x0040` can
+   still be stored inline; conversely, a duplicate sealed `Body` item with the summary
+   bit can be located in the non-summary area. A naive flag walk returns shifted, and
+   therefore wrong, fields there.
+2. **Non-summary data can be located inside the note record.** The non-summary identifier
+   is not always a page number (`identifier << 8` → object with a 68-byte header). For
+   the contacts it points to a **relative offset in the note record**; the values follow
+   the inline values. `non_summary_size` is then the length of exactly this area. The
+   two forms are distinguished by means of the bounds and the verified header.
+3. **The header can carry an item count that is too large.** For App-A note `0x90E`,
+   the header stated 26 items, but only 21 valid descriptors actually followed; the
+   values started directly after them. The parser detects the longest descriptor
+   sequence whose name IDs all exist in the UNK table (falling back to the BDB name
+   list) and marks the correction with `header_count_adjusted`. The 21 fields then
+   match Notes COM (including `Form=FormExample`, `status=Abgelehnt`).
 
-Der moderne Item-Walk (`walk_items_adaptive`) leitet deshalb aus dem Record und dem
-verifizierten Non-Summary-Bereich die Anzahl der Inline-Bytes ab und löst per
-Subset-Sum eine Zuordnung, die möglichst wenige Konflikte mit den
-`ITEM_SUMMARY`-Flags hat. Größen und Header-/RRV-Identität müssen exakt passen;
-sonst wird auf den flag-basierten Walk zurückgefallen und der Rest als Lücke
-gemeldet. Die Tests in `crates/nsf-core/src/item.rs` decken die drei Fälle mit
-synthetischen Records ab.
+The modern item walk (`walk_items_adaptive`) therefore derives the number of inline
+bytes from the record and the verified non-summary area, and uses subset sum to find an
+assignment that has as few conflicts as possible with the `ITEM_SUMMARY` flags. Sizes
+and header/RRV identity must match exactly; otherwise it falls back to the flag-based
+walk and reports the rest as a gap. The tests in `crates/nsf-core/src/item.rs` cover the
+three cases with synthetic records.
 
-### 4.2 Abdeckung
+### 4.2 Coverage
 
-Die folgenden Zahlen sind der Stand **vor** der in Abschnitt 10 beschriebenen
-Nibble-Decodierung. Aktuell gelten 7.235/7.235 vollständige Item-Walks; die
-weiteren aktualisierten Summen stehen in Abschnitt 10.3.
+The following numbers are the state **before** the nibble decoding described in
+section 10. The current figure is 7,235/7,235 complete item walks; the other updated
+totals are in section 10.3.
 
-Aggregat über die 17 lesbaren Ausgangs-Fixtures (mit dem aktuellen Parser):
+Aggregate over the 17 readable initial fixtures (with the current parser):
 
-- **7.184 von 7.184 Notes (100 %)** haben einen vollständigen Item-Walk; es bleiben
-  keine `ValueOverrunsRecord`/`Unexplained`-Fälle im Ausgangskorpus.
-- **2.555 Notes** mit nichtleerem CD-Stream, **273.912 CD-Records**,
-  **2.406 eingebettete Bilder** mit zusammen ca. **12,48 MB** extrahierten Bytes.
-- **0 `$FILE`-Dateianhänge** wurden extrahiert; diese Auswertung war damals noch
-  nicht implementiert (jetzt Abschnitt 17).
-- Die Non-Summary-Payload-Abrechnung (`external_bytes_used == available`) stimmt
-  bei allen Notes mit Non-Summary-Daten überein.
+- **7,184 of 7,184 notes (100 %)** have a complete item walk; no
+  `ValueOverrunsRecord`/`Unexplained` cases remain in the initial corpus.
+- **2,555 notes** with a non-empty CD stream, **273,912 CD records**, **2,406 embedded
+  images** with a total of approx. **12.48 MB** of extracted bytes.
+- **0 `$FILE` attachments** were extracted; this evaluation was not yet implemented at
+  that time (now section 17).
+- The non-summary payload accounting (`external_bytes_used == available`) matches for
+  all notes with non-summary data.
 
-Nach dem Entschlüsseln und Kompaktieren (Abschnitt 5):
+After decrypting and compacting (section 5):
 
 | | App-A | App-B |
 |---|---:|---:|
-| Dateigröße | 2.101.248 | 1.290.240 |
-| RRV-Einträge | 153 | 146 |
-| verifizierte Notes | 105 | 133 |
-| `DOCUMENT`-Klasse roh | 41 | 33 |
-| davon wahrscheinliche Deletion-Stubs (64-Byte-Header, 0 Items) | 0 | 13 |
-| Live-Dokumente | **41** | **20** |
-| Design-Notes | 62 | 98 |
-| Notes mit Non-Summary-Daten | 75 | 71 |
-| HTML-Felder | 0 | 0 |
-| Rich-Text-Felder | 131 | 100 |
-| CD-Notes / CD-Records | 6 / 43 | 3 / 19 |
-| Bild-Anhänge / Bytes | 5 / 3.314 | 2 / 1.305 |
-| Item-Walk vollständig | 105/105 | 133/133 |
+| File size | 2,101,248 | 1,290,240 |
+| RRV entries | 153 | 146 |
+| verified notes | 105 | 133 |
+| `DOCUMENT` class, raw | 41 | 33 |
+| of which probable deletion stubs (64-byte header, 0 items) | 0 | 13 |
+| Live documents | **41** | **20** |
+| Design notes | 62 | 98 |
+| Notes with non-summary data | 75 | 71 |
+| HTML fields | 0 | 0 |
+| Rich text fields | 131 | 100 |
+| CD notes / CD records | 6 / 43 | 3 / 19 |
+| Image attachments / bytes | 5 / 3,314 | 2 / 1,305 |
+| Item walk complete | 105/105 | 133/133 |
 
-Die 13 App-B-„Dokumente“ mit 64-Byte-Header und 0 Items werden nicht als
-Live-Dokumente gezählt; Notes COM `AllDocuments` liefert ebenfalls nur die 20
-übrigen. Die Einordnung als Lösch-Stub ist eine Formheuristik, kein dokumentiertes
-Flag.
+The 13 App-B "documents" with a 64-byte header and 0 items are not counted as live
+documents; Notes COM `AllDocuments` also returns only the other 20. Classifying them as
+deletion stubs is a heuristic based on their shape, not a documented flag.
 
-### 4.3 Unabhängiges Notes-COM-Oracle
+### 4.3 Independent Notes COM oracle
 
-Die hier und im ersten Teil von Abschnitt 8.1 dokumentierten Roh-/API-
-Abweichungen wurden durch die in Abschnitt 10 beschriebene Nibble-Decodierung
-geklärt; die historischen Einzelbeispiele bleiben als Herleitung stehen.
+The raw/API differences documented here and in the first part of section 8.1 were
+explained by the nibble decoding described in section 10; the historical individual
+examples are kept as the derivation.
 
-Die installierte Version ist HCL Notes/Domino 14.5.100.26062. Der entscheidende
-Aufruf in Windows PowerShell ist
+The installed version is HCL Notes/Domino 14.5.100.26062. The decisive call in Windows
+PowerShell is
 
 ```powershell
 $session = New-Object -Com 'Lotus.NotesSession'
 $session.Initialize()
-$db = $session.GetDatabase('', 'C:\Pfad\zur\Kopie.nsf')
+$db = $session.GetDatabase('', 'C:\path\to\copy.nsf')
 ```
 
-Die versuchte ProgID `Notes.NotesSession` lieferte in unserer Umgebung dagegen ein
-`System.__ComObject` ohne nutzbare Notes-Member. Ein erster Versuch, Notes so zu
-starten, hatte Lesezugriffe auf lokale Dateien ausgelöst (Notes schrieb
-Startmetadaten). Die betroffenen Originale und die Fixture-Kopie wurden aus den
-vorher hash-verifizierten Sicherungen wiederhergestellt; die Wiederherstellung wurde
-gegen alle 50 Inventar-Hashes geprüft. Seitdem gilt: Notes nur auf separaten Kopien
-öffnen, Originale nur nach ausdrücklicher Notwendigkeit und mit Vorher-/Nachher-Hash.
+The ProgID `Notes.NotesSession`, which was also tried, returned a `System.__ComObject`
+without usable Notes members in our environment. A first attempt to start Notes this way
+had triggered read accesses to local files (Notes wrote startup metadata). The affected
+originals and the fixture copy were restored from the previously hash-verified backups;
+the restoration was checked against all 50 inventory hashes. Since then the rule has
+been: open Notes only on separate copies, and open originals only when expressly
+necessary and with a before/after hash.
 
-`scripts/notes-oracle.ps1` exportiert über `AllDocuments` NoteID, UNID,
-Item-Anzahl, Deleted-Flag, ausgewählte Felder, Views und EntryCounts als Text oder
-JSON. Für die beiden entschlüsselten Anwendungsdatenbanken (`corpus/final2`) ergab
-der Vergleich:
+`scripts/notes-oracle.ps1` uses `AllDocuments` to export NoteID, UNID, item count,
+deleted flag, selected fields, views and entry counts as text or JSON. For the two
+decrypted application databases (`corpus/final2`), the comparison gave:
 
-| Prüfung | App-A | App-B |
+| Check | App-A | App-B |
 |---|---:|---:|
 | Notes `AllDocuments.Count` | 41 | 20 |
-| Parser Live-Dokumente | 41 | 20 |
-| NoteID-Menge vollständig im Parser | 41/41 | 20/20 |
-| UniversalID exakt | 40/41 | 18/20 |
-| `Form`-Feld exakt | 39/41 | 20/20 |
-| von Notes `Items.Count` | 30/41 | 20/20 |
+| Parser live documents | 41 | 20 |
+| NoteID set complete in the parser | 41/41 | 20/20 |
+| UniversalID exact | 40/41 | 18/20 |
+| `Form` field exact | 39/41 | 20/20 |
+| of Notes `Items.Count` | 30/41 | 20/20 |
 
-Die drei damals beobachteten UNID-Abweichungen betrafen einzelne niedrige Bits
-(konkrete Dokument-IDs und UNID-Werte sind hier nicht aufgeführt). Die Bytes
-wurden auf der Platte und über COM erneut geprüft. Die Abweichungen wurden
-später durch die in Abschnitt 10 beschriebene Nibble-Decodierung vollständig
-geklärt; die UNID-Ausgabe stimmt seither mit `NotesDocument.UniversalID` überein.
+The three UNID differences observed at that time concerned individual low bits (specific
+document IDs and UNID values are not listed here). The bytes were checked again on disk
+and via COM. The differences were later fully explained by the nibble decoding described
+in section 10; since then the UNID output has matched `NotesDocument.UniversalID`.
 
-Auch die damals bei zwei App-A-Dokumenten beobachteten einzelnen Zeichen
-abweichenden Textwerte (Parser-Plattenwert vs. Notes COM) waren Teil derselben
-Nibble-Schicht und sind nach der Decodierung beseitigt. Die historischen
-Beispielwerte werden hier aus Datenschutzgründen nicht wiedergegeben.
+The text values that differed in single characters in two App-A documents at that time
+(parser on-disk value vs. Notes COM) were also part of the same nibble layer and are
+eliminated after decoding. The historical example values are not reproduced here for
+privacy reasons.
 
-Die Item-Anzahl-Differenzen sind kein Beleg für fehlende Felder: Notes
-`Items.Count` blendet einzelne interne/doppelte Items aus. Beispiel `0x8FE` hat
-laut Parser 27 Deskriptorwerte (u. a. mehrfach `history`, `letters`, `$FILE`),
-Notes `Items` listet 25 Namen und lässt zwei `letters`-Einträge weg. Die
-Identitätsprüfung und der Größenabgleich arbeiten auf den Deskriptoren, nicht auf
-dieser API-Sicht.
+The item count differences are not evidence of missing fields: Notes `Items.Count` hides
+some internal/duplicate items. Example `0x8FE` has 27 descriptor values according to the
+parser (including multiple occurrences of `history`, `letters`, `$FILE`), while Notes
+`Items` lists 25 names and omits two `letters` entries. The identity check and the size
+reconciliation work on the descriptors, not on this API view.
 
-**Rich-Text-Gegenprobe:** Für `help145_client.nsf`, Note `0x8FA`, liefert Notes
-`GetFirstItem("Body").Text` 1.093 Zeichen; der Parser liefert 1.233 Zeichen
-(einschließlich der von uns eingefügten Zeilenumbrüche) aus 723 CD-Records.
-Nach Entfernen aller Nicht-ASCII-Zeichen (Notes enthält zweimal `®`, U+00AE) und
-aller Whitespaces sind beide Texte **exakt gleich (871 Zeichen)**. Damit ist die
-CD-Text-Extraktion für dieses reale Dokument unabhängig vom Sherlock-Parser belegt.
-Die Bild-Anhänge wurden noch nicht byteweise gegen Notes geprüft.
+**Rich text cross-check:** For `help145_client.nsf`, note `0x8FA`, Notes
+`GetFirstItem("Body").Text` returns 1,093 characters; the parser returns 1,233
+characters (including the line breaks we inserted) from 723 CD records. After removing
+all non-ASCII characters (Notes contains `®`, U+00AE, twice) and all whitespace, both
+texts are **exactly equal (871 characters)**. This proves the CD text extraction for
+this real document independently of the Sherlock parser. The image attachments have not
+yet been checked byte by byte against Notes.
 
-## 5. Verschlüsselung deaktivieren und compaktieren – was realmente passierte
+## 5. Disabling encryption and compacting – what actually happened
 
-Der Benutzer deaktivierte die Verschlüsselung von App-A und App-B in Notes.
-Die Beobachtung in mehreren Snapshots:
+The user disabled the encryption of App-A and App-B in Notes. What was observed across
+several snapshots:
 
-1. Ausgangszustand: App-A (2,6 MB) und App-B (47,4 MB) sind mit
-   `0x81010000` markiert; RRV-Daten unlesbar. Notes COM zeigte die Datenbanken
-   bereits mit 41 bzw. 20 Dokumenten (nach Benutzer-Login).
-2. Nach dem Umschalten erschien App-B zunächst weiter mit `0x81030000` und
-   Flags `0xC240`; der Parser klassifizierte `OPAQUE_OR_ENCRYPTED`. Danach wurden
-   beide Dateien deutlich kleiner (App-A 2.101.248 Byte, App-B 1.290.240
-   Byte), der Info2-Trailer war 0, RRV-Header gültig – aber der Daten-RRV-Bucket
-   war noch/allerdings mit `FF` gefüllt. Parser: 64 bzw. 98 Design-Notes, 0
-   Dokumente; Notes COM: weiterhin 41 bzw. 20 Dokumente.
-3. Aufruf von `db.Compact()` über Notes COM auf beiden Datenbanken (Rückgabe jeweils
-   0) führte dazu, dass der Daten-RRV-Bucket danach die Dokumentverweise enthielt.
-   Parser: App-A 105 verifizierte Notes / 41 Live-Dokumente; App-B 133 / 20
-   Live-Dokumente (13 zusätzliche, wahrscheinliche Lösch-Stubs mit 64-Byte-Header).
-   Die NoteID-Mengen stimmen mit Notes COM überein.
-4. Der Benutzer beendete Notes vollständig; danach wurde `corpus/final2` als
-   endgültiger Platten-Snapshot kopiert. Der App-A-Hash änderte sich beim
-   Beenden nochmals ; App-B blieb gleich. Alle Berichte in
-   Abschnitt 4.3 beziehen sich auf `corpus/final2`.
+1. Initial state: App-A (2.6 MB) and App-B (47.4 MB) are marked with `0x81010000`; RRV
+   data unreadable. Notes COM already showed the databases with 41 and 20 documents
+   respectively (after user login).
+2. After the switch, App-B at first still appeared with `0x81030000` and flags
+   `0xC240`; the parser classified it as `OPAQUE_OR_ENCRYPTED`. After that, both files
+   became considerably smaller (App-A 2,101,248 bytes, App-B 1,290,240 bytes), the
+   Info2 trailer was 0, RRV headers valid – but the data RRV bucket was still filled
+   with `FF`. Parser: 64 and 98 design notes respectively, 0 documents; Notes COM:
+   still 41 and 20 documents respectively.
+3. Calling `db.Compact()` via Notes COM on both databases (return value 0 in each case)
+   had the effect that the data RRV bucket contained the document references afterwards.
+   Parser: App-A 105 verified notes / 41 live documents; App-B 133 / 20 live documents
+   (13 additional, probable deletion stubs with a 64-byte header). The NoteID sets
+   match Notes COM.
+4. The user closed Notes completely; after that, `corpus/final2` was copied as the final
+   on-disk snapshot. The App-A hash changed once more on closing; App-B stayed the
+   same. All reports in section 4.3 refer to `corpus/final2`.
 
-**Fazit:** In diesem Lauf war das Deaktivieren allein nicht ausreichend, damit ein
-unabhängiger Leser die Dokumente auf der Platte sieht. Ein Notes-seitiges
-`db.Compact()` (oder ein gleichwertiger vollständiger Neuschreibvorgang) war nötig,
-um die Dokument-RRV persistent zu füllen. Die Dateigrößen allein oder ein gültiger
-Header sind kein Nachweis für Vollständigkeit. Ein NSF-Schreiber müsste dieselbe
-Konsistenz herstellen, nicht nur Bytes kopieren.
+**Conclusion:** In this run, disabling encryption alone was not sufficient for an
+independent reader to see the documents on disk. A `db.Compact()` on the Notes side (or
+an equivalent complete rewrite) was necessary to fill the document RRV persistently.
+File sizes alone or a valid header are not proof of completeness. An NSF writer would
+have to establish the same consistency, not just copy bytes.
 
-## 6. Annahmenstatus und bewusste Grenzen
+## 6. Status of assumptions and deliberate limits
 
-- **Bestätigt:** Header-Layouts, Superblock/BDT-/Bucket-Auflösung, ODS-20-Sonderfall,
-  Identitätsprüfung, Feldnamen aus UNK, typische Text-/Zahlen-/Datums-/Listenwerte,
-  CD-Text für das geprüfte Dokument, COM-Oracle über `Lotus.NotesSession`.
-- **Bestätigt nach Korrektur:** `ITEM_SUMMARY` ist eine starke, aber keine
-  ausreichende Speicherort-Heuristik; Non-Summary-Identifier kann relativ im Record
-  oder als Seitenoffset auf ein Objekt zeigen; Header-Itemanzahl kann veraltet sein.
-- **Teilweise:** Eingebettete Bilder werden gesammelt und benannt, aber nicht gegen
-  Notes byteweise geprüft. `$FILE`-Dateianhänge: siehe Abschnitt 17. Text ist
-  ASCII-basiert; LMBCS-Sonderzeichen werden in `body_text` nicht dargestellt (in
-  normalen Textfeldern werden nicht-ASCII-Bytes als `.` gezeigt).
-- **Nicht gelöst:** decodieren verschlüsselter DBs (benötigt Notes-ID/Schlüssel);
-  verborgene Felder/Semantik von Formularen und Ansichten; mehrere
-  Non-Summary-Objekte pro Note; unbekannte
-  UNID-/Form-Abweichungen; Writer.
-- **Keine Panics als Ziel:** Alle Längen/Offsets werden geprüft. Der deterministische
-  Smoke-Test `cargo run --release -p nsf-core --example robustness_smoke -- corpus/fixtures`
-  prüfte 18 Dateien mit 684 abgeschnittenen oder an einzelnen Headerbytes
-  mutierten Varianten durch `Database::open` + `inspect`: **0 Panics** (180
-  abgeschnittene Varianten öffneten noch, der Rest wurde sauber abgelehnt). Ein
-  coverage-guided Fuzz-Lauf über alle 50 Dateien mit zufälligen Mutationen und
-  Zeitbudget steht noch aus.
+> Largely superseded: UNID differences in section 10, LMBCS in 16.2, attachments in 17,
+> images in 19.3, non-summary buckets in 20, the writer from section 21 on.
 
-## 7. Reproduktion
+- **Confirmed:** header layouts, superblock/BDB/bucket resolution, ODS 20 special case,
+  identity check, field names from UNK, typical text/number/date/list values, CD text
+  for the checked document, COM oracle via `Lotus.NotesSession`.
+- **Confirmed after correction:** `ITEM_SUMMARY` is a strong but not sufficient storage
+  location heuristic; the non-summary identifier can point to an object relatively
+  within the record or as a page offset; the header item count can be outdated.
+- **Partial:** Embedded images are collected and named, but not checked byte by byte
+  against Notes. `$FILE` attachments: see section 17. Text is ASCII-based; LMBCS special
+  characters are not represented in `body_text` (in normal text fields, non-ASCII bytes
+  are shown as `.`).
+- **Not solved:** decoding encrypted DBs (requires Notes ID/key); hidden
+  fields/semantics of forms and views; multiple non-summary objects per note; unknown
+  UNID/form differences; writer.
+- **No panics as a goal:** All lengths/offsets are checked. The deterministic smoke test
+  `cargo run --release -p nsf-core --example robustness_smoke -- corpus/fixtures`
+  checked 18 files with 684 variants, truncated or mutated at individual header bytes,
+  through `Database::open` + `inspect`: **0 panics** (180 truncated variants still
+  opened, the rest were cleanly refused). A coverage-guided fuzz run over all 50 files
+  with random mutations and a time budget is still outstanding.
+
+## 7. Reproduction
 
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu test
@@ -309,130 +304,129 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 .\target\release\nsf-lens.exe inspect corpus\final2\App-A.nsf
 cargo +stable-x86_64-pc-windows-gnu run -q -p nsf-core --example corpus_probe -- corpus/final2
 
-# Nur auf einer Kopie; Notes öffnet/schreibt Metadaten!
+# Only on a copy; Notes opens/writes metadata!
 powershell -NoProfile -STA -File scripts\notes-oracle.ps1 `
   -DatabasePath (Resolve-Path 'corpus\oracle-input\App-A.nsf').Path `
   -Fields 'Form,Subject,firstName,lastName' -Json
 ```
 
-`corpus/`, `out/` und `references/` sind in `.gitignore` und nicht Bestandteil der
-Abgabe. Das lokale `corpus/final2` war der Plattenstand nach dem kontrollierten
-Entschlüsseln/Kompaktieren und wurde später durch erneutes Öffnen mit Notes
-verändert (siehe Abschnitt 8). Aktueller unveränderlicher Working-Snapshot ist
-`corpus/v2/pristine`; `corpus/fixtures` enthält die unveränderten
-Ausgangskopien (inklusive der beiden damals verschlüsselten Dateien).
+`corpus/`, `out/` and `references/` are in `.gitignore` and not part of the deliverable.
+The local `corpus/final2` was the on-disk state after the controlled
+decryption/compacting and was later changed by being opened with Notes again (see
+section 8). The current immutable working snapshot is `corpus/v2/pristine`;
+`corpus/fixtures` contains the unchanged initial copies (including the two files that
+were encrypted at that time).
 
-## 8. Nachtrag: feldgenauer COM-Abgleich und Item-Lücken (Fortsetzung)
+## 8. Addendum: field-level COM comparison and item gaps (continued)
 
-Für den zweiten Lauf wurden neue, getrennte Kopien angelegt:
-`corpus/v2/pristine` ist der reine Parser-Snapshot (App-A SHA-256 `[lokaler Hash entfernt]`,
-App-B `[lokaler Hash entfernt]`), `corpus/v2/oracle-start` die getrennte Oracle-Kopie.
-`corpus/final2` wurde inzwischen durch einen späteren Notes-Oracle-Lauf verändert
-und ist deshalb nicht mehr der unveränderliche Referenzsnapshot. Notes mutiert
-Dateien beim Öffnen – auch wenn man nur liest.
+New, separate copies were created for the second run: `corpus/v2/pristine` is the pure
+parser snapshot (App-A SHA-256 `[local hash removed]`, App-B
+`[local hash removed]`), `corpus/v2/oracle-start` the separate oracle copy.
+`corpus/final2` has since been changed by a later Notes oracle run and is therefore no
+longer the immutable reference snapshot. Notes mutates files when opening them – even if
+you only read.
 
-### 8.1 Automatischer Feldvergleich
+### 8.1 Automatic field comparison
 
-Neue Werkzeuge:
+New tools:
 
-- `nsf-lens export <datei> --output <json>` exportiert versioniertes JSON
-  (`nsf-lens-export/v1`): Dokumente, NoteID, UNID, Felder mit NameID, Flags,
-  deklariertem/effektivem Kind und typisiertem Wert.
-- `scripts/notes-oracle.ps1 -AllItems -Json` exportiert alle Notes-Items
-  (Name, Typ, ValueLength, IsSummary, Text) über `Lotus.NotesSession`.
-- `scripts/compare-oracle.ps1` vergleicht beides automatisch und schreibt einen
-  JSON-Bericht (`out/oracle-diff-v2-*.json`).
+- `nsf-lens export <file> --output <json>` exports versioned JSON
+  (`nsf-lens-export/v1`): documents, NoteID, UNID, fields with NameID, flags,
+  declared/effective kind and typed value.
+- `scripts/notes-oracle.ps1 -AllItems -Json` exports all Notes items (name, type,
+  ValueLength, IsSummary, text) via `Lotus.NotesSession`.
+- `scripts/compare-oracle.ps1` compares the two automatically and writes a JSON report
+  (`out/oracle-diff-v2-*.json`).
 
-Ergebnis auf `corpus/v2/pristine` gegen `corpus/v2/oracle-start`:
+Result on `corpus/v2/pristine` against `corpus/v2/oracle-start`:
 
-| Metrik | App-A | App-B |
+| Metric | App-A | App-B |
 |---|---:|---:|
-| Dokumente Oracle / Export / fehlend | 41 / 41 / 0 | 20 / 20 / 0 |
-| UNID exakt | 41/41 | 20/20 |
-| vergleichbare Business-Werte übereinstimmend (inkl. ASCII-Faltung) | 512 | 300 |
-| Business-Werte abweichend | 0 | 0 |
-| Business-Werte mit fehlendem Feldnamen | 6 | 0 |
-| zusätzliche Exportfelder, die Notes `Items` nicht listet | 9 | 6 |
-| nicht wertvergleichbare Typen (Rich-Text, Time, `$FILE`, …) | 96 Felder | 40 Felder |
+| Documents oracle / export / missing | 41 / 41 / 0 | 20 / 20 / 0 |
+| UNID exact | 41/41 | 20/20 |
+| comparable business values matching (incl. ASCII folding) | 512 | 300 |
+| business values differing | 0 | 0 |
+| business values with missing field name | 6 | 0 |
+| additional export fields that Notes `Items` does not list | 9 | 6 |
+| types whose values cannot be compared (rich text, time, `$FILE`, …) | 96 fields | 40 fields |
 
-„Business“ heißt hier: Feldname beginnt nicht mit `$`. Texte werden CRLF/LF-
-normalisiert; Nicht-ASCII-Zeichen werden auf der Oracle-Seite wie im Reader zu `.`
-gefaltet. Von Notes nicht unterscheidbare doppelte Feldnamen (z. B. `history`)
-werden nur einmal verglichen, weil `NotesDocument.Items` für alle Einträge eines
-solchen Namens den ersten Text liefert. `$MIMETrack`, `$UpdatedBy`, `$FILE`,
-`$NoteHasNativeMIME` usw. werden separat gezählt: Notes ändert diese Metadaten
-beim Öffnen, und `$FILE` wird vom Reader nicht als Text-Item geliefert.
+"Business" here means: the field name does not start with `$`. Texts are CRLF/LF
+normalized; non-ASCII characters are folded to `.` on the oracle side, as in the reader.
+Duplicate field names that Notes cannot distinguish (e.g. `history`) are compared only
+once, because `NotesDocument.Items` returns the first text for all entries of such a
+name. `$MIMETrack`, `$UpdatedBy`, `$FILE`, `$NoteHasNativeMIME` etc. are counted
+separately: Notes changes these metadata when opening, and `$FILE` is not returned as a
+text item by the reader.
 
-**Zwischenstand vor der Decodierung:** Ohne die in Abschnitt 10 beschriebene
-Nibble-Rückgewinnung waren es 793 übereinstimmende von 818 Business-Werten,
-19 Wertabweichungen und drei UNID-Abweichungen. Beispiele der damaligen
-Rohwerte: `TERM?1` statt `TERM01`, `AuditExbmple` statt `AuditExample`,
-`Beispieltexb` statt `Beispieltext`, `2026-11-13 02:46` statt `22:46`.
-Die Unterschiede waren keine zufälligen Bitfehler, sondern die fehlende
-Nibble-Schicht. Das Muster zeigte sich auch in einem frisch von Notes erzeugten
-Ziel-NSF; das war der entscheidende Hinweis auf eine aktive Formatkodierung.
+**Intermediate state before decoding:** Without the nibble recovery described in section
+10, there were 793 matching values out of 818 business values, 19 value differences and
+three UNID differences. Examples of the raw values at that time: `TERM?1` instead of
+`TERM01`, `AuditExbmple` instead of `AuditExample`, `Beispieltexb` instead of
+`Beispieltext`, `2026-11-13 02:46` instead of `22:46`. The differences were not random
+bit errors, but the missing nibble layer. The pattern also appeared in a target NSF
+freshly created by Notes; that was the decisive hint of an active format encoding.
 
-Sechs App-A-Felder (`deaktiviert`, NameID 107) bleiben als **Namenslücke**
-bestehen: Der Wert wird gelesen, aber der UNK-Name ist in beiden BDB-Slots leer.
+(Explained in section 16.1.) Six App-A fields (`deaktiviert`, NameID 107) remain as a **name gap**: the value is
+read, but the UNK name is empty in both BDB slots.
 
-### 8.2 Die letzten sechs Item-Lücken sind geschlossen
+### 8.2 The last six item gaps are closed
 
-Die 17 lesbaren Ausgangs-Fixtures hatten nach der Item-Recovery **7.184 von
-7.184** Notes mit vollständigem Item-Walk; nach der Nibble-Decodierung sind es
-**7.235 von 7.235**. Die Ursachen der letzten Item-Lücken:
+After the item recovery, the 17 readable initial fixtures had **7,184 of 7,184** notes
+with a complete item walk; after the nibble decoding it is **7,235 of 7,235**. The
+causes of the last item gaps:
 
-- Bei `bookmark.nsf`/`bookmark.ntf`/`mail145.ntf`/`names.nsf` standen hinter
-  einer veralteten, zu großen Itemanzahl Wertbytes, die wie weitere Deskriptoren
-  aussahen. Die Itemanzahl wird jetzt nicht nur auf gültige NameIDs geprüft,
-  sondern für jeden Kandidaten ein vollständiges Layout (Inline-/Non-Summary-
-  Abgleich + Typplausibilität) versucht; der größte sauber passende Kandidat gewinnt.
-- Bei `bookmark.ntf`, Note `0x12A6`, war der Bucket-Slot mit 322 Byte kleiner als
-  die deklarierte Notengröße (332 Byte); die letzten zehn Wertbytes lagen noch
-  innerhalb des Bucket-Paddings. Das Recordfenster ist jetzt `max(slot_len,
-  note.size)`, weiterhin durch die Dateigröße begrenzt.
-- `deaktiviert` bleibt als **Namenslücke** (NameID 107) bestehen, ist aber kein
-  fehlender Wert: Der Rohwert `2026-11-19 21:15` wird gelesen und exportiert.
+- In `bookmark.nsf`/`bookmark.ntf`/`mail145.ntf`/`names.nsf`, an outdated item count
+  that was too large was followed by value bytes that looked like further descriptors.
+  The item count is now not only checked for valid NameIDs; instead, a complete layout
+  (inline/non-summary reconciliation + type plausibility) is tried for each candidate,
+  and the largest candidate that fits cleanly wins.
+- In `bookmark.ntf`, note `0x12A6`, the bucket slot was smaller, at 322 bytes, than the
+  declared note size (332 bytes); the last ten value bytes were still within the bucket
+  padding. The record window is now `max(slot_len,
+  note.size)`, still limited by the
+  file size.
+- `deaktiviert` remains as a **name gap** (NameID 107), but is not a missing value: the
+  raw value `2026-11-19 21:15` is read and exported.
 
-## 9. W0: Notes-API-gestützter Export/Reimport
+## 9. W0: export/reimport based on the Notes API
 
-Umgesetzt in `scripts/notes-import.ps1` und `scripts/verify-w0.ps1`; ausschließlich
-auf Kopien. Ablauf:
+Implemented in `scripts/notes-import.ps1` and `scripts/verify-w0.ps1`; exclusively on
+copies. Procedure:
 
-1. `nsf-lens export` erzeugt JSON aus `corpus/v2/pristine`.
-2. Notes öffnet eine Kopie der Quelle, legt mit `CreateCopy` ein leeres Ziel-NSF
-   an und schreibt pro Exportdokument ein neues Dokument über `CreateDocument`,
-   `ReplaceItemValue` und `Save(true,false,false)`.
-3. `db.Compact()` ist Teil des Commits: Ohne diesen Schritt war das Ziel zwar
-   innerhalb derselben Notes-Instanz sichtbar, aber ein unabhängiger Parser sah
-   die neuen Dokumente noch nicht.
-4. Ein **frisches** Notes-COM-Oracle liest das Ziel; `verify-w0.ps1` vergleicht
-   jedes importierte Feld gegen den Export, unabhängig vom Rohparser.
+1. `nsf-lens export` creates JSON from `corpus/v2/pristine`.
+2. Notes opens a copy of the source, creates an empty target NSF with `CreateCopy` and
+   writes one new document per exported document via `CreateDocument`,
+   `ReplaceItemValue` and `Save(true,false,false)`.
+3. `db.Compact()` is part of the commit: without this step, the target was visible
+   within the same Notes instance, but an independent parser did not yet see the new
+   documents.
+4. A **fresh** Notes COM oracle reads the target; `verify-w0.ps1` compares every
+   imported field against the export, independently of the raw parser.
 
-Unterstützter Umfang in v0: eindeutige Business-Felder (Name beginnt nicht mit `$`)
-mit effektivem Typ Text, Textliste oder Zahl. Rich-Text, Binär-/Objektfelder,
-Zeit/Ranges, doppelte Namen und namenlose Felder werden gezählt und nicht
-stillschweigend verändert.
+Supported scope in v0: unique business fields (name does not start with `$`) with the
+effective type text, text list or number. Rich text, binary/object fields, time/ranges,
+duplicate names and nameless fields are counted and not silently changed.
 
 | | App-A | App-B |
 |---|---:|---:|
-| erzeugte Dokumente | 41 | 20 |
-| importierte Felder | 512 | 300 |
-| davon Text / Textliste / Zahl | 397 / 6 / 109 | 202 / 0 / 98 |
-| per Notes COM zurückgelesen und exakt verglichen | **512/512** | **300/300** |
-| Save-Fehler | 0 | 0 |
-| übersprungene Systemfelder (`$…`) | 89 | 43 |
-| übersprungene nicht unterstützte Typen | 34 (32 Rich-Text, 2 Number-Range) | 13 (5 Time, 6 Unknown, 2 Rich-Text) |
-| übersprungene doppelte Namen | 20 | 11 |
-| übersprungene namenlose Felder | 6 | 0 |
+| documents created | 41 | 20 |
+| fields imported | 512 | 300 |
+| of which text / text list / number | 397 / 6 / 109 | 202 / 0 / 98 |
+| read back via Notes COM and compared exactly | **512/512** | **300/300** |
+| save errors | 0 | 0 |
+| skipped system fields (`$…`) | 89 | 43 |
+| skipped unsupported types | 34 (32 rich text, 2 number range) | 13 (5 time, 6 unknown, 2 rich text) |
+| skipped duplicate names | 20 | 11 |
+| skipped nameless fields | 6 | 0 |
 
-Die Ziele sind also aus Sicht von Notes vollständig für die importierte Teilmenge.
-Nach dem in Abschnitt 10 beschriebenen Decoder stimmt auch die Rohparser-Ausgabe
-dieser Ziele mit dem Notes-Oracle überein: App-A 505 Business-Werte
-gematcht, 0 Abweichungen, 7 fehlende Namen; App-B 298 gematcht, 0
-Abweichungen, 2 fehlende Namen. W0 bleibt ein **Notes-API-Reimport**, kein
-bytegenauer Writer; die Feldwerte sind jetzt aber auch roh korrekt.
+From the point of view of Notes, the targets are therefore complete for the imported
+subset. After the decoder described in section 10, the raw parser output of these
+targets also matches the Notes oracle: App-A 505 business values matched, 0 differences,
+7 missing names; App-B 298 matched, 0 differences, 2 missing names. W0 remains a **Notes
+API reimport**, not a byte-exact writer; but the field values are now also correct in
+raw form.
 
-Reproduktion:
+Reproduction:
 
 ```powershell
 $tool = '.\target\release\nsf-lens.exe'
@@ -445,7 +439,7 @@ powershell -NoProfile -STA -File scripts\notes-import.ps1 `
   -TargetNsf (Join-Path $PWD 'out\w0\target-App-A.nsf') `
   -ReportJson (Join-Path $PWD 'out\w0-import-App-A.json')
 
-# Ziel separat öffnen; Notes verändert die Oracle-Kopie:
+# Open the target separately; Notes changes the oracle copy:
 Copy-Item out\w0\target-App-A.nsf corpus\v2\w0-oracle\target-App-A.nsf -Force
 powershell -NoProfile -STA -File scripts\notes-oracle.ps1 `
   -DatabasePath (Resolve-Path corpus\v2\w0-oracle\target-App-A.nsf).Path `
@@ -456,332 +450,310 @@ powershell -NoProfile -STA -File scripts\notes-oracle.ps1 `
   -ImportReport out\w0-import-App-A.json
 ```
 
-Die Dateinamen im Beispiel sind entsprechend für App-B zu ersetzen; die
-ausgeführten Ergebnisse liegen lokal in `out/` (`export-v2-*.json`,
-`oracle-v2-*.json`, `w0-import-*.json`, `oracle-w0-*.json`, `w0-verify-*.json`).
+The file names in the example are to be replaced accordingly for App-B; the results of
+the runs are kept locally in `out/` (`export-v2-*.json`, `oracle-v2-*.json`,
+`w0-import-*.json`, `oracle-w0-*.json`, `w0-verify-*.json`).
 
-## 10. Nibble-Schicht: Ursache der Roh-/API-Abweichung geklärt
+## 10. Nibble layer: cause of the raw/API difference resolved
 
-### 10.1 Kontrolliertes Experiment
+### 10.1 Controlled experiment
 
-Mit `Lotus.NotesSession` wurde über `GetDbDirectory("").CreateDatabase(path, $true)`
-eine neue ODS-55-Datenbank ohne Design und ohne Formeln angelegt. Ein Dokument
-erhielt Text-, Zahlen- und Listenfelder per `ReplaceItemValue`, danach
-`Save(true,false,false)` und `db.Compact()`. Bereits dieses Minimal-NSF zeigte den
-Effekt: Der Text `Beispieltext` stand roh als `Safhbearbeiter` in der Datei,
-Notes COM las aber nach einem **neuen Prozess auf einer separaten Kopie**
-weiterhin `Beispieltext`. Ein identischer zweiter Lauf ergab dasselbe Ergebnis.
+Using `Lotus.NotesSession`, a new ODS 55 database without design and without formulas was
+created through `GetDbDirectory("").CreateDatabase(path, $true)`. One document was given
+text, number and list fields with `ReplaceItemValue`, followed by
+`Save(true,false,false)` and `db.Compact()`. Even this minimal NSF showed the effect: the
+text `Sachbearbeiter` was stored raw in the file as `Safhbearbeiter`, but Notes COM, after a
+**new process on a separate copy**, still read `Sachbearbeiter`. An identical second run gave
+the same result.
 
-Ein 12.000-Byte-Mustertext lieferte 20 Byte-Abweichungen. Alle 20 lagen bei
-`absolute_offset % 512 == 0x42` (Blockgröße 512 Byte). Ein drittes, frisch
-geschriebenes 12.000-Byte-Feld zeigte nach einem Edit über Notes sofort die
-Verschiebung: Der geänderte Wert begann acht Byte später, die Abweichungen lagen
-weiterhin bei absoluten Offsets `k*512 + 0x42`. In einem frischen Textmatrix-NSF
-hatten alle 23 betroffenen Blöcke im Byte `0x42` denselben neuen unteren Nibble-
-Wert, während die oberen Nibbles mit dem Originaltext übereinstimmten. Das ist
-keine zufällige Bitkorruption und keine Verschlüsselung des ganzen Werts.
+A 12,000-byte pattern text produced 20 byte differences. All 20 were at
+`absolute_offset % 512 == 0x42` (block size 512 bytes). A third, freshly written
+12,000-byte field immediately showed the shift after an edit through Notes: the changed
+value started eight bytes later, while the differences were still at absolute offsets
+`k*512 + 0x42`. In a fresh text matrix NSF, all 23 affected blocks had the same new low
+nibble value in byte `0x42`, while the high nibbles matched the original text. This is not
+random bit corruption and not encryption of the whole value.
 
-### 10.2 Regel und Implementierung
+### 10.2 Rule and implementation
 
-Pro Summary-Bucket gilt (Größe `S` in Byte, `N = S / 512`):
+For each summary bucket (size `S` in bytes, `N = S / 512`):
 
-- Der erste Block ist der normale Bucket-Header. Für jeden folgenden Block `p`
-  (`1 <= p < N`) steht bei `base + p*512 + 0x42` im hohen Nibble das originale
-  hohe Nibble; das niedrige Nibble ist der bucketweite Schlüsselwert.
-- Die Originalnibbles stehen als Tabelle in den letzten `ceil(N/2)` Bytes des
-  Buckets, **gepackt zwei pro Byte (hoch-/niedriges Nibble) und in umgekehrter
-  Blockordnung**. Für Block `p`: `entry = bucket[S-1-(p>>1)]`; bei geradem `p`
-  kommt das Original aus `entry >> 4`, bei ungeradem `p` aus `entry & 0x0F`.
-- Das restaurierte Byte ist `(stored & 0xF0) | original_low`.
-- Die Tabelle ist durch `footer_size` gedeckt (z. B. 8 Byte bei 8 KiB, 62 Byte
-  Tabellenanteil bei 62 KiB Bucket mit `footer_size=64`); die Slot-Tabelle liegt
-  davor und bleibt unverändert.
+- The first block is the normal bucket header. For every following block `p`
+  (`1 <= p < N`), the high nibble at `base + p*512 + 0x42` is the original high nibble;
+  the low nibble is the bucket-wide key value.
+- The original nibbles are stored as a table in the last `ceil(N/2)` bytes of the bucket,
+  **packed two per byte (high/low nibble) and in reverse block order**. For block `p`:
+  `entry = bucket[S-1-(p>>1)]`; for even `p` the original comes from `entry >> 4`, for odd
+  `p` from `entry & 0x0F`.
+- The restored byte is `(stored & 0xF0) | original_low`.
+- The table is covered by `footer_size` (e.g. 8 bytes for 8 KiB, a table share of 62 bytes
+  for a 62 KiB bucket with `footer_size=64`); the slot table lies before it and stays
+  unchanged.
 
-Bestätigungen:
+Confirmations:
 
-- Die Tabelle enthielt für das Muster-NSF die erwarteten 23 Originalnibbles
-  einschließlich der drei Positionen, an denen Original und Schlüssel zufällig
-  gleich waren (deshalb nur 20 sichtbare Byteänderungen). Nach einem Edit durch
-  Notes war die Tabelle konsistent neu geschrieben.
-- Gezielte Änderungen an anderen Bytes im selben Block (Positionen 0, 2, 60,
-  64, 65, 67, 68, 70, 76, 81, 128, 256, 384, 510, 511) änderten das untere
-  Nibble bei `0x42` nicht. Das ist mit einer Blockprüfsumme über alle Bytes
-  unvereinbar und passt zur per-Bucket-Tabelle.
-- Änderung des Originalbytes an Position `0x42` änderte das rohe Byte nur im
-  hohen Nibble; die Tabelle wurde nach Notes-Edit mit dem neuen Originalnibble
-  geschrieben. Eine manuelle Änderung des Schlüsselnibbles führte dagegen zu
-  `DbMarkCorrupt(Bucket is corrupt), File=dbbktbuf.c`: Notes prüft die
-  Nibble-Schicht also als Integritätsbedingung.
+- For the pattern NSF, the table contained the expected 23 original nibbles, including the
+  three positions where original and key happened to be equal (hence only 20 visible byte
+  changes). After an edit by Notes, the table had been rewritten consistently.
+- Targeted changes to other bytes in the same block (positions 0, 2, 60, 64, 65, 67, 68,
+  70, 76, 81, 128, 256, 384, 510, 511) did not change the low nibble at `0x42`. This is
+  incompatible with a block checksum over all bytes and fits the per-bucket table.
+- Changing the original byte at position `0x42` changed the raw byte only in the high
+  nibble; after the Notes edit, the table was written with the new original nibble. A
+  manual change of the key nibble, by contrast, led to
+  `DbMarkCorrupt(Bucket is corrupt), File=dbbktbuf.c`: Notes therefore checks the nibble
+  layer as an integrity condition.
 
-Implementiert in `crates/nsf-core/src/bucket.rs`:
-`descramble_bucket_nibbles(file, bucket_offset)` prüft Signatur, Größe,
-Footer und Tabellenlänge, arbeitet nur auf einer veränderlichen Kopie und zählt
-geänderte Bytes. `Database::open` besitzt seither eine private `Vec<u8>`-Kopie
-des Eingabepuffers und wendet die Funktion auf alle `summary_bucket_offsets` an;
-ungültige Buckets bleiben unverändert. Die öffentliche API bleibt rein lesend.
-Zwei neue Unit-Tests decken die Wiederherstellung und die ablehnende
-Footerprüfung ab.
+Implemented in `crates/nsf-core/src/bucket.rs`:
+`descramble_bucket_nibbles(file, bucket_offset)` checks signature, size, footer and table
+length, works only on a mutable copy and counts changed bytes. Since then,
+`Database::open` has owned a private `Vec<u8>` copy of the input buffer and applies the
+function to all `summary_bucket_offsets`; invalid buckets stay unchanged. The public API
+remains read-only. Two new unit tests cover the restoration and the rejecting footer
+check.
 
-### 10.3 Messung vor/nach der Decodierung
+### 10.3 Measurement before/after decoding
 
-| Metrik | vorher | nachher |
+| Metric | before | after |
 |---|---:|---:|
-| UNIDs exakt (von 61) | 58 | **61** |
-| Business-Werte matched | 793 / 818 | **812 / 818** |
-| Business-Werte mit Wertabweichung | 19 | **0** |
-| Business-Werte nur mit fehlendem Namen | 6 | 6 |
-| verifizierte Notes (17 lesbare Fixtures) | 7.184 | **7.235** |
-| Dokumentklassen-Notes | 2.518 | **2.539** |
-| Notes mit vollständigem Item-Walk | 7.184 / 7.184 | **7.235 / 7.235** |
-| CD-Notes / CD-Records | 2.555 / 273.912 | **2.609 / 284.893** |
-| HTML-Felder / Rich-Text-Felder | 2.351 / 8.498 | **2.451 / 8.698** |
-| eingebettete Bilder / Bytes | 2.406 / 12.478.019 | **2.465 / 12.770.427** |
+| UNIDs exact (of 61) | 58 | **61** |
+| Business values matched | 793 / 818 | **812 / 818** |
+| Business values with a value difference | 19 | **0** |
+| Business values with only the name missing | 6 | 6 |
+| verified notes (17 readable fixtures) | 7,184 | **7,235** |
+| Document-class notes | 2,518 | **2,539** |
+| Notes with a complete item walk | 7,184 / 7,184 | **7,235 / 7,235** |
+| CD notes / CD records | 2,555 / 273,912 | **2,609 / 284,893** |
+| HTML fields / rich text fields | 2,351 / 8,498 | **2,451 / 8,698** |
+| embedded images / bytes | 2,406 / 12,478,019 | **2,465 / 12,770,427** |
 
-Die 7 als ASCII-Fold-Treffer gezählten Business-Werte sind die bekannte
-Nicht-ASCII-Grenze: Notes liefert einen Unicode-Buchstaben, der Reader zeigt
-mehrere Ersatzpunkte für dessen Multibyte-Bytes. Sie sind keine Roh-/API-
-Abweichung mehr. `compare-oracle.ps1` weist dafür jetzt `ascii_fold_matches`
-separat aus. Die 6 fehlenden Namen bleiben die bereits bekannte
-BDB/UNK-Lücke (`deaktiviert`, NameID 107). Drei kombinierte Systemfeld-
-Abweichungen in App-A und sechs in App-B betreffen `$MIMETrack`/
-`$UpdatedBy`-Metadaten, die Notes beim Öffnen ergänzt bzw. umschreibt.
+The 7 business values counted as ASCII fold matches are the known non-ASCII limit: Notes
+returns one Unicode letter, the reader shows several replacement dots for its multibyte
+bytes. They are no longer a raw/API difference. `compare-oracle.ps1` now reports
+`ascii_fold_matches` separately for this. The 6 missing names remain the already known
+BDB/UNK gap (`deaktiviert`, NameID 107). Three combined system field differences in App-A
+and six in App-B concern `$MIMETrack`/`$UpdatedBy` metadata, which Notes adds or rewrites
+on opening.
 
-## 11. W1: Nibble-Encoder, Roundtrip und In-Memory-Edit
+## 11. W1: nibble encoder, roundtrip and in-memory edit
 
 ### 11.1 Encoder
 
-`scramble_bucket_nibbles` in `crates/nsf-core/src/bucket.rs` ist das Gegenstück zu
-`descramble_bucket_nibbles`. Aus einem decodierten Bucket:
+`scramble_bucket_nibbles` in `crates/nsf-core/src/bucket.rs` is the counterpart of
+`descramble_bucket_nibbles`. From a decoded bucket:
 
-1. wird das Originalnibble jedes Folgblocks in die rückwärts gepackte Tabelle
-   geschrieben;
-2. wird der untere Nibble jedes Folgeblocks (und des Schlüsselplatzhalters im
-   ersten Block) auf die gewählte Schlüsselnibble gesetzt;
-3. bleiben hohe Nibbles, Header, Footer und alle übrigen Bytes unverändert.
+1. the original nibble of each following block is written to the table, which is packed
+   backwards;
+2. the low nibble of each following block (and of the key placeholder in the first block)
+   is set to the chosen key nibble;
+3. high nibbles, header, footer and all other bytes stay unchanged.
 
-Die Funktion validiert den Schlüssel (`0..=15`), Größe, Footer und Tabellenlänge
-und ändert bei Fehlern nichts. Neue Tests in `bucket.rs` prüfen vier Blöcke mit
-verschiedenen Originalnibbles, Tabellenpackung, die Rückkehr zum Ausgangszustand
-und die Ablehnung ungültiger Schlüssel. Der Testlauf umfasst jetzt **21
-Unit-Tests**.
+The function validates the key (`0..=15`), size, footer and table length and changes
+nothing on errors. New tests in `bucket.rs` check four blocks with different original
+nibbles, table packing, the return to the initial state and the rejection of invalid keys.
+The test run now comprises **21 unit tests**.
 
-### 11.2 Bytegenauer Roundtrip
+### 11.2 Byte-exact roundtrip
 
-Die neue Workspace-Crate `crates/nsf-writer` (getrennt von der stabilen
-`nsf-lens`-CLI) bietet `reencode_nibble_layer`, ein Beispiel `reencode` und die
-private Funktion `encode_buckets`. Eingabe ist die von `Database` bereits
-decodierte Kopie; die Ausgabe ist ein neuer Puffer.
+The new workspace crate `crates/nsf-writer` (separate from the stable `nsf-lens` CLI)
+offers `reencode_nibble_layer`, an example `reencode` and the private function
+`encode_buckets`. The input is the copy already decoded by `Database`; the output is a new
+buffer.
 
-Ausgeführt mit dem Release-Build:
+Run with the release build:
 
-- **22/22 Rohinputs** ergaben nach decode → reencode eine byte-identische Datei
-  (SHA-256 gleich): 16 lesbare Fixtures, die beiden Anwendungs-Snapshots sowie
-  vier Minimal-/Experimentdateien.
-- Mit **erzwungenem Schlüssel 5** für `minimal1.nsf`: unser Parser liest
-  `Beispieltext` nach der Decodierung; ein frischer Notes-COM-Prozess auf einer
-  Kopie liefert dieselben Feldwerte und keine Korruptionsmeldung.
-- Mit **erzwungenem Schlüssel 7** für die vollständige App-A (2.101.248
-  Byte, 7 Summary-Buckets): frisches Notes-COM-Oracle öffnet 41 Dokumente; der
-  Feldvergleich gegen das Quell-Oracle bleibt bei 41/41 UNIDs, 512 Business-
-  Treffern, 0 Wertabweichungen und 6 fehlenden Namen. Notes akzeptiert also
-  konsistente beliebige Schlüsselnibbles.
-- Gegenprobe vorher: Eine absichtlich geänderte Schlüsselnibble ohne passende
-  Tabelle quittiert Notes mit `DbMarkCorrupt(Bucket is corrupt)`.
+- **22/22 raw inputs** gave a byte-identical file after decode → reencode (same SHA-256):
+  16 readable fixtures, the two application snapshots and four minimal/experiment files.
+- With **forced key 5** for `minimal1.nsf`: our parser reads `Sachbearbeiter` after decoding;
+  a fresh Notes COM process on a copy returns the same field values and no corruption
+  message.
+- With **forced key 7** for the complete App-A (2,101,248 bytes, 7 summary buckets): a
+  fresh Notes COM oracle opens 41 documents; the field comparison against the source oracle
+  stays at 41/41 UNIDs, 512 business matches, 0 value differences and 6 missing names.
+  Notes therefore accepts arbitrary key nibbles as long as they are consistent.
+- Earlier cross-check: Notes answers a deliberately changed key nibble without a matching
+  table with `DbMarkCorrupt(Bucket is corrupt)`.
 
-### 11.3 In-Memory-Edit und Notes-Gegenprobe
+### 11.3 In-memory edit and Notes cross-check
 
-`nsf-writer::edit_text_field_same_length` sucht ein eindeutiges Textfeld in der
-decodierten Kopie, ersetzt gleich lange ASCII-Bytes und re-encodiert danach die
-Nibble-Schicht. Getestet mit `out/minimal/minimal1.nsf` (Note `0x8F6`, Feld
-`TextF`):
+`nsf-writer::edit_text_field_same_length` looks for a unique text field in the decoded
+copy, replaces ASCII bytes of equal length and then re-encodes the nibble layer. Tested
+with `out/minimal/minimal1.nsf` (note `0x8F6`, field `TextF`):
 
-| Änderung | geänderte Bytes | unser Parser | Notes COM (frischer Prozess, Kopie) |
+| Change | changed bytes | our parser | Notes COM (fresh process, copy) |
 |---|---:|---|---|
-| `Beispieltext` → `Xachbearbeiter` | 1 | `Xachbearbeiter` | `Xachbearbeiter` |
-| `Beispieltext` → `Saxhbearbeiter` | 2 | `Saxhbearbeiter` | `Saxhbearbeiter` |
+| `Sachbearbeiter` → `Xachbearbeiter` | 1 | `Xachbearbeiter` | `Xachbearbeiter` |
+| `Sachbearbeiter` → `Saxhbearbeiter` | 2 | `Saxhbearbeiter` | `Saxhbearbeiter` |
 
-Die zweite Änderung trifft absichtlich das Byte bei Offset `0x42` des Blocks:
-Nebst dem Datenbyte ändert der Encoder die Tabellennibble. Notes öffnet die
-Kopie, liefert das neue Textfeld und auch nach erneutem Öffnen in einem weiteren
-frischen Prozess denselben Wert. Die Datei bleibt für den Parser mit 3
-verifizierten Notes / 1 Dokument lesbar.
+The second change deliberately hits the byte at offset `0x42` of the block: besides the
+data byte, the encoder changes the table nibble. Notes opens the copy, returns the new text
+field and still returns the same value after reopening in another fresh process. The file
+stays readable for the parser with 3 verified notes / 1 document.
 
-### 11.4 Einordnung
+### 11.4 Assessment
 
-Das ist die W1-**Roundtrip- und Editierschicht** auf einer decodierten Kopie:
-kein neuer beliebiger Inhalt, keine Änderung von Längen/Deskriptoren, keine
-eigenständige Serialisierung von Information2, Superblock, BDB, RRV-Bucket oder
-neuen Summary-Buckets. W2 (neue NSF von Grund auf, freie Buckets/Bitmaps) bleibt
-daher der nächste, noch nicht umgesetzte Schritt. Der bestehende `nsf-lens`-CLI
-bleibt read-only; die `nsf-writer`-Beispiele schreiben nur in neue Pfade und
-überschreiben nie die Quelle.
+This is the W1 **roundtrip and editing layer** on a decoded copy: no new arbitrary content,
+no change of lengths/descriptors, no independent serialization of Information2, superblock,
+BDB, RRV bucket or new summary buckets. W2 (a new NSF from scratch, free buckets/bitmaps)
+therefore remains the next step, not yet implemented. The existing `nsf-lens` CLI stays
+read-only; the `nsf-writer` examples write only to new paths and never overwrite the
+source.
 
-### 11.5 W2a: seed-basierter Minimal-Prototyp
+### 11.5 W2a: seed-based minimal prototype
 
-`scripts/create-minimal-seed.ps1` legt über Notes COM ein kleines ODS-55-NSF mit
-einem Dokument an (Textfelder, drei Zahlen, eine Textliste). Das ist bewusst nur
-ein von Notes erzeugter **Seed**, kein eigener Container. Das Beispiel
-`nsf-writer/examples/seed_variant.rs` wendet auf dessen decodierte Kopie mehrere
-W1-Operationen an:
+`scripts/create-minimal-seed.ps1` creates a small ODS 55 NSF with one document through
+Notes COM (text fields, three numbers, one text list). This is deliberately only a **seed**
+generated by Notes, not a container of our own. The example
+`nsf-writer/examples/seed_variant.rs` applies several W1 operations to its decoded copy:
 
-1. `TextA`: `Aktiv` → `Test1` (gleich lang);
-2. `TextE`: `Synthetic` bleibt unverändert (bereits im anonymisierten Seed);
-3. `TextF`: `Beispieltext` → `Testbearbeiter` (trifft die Tabellennibble);
-4. `NumberA`: `2.0` → `42.0` über `edit_number_field` (8 IEEE-754 Bytes).
+1. `TextA`: `Aktiv` → `Test1` (same length);
+2. `TextE`: `Synthetic` stays unchanged (already in the anonymized seed);
+3. `TextF`: `Sachbearbeiter` → `Testbearbeiter` (hits the table nibble);
+4. `NumberA`: `2.0` → `42.0` through `edit_number_field` (8 IEEE 754 bytes).
 
-Aus 327.680 Seed-Bytes wurden 327.680 Ausgabebytes mit **10 geänderten Bytes**;
-unser Parser liest die neue Datei mit 4 Einträgen, 1 verifizierten Note und
-einem Dokument. Ein frischer Notes-COM-Prozess liefert `TextA=Test1`,
-`TextE=Synthetic`, `TextF=Testbearbeiter`, `NumberA=42` ohne
-Korruptionsmeldung. Ein zweiter frischer Prozess auf derselben Oracle-Kopie
-liefert weiterhin ein Dokument und `TextF=Testbearbeiter`, `NumberA=42`.
+327,680 seed bytes became 327,680 output bytes with **10 changed bytes**; our parser reads
+the new file with 4 entries, 1 verified note and one document. A fresh Notes COM process
+returns `TextA=Test1`, `TextE=Synthetic`, `TextF=Testbearbeiter`, `NumberA=42` without a
+corruption message. A second fresh process on the same oracle copy still returns one
+document and `TextF=Testbearbeiter`, `NumberA=42`.
 
-**Einordnung:** Das validiert die Schreibkette auf einer Kopie sowie den
-Nibble-korrekten Zahl-/Text-Edit. Es ist kein from-zero-W2-Container: Der Writer
-erzeugt keine Superblöcke, BDB, RRV-Buckets, Summary-Buckets, Slot-Tabellen oder
-Note-Records neu und verwaltet keine freien Buckets/Bitmaps. Genau diese
-strukturelle Serialisierung bleibt als W2 offen. Auch Textlisten und Time-Werte
-wurden nicht mutiert (die Seed-Textliste bleibt lesbar, aber unverändert).
+**Assessment:** This validates the write chain on a copy and the nibble-correct
+number/text edit. It is not a from-zero W2 container: the writer does not newly create any
+superblocks, BDB, RRV buckets, summary buckets, slot tables or note records and does not
+manage free buckets/bitmaps. Exactly this structural serialization remains open as W2. Text
+lists and time values were not mutated either (the seed text list stays readable, but
+unchanged).
 
-### 11.6 W2b: eingebettetes Minimal-Template
+### 11.6 W2b: embedded minimal template
 
-Der Notes-COM-Seed aus 11.5 ist in `crates/nsf-writer/templates/minimal1.rle.hex`
-als hexadezimale RLE-Datei (18.048 Zeichen; 9.024 gepackte Bytes für 327.680
-Rohbytes) eingebettet. Das Format ist ein eigener, trivialer Strom:
-`0xFF, value, u32le length` für Wiederholungen und `literal_len (1..127), bytes`
-für Literale. `nsf-writer::template::embedded_seed_bytes` expandiert ihn mit
-vollständigen Längenprüfungen; `synthetic_minimal_database` wendet die
-W1-Text-/Zahloperationen im Speicher an.
+The Notes COM seed from 11.5 is embedded in `crates/nsf-writer/templates/minimal1.rle.hex`
+as a hexadecimal RLE file (18,048 characters; 9,024 packed bytes for 327,680 raw bytes).
+The format is a trivial stream of our own: `0xFF, value, u32le length` for repetitions and
+`literal_len (1..127), bytes` for literals. `nsf-writer::template::embedded_seed_bytes`
+expands it with full length checks; `synthetic_minimal_database` applies the W1 text/number
+operations in memory.
 
-Das Beispiel `generate_minimal <neue-datei.nsf>` benötigt **weder eine externe
-Seed-Datei noch einen Notes-COM-Aufruf zur Laufzeit**. Aus dem Crate allein
-entsteht eine 327.680-Byte-ODS-55-Datei mit SHA-256-Präfix
-`ADA90393755465EE…`. Unser Parser meldet 4
-Einträge / 1 verifizierte Note / 1 Dokument. Ein frischer Notes-Prozess öffnet
-die neue Datei mit einem Dokument und liest `TextA=Test1`, `TextE=Synthetic`,
-`TextF=Testbearbeiter`, `NumberA=42`; keine Korruptionsmeldung. Zwei neue Tests
-in `nsf-writer` prüfen Expansion/Parsen und Determinismus (23 Tests insgesamt).
+The example `generate_minimal <new-file.nsf>` needs **neither an external seed file nor a
+Notes COM call at runtime**. The crate alone produces a 327,680-byte ODS 55 file with
+SHA-256 prefix `ADA90393755465EE…`. Our parser reports 4 entries / 1 verified note /
+1 document. A fresh Notes process opens the new file with one document and reads
+`TextA=Test1`, `TextE=Synthetic`, `TextF=Testbearbeiter`, `NumberA=42`; no corruption
+message. Two new tests in `nsf-writer` check expansion/parsing and determinism (23 tests in
+total).
 
-Nach einem Datenschutz-Audit wurde die Vorlage neu erzeugt: Der vorherige
-Notes-Seed enthielt in den komprimierten Superblock-Metadaten einen lokalen Pfad
-und in Klartextfelddaten einen Benutzernamen. Die aktuelle Vorlage wurde über
-einen temporären Laufwerksbuchstaben erzeugt, die Namen durch generische
-Testwerte ersetzt und auf komprimierte Metadaten geprüft. Die früheren
-Git-Objekte mit der alten Vorlage wurden aus der `main`-Historie entfernt.
+After a privacy audit, the template was regenerated: the previous Notes seed contained a
+local path in the compressed superblock metadata and a user name in plain-text field data.
+The current template was created through a temporary drive letter, the names were replaced
+with generic test values, and it was checked for compressed metadata. The earlier Git
+objects with the old template were removed from the `main` history.
 
-**Grenze bleibt:** Der Notes-COM-erzeugte Seed steckt als Ressource im Crate.
-Der Generator schreibt keinen Container von Grund auf, sondern expandiert und
-mutiert eine validierte Vorlage. W2 im engeren Sinn (alle Containerstrukturen
-aus typisierten Objekten neu serialisieren, Allocations/Bitmaps/RRV selbst
-anlegen) ist weiterhin offen.
+**The limit remains:** the seed generated by Notes COM sits in the crate as a resource. The
+generator does not write a container from scratch, but expands and mutates a validated
+template. W2 in the narrower sense (newly serializing all container structures from typed
+objects, creating allocations/bitmaps/RRV itself) is still open.
 
-## 12. W2 from-zero: erste Bausteine
+## 12. W2 from-zero: first building blocks
 
-Der erste eigene Serialisierer für den from-zero-Weg ist ein **CX-Literal-
-Encoder** in `crates/nsf-core/src/cx.rs`:
+The first serializer of our own for the from-zero path is a **CX literal encoder** in
+`crates/nsf-core/src/cx.rs`:
 
-- `compress_cx_literals(data)` schreibt einen gültigen CX-Strom im Modus 7 mit
-  `0 + 8 Bit`-Literalen und demselben Endmarker wie der Reader. Er komprimiert
-  nicht; die Ausgabe ist `9 Bit pro Eingabebyte + Marker`.
-- `compress_cx_chain_literals(data)` verpackt ihn in die length-prefixierte
-  Kettenform für Superblock- und BDB-Bodies.
-- Zwei neue Unit-Tests prüfen Roundtrips über `decompress_cx` und
-  `decompress_cx_chain` für leere, kurze, binäre und 1-KiB-Eingaben.
+- `compress_cx_literals(data)` writes a valid CX stream in mode 7 with `0 + 8 bit` literals
+  and the same end marker as the reader. It does not compress; the output is
+  `9 bits per input byte + marker`.
+- `compress_cx_chain_literals(data)` wraps it in the length-prefixed chain form for
+  superblock and BDB bodies.
+- Two new unit tests check roundtrips through `decompress_cx` and `decompress_cx_chain` for
+  empty, short, binary and 1 KiB inputs.
 
-Die Crate hat damit 23 Core-Tests plus 2 Template-Tests. Der Encoder ist nur ein
-Baustein: **W2 from-zero ist noch nicht erzeugt.** Als Nächstes fehlen die
-strukturellen Serialisierer für Datei-Header/Info2, Superblock-Body mit
-Summary-Bucket-Karte, BDB/UNK, RRV-Buckets, Summary-Bucket mit Slot-Tabelle und
-Nibble-Schicht, Note-Record sowie die Bitmap-/Freispeicherverwaltung. Erst wenn
-diese aus eigenen Rust-Datenstrukturen eine neue Datei erzeugen und Notes sowie
-der eigene Parser sie akzeptieren, ist dieses Ziel erreicht.
+The crate thus has 23 core tests plus 2 template tests. The encoder is only one building
+block: **W2 from-zero has not been produced yet.** Missing next are the structural
+serializers for file header/Info2, superblock body with summary bucket map, BDB/UNK, RRV
+buckets, summary bucket with slot table and nibble layer, note record, and the bitmap/free
+space management. Only when these create a new file from our own Rust data structures and
+both Notes and our own parser accept it is this goal reached.
 
-### 12.1 Erste Header-Serialisierer
+### 12.1 First header serializers
 
-`crates/nsf-writer/src/container.rs` serialisiert nun die vom Reader bekannten
-Header-Felder in eigene Puffer:
+`crates/nsf-writer/src/container.rs` now serializes the header fields known to the reader
+into buffers of its own:
 
-- Datei-Header + DBINFO-Kern (128 Byte) + Information2 (124 Byte) aus
-  `DbHeader`/`Info2`;
-- den 100-Byte-Superblock-Header aus `Superblock`;
-- Parser-Roundtrips für alle drei sind getestet.
+- file header + DBINFO core (128 bytes) + Information2 (124 bytes) from `DbHeader`/`Info2`;
+- the 100-byte superblock header from `Superblock`;
+- parser roundtrips for all three are tested.
 
-Der Superblock-Header des frischen Notes-Seeds ist mit dem Serialisierer
-**byte-identisch** (100/100 Bytes). Beim Datei-/DBINFO-Header bleiben
-**63 Bytes** in der Vorlage nicht modelliert: Notes speichert dort weitere
-DBINFO-Erweiterungsfelder außerhalb der 128 vom Reader gelesenen Kernbytes.
-Diese Bytes werden ausdrücklich **nicht** aus der Vorlage kopiert; sie müssen in
-einer nächsten Runde aus dem Format definiert und serialisiert werden. Die
-Header-Serialisierer sind daher Zwischenstand, noch keine fertige from-zero-Datei.
+The superblock header of the fresh Notes seed is **byte-identical** with the serializer
+(100/100 bytes). In the file/DBINFO header, **63 bytes** in the template remain unmodeled:
+Notes stores further DBINFO extension fields there, outside the 128 core bytes read by the
+reader. These bytes are explicitly **not** copied from the template; they must be defined
+from the format and serialized in a next round. The header serializers are therefore an
+intermediate state, not yet a finished from-zero file.
 
-Ergänzend serialisiert `serialize_rrv_bucket` moderne RRV-Buckets aus
-`initial_rrv_identifier` und einer Liste von `RrvLocation`-Einträgen: 32-Byte-
-Header, 8-Byte-Einträge, Sicherheits-/Lückenmarker und XOR-32-Prüfsumme über den
-gesamten Eintragsbereich. Ein Test speist beide RRV-Buckets des Seeds in die
-vorhandenen Reader-Strukturen ein und vergleicht die neu erzeugten mit den
-geparsten Einträgen. Die leere Slot-Darstellung ist dabei logisch gleichwertig
-(Null-Slots im Serialisierer vs. Freigabe-Marker in der gewachsenen Vorlage);
-der Prüfsummenwert wird aus den erzeugten Bytes neu berechnet und vom Reader
-akzeptiert.
+In addition, `serialize_rrv_bucket` serializes modern RRV buckets from
+`initial_rrv_identifier` and a list of `RrvLocation` entries: 32-byte header, 8-byte
+entries, safety/gap markers and an XOR-32 checksum over the entire entry area. A test feeds
+both RRV buckets of the seed into the existing reader structures and compares the newly
+generated entries with the parsed ones. The representation of empty slots is logically
+equivalent here (null slots in the serializer vs. release markers in the grown template);
+the checksum value is recalculated from the generated bytes and accepted by the reader.
 
-Stand der Tests: 23 Core-Tests plus 5 Writer-Tests = **28 Unit-Tests**.
+Test status: 23 core tests plus 5 writer tests = **28 unit tests**.
 
-### 12.2 BDB-Serialisierer
+### 12.2 BDB serializer
 
-`serialize_bdb` erzeugt aus einem `Bdb`-Modell ein eigenes gespeichertes BDB:
-RRV-Bucket-Deskriptoren, UNK-Einträge (Textoffset, Länge, Typ, Klasse), die
-Texttabelle der Feldnamen sowie einen literal-only CX-Body. Ein Test liest das
-BDB des Seeds, serialisiert es neu und parst es mit `Bdb::parse_modern`; das
-Modell ist einschließlich aller UNK-Namen und Deskriptoren gleich, und der
-literal-komprimierte Body passt in den 4096-Byte-Slot. Header-Zusatzfelder
-(Zeitstempel/Checksummen), die `Bdb` nicht modelliert, bleiben darin bewusst
-null. Stand: 23 Core-Tests plus 6 Writer-Tests = **29 Unit-Tests**.
+`serialize_bdb` generates a stored BDB of our own from a `Bdb` model: RRV bucket
+descriptors, UNK entries (text offset, length, type, class), the text table of the field
+names and a literal-only CX body. A test reads the seed's BDB, serializes it again and
+parses it with `Bdb::parse_modern`; the model is equal including all UNK names and
+descriptors, and the literal-compressed body fits into the 4096-byte slot. Additional
+header fields (timestamps/checksums) that `Bdb` does not model deliberately stay zero in
+it. Status: 23 core tests plus 6 writer tests = **29 unit tests**.
 
-### 12.3 Einfacher Run-CX-Encoder
+### 12.3 Simple run CX encoder
 
-> Überholt durch Abschnitt 21.3: Notes liest solche Ströme nicht. `compress_cx`
-> ersetzt den Run-Encoder.
+> Superseded by section 21.3: Notes does not read such streams. `compress_cx`
+> replaces the run encoder.
 
-`compress_cx_runs` und `compress_cx_chain_runs` in `nsf-core::cx` erweitern den
-Literal-Encoder um CX-Backreferences mit Abstand 1 für Folgen von mindestens drei
-gleichen Bytes (maximal 257 Byte je Lauf). Der Test umfasst leere, kurze, lange
-Null- und `0xAA`-Läufe und gemischte Daten; alle werden über `decompress_cx`
-bzw. `decompress_cx_chain` exakt zurückgelesen. Das ist noch kein allgemeiner
-LZ-Kompressor, aber ein nützlicher Baustein für überwiegend mit Null gefüllte
-Superblock-/BDB-Bereiche. Stand: 24 Core-Tests plus 6 Writer-Tests =
-**30 Unit-Tests**.
+`compress_cx_runs` and `compress_cx_chain_runs` in `nsf-core::cx` extend the literal
+encoder with CX back-references at distance 1 for sequences of at least three equal bytes
+(at most 257 bytes per run). The test covers empty, short and long zero and `0xAA` runs and
+mixed data; all are read back exactly through `decompress_cx` or `decompress_cx_chain`.
+This is not yet a general LZ compressor, but a useful building block for superblock/BDB
+areas that are mostly filled with zeros. Status: 24 core tests plus 6 writer tests =
+**30 unit tests**.
 
-### 12.4 Vollständiger Superblock-Block
+### 12.4 Complete superblock block
 
-`serialize_superblock` setzt Header, run-komprimierten CX-Body und Footer
-(XOR-32-Prüfsumme) zu einem Superblock aus einem unkomprimierten Body zusammen.
-Der Test nimmt den Body des frischen Seeds, baut den Block neu und liest ihn mit
-`Superblock::parse`, `decompress_cx_chain` und `SuperblockFooter::parse` zurück;
-Body und Prüfsumme stimmen überein. Der Test validiert den eigenen Parser, nicht
-die Notes-Akzeptanz eines neu erzeugten Gesamtcontainers (die noch fehlt). Der
-run-CX-Encoder verkleinert vor allem Nullregionen, ist aber noch kein
-allgemeiner LZ-Kompressor. Stand: 24 Core-Tests + 7 Writer-Tests =
-**31 Unit-Tests**.
+`serialize_superblock` assembles header, run-compressed CX body and footer (XOR-32
+checksum) into a superblock from an uncompressed body. The test takes the body of the fresh
+seed, rebuilds the block and reads it back with `Superblock::parse`, `decompress_cx_chain`
+and `SuperblockFooter::parse`; body and checksum match. The test validates our own parser,
+not whether Notes accepts a newly generated complete container (which is still missing). The
+run CX encoder mainly shrinks zero regions, but is not yet a general LZ compressor. Status:
+24 core tests + 7 writer tests = **31 unit tests**.
 
-### 12.5 Note-Header-Serialisierer
+### 12.5 Note header serializer
 
-`serialize_note_header` schreibt die vom Reader modellierten Felder eines
-64-Byte-kompakten oder 100-Byte-vollen Note-Headers (Signatur, Größe, RRV-ID,
-OIDs/Zeiten, Flags, Klasse, Item-/Responseanzahl, Non-Summary-Identifier/Größe
-sowie Access/Creation/Parent/Folder-Felder). Ein Test serialisiert die Header
-der Notes aus dem Seed und vergleicht sie nach `NoteHeader::parse_modern`.
-Reservierte Lückenbytes werden dabei bewusst null gesetzt. Stand: 24 Core-Tests
-+ 8 Writer-Tests = **32 Unit-Tests**.
+`serialize_note_header` writes the fields modeled by the reader for a 64-byte compact or
+100-byte full note header (signature, size, RRV ID, OIDs/times, flags, class, item/response
+count, non-summary identifier/size and access/creation/parent/folder fields). A test
+serializes the headers of the notes from the seed and compares them after
+`NoteHeader::parse_modern`. Reserved gap bytes are deliberately set to zero. Status: 24 core
+tests + 8 writer tests = **32 unit tests**.
 
-## 13. Kontrollierte C-API-Diffs (Notes 9.0.1 SDK / Notes 14.5 Runtime)
+## 13. Controlled C API diffs (Notes 9.0.1 SDK / Notes 14.5 runtime)
 
-Mit portablem MSVC, `NotesInitExtended(argc, argv)` und `argv[1]=C:\HCL\Notes\notes.ini` wurden native Proben gebaut. `NSFDbCreate(path, 0xFF01, TRUE)` erzeugte eine 327.680-Byte-ODS-55-Datei. `NSFNoteCreate` + `NSFItemSetText("TextA","Hallo")` + `NSFItemSetNumber("NumberA",42)` + `NSFNoteUpdate(0)` liefen fehlerfrei; die Datei blieb zunaechst 327.680 Byte. Erst ein frischer Notes-COM-Prozess flushte sie auf 458.752 Byte.
+Native probes were built with portable MSVC, `NotesInitExtended(argc, argv)` and
+`argv[1]=C:\HCL\Notes\notes.ini`. `NSFDbCreate(path, 0xFF01, TRUE)` created a 327,680-byte
+ODS 55 file. `NSFNoteCreate` + `NSFItemSetText("TextA","Hallo")` +
+`NSFItemSetNumber("NumberA",42)` + `NSFNoteUpdate(0)` ran without errors; the file
+initially stayed at 327,680 bytes. Only a fresh Notes COM process flushed it to 458,752
+bytes.
 
-Drei Snapshots (A leer, B nach C-API-Note, C nach Notes-Flush) wurden verglichen:
+Three snapshots (A empty, B after the C API note, C after the Notes flush) were compared:
 
-| Feld | A | B | C |
+| Field | A | B | C |
 |---|---:|---:|---:|
-| frischer Superblock-Slot | 0 @ 0x800 | 1 @ 0xF800 | 1 @ 0xF800 |
+| fresh superblock slot | 0 @ 0x800 | 1 @ 0xF800 | 1 @ 0xF800 |
 | write_count | 2 | 5 | 9 |
 | summary_descriptor_pages | 0 | 1 | 1 |
 | number_of_summary_buckets | 0 | 1 | 1 |
@@ -791,1022 +763,1165 @@ Drei Snapshots (A leer, B nach C-API-Note, C nach Notes-Flush) wurden verglichen
 | BDB write_count | - | 3 | 6 |
 | BDB UNK names | - | 3 | 12 |
 
-Geaenderte Bytes: A->B 5.936 (204 Runs), B->C 3.877 (649 Runs), A->C 9.155 (793 Runs). Vor dem Flush sind neue Summary/BDB/RRV-Strukturen bereits angelegt. Nach Flush ergaenzt Notes insbesondere UNK-Feldnamen und Data-Note-Identifier-Tabelle. Bitmap-Groesse (4096) und number_of_bitmaps (1) bleiben konstant.
+Changed bytes: A->B 5,936 (204 runs), B->C 3,877 (649 runs), A->C 9,155 (793 runs). New
+summary/BDB/RRV structures are already in place before the flush. After the flush, Notes
+adds in particular UNK field names and the data note identifier table. Bitmap size (4096)
+and number_of_bitmaps (1) stay constant.
 
-Geaenderte fruehe Header-Werte (32 Bit LE, Offset 0x18 usw.) wurden als Rohwerte erfasst; die Zuordnung zu benannten DBINFO-Erweiterungsfeldern ist noch offen. Die C-API-Note traegt nach dem Flush Klassenbyte 0x0000/Flags 0x0206; `NSFNoteSetInfo(_NOTE_CLASS)` und `NSFNoteGetInfo` lieferten in-memory 1, gespeichert blieb die Klasse 0. Ein `"Form"`-Feld aenderte daran nichts.
+Changed early header values (32-bit LE, offset 0x18 etc.) were recorded as raw values;
+their assignment to named DBINFO extension fields is still open. After the flush, the C
+API note carries class byte 0x0000/flags 0x0206; `NSFNoteSetInfo(_NOTE_CLASS)` and
+`NSFNoteGetInfo` returned 1 in memory, but the stored class remained 0. A `"Form"` field
+did not change this.
 
-Snapshots und Proben liegen ignoriert unter `out/capi`; Repository-Tests bleiben unveraendert bei 32.
+Snapshots and probes are kept, ignored, under `out/capi`; the repository tests stay
+unchanged at 32.
 
-### 13.1 Zuordnung der geaenderten DBINFO-Felder
+### 13.1 Assignment of the changed DBINFO fields
 
-Die fruehen geaenderten Headerwerte (Datei-Offset = DBINFO-Offset + 6) lassen sich teilweise sicher zuordnen: `0x18` entspricht DBINFO+18 `available_non_data_rrv_id` (A=274, B=278, C=314); `0x3e` DBINFO+56 `data_rrv_position` (0 -> 1232); `0x42` DBINFO+60 `first_data_rrv_id` (0 -> 2294); `0x46` DBINFO+64 `available_data_rrv_id` (0 -> 2298); `0x68` DBINFO+98 Zahl der allozierten RRVs (3 -> 5 -> 14); `0x70` DBINFO+106 Non-Bucket-Allokationen (13 -> 16 -> 24). Die DWORDs bei `0x22` und `0x88` sind Timedates und entsprechen der Bucket-Modifikationszeit. Weitere geaenderte Woerter (`0xac`, `0x15c`, `0x1c4`, `0x2ec`, `0x3b6`, `0x3d4`) sind noch nicht benannten DBINFO-Erweiterungsfeldern zuzuordnen.
+Some of the early changed header values (file offset = DBINFO offset + 6) can be assigned
+with certainty: `0x18` corresponds to DBINFO+18 `available_non_data_rrv_id` (A=274, B=278,
+C=314); `0x3e` to DBINFO+56 `data_rrv_position` (0 -> 1232); `0x42` to DBINFO+60
+`first_data_rrv_id` (0 -> 2294); `0x46` to DBINFO+64 `available_data_rrv_id` (0 -> 2298);
+`0x68` to DBINFO+98, the number of allocated RRVs (3 -> 5 -> 14); `0x70` to DBINFO+106,
+non-bucket allocations (13 -> 16 -> 24). The DWORDs at `0x22` and `0x88` are timedates and
+correspond to the bucket modification time. Further changed words (`0xac`, `0x15c`,
+`0x1c4`, `0x2ec`, `0x3b6`, `0x3d4`) are to be assigned to DBINFO extension fields that are
+not yet named.
 
-## 14. Summary-Bucket-Slot-Enumerierung (Parser-Fix)
+## 14. Summary bucket slot enumeration (parser fix)
 
-Die C-API-Serie mit Notes-Flush zeigte: Notes COM meldete drei Dokumente, unser Parser nur zwei. Die Note-IDs 0x8F6/0x8FA/0x8FE waren im Daten-RRV-Bucket bei 0x4D000 als FFFFFFFF-Tombstones vorhanden. Der Summary-Bucket 0x4B000 enthielt jedoch fuenf Slots, darunter die drei DOCUMENT-Records (Klasse 0x0001) korrekt. `Database::enumerate_notes` durchsucht nun zusaetzlich die Slot-Tabellen aller Summary-Buckets aus der Descriptor-Karte, ueberspringt per RRV-Identifier bereits gemeldete Records und ordnet neue Records als BucketSlot mit Bucket-/Slot-Index ein. Regression am Snapshot shared-3.nsf: Enumeration 12 Eintraege, 5 verifizierte Notes (3 DOCUMENT), Notes COM 3 Dokumente. Der Seed bleibt bei 4 Eintraegen/1 DOCUMENT. Die oeffentlichen Statistiken `bucket_slot_entries` und `rrv_entries` zaehlen die zusaetzlich entdeckten Summary-Slots mit.
+The C API series with Notes flush showed: Notes COM reported three documents, our parser
+only two. The note IDs 0x8F6/0x8FA/0x8FE were present as FFFFFFFF tombstones in the data
+RRV bucket at 0x4D000. The summary bucket 0x4B000, however, contained five slots, among
+them the three DOCUMENT records (class 0x0001), correctly. `Database::enumerate_notes` now
+additionally searches the slot tables of all summary buckets from the descriptor map,
+skips records already reported by means of their RRV identifier and classifies new records
+as BucketSlot with bucket/slot index. Regression on the snapshot shared-3.nsf: enumeration
+12 entries, 5 verified notes (3 DOCUMENT), Notes COM 3 documents. The seed stays at 4
+entries/1 DOCUMENT. The public statistics `bucket_slot_entries` and `rrv_entries` include
+the additionally discovered summary slots.
 
-### 14.1 Allocation-Bitmap aus Serienexperiment
+### 14.1 Allocation bitmap from the series experiment
 
-> Geklärt in Abschnitt 21.2: Der Bereich ist die Allocation-Bitmap, seine Lage
-> folgt aus dem Superblock-Header.
+> Resolved in section 21.2: the area is the allocation bitmap, its position
+> follows from the superblock header.
 
-In den geflushten shared-1..3-Bodies liegt bei Body-Offset 0x2032 ein 4096-Byte-Bereich. Nullbits (0 = belegt, 1 = frei) wachsen mit jeder geflushten C-API-Note: 316 -> 377 -> 437, mit neuen strukturierten Runs 193-222/224-225/227-255 bzw. 257-286/289/291-319. Die ersten Runs (0-7, 9-127, 129-158, 161-191) bleiben konstant. Das bestaetigt den Bereich als Allocation-Bitmap-Kandidaten und die Semantik 0=belegt/1=frei. Die genaue Zuordnung der ca. 60 zusaetzlichen Bloecke pro C-API-Note zu Summary/RRV/Log-Strukturen sowie die Ableitung der Startadresse aus allgemeinen Headerfeldern bleiben offen.
+In the flushed shared-1..3 bodies, there is a 4096-byte area at body offset 0x2032. Zero
+bits (0 = used, 1 = free) grow with every flushed C API note: 316 -> 377 -> 437, with new
+structured runs 193-222/224-225/227-255 and 257-286/289/291-319 respectively. The first
+runs (0-7, 9-127, 129-158, 161-191) stay constant. This confirms the area as an allocation
+bitmap candidate and the semantics 0=used/1=free. The exact assignment of the approx. 60
+additional blocks per C API note to summary/RRV/log structures and the derivation of the
+start address from general header fields remain open.
 
-## 15. Systematische Matrix frischer C-API-Datenbanken
+## 15. Systematic matrix of fresh C API databases
 
-Je Fall wurde eine neue Datenbank per NSFDbCreate angelegt, per C-API Note(s) gesetzt, von frischem Notes COM geoeffnet/geflusht und anschliessend verglichen. Variiert wurden Notenanzahl (0,1,2,3), TextA-Laenge (5,100,500,2000,5000,20000; 50000 wurde von NSFNoteUpdate mit Fehler 561 abgelehnt), NumberA und Form.
+> Superseded by section 21.2: the allocation bitmap has been found and its position follows
+> from the superblock header. The candidates below were steps on the way there.
 
-- Dokumente/verifizierte Notes wachsen mit der Notenanzahl wie erwartet.
-- Der bisherige Kandidat bei Body-Offset 0x2032 ist widerlegt: die geflushte leere DB hat 1419 Nullbits, mit 1 Note nur 188; Textlaenge/Number/Form aendern die Bits nicht, nur die Notenanzahl (188/249/309). Das ist keine allgemeine Allocation-Bitmap.
-- Ein zweiter 2048-Byte-Bereich ab Body-Offset 0x30B0 korreliert dagegen stark mit der Textmenge: Nullbits 427 (Laenge 5/100/500), 459 (2000), 523 (5000), 643 (20000). Der wachsende Nullbit-Run endet bei 431 -> 463 -> 527 -> 655; bei 20000 wird er durch freie Luecken 312-319 geteilt. Bei 2/3 Noten ohne geaenderte Textmenge bleibt er 427; Number/Form aendern ihn nicht. Das ist ein deutlich besserer Allocation-Bitmap-Kandidat, die Abbildung der Bitpositionen auf Dateibloecke ist aber noch offen.
+For each case, a new database was created with NSFDbCreate, note(s) were set through the C
+API, the database was opened/flushed by a fresh Notes COM and then compared. The variables
+were the number of notes (0,1,2,3), TextA length (5,100,500,2000,5000,20000; 50000 was
+refused by NSFNoteUpdate with error 561), NumberA and Form.
 
-Rohdaten: out/capi/matrix/*.pre.nsf, *.post.nsf, *.sbbody und *.oracle.json (ignoriert).
+- Documents/verified notes grow with the number of notes as expected.
+- The previous candidate at body offset 0x2032 is refuted: the flushed empty DB has 1419
+  zero bits, with 1 note only 188; text length/Number/Form do not change the bits, only
+  the number of notes does (188/249/309). This is not a general allocation bitmap.
+- A second 2048-byte area from body offset 0x30B0, by contrast, correlates strongly with
+  the amount of text: zero bits 427 (length 5/100/500), 459 (2000), 523 (5000), 643
+  (20000). The growing zero-bit run ends at 431 -> 463 -> 527 -> 655; at 20000 it is split
+  by free gaps 312-319. With 2/3 notes and an unchanged amount of text it stays at 427;
+  Number/Form do not change it. This is a clearly better allocation bitmap candidate, but
+  the mapping of the bit positions to file blocks is still open.
 
-### 15.1 Erweiterte systematische Matrix (Feldanzahl, Feldname, Fuellbyte, Saves, Update, Delete)
+Raw data: out/capi/matrix/*.pre.nsf, *.post.nsf, *.sbbody and *.oracle.json (ignored).
 
-Rund 62 frische C-API-Datenbanken in mehreren Familien, jeweils eigener Pfad und Notes-COM-Flush:
+### 15.1 Extended systematic matrix (field count, field name, fill byte, saves, update, delete)
 
-- Textlaengen 0..32000 (20 Faelle): alle erfolgreich bis 32000; Superblock-Body-Groesse, Summary-Bucket-Zahl, Non-Summary-Zahl und Log-Groesse bleiben konstant.
-- Feldanzahl 1/2/4/8/16/32 bei gleicher Gesamttextmenge: UNK-Tabelle waechst 12->74, der Nullbit-Kandidat 0x30B0 bleibt konstant 427; nichtleere Dateibloecke wachsen 813->829.
-- Feldnamen TextA/Body/Subject/Form/Title/X/VeryLongCustomFieldName/$Body: 0x30B0 bleibt 427.
-- Fuellbytes A/B/Space/FF bei Laenge 3000: 0x30B0 bleibt 459 (nur Textmenge zaehlt).
-- Saves 1/2/3/5: 0x30B0 bleibt 427, obwohl nichtleere Bloecke zunehmen.
-- Notes 4/5 mit Textlaenge 200: 0x30B0 bleibt 427; Notes COM zaehlt korrekt 4/5 Dokumente.
-- Update 1000->1000 / 5000->1000: z30b0 bleibt 427 bzw. 523 (Schrumpfen senkt nicht). Update 1000->5000: 427 (obwohl TextA gespeichert 5000 Byte hat). Update 1000->20000: Datei waechst auf 524288, number_of_summary_buckets 1->2, body bleibt 35253, z30b0=675.
-- Delete einer 1000-Byte-Note: docs=0, z30b0 bleibt 427. Delete einer 10000-Byte-Note: bleibt643.
-- Summary-Deskriptor-Free-Zaehler: largest_free/second_largest_free aendern sich mit Textlaenge (z.B. 3/26 bei5, 4/50 bei2000, 5/106 bei4000, 6/116 bei32000), aber nicht mit Feldanzahl (3/22 vs3/19).
+Around 62 fresh C API databases in several families, each with its own path and Notes COM
+flush:
 
-Fazit: 0x30B0 ist weder eine einfache globale Allocation-Bitmap (Feldanzahl/Notes erhoehen Belegung ohne Bit-Aenderung) noch eine reine Textzaehlung (Update 1000->5000 bleibt427, Schrumpfen bleibt523). Es koennte ein High-Water-/Bucket-Allokationszustand sein. Die exakte Semantik bleibt offen; Parser bleibt experimentell.
+- Text lengths 0..32000 (20 cases): all successful up to 32000; superblock body size,
+  summary bucket count, non-summary count and log size stay constant.
+- Field count 1/2/4/8/16/32 with the same total amount of text: UNK table grows 12->74,
+  the zero-bit candidate 0x30B0 stays constant at 427; non-empty file blocks grow
+  813->829.
+- Field names TextA/Body/Subject/Form/Title/X/VeryLongCustomFieldName/$Body: 0x30B0 stays
+  at 427.
+- Fill bytes A/B/Space/FF at length 3000: 0x30B0 stays at 459 (only the amount of text
+  counts).
+- Saves 1/2/3/5: 0x30B0 stays at 427, although non-empty blocks increase.
+- Notes 4/5 with text length 200: 0x30B0 stays at 427; Notes COM correctly counts 4/5
+  documents.
+- Update 1000->1000 / 5000->1000: z30b0 stays at 427 and 523 respectively (shrinking does
+  not lower it). Update 1000->5000: 427 (although TextA has 5000 bytes stored). Update
+  1000->20000: file grows to 524288, number_of_summary_buckets 1->2, body stays at 35253,
+  z30b0=675.
+- Delete of a 1000-byte note: docs=0, z30b0 stays at 427. Delete of a 10000-byte note:
+  stays at 643.
+- Summary descriptor free counters: largest_free/second_largest_free change with text
+  length (e.g. 3/26 at 5, 4/50 at 2000, 5/106 at 4000, 6/116 at 32000), but not with field
+  count (3/22 vs 3/19).
 
-### 15.2 Automatisierte Fenster-Suche ueber Body und gesamte Datei
+Conclusion: 0x30B0 is neither a simple global allocation bitmap (field count/notes
+increase usage without a bit change) nor a pure text count (update 1000->5000 stays at
+427, shrinking stays at 523). It could be a high-water/bucket allocation state. The exact
+semantics remain open; the parser remains experimental.
 
-Ein praefixsummenbasierter Scan aller 2048-Byte-Fenster (Schritt 1 im Superblock-Body, Schritt 256 in der physischen Datei) suchte nach monoton mit der Textlaenge wachsenden Nullbitzahlen (Laengen 5/1000/1500/2000/3000/4000/8000/12000/20000/32000). Im Body lieferten grosse Bereiche um 0x1000–0x1475 zwar grosse Spannen, aber nicht-monotone Werte (Textbytes bzw. deren Kompression). Kein physisches 2048-Byte-Fenster der Datei war ueber die vier Laengen 5/2000/5000/20000 monoton. Der einzige klar monoton steigende Body-Kandidat bleibt 0x30B0 (427/459/523/643). Ein neuer unabhaengiger Bitmap-Fund ergab sich nicht.
+### 15.2 Automated window search over the body and the entire file
 
-### 15.3 DBCLASS-Symbole aus nsfdb.h und Klassenexperiment
+A prefix-sum-based scan of all 2048-byte windows (step 1 in the superblock body, step 256
+in the physical file) looked for zero-bit counts growing monotonically with text length
+(lengths 5/1000/1500/2000/3000/4000/8000/12000/20000/32000). In the body, large areas
+around 0x1000–0x1475 did give large spans, but non-monotonic values (text bytes or their
+compression). No physical 2048-byte window of the file was monotonic over the four lengths
+5/2000/5000/20000. The only clearly monotonically rising body candidate remains 0x30B0
+(427/459/523/643). There was no new independent bitmap finding.
 
-Das SDK-Header nsfdb.h enthaelt u.a. DBCLASS_BY_EXTENSION=0, DBCLASS_NOTEFILE=0xFF01, DBCLASS_TEMPLATEFILE=0xFF04, GIANTNOTEFILE=0xFF05, HUGENOTEFILE=0xFF06, ONEDOCFILE=0xFF07, OBJSTORE=0xFF0C, V4NOTEFILE=0xFF0E, V85NOTEFILE=0xFF12, V9NOTEFILE=0xFF13. Mit NSFDbCreate(dbcclass) getestet: auto/FF01/FF04 erzeugen 327680-Byte ODS55 mit Flags 0x4240; V85 -> ODS51, V9 -> ODS52; mehrere alte Klassen (ONEDOC/GIANT/HUGE/V4) liefern ODS20/0x0240 mit bdb_position=768; DBCLASS_OBJSTORE schlaegt bei NSFDbOpen mit Fehler 5000 fehl. Die Klasse ist also ein weiterer Header-Flags-Treiber, liefert aber keinen neuen ODS55-Konstruktor. Zusaetzlich im Header vorhandene DBCREATE_* Flags (z.B. NO_FREE_OVERWRITE, FORM_BUCKET_OPT, DISABLE_TXN_LOGGING, MAINTAIN_LAST_ACCESSED, IS_MAILBOX, LARGE_UNKTABLE) koennten gezielt einzelne DBINFO-Flags setzen und sollen in einem weiteren Experiment getestet werden.
+### 15.3 DBCLASS symbols from nsfdb.h and class experiment
 
-### 15.4 DBCREATE_*-Flags
+The SDK header nsfdb.h contains, among others, DBCLASS_BY_EXTENSION=0,
+DBCLASS_NOTEFILE=0xFF01, DBCLASS_TEMPLATEFILE=0xFF04, GIANTNOTEFILE=0xFF05,
+HUGENOTEFILE=0xFF06, ONEDOCFILE=0xFF07, OBJSTORE=0xFF0C, V4NOTEFILE=0xFF0E,
+V85NOTEFILE=0xFF12, V9NOTEFILE=0xFF13. Tested with NSFDbCreate(dbcclass): auto/FF01/FF04
+create 327680-byte ODS55 with flags 0x4240; V85 -> ODS51, V9 -> ODS52; several old classes
+(ONEDOC/GIANT/HUGE/V4) give ODS20/0x0240 with bdb_position=768; DBCLASS_OBJSTORE fails at
+NSFDbOpen with error 5000. The class is therefore another driver of header flags, but does
+not provide a new ODS55 constructor. DBCREATE_* flags also present in the header (e.g.
+NO_FREE_OVERWRITE, FORM_BUCKET_OPT, DISABLE_TXN_LOGGING, MAINTAIN_LAST_ACCESSED,
+IS_MAILBOX, LARGE_UNKTABLE) could set individual DBINFO flags selectively and are to be
+tested in a further experiment.
 
-Mit NSFDbCreateExtended wurden frische DBs fuer DBCREATE_LOCALSECURITY, OBJSTORE_NEVER, MAX_SPECIFIED, NORESPONSE_INFO, NOUNREAD, NO_FREE_OVERWRITE, FORM_BUCKET_OPT, DISABLE_TXN_LOGGING, MAINTAIN_LAST_ACCESSED, IS_MAILBOX und LARGE_UNKTABLE getestet. Ergebnis: alle erfolgreichen Varianten lieferten 327680-Byte-ODS55-Dateien mit database_class 0xFF01 und database_flags 0x4240 wie die Basis; DBCREATE_LOCALSECURITY schlug mit Fehler 6402 fehl. Die Flags veraendern die geparsten Header-Flags also nicht unmittelbar; moegliche Ablage in weiteren DBINFO-Feldern oder Wirkung erst nach Notes-Flush bleibt offen.
+### 15.4 DBCREATE_* flags
 
-### 15.5 DBCREATE-Flags nach Notes-Flush
+With NSFDbCreateExtended, fresh DBs were tested for DBCREATE_LOCALSECURITY,
+OBJSTORE_NEVER, MAX_SPECIFIED, NORESPONSE_INFO, NOUNREAD, NO_FREE_OVERWRITE,
+FORM_BUCKET_OPT, DISABLE_TXN_LOGGING, MAINTAIN_LAST_ACCESSED, IS_MAILBOX and
+LARGE_UNKTABLE. Result: all successful variants gave 327680-byte ODS55 files with
+database_class 0xFF01 and database_flags 0x4240 like the base; DBCREATE_LOCALSECURITY
+failed with error 6402. The flags therefore do not directly change the parsed header
+flags; whether they are stored in other DBINFO fields or take effect only after a Notes
+flush remains open.
 
-Die mit NSFDbCreateExtended erzeugten Leerdatenbanken (11 erfolgreiche Flags) wurden anschliessend von frischem Notes geoeffnet/geflusht. Alle wurden 458752 Byte gross, body 31152, database_flags 0x4240, BDB write_count4, summary_buckets1, non_summary_buckets0, docs0. Nach Entfernung der Zeitstempel-/DBID-Rauschen treten zwischen opt_none und jeder Flag-Variante nur 6 geaenderte Bytes in 3 kleinen Bereichen (0x4,0xe,0xe4) auf. Kein Flag hinterlaesst also bei leerer DB eine sichtbare Layout-/Body-Aenderung; Wirkung (falls vorhanden) muesste erst bei Note-/Template-Operationen geprueft werden.
+### 15.5 DBCREATE flags after the Notes flush
 
-### 15.6 Systematische Auswertung des HCL-C-API-Doku-Repos und NSFDbSpaceUsage
+The empty databases created with NSFDbCreateExtended (11 successful flags) were then
+opened/flushed by a fresh Notes. All became 458752 bytes in size, body 31152,
+database_flags 0x4240, BDB write_count 4, summary_buckets 1, non_summary_buckets 0,
+docs 0. After removing the timestamp/DBID noise, only 6 changed bytes in 3 small areas
+(0x4,0xe,0xe4) occur between opt_none and each flag variant. No flag therefore leaves a
+visible layout/body change in an empty DB; any effect would have to be checked with
+note/template operations.
 
-Das offizielle Repo HCL-TECH-SOFTWARE/domino-c-api-docs wurde nach references/domino-c-api-docs geklont (2756 Dateien). docs/reference enthaelt Data, Func und Symb; Symb hat 767 Markdown-Seiten. Ein automatischer Schluesselwort-Scan (bitmap, bucket, alloc, free, dbinfo, rrv, superblock, descriptor, block, summary, compress, note_class, noteid, space, size, object, blockid, sequence) ergab z.B. 16 bitmap-, 5 bucket-, 25 alloc-, 23 free-, 3 dbinfo-, 8 rrv-, 26 block-, 29 summary-, 25 space-, 106 size-, 74 object-Treffer. Geprueft wurden u.a. RRV_xxx (nur RRV_ALIGNMENT/RRV_DELETED, keine Layoutdoku), OBJECT_xxx, ODS-Typen, DBCREATE_xxx, DBCOMPACT_xxx, UPDATE_xxx, OPEN_xxx, NSF_INFO_SIZE. Neue vielversprechende Funktion: NSFDbSpaceUsage (liefert echte Allokations-/Freispace-Zahlen).
+### 15.6 Systematic evaluation of the HCL C API documentation repo and NSFDbSpaceUsage
 
-Messung mit eigenem C-Programm ueber Notes 14.5: alloc+free ist stets 458752. Beispiel: Textlaenge5 alloc=393472 free=65280; Laenge1000 alloc=394496 free=64256; 5000 alloc=398592 free=60160; 20000 alloc=413696 free=45056; 32000 alloc=425728 free=33024. Feldanzahl1 alloc=394496, Feldanzahl32 alloc=395264. Die Werte belegen echte allokierte Bytes, aber keiner der bisherigen Nullbit-Zaehler (0x2032, 0x30B0) entspricht ihnen direkt (z.B. 427 Nullbits vs. 393472/256=1537 belegte 256-Byte-Bloecke). Weitere moegliche Symbol-Hebel: UPDATE_NOCOMMIT/UPDATE_NOSTUB, OPEN_SUMMARY/OPEN_CANONICAL, DBCOMPACT_RECOVER_SPACE_ONLY/ENABLE_FORM_BKT_OPT, NSFDbSpaceUsageScaled.
+The official repo HCL-TECH-SOFTWARE/domino-c-api-docs was cloned to
+references/domino-c-api-docs (2756 files). docs/reference contains Data, Func and Symb;
+Symb has 767 Markdown pages. An automatic keyword scan (bitmap, bucket, alloc, free,
+dbinfo, rrv, superblock, descriptor, block, summary, compress, note_class, noteid, space,
+size, object, blockid, sequence) gave, for example, 16 bitmap, 5 bucket, 25 alloc, 23
+free, 3 dbinfo, 8 rrv, 26 block, 29 summary, 25 space, 106 size and 74 object hits. Among
+others, RRV_xxx (only RRV_ALIGNMENT/RRV_DELETED, no layout documentation), OBJECT_xxx, ODS
+types, DBCREATE_xxx, DBCOMPACT_xxx, UPDATE_xxx, OPEN_xxx and NSF_INFO_SIZE were checked.
+New promising function: NSFDbSpaceUsage (returns real allocation/free space figures).
 
-### 15.7 NSFDbSpaceUsageScaled und Fensterabgleich
+Measurement with our own C program on Notes 14.5: alloc+free is always 458752. Example:
+text length 5 alloc=393472 free=65280; length 1000 alloc=394496 free=64256; 5000
+alloc=398592 free=60160; 20000 alloc=413696 free=45056; 32000 alloc=425728 free=33024.
+Field count 1 alloc=394496, field count 32 alloc=395264. The values document real
+allocated bytes, but none of the previous zero-bit counters (0x2032, 0x30B0) corresponds
+to them directly (e.g. 427 zero bits vs. 393472/256=1537 used 256-byte blocks). Other
+possible symbol levers: UPDATE_NOCOMMIT/UPDATE_NOSTUB, OPEN_SUMMARY/OPEN_CANONICAL,
+DBCOMPACT_RECOVER_SPACE_ONLY/ENABLE_FORM_BKT_OPT, NSFDbSpaceUsageScaled.
 
-NSFDbSpaceUsageScaled liefert Granularitaet 256 Byte. Gemessene allokierte/freie Granule: Laenge5 1537/255, 1000 1541/251, 2000 1545/247, 5000 1557/235, 20000 1616/176, 32000 1663/129, fields1 1541/251, fields32 1544/248; Summe stets 1792 (=458752/256). Eine Suche ueber alle Startpositionen des Superblock-Body nach Fenstern der Breiten 224,256,512,1024,2048,4096, deren Nullbitzahl exakt den free- bzw. allocated-Granulen ueber sechs Laengen entspricht, fand keinen Treffer. Die bisherigen Body-Kandidaten sind also keine einfache 1-Bit-pro-256-Byte-Granule-Allocation-Bitmap.
+### 15.7 NSFDbSpaceUsageScaled and window matching
 
-### 15.8 DBCOMPACT-Symbolflags
+NSFDbSpaceUsageScaled returns a granularity of 256 bytes. Measured allocated/free
+granules: length 5 1537/255, 1000 1541/251, 2000 1545/247, 5000 1557/235, 20000 1616/176,
+32000 1663/129, fields1 1541/251, fields32 1544/248; the sum is always 1792 (=458752/256).
+A search over all start positions of the superblock body for windows of widths
+224,256,512,1024,2048,4096 whose zero-bit count exactly matches the free or allocated
+granules over six lengths found no hit. The previous body candidates are therefore not a
+simple allocation bitmap with 1 bit per 256-byte granule.
 
-Auf Kopien einer 458752-Byte-DB mit geloeschter langer Note wurden NSFDbCompactExtended-Optionen getestet: 0 (base), DBCOMPACT_RECOVER_SPACE_ONLY=0x400000, DBCOMPACT_RECOVER_ALL_SPACE=0x4000000, ENABLE_FORM_BKT_OPT=0x20000, NO_INPLACE=0x100, NO_INDEXES=1. base/RECOVER_ONLY/RECOVER_ALL blieben 458752 (Aenderungen 0/18/27 Bytes), form_bkt und no_inplace meldeten Zielgroesse393216, Datei blieb aber458752 (viele Body-Aenderungen), noindexes wurde327680. RECOVER_SPACE_ONLY aenderte nur 18 Bytes: u.a. DBINFO-Checksummen/Zeiten, Superblock-Header/Body Bytes bei 0x25e0/0x115e0/0x40012/0x40038/0x400fc; RECOVER_ALL 27 Bytes. Die Bitmap-Korrektur allein veraendert also wenige Bytes in mehreren Kopien/Orten; kein vollstaendiges Bitmap-Verstaendnis, aber ein stark eingegrenzter Differenzfall.
+### 15.8 DBCOMPACT symbol flags
 
-#### 15.8.1 RECOVER_SPACE_ONLY: Dekompilierte Bodies unveraendert
+NSFDbCompactExtended options were tested on copies of a 458752-byte DB with a deleted long
+note: 0 (base), DBCOMPACT_RECOVER_SPACE_ONLY=0x400000,
+DBCOMPACT_RECOVER_ALL_SPACE=0x4000000, ENABLE_FORM_BKT_OPT=0x20000, NO_INPLACE=0x100,
+NO_INDEXES=1. base/RECOVER_ONLY/RECOVER_ALL stayed at 458752 (changes 0/18/27 bytes),
+form_bkt and no_inplace reported a target size of 393216, but the file stayed at 458752
+(many body changes), noindexes became 327680. RECOVER_SPACE_ONLY changed only 18 bytes:
+among others DBINFO checksums/times, superblock header/body bytes at
+0x25e0/0x115e0/0x40012/0x40038/0x400fc; RECOVER_ALL 27 bytes. The bitmap correction alone
+therefore changes few bytes in several copies/places; not a complete understanding of the
+bitmap, but a strongly narrowed-down difference case.
 
-Die dekomprimierten Superblock-Bodies von base, recover_only und recover_all sind byteidentisch (35248 Bytes). Die 18 bzw. 27 geaenderten Rohbytes liegen also nur in Superblock-Headern/Versionskopien, DBINFO-Feldern und wenigen BDB-Header/Body-Bytes (0x40012/0x40038/0x400fc). Die Bitmap-Korrektur allein aendert den eigentlichen Superblock-Body nicht; fruehere Kandidatenfenster im Body koennen daher nicht die bei DBCOMPACT_RECOVER_SPACE_ONLY korrigierte Bitmap sein. Das veraendert die Suchrichtung: die physische Allocation-Bitmap koennte eine separate Struktur ausserhalb des Superblock-Body sein, die beim normalen Flush/Compact nur an wenigen Stellen (Header/BDB) gespiegelt wird.
+#### 15.8.1 RECOVER_SPACE_ONLY: decompressed bodies unchanged
 
-### 15.8.2 Normalisierter RECOVER_SPACE_ONLY-Vergleich ueber fuenf DB-Zustaende
+The decompressed superblock bodies of base, recover_only and recover_all are
+byte-identical (35248 bytes). The 18 and 27 changed raw bytes respectively therefore lie
+only in superblock headers/version copies, DBINFO fields and a few BDB header/body bytes
+(0x40012/0x40038/0x400fc). The bitmap correction alone does not change the actual
+superblock body; earlier candidate windows in the body therefore cannot be the bitmap
+corrected by DBCOMPACT_RECOVER_SPACE_ONLY. This changes the direction of the search: the
+physical allocation bitmap could be a separate structure outside the superblock body that
+is mirrored only in a few places (header/BDB) during a normal flush/compact.
 
-Wichtig: Ohne OPTION=0-Normalisierung der Baseline entstehen grosse Zeit-/Reencoding-Diffs. Nachdem sowohl base als auch recover_only aus derselben Quelle mit NSFDbCompactExtended(option0) bzw. RECOVER_SPACE_ONLY behandelt wurden, zeigt jeder der fuenf Zustaende (empty, len5000, del_short, del_long, grow20) exakt 26 geaenderte Bytes. Gemeinsame Offsets umfassen 0x2ec, 0x33a/0x33b, 0x37a-0x381, 0x802/0x803/0x83c, 0xf802/0xf803/0xf83c; zusaetzlich wenige zustandsabhaengige Bytes in den komprimierten Superblock-Bereichen (z.B. 0xad9/0xada, 0x2847/0x2848). Eine zweite Recovery sowie RECOVER_ALL erzeugen grosse Diffs gegen die Baseline (Reencoding/Zeit), daher nicht direkt als Bitmap-Signal verwertbar. Die dekomprimierten Bodies bleiben fuer RECOVER_ONLY unveraendert; die 26 Bytes betreffen Header-/Kompressionsbytes.
+### 15.8.2 Normalized RECOVER_SPACE_ONLY comparison over five DB states
 
-### 15.8.3 Byte-Deutung der 26 Recovery-Differenzbytes (empty, normalisiert)
+Important: without OPTION=0 normalization of the baseline, large time/re-encoding diffs
+arise. After both base and recover_only had been processed from the same source with
+NSFDbCompactExtended(option0) and RECOVER_SPACE_ONLY respectively, each of the five states
+(empty, len5000, del_short, del_long, grow20) shows exactly 26 changed bytes. Common
+offsets include 0x2ec, 0x33a/0x33b, 0x37a-0x381, 0x802/0x803/0x83c, 0xf802/0xf803/0xf83c;
+in addition there are a few state-dependent bytes in the compressed superblock areas (e.g.
+0xad9/0xada, 0x2847/0x2848). A second recovery and RECOVER_ALL produce large diffs against
+the baseline (re-encoding/time) and are therefore not directly usable as a bitmap signal.
+The decompressed bodies stay unchanged for RECOVER_ONLY; the 26 bytes concern
+header/compression bytes.
 
-Rohwerte base->recover_only: 0x2EC 0x10->0x0E (unbenannter DBINFO-Zaehler); 0x33A/33B Timedate-Anteil; 0x37A-0x381 acht auf Null gesetzte Bytes eines Timedate-/Reservedfelds; 0x802/803 und 0xF802/803 Superblock-Modifikationszeit; 0x83C 0x10->0x0E und 0xF83C 0x0E->0x0C Superblock-write_count-Kopien; 0xAD9/ADA und 0xFAD9/FADA Bytes im komprimierten Superblock-Body. Im BDB-Slot0 bei 0x3F000: Header-Offset0x12/13 Timedate, Header-Offset0x38/39 Wert 0xB346->0xB4E6 (unbenannt), komprimierte Bytes 0xEB/EC. Die uebrigen Aenderungen sind also Zeit-/Kopier-/Zaehlerbytes, keine sichtbare Bitmap im Body. Der unbenannte DBINFO-Zaehler 0x2EC und das BDB-Feld 0x38 sind konkrete Kandidaten fuer kuenftige Header-Parser.
+### 15.8.3 Byte interpretation of the 26 recovery difference bytes (empty, normalized)
 
-### 15.8.4 Cross-State-Validierung der unbekannten Felder
+Raw values base->recover_only: 0x2EC 0x10->0x0E (unnamed DBINFO counter); 0x33A/33B part
+of a timedate; 0x37A-0x381 eight bytes of a timedate/reserved field set to zero; 0x802/803
+and 0xF802/803 superblock modification time; 0x83C 0x10->0x0E and 0xF83C 0x0E->0x0C
+superblock write_count copies; 0xAD9/ADA and 0xFAD9/FADA bytes in the compressed
+superblock body. In BDB slot 0 at 0x3F000: header offset 0x12/13 timedate, header offset
+0x38/39 value 0xB346->0xB4E6 (unnamed), compressed bytes 0xEB/EC. The remaining changes
+are therefore time/copy/counter bytes, not a visible bitmap in the body. The unnamed
+DBINFO counter 0x2EC and the BDB field 0x38 are concrete candidates for future header
+parsers.
 
-In fuenf Zustaenden (empty, len5000, del_short, del_long, grow20) aendert RECOVER_SPACE_ONLY: Header-DWORD 0x2EC jeweils um -2 (16->14,21->19,17->15,17->15,18->16); Superblock-write_count der beiden Kopien ebenfalls um -2 (jeweils der hoehere und der niedrigere). Header-0x2EC ist also ein weiterer Schreibzaehler (um 2 versetzt zur hoechsten Superblockkopie). Das BDB-Feld Header-Offset0x38 aendert sich nur im jeweils aktiven BDB-Slot: empty/grow20 Slot0 (0x3F000) von45894->46310 bzw45328->46532; len5000/del_short/del_long Slot1 (0x40000) von45323->46512,45536->46258,45153->46766. Es ist ein slot-lokaler Zustands-/Pruefwert, kein globaler Bitmapzaehler. Header-Timedate 0x33A aendert wie erwartet. Diese Felder sind damit fuer weitere Parser-Modellierung lokalisiert.
+### 15.8.4 Cross-state validation of the unknown fields
 
-## 16. Korrekturen und COM-Vergleich aller Note-Klassen (2026-12-22)
+In five states (empty, len5000, del_short, del_long, grow20), RECOVER_SPACE_ONLY changes:
+header DWORD 0x2EC by -2 each time (16->14,21->19,17->15,17->15,18->16); superblock
+write_count of the two copies likewise by -2 (the higher and the lower one in each case).
+Header 0x2EC is therefore another write counter (offset by 2 from the highest superblock
+copy). The BDB field at header offset 0x38 changes only in the BDB slot active in each
+case: empty/grow20 slot 0 (0x3F000) from 45894->46310 and 45328->46532 respectively;
+len5000/del_short/del_long slot 1 (0x40000) from 45323->46512,45536->46258,45153->46766.
+It is a slot-local state/check value, not a global bitmap counter. Header timedate 0x33A
+changes as expected. These fields are thus located for further parser modeling.
 
-Snapshot: aktuelle Dateien von App-A und App-B, kopiert und nur als Kopie mit
-Notes geöffnet. Beide haben Info2-Trailer 0 und gültige RRV-Buckets; der
-Notes-seitige Compact nach dem Abschalten der Verschlüsselung ist enthalten, ein
-weiterer ist nicht nötig. Die SHA-256 der Originale blieben unverändert.
+## 16. Corrections and COM comparison of all note classes (2026-12-22)
 
-### 16.1 Letzter Feldname fehlte in jeder modernen Datei
+Snapshot: current files of App-A and App-B, copied and opened with Notes only as a copy.
+Both have Info2 trailer 0 and valid RRV buckets; the compact done by Notes after encryption
+was switched off is included, another one is not necessary. The SHA-256 of the originals
+stayed unchanged.
 
-Die „Namenslücke“ aus Abschnitt 8 und 10 (`deaktiviert`, NameID 107) war **kein
-Merkmal der Datei, sondern ein Lesefehler**: Die Textlänge im BDB-Header enthält
-die vier Präfixbytes nicht, der Leser schnitt den Text deshalb vier Bytes zu früh
-ab. Betroffen war der letzte Name in allen geprüften modernen BDBs, im Korpus 848
-Feldvorkommen. Der BDB-Serialisierer enthielt denselben Fehler, weshalb der
-eigene Roundtrip ihn nicht zeigen konnte. Der neue Test liest die von Notes
-geschriebene Vorlage. Unbenannt bleibt nur NameID 707 in `bookmark.nsf/.ntf`.
+### 16.1 The last field name was missing in every modern file
+
+The "name gap" from sections 8 and 10 (`deaktiviert`, NameID 107) was **not a property of
+the file, but a read error**: the text length in the BDB header does not include the four
+prefix bytes, so the reader cut the text off four bytes too early. The last name was
+affected in all modern BDBs checked, 848 field occurrences in the corpus. The BDB
+serializer contained the same error, which is why our own roundtrip could not reveal it.
+The new test reads the template written by Notes. Only NameID 707 in `bookmark.nsf/.ntf`
+remains unnamed.
 
 ### 16.2 LMBCS
 
-`scripts/lmbcs-oracle.ps1` lässt Notes selbst (`nnotes.dll!OSTranslate`) die
-Unicode-Zeichen bis U+1FFFF nach LMBCS und zurück übersetzen. Der Decoder stimmt
-bei **129.023 von 129.023** Zeichen überein (`lmbcs_check`). Die Einzelbyte-
-Tabellen sind Messwerte, die CJK-Gruppen kommen aus `encoding_rs`; nur der
-CP950-Nutzerbereich wird gesondert berechnet, weil der Web-Standard dort andere
-Zeichen vorsieht. U+1FFFF ist die Messgrenze, nicht die Grenze des Decoders.
+`scripts/lmbcs-oracle.ps1` has Notes itself (`nnotes.dll!OSTranslate`) translate the
+Unicode characters up to U+1FFFF to LMBCS and back. The decoder agrees for
+**129,023 of 129,023** characters (`lmbcs_check`). The single-byte tables are measured
+values, the CJK groups come from `encoding_rs`; only the CP950 user-defined area is
+calculated separately, because the web standard provides different characters there.
+U+1FFFF is the limit of the measurement, not the limit of the decoder.
 
-### 16.3 Verkürzte Itemlisten
+### 16.3 Shortened item lists
 
-Die bisherige Aussage „100 % vollständige Item-Walks“ war **zu optimistisch**.
-Passte ein Wert nicht zur Typheuristik, probierte der Leser kürzere Itemtabellen,
-bis eine unauffällig aussah, und meldete dann `complete`. Bei 100 Korpus-Notes
-änderte die Korrektur die Itemliste, z. B. von 1 auf 22 Items.
+The previous statement "100% complete item walks" was **too optimistic**. If a value did
+not fit the type heuristic, the reader tried shorter item tables until one looked
+inconspicuous, and then reported `complete`. For 100 corpus notes, the correction changed
+the item list, e.g. from 1 to 22 items.
 
-Messung über alle Notes (`walk_coverage`): Nach Header, Tabelle und Werten bleiben
-bei modernen Records 0–3 oder 8–11 Byte, vereinzelt 6–7. Eine verkürzte Tabelle
-wird jetzt nur akzeptiert, wenn sie den Record so weit erklärt; die im Header
-genannte Anzahl gilt, wenn sie es tut, auch bei ungewöhnlichen Werten.
+Measurement over all notes (`walk_coverage`): after header, table and values, 0–3 or 8–11
+bytes remain in modern records, occasionally 6–7. A shortened table is now accepted only if
+it explains the record to that extent; the count given in the header applies if it does so,
+even with unusual values.
 
-### 16.4 Ergebnis
+### 16.4 Result
 
-| Vergleich mit Notes COM | Ergebnis |
+| Comparison with Notes COM | Result |
 |---|---|
-| App-A, Werte | 568/568, 7/7 Zeiten, 41/41 UNIDs |
-| App-B, Werte | 333/333, 5/5 Zeiten, 20/20 UNIDs |
-| Itemnamen im Korpus, 8.622 Notes | 8.271 identisch |
-| … COM blendet Objekt-Items aus / fasst gleichnamige zusammen | 338 |
-| … vom Leser als unaufgelöst gemeldet (`alog4.ntf`) | 13 |
-| … unerklärt | 0 |
+| App-A, values | 568/568, 7/7 times, 41/41 UNIDs |
+| App-B, values | 333/333, 5/5 times, 20/20 UNIDs |
+| Item names in the corpus, 8,622 notes | 8,271 identical |
+| … COM hides object items / merges items of the same name | 338 |
+| … reported by the reader as unresolved (`alog4.ntf`) | 13 |
+| … unexplained | 0 |
 
-Der Itemvergleich prüft Namen und Reihenfolge, **nicht die Werte** der
-Design-Notes. Nicht wertverglichen sind auch Rich-Text-, MIME-, Objekt- und
-Bereichswerte. Der Korpus zählt inzwischen 8.625 Notes statt 7.235, weil seit
-Abschnitt 14 auch Slots gefunden werden, die über die RRV-Einträge fehlten.
+The item comparison checks names and order, **not the values** of the design notes. Rich
+text, MIME, object and range values are not value-compared either. The corpus now counts
+8,625 notes instead of 7,235, because since section 14 slots that were missing through the
+RRV entries are found as well.
 
-Das Oracle selbst hatte zwei Fehler: COM wandelt MIME beim Zugriff um und meldet
-dann Items, die nicht gespeichert sind (jetzt `ConvertMime = $false`), und die
-Ausgabe lief über die OEM-Codepage (jetzt UTF-8). Die ASCII-Toleranz im
-Vergleichsskript ist entfernt.
+The oracle itself had two errors: COM converts MIME on access and then reports items that
+are not stored (now `ConvertMime = $false`), and the output went through the OEM code page
+(now UTF-8). The ASCII tolerance in the comparison script has been removed.
 
-## 17. Dateianhänge (2026-12-22)
+## 17. Attachments (2026-12-22)
 
-### 17.1 Testdatei mit bekanntem Inhalt
+### 17.1 Test file with known content
 
-`scripts/create-attachment-seed.ps1` lässt Notes 17 bekannte Dateien je einmal mit
-Kompression 0, 1 und 2 anhängen: leer, 1 und 2 Bytes, 4.095–4.097 und
-65.535–65.537 Bytes, Nullbytes, Text, Zufall, gemischt (2,7 MB), ein Programm
-(3 MB) und ein Dateiname mit Umlauten. Kleine und nicht komprimierbare Dateien legt
-Notes trotzdem unkomprimiert ab. Der Leser liefert **51 von 51 bytegleich** zurück.
+`scripts/create-attachment-seed.ps1` has Notes attach 17 known files, once each with
+compression 0, 1 and 2: empty, 1 and 2 bytes, 4,095–4,097 and 65,535–65,537 bytes, null
+bytes, text, random data, mixed (2.7 MB), a program (3 MB) and a file name with umlauts.
+Notes stores small and incompressible files uncompressed anyway. The reader returns
+**51 of 51 byte-identical**.
 
-### 17.2 Vergleich mit Notes
+### 17.2 Comparison with Notes
 
-`scripts/attachments-oracle.ps1` lässt Notes (`NSFNoteExtractFile`) jedes
-`$FILE`-Item **aller** Notes einer Kopie extrahieren und vergleicht NoteID, Größe
-und SHA-256. Übersehene Anhänge würden also auffallen.
+`scripts/attachments-oracle.ps1` has Notes (`NSFNoteExtractFile`) extract every `$FILE`
+item of **all** notes in a copy and compares NoteID, size and SHA-256. Missed attachments
+would therefore be noticed.
 
-| Datenbank | Notes | Leser | gleich |
+| Database | Notes | Reader | Equal |
 |---|---:|---:|---:|
-| Testdatei | 51 | 51 | 51 |
+| Test file | 51 | 51 | 51 |
 | App-A | 18 | 18 | 18 |
 | App-B | 2 | 2 | 2 |
 | `bookmark.nsf` | 65 | 65 | 65 |
 | `bookmark.ntf` | 65 | 65 | 65 |
 | `mail145.ntf` | 7 | 7 | 7 |
-| 13 weitere Fixtures | 0 | 0 | – |
-| **Summe** | **208** | **208** | **208** |
+| 13 other fixtures | 0 | 0 | – |
+| **Total** | **208** | **208** | **208** |
 
-LZ1 kommt außerhalb der Testdatei viermal vor (je zwei in App-A und App-B),
-Huffman dreimal (`mail145.ntf`).
+Outside the test file, LZ1 occurs four times (two each in App-A and App-B) and Huffman
+three times (`mail145.ntf`).
 
-Der erste Lauf zeigte bei App-A drei und bei App-B sechs zusätzliche Dateien von
-Notes. Sie sind **nicht als Anhang gespeichert**: Notes wandelt MIME-Items beim
-Öffnen um und gibt Teile mit unbekanntem Typ (hier serialisierte Java-Objekte und
-MessagePack) als `$FILE` aus. Mit `OPEN_RAW_MIME` entfallen sie. Dateien, die nur
-in MIME-Teilen stecken, liest `attachments` seit Abschnitt 18.
+The first run showed additional files from Notes: three for App-A and six for App-B. They
+are **not stored as attachments**: Notes converts MIME items on opening and returns parts of
+unknown type (here serialized Java objects and MessagePack) as `$FILE`. With
+`OPEN_RAW_MIME` they disappear. Files that exist only in MIME parts are read by
+`attachments` since section 18.
 
-50 Notes (48 in App-B, je eine in `bookmark.nsf` und `log.ntf`) öffnet Notes nicht
-(Status `0x0225`, gelöscht); der Leser meldet dort keine Anhänge.
+Notes does not open 50 notes (48 in App-B, one each in `bookmark.nsf` and `log.ntf`)
+(status `0x0225`, deleted); the reader reports no attachments there.
 
-### 17.3 Verschlüsselte Dokumente
+### 17.3 Encrypted documents
 
-Nach `Encrypt()` auf einer Kopie der Testdatei meldet der Leser alle **51 von 51**
-Dateien als verschlüsselt. Die erste Fassung hielt `ITEM_SEAL` für das Kennzeichen
-und lehnte damit jeden Anhang ab; siehe `docs/format-notes.md`.
+After `Encrypt()` on a copy of the test file, the reader reports all **51 of 51** files as
+encrypted. The first version took `ITEM_SEAL` for the indicator and therefore refused every
+attachment; see `docs/format-notes.md`.
 
-### 17.4 Robustheit
+### 17.4 Robustness
 
-Zurückgegeben wird eine Datei nur, wenn SHA-1 und Länge der gespeicherten Daten,
-die Originalgröße und bei Huffman die Bytesumme stimmen. Die 684 Fälle des
-Smoke-Tests lesen jetzt auch alle Anhänge, dazu kommen 20.000 Zufallseingaben für
-die Decoder: 0 Panics.
+A file is returned only if the SHA-1 and length of the stored data, the original size and,
+for Huffman, the byte sum are correct. The 684 cases of the smoke test now also read all
+attachments, plus 20,000 random inputs for the decoders: 0 panics.
 
-### 17.5 Offen
+### 17.5 Open
 
-- ~~Dateien in MIME-Teilen.~~ Erledigt, siehe Abschnitt 18.
-- Objektsignatur `0x0007` älterer Datenbanken: kein Testfall vorhanden.
-- Über DAOS ausgelagerte Anhänge: kein Testfall vorhanden.
+- ~~Files in MIME parts.~~ Done, see section 18.
+- Object signature `0x0007` of older databases: no test case available.
+- Attachments moved out to DAOS: no test case available.
 
 ## 18. MIME (2026-12-22)
 
-### 18.1 Testdatei mit bekanntem Inhalt
+### 18.1 Test file with known content
 
-`scripts/create-mime-seed.py` erzeugt 16 Mails: drei Zeichensätze, HTML,
-Alternativen, verschachtelte Teile, Dateien bis 3 MB (auch leer und mit Umlauten),
-lange Texte, eine weitergeleitete Mail, gleiche Dateinamen, viele Kopffelder.
-`scripts/create-mime-seed.ps1` importiert sie mit Notes und legt fünf weitere
-Dokumente über COM an.
+`scripts/create-mime-seed.py` generates 16 mails: three character sets, HTML, alternatives,
+nested parts, files up to 3 MB (also empty and with umlauts), long texts, a forwarded mail,
+identical file names, many header fields. `scripts/create-mime-seed.ps1` imports them with
+Notes and creates five further documents via COM.
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---|
-| Teile gegen die Originalmails (Typ, Name, Inhalt) | 32/32 |
-| Texte gegen die Originalmails (UTF-8, ISO-8859-1, Windows-1252) | 20/20 |
-| Betreffzeilen gegen die Originalmails | 16/16 |
+| Parts against the original mails (type, name, content) | 32/32 |
+| Texts against the original mails (UTF-8, ISO-8859-1, Windows-1252) | 20/20 |
+| Subject lines against the original mails | 16/16 |
 
-Bei Textteilen zählt der Vergleich Zeilenenden nicht.
+For text parts, the comparison ignores line endings.
 
-### 18.2 Vergleich mit Notes
+### 18.2 Comparison with Notes
 
-`scripts/mime-oracle.ps1` lässt Notes die MIME-Teile durchlaufen und decodieren.
-Verglichen werden NoteID, Item, Typ, Größe und SHA-256.
+`scripts/mime-oracle.ps1` has Notes walk through and decode the MIME parts. NoteID, item,
+type, size and SHA-256 are compared.
 
-| Datenbank | Notes | Leser | gleich |
+| Database | Notes | Reader | Equal |
 |---|---:|---:|---:|
-| Testdatei | 50 | 50 | 50 |
+| Test file | 50 | 50 | 50 |
 | App-A | 3 | 3 | 3 |
 | App-B | 6 | 6 | 6 |
 
-Die neun Teile in App-A und App-B sind Programmdaten (serialisierte Java-Objekte,
-MessagePack), keine Dateien. Die übrigen Fixtures enthalten keine MIME-Items.
+The nine parts in App-A and App-B are program data (serialized Java objects, MessagePack),
+not files. The other fixtures contain no MIME items.
 
-Mail-Kopffelder wie Absender, Betreff und Datum gab der Leser vorher als Bytemüll
-aus. Jetzt stimmen in der Testdatei 190/190 Werte und 16/16 Zeiten mit Notes
-überein. App-A (568/568), App-B (333/333) und die Anhänge (208/208) sind
-unverändert.
+The reader previously output mail header fields such as sender, subject and date as garbage
+bytes. Now 190/190 values and 16/16 times in the test file match Notes. App-A (568/568),
+App-B (333/333) and the attachments (208/208) are unchanged.
 
-### 18.3 Verschlüsselte Mails und ein Fehler bei der Itemzuordnung
+### 18.3 Encrypted mails and an error in item assignment
 
-Nach `Encrypt()` auf einer Kopie werden alle 62 verschlüsselten MIME-Items als
-solche gemeldet. Der Lauf deckte zwei ältere Fehler auf, durch die
-**Werte falschen Items zugeordnet** und die Notes trotzdem als vollständig gelesen
-gemeldet wurden:
+After `Encrypt()` on a copy, all 62 encrypted MIME items are reported as such. The run
+uncovered two older errors through which **values were assigned to the wrong items** and the
+notes were nevertheless reported as completely read:
 
-- Das Non-Summary-Objekt kann in ungenutzten Bytes enden. Der Leser nahm an, dass
-  es genau so lang ist wie die Werte.
-- Eine kleine Seitenzahl wurde in einer langen Note für eine Position gehalten.
+- The non-summary object can end in unused bytes. The reader assumed that it is exactly as
+  long as the values.
+- A small page number was taken for a position in a long note.
 
-Danach stimmen auch hier 190/190 Werte und 37/37 Zeiten. Lässt sich ein Layout
-nicht bestätigen, meldet der Leser jetzt `layout_not_confirmed`. In den 8.625 Notes
-des Korpus kommt das nicht vor, und kein Wert hat sich dort geändert.
+After that, 190/190 values and 37/37 times match here too. If a layout cannot be confirmed,
+the reader now reports `layout_not_confirmed`. This does not occur in the 8,625 notes of the
+corpus, and no value has changed there.
 
-### 18.4 Robustheit
+### 18.4 Robustness
 
-Der Smoke-Test liest jetzt auch MIME: 684 Fälle im Korpus und 76 mit den beiden
-MIME-Dateien, dazu 20.000 beschädigte MIME-Items: 0 Panics.
+The smoke test now also reads MIME: 684 cases in the corpus and 76 with the two MIME files,
+plus 20,000 damaged MIME items: 0 panics.
 
-### 18.5 Offen
+### 18.5 Open
 
-- Gemeinsam genutzte Objekte (Flag 8) und Teile vom Typ 4: kein Testfall vorhanden.
-- HTML-Items mit 76 führenden Nullbytes gibt `export` als Rohwert aus.
+- Shared objects (flag 8) and parts of type 4: no test case available.
+- `export` outputs HTML items with 76 leading null bytes as a raw value.
 
-## 19. Rich-Text (2026-12-22)
+## 19. Rich text (2026-12-22)
 
-### 19.1 Gefundene Fehler
+### 19.1 Errors found
 
-- Absätze wurden nie erkannt: Der Leser suchte `0x6D` (`CDDECSFIELD`) statt `0x81`
-  und brach stattdessen nach jedem Textlauf um.
-- Er las das Non-Summary-Objekt als einen einzigen Strom statt je Item.
-- **Komprimierte Werte** (Flag `0x8000`) wurden ohne Meldung als Rohbytes
-  ausgegeben. Im Korpus betrifft das nur `mail145.ntf`. Das Format wurde an
-  1.230 Wertpaaren (gespeichert und von Notes entpackt) bestätigt.
-- `show` nannte gelesene Werte „not resolved“, wenn sie im Note-Record liegen.
+- Paragraphs were never recognized: the reader looked for `0x6D` (`CDDECSFIELD`) instead of
+  `0x81` and instead broke the line after every text run.
+- It read the non-summary object as a single stream instead of per item.
+- **Compressed values** (flag `0x8000`) were output as raw bytes without any message. In the
+  corpus this affects only `mail145.ntf`. The format was confirmed on 1,230 pairs of values
+  (stored and decompressed by Notes).
+- `show` called values that had been read "not resolved" if they are located in the note
+  record.
 
-### 19.2 Testdatei mit bekanntem Inhalt
+### 19.2 Test file with known content
 
-`scripts/create-richtext-seed.ps1` legt zehn Dokumente an: Umlaute und andere
-Schriften, Stilwechsel, Umbrüche, eine Tabelle, ein Text aus 4.000 Absätzen
-(sieben Items), ein leeres Feld und vier Bilder (GIF, JPEG, PNG). Eine zweite Kopie
-wurde mit `ncompact -c -n -v` komprimiert.
+`scripts/create-richtext-seed.ps1` creates ten documents: umlauts and other scripts, style
+changes, line breaks, a table, a text of 4,000 paragraphs (seven items), an empty field and
+four images (GIF, JPEG, PNG). A second copy was compressed with `ncompact -c -n -v`.
 
-| Prüfung | unkomprimiert | komprimiert |
+| Check | uncompressed | compressed |
 |---|---:|---:|
-| Texte gegen die Vorgabe | 10/10 | 10/10 |
-| Bilder gegen die Vorgabe (SHA-256) | 4/4 | 4/4 |
+| Texts against the specification | 10/10 | 10/10 |
+| Images against the specification (SHA-256) | 4/4 | 4/4 |
 
-Umbrüche am Textende zählen bei diesem Vergleich nicht.
+Line breaks at the end of the text do not count in this comparison.
 
-### 19.3 Vergleich mit Notes
+### 19.3 Comparison with Notes
 
-`scripts/richtext-oracle.ps1` lässt Notes die CD-Records aller Rich-Text-Items
-durchlaufen und den Text umwandeln. Verglichen wird je Item, mit SHA-256 über alle
-Records, in den 18 Korpusdateien und beiden Testdateien, für alle Notes-Klassen:
+`scripts/richtext-oracle.ps1` has Notes walk through the CD records of all rich text items
+and convert the text. The comparison is per item, with SHA-256 over all records, in the 18
+corpus files and both test files, for all note classes:
 
-| Prüfung | Items |
+| Check | Items |
 |---|---:|
-| verglichen | 10.023 |
-| CD-Records bytegleich | 10.023 |
-| Text zeichengleich | 9.118 (davon 1.631 nicht leer) |
-| Text nur in Leerraum verschieden | 905 |
-| Text sonst verschieden | 0 |
+| compared | 10,023 |
+| CD records byte-identical | 10,023 |
+| text identical character for character | 9,118 (1,631 of them not empty) |
+| text differs only in whitespace | 905 |
+| text differs otherwise | 0 |
 
-Alle 905 Abweichungen betreffen Felder mit Tabellen: 811 Items enthalten selbst
-Tabellen-Records, bei den übrigen 94 (15 Masken) beginnt die Tabelle in einem
-anderen Item desselben Felds. Notes füllt Tabellen mit zusätzlichen Tabulatoren
-und Umbrüchen auf; das wird nicht nachgebildet.
+All 905 differences concern fields with tables: 811 items contain table records themselves;
+for the other 94 (15 forms) the table begins in another item of the same field. Notes pads
+tables with additional tabs and line breaks; this is not reproduced.
 
-Nicht verglichen: 50 Notes, die Notes nicht öffnet, und neun Notes in
-`alog4.ntf` mit Werten, die der Leser als ungelesen meldet (Abschnitt 16).
+Not compared: 50 notes that Notes does not open, and nine notes in `alog4.ntf` with values
+that the reader reports as unread (section 16).
 
-`scripts/images-oracle.ps1` exportiert die Notes als DXL und vergleicht jedes Bild:
+`scripts/images-oracle.ps1` exports the notes as DXL and compares every image:
 
-| Prüfung | Bilder |
+| Check | Images |
 |---|---:|
-| in DXL enthalten | 2.761 |
-| davon bytegleich gelesen | 2.761 |
-| zusätzlich gelesen | 513 |
+| contained in DXL | 2,761 |
+| of these read byte-identical | 2,761 |
+| additionally read | 513 |
 
-Die zusätzlichen Bilder stehen in Items `$ImageData0000` bis `$ImageData0007`, die
-der DXL-Vergleich nicht erfasst. Ihre Records sind bytegleich mit Notes, und Größe
-und Segmentzahl passen zum Header.
+The additional images are in items `$ImageData0000` to `$ImageData0007`, which the DXL
+comparison does not cover. Their records are byte-identical with Notes, and size and segment
+count match the header.
 
-Alle 23 Dateiverweise im Text nennen eine Datei, die an derselben Note hängt.
+All 23 file references in the text name a file that is attached to the same note.
 
 ### 19.4 Regression
 
-Werte (568, 333, 190), Anhänge (208/208) und MIME (59/59) sind unverändert. Von
-8.863 Notes unterscheiden sich 294 vom vorigen Stand, alle in `mail145.ntf` und nur
-in komprimierten Items (1.422 Werte). Robustheit: 684 Fälle im Korpus, 152 mit den
-vier Testdateien und 20.000 beschädigte CD-Ströme, 0 Panics.
+Values (568, 333, 190), attachments (208/208) and MIME (59/59) are unchanged. Of 8,863
+notes, 294 differ from the previous state, all in `mail145.ntf` and only in compressed items
+(1,422 values). Robustness: 684 cases in the corpus, 152 with the four test files and 20,000
+damaged CD streams, 0 panics.
 
-### 19.5 Offen
+### 19.5 Open
 
-- Stile, Links, Abschnitte und alte Notes-Bitmaps (`0x95` bis `0x98`) werden nicht
-  ausgewertet.
+- Styles, links, sections and old Notes bitmaps (`0x95` to `0x98`) are not evaluated.
 
-## 20. Non-Summary-Buckets und Rohwerte aller Items (2026-12-22)
+## 20. Non-summary buckets and raw values of all items (2026-12-22)
 
-### 20.1 Befund
+### 20.1 Finding
 
-In `alog4.ntf` fehlten Werte von 13 Notes. Sie liegen in einem Non-Summary-Bucket;
-die Adresse nennt Bucket und Slot statt einer Seite. Unter 148 lokalen Dateien
-haben sieben weitere HCL-Vorlagen (alle ODS 43) solche Buckets, zusammen sind es
-46. Sie wurden als Testdaten kopiert. Alle 163 Slot-Adressen führen zu einem
-Objekt mit passender Größe und RRV-ID.
+In `alog4.ntf`, values of 13 notes were missing. They are located in a non-summary bucket;
+the address names bucket and slot instead of a page. Among 148 local files, seven other HCL
+templates (all ODS 43) have such buckets, 46 in total. They were copied as test data. All
+163 slot addresses lead to an object with matching size and RRV ID.
 
-Notes 14.5 legt solche Buckets beim Zurückstufen (`ncompact -c -R`) auf ODS 43
-nicht an. Eine Datei mit mehrseitiger Bucket-Karte ließ sich deshalb nicht
-erzeugen; dieser Fall wird gemeldet und nicht geraten.
+Notes 14.5 does not create such buckets when downgrading (`ncompact -c -R`) to ODS 43. It
+was therefore not possible to generate a file with a multi-page bucket map; this case is
+reported and not guessed.
 
-### 20.2 Rohwerte aller Items
+### 20.2 Raw values of all items
 
-`scripts/items-raw-oracle.ps1` hasht jeden Itemwert so, wie Notes ihn im Speicher
-hält. Das deckt auch Formeln, Aktionen und andere Typen ab, die der bisherige
-Wertevergleich überspringt, und alle Notes-Klassen.
+`scripts/items-raw-oracle.ps1` hashes every item value the way Notes holds it in memory.
+This also covers formulas, actions and other types that the previous value comparison skips,
+and all note classes.
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---:|
-| Datenbanken | 25 |
-| verglichene Notes | 9.042 |
-| Items bytegleich | 152.258 |
-| Items mit anderem Wert | 0 |
-| nur in Notes vorhanden | 0 |
-| nur vom Leser gezeigt | 164 |
+| Databases | 25 |
+| notes compared | 9,042 |
+| items byte-identical | 152,258 |
+| items with a different value | 0 |
+| present only in Notes | 0 |
+| shown only by the reader | 164 |
 
-Die 164 Items sind Objektverweise, die Notes ausblendet (in den neuen Dateien alle
-`$ViewContainer`). 51 Notes öffnet Notes nicht.
+The 164 items are object references that Notes hides (in the new files all of them
+`$ViewContainer`). Notes does not open 51 notes.
 
-Der Vergleich zeigte einen kleinen Fehler: Bei Typen ohne eigene Behandlung blieb
-das Typwort am Wert. Betroffen waren sechs Items mit übersetztem LotusScript
-(`0x0014`) und Platzhalter ohne Wert (`0x0000`). `export` gab deshalb 1.227 leere
-Felder als `00 00` aus; sie sind jetzt leer.
+The comparison showed a small error: for types without their own handling, the type word
+remained on the value. This affected six items with compiled LotusScript (`0x0014`) and
+placeholders without a value (`0x0000`). `export` therefore output 1,227 empty fields as
+`00 00`; they are now empty.
 
-### 20.3 Weitere Prüfungen
+### 20.3 Further checks
 
-- Rich-Text der sieben neuen Dateien: 353/353 Items mit gleichen CD-Records, Text
-  in acht Items mit Tabellen nur im Leerraum verschieden; 62/62 Bilder bytegleich.
-  Auch in `alog4.ntf` werden jetzt alle Rich-Text-Items gelesen und stimmen überein.
-- Von 8.863 Notes des bisherigen Korpus ändern sich nur die 13 aus `alog4.ntf` und
-  die oben genannten leeren Felder. Werte (568, 333, 190) und MIME sind
-  unverändert.
-- Der Writer schreibt die Nibble-Schicht auch für diese Buckets zurück: 28 von 28
-  lesbaren Dateien sind nach dem Roundtrip bytegleich.
-- Robustheit: 684 Fälle im Korpus, 266 mit den neuen Dateien, 152 mit den früheren
-  Testdateien, 0 Panics.
+- Rich text of the seven new files: 353/353 items with identical CD records, text in eight
+  items with tables differs only in whitespace; 62/62 images byte-identical. In `alog4.ntf`,
+  too, all rich text items are now read and match.
+- Of the 8,863 notes of the previous corpus, only the 13 from `alog4.ntf` and the empty
+  fields mentioned above change. Values (568, 333, 190) and MIME are unchanged.
+- The writer writes back the nibble layer for these buckets too: 28 of 28 readable files are
+  byte-identical after the roundtrip.
+- Robustness: 684 cases in the corpus, 266 with the new files, 152 with the earlier test
+  files, 0 panics.
 
-## 21. Schreiben: Werte beliebiger Länge (2026-12-22)
+## 21. Writing: values of any length (2026-12-22)
 
-`nsf_writer::set_field` ersetzt einen Text, eine Textliste oder eine Zahl in einem
-vorhandenen Dokument. Das Ergebnis ist immer eine neue Datei. Geprüft ist nur ODS 55;
-andere Versionen werden abgelehnt.
+`nsf_writer::set_field` replaces a text, a text list or a number in an existing document.
+The result is always a new file. Only ODS 55 is verified; other versions are refused.
 
-### 21.1 Text nach LMBCS
+### 21.1 Text to LMBCS
 
-`encode_lmbcs` erzeugt dieselben Bytes wie Notes: **129.023 von 129.023** Zeichen und
-**60.000 von 60.000** zufällig gemischte Zeichenketten sind gleich
-(`scripts/lmbcs-oracle.ps1`, `scripts/lmbcs-strings-oracle.ps1`, `lmbcs_check`).
+`encode_lmbcs` produces the same bytes as Notes: **129,023 of 129,023** characters and
+**60,000 of 60,000** randomly mixed strings are equal (`scripts/lmbcs-oracle.ps1`,
+`scripts/lmbcs-strings-oracle.ps1`, `lmbcs_check`).
 
-### 21.2 Verwaltungsdaten
+### 21.2 Management data
 
-- **Allocation-Bitmap:** In 15 Dateien sind alle bekannten Strukturen als belegt
-  markiert. `set_field` belegt keine neuen Seiten; die Bitmap bleibt gleich.
-- **Freiplatz der Buckets:** Die Formel stimmt für 578 Buckets aus 23 Dateien.
-- **Superblock-Body:** Die Aufteilung geht in 24 Dateien genau auf.
-- **RRV:** Der aktuelle Daten-RRV-Bucket steht im Superblock. Der Leser benutzt ihn
-  jetzt; an den 8.863 Notes des Korpus ändert das nichts.
+- **Allocation bitmap:** In 15 files, all known structures are marked as allocated.
+  `set_field` does not allocate new pages; the bitmap stays the same.
+- **Free space of the buckets:** The formula is correct for 578 buckets from 23 files.
+- **Superblock body:** The division works out exactly in 24 files.
+- **RRV:** The current data RRV bucket is recorded in the superblock. The reader now uses it;
+  this changes nothing for the 8,863 notes of the corpus.
 
-### 21.3 Superblock-Kompression
+### 21.3 Superblock compression
 
-Notes meldete zuerst „Super block corrupt“ und „Bitmap checksum incorrect“. Ursachen
-waren eine Endmarke, die Notes nicht schreibt, und Rückverweise, die Notes anders
-liest als unser Decoder. Die drei Regeln in den Formatnotizen gelten für alle 67.409
-Rückverweise aus 50 echten Strömen. Seitdem kommt keine Meldung mehr.
+Notes first reported "Super block corrupt" and "Bitmap checksum incorrect". The causes were
+an end marker that Notes does not write, and back references that Notes reads differently
+from our decoder. The three rules in the format notes hold for all 67,409 back references
+from 50 real streams. Since then no message has appeared.
 
-### 21.4 Ansichten
+### 21.4 Views
 
-Geänderte Werte waren sofort richtig lesbar, Ansichten zeigten aber die alten. Die
-Gegenprobe mit einer von Notes geänderten Datei zeigte die neuen; der Test war also
-gültig. Es fehlte die Zeit des neuesten Dokuments im Dateikopf (`0x88`). Sie stimmt in
-allen 19 geprüften Dateien mit der neuesten Dokumentzeit überein.
+Changed values were immediately readable correctly, but views showed the old ones. The
+cross-check with a file changed by Notes showed the new ones; so the test was valid. What
+was missing was the time of the newest document in the file header (`0x88`). In all 19 files
+checked it matches the newest document time.
 
-`nupdall` sah die Änderungen schon vorher, sofern die Bucket-Zeiten stimmten. Das Log
-geänderter Notes war dafür nicht nötig, wird aber wie von Notes geführt.
+`nupdall` saw the changes even before that, provided the bucket times were correct. The log
+of changed notes was not necessary for this, but is maintained as Notes does.
 
-### 21.5 Vergleich mit Notes
+### 21.5 Comparison with Notes
 
-Zufällige Änderungen in einer Testdatei mit 120 Dokumenten
-(`scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`):
+Random changes in a test file with 120 documents (`scripts/create-edit-seed.ps1`,
+`edit_many`, `scripts/check-edits.ps1`):
 
-| Änderungen | in anderen Bucket verschoben | kein Platz | Werte gleich | alte Ansichtseinträge |
+| Changes | moved to another bucket | no space | Values equal | old view entries |
 |---:|---:|---:|---:|---:|
 | 80 | 2 | 0 | 72/72 | 0 |
 | 400 | 10 | 199 | 134/134 | 0 |
 | 800 | 11 | 552 | 149/149 | 0 |
 
-`nfixup -F -V` meldet in keiner der drei Dateien einen Fehler. Notes konnte danach je
-50 Dokumente anlegen und eines löschen; die geänderten Werte blieben gleich. Nach
-`ncompact -c` stimmten sie ebenfalls. (Bei der ersten Datei lief `ncompact` vor dem
-Anlegen, weil parallel gestartete Notes-Programme sich störten.)
+`nfixup -F -V` reports no error in any of the three files. Afterwards Notes was able to
+create 50 documents and delete one in each; the changed values stayed the same. After
+`ncompact -c` they matched as well. (For the first file, `ncompact` ran before the documents
+were created, because Notes programs started in parallel interfered with each other.)
 
-`edit_sample` ändert Textfelder in Kopien vorhandener Datenbanken:
+`edit_sample` changes text fields in copies of existing databases:
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---:|
-| Datenbanken | 5 |
-| geänderte Felder | 273 |
-| Notes in diesen Dateien | 2.805 |
-| andere Items verändert (eigener Leser) | 0 |
-| Items bytegleich zwischen Notes und Leser | 51.019 |
-| Items mit anderem Wert | 0 |
-| nur vom Leser gezeigt | 69 |
+| Databases | 5 |
+| changed fields | 273 |
+| notes in these files | 2,805 |
+| other items changed (own reader) | 0 |
+| items byte-identical between Notes and reader | 51,019 |
+| items with a different value | 0 |
+| shown only by the reader | 69 |
 
-Die 69 Items sind die Objektverweise aus Abschnitt 20.2, unverändert gegenüber den
-Originalen. Eine Note öffnet Notes auch im Original nicht.
+The 69 items are the object references from section 20.2, unchanged from the originals. One
+note is not opened by Notes in the original either.
 
 ### 21.6 Regression
 
-- 68 Tests, `clippy` ohne Hinweise.
-- 8.863 Notes des Korpus: Items und Werte unverändert. Rohwerte der acht weiteren
-  Vorlagen ebenfalls.
-- Nibble-Roundtrip: 27 von 27 lesbaren Dateien bytegleich.
-- Robustheit: 988 Fälle, 0 Panics.
+- 68 tests, `clippy` without warnings.
+- 8,863 notes of the corpus: items and values unchanged. Raw values of the eight other
+  templates likewise.
+- Nibble roundtrip: 27 of 27 readable files byte-identical.
+- Robustness: 988 cases, 0 panics.
 
-### 21.7 Grenzen
+### 21.7 Limits
 
-- Ohne Platz in einem vorhandenen Bucket wurde die Änderung abgelehnt; in einer vollen
-  Testdatei traf das über die Hälfte der Versuche. Behoben in Abschnitt 23.
-- Abgelehnt werden auch verschlüsselte, signierte, komprimierte und mehrfach
-  vorhandene Felder sowie Werte außerhalb des Note-Records.
-- Andere Feldtypen und neue Felder fehlen noch. Neue Dokumente: Abschnitt 22.
-- `$UpdatedBy` und `$Revisions` werden nicht fortgeschrieben. Replikation und
-  Volltextindex sind nicht geprüft.
-- Notes-Programme bei Prüfungen nur nacheinander starten. Parallel gestartet meldete
-  eines „Shared Memory from a previous Notes/Domino run“ und brach ab.
+- Without space in an existing bucket, the change was refused; in a full test file this
+  affected more than half of the attempts. Fixed in section 23.
+- Also refused are encrypted, signed, compressed and multiply occurring fields, as well as
+  values outside the note record.
+- Other field types and new fields are still missing (added in sections 24 to 26). New
+  documents: section 22.
+- `$UpdatedBy` and `$Revisions` are not updated. Replication and full-text index are not
+  verified (replication: sections 27 to 29).
+- Start Notes programs only one after another during checks. When started in parallel, one
+  reported "Shared Memory from a previous Notes/Domino run" and aborted.
 
-## 22. Schreiben: neue Dokumente (2026-12-22)
+## 22. Writing: new documents (2026-12-22)
 
-`nsf_writer::create_document` legt ein Dokument mit Texten, Textlisten und Zahlen an.
-Auch hier entsteht immer eine neue Datei, und nur ODS 55 wird angenommen.
+`nsf_writer::create_document` creates a document with texts, text lists and numbers. Here,
+too, the result is always a new file, and only ODS 55 is accepted.
 
-### 22.1 Was Notes beim Anlegen ändert
+### 22.1 What Notes changes on creation
 
-Vergleich einer Datei vor und nach dem Speichern über COM:
+Comparison of a file before and after saving via COM:
 
-- Bucket, Bucket-Karte, RRV-Eintrag und Log wie in Abschnitt 21,
-- Liste der Dokument-IDs im Superblock,
-- drei Zähler und zwei Zeiten im Dateikopf, dazu der Zähler `0x336` (Abschnitt 27),
-- das Verzeichnis der Universal-IDs.
+- bucket, bucket map, RRV entry and log as in section 21,
+- list of document IDs in the superblock,
+- three counters and two times in the file header, plus the counter `0x336` (section 27),
+- the universal ID index.
 
-Unser Ergebnis ändert dieselben Stellen im selben Sinn. Nicht nachgebildet ist ein
-Zähler (`0x2EC`), den Notes bei jeder Sitzung erhöht.
+Our result changes the same places in the same way. Not reproduced is a counter (`0x2EC`)
+that Notes increments in every session.
 
-### 22.2 Verzeichnis der Universal-IDs
+### 22.2 Universal ID index
 
-Die Hashfunktion ergab sich aus 189 Dokumenten, denen Notes gezielt gewählte
-Universal-IDs gab. Sie trifft für **9.010 von 9.010** Einträgen aus 26 Dateien zu. In
-neun Dateien stimmt außerdem jeder Eintrag mit der Originator-ID im Note-Header überein.
+The hash function was derived from 189 documents to which Notes gave specifically chosen
+universal IDs. It is correct for **9,010 of 9,010** entries from 26 files. In nine files,
+every entry also matches the originator ID in the note header.
 
-Dabei fiel ein Fehler in `set_field` auf: Es ließ Folgenummer und -zeit im Verzeichnis
-und die Folgenummer des Items auf dem alten Stand. Beides wird jetzt fortgeschrieben.
+This revealed an error in `set_field`: it left the sequence number and sequence time in the
+index and the sequence number of the item at their old state. Both are now updated.
 
-### 22.3 Vergleich mit Notes
+### 22.3 Comparison with Notes
 
-`edit_many` legt Dokumente an und ändert dazwischen zufällig Felder, auch in den neuen
-Dokumenten. Geprüft werden Werte, Ansicht und die Suche über die Universal-ID:
+`edit_many` creates documents and randomly changes fields in between, including in the new
+documents. Values, view and lookup by universal ID are checked:
 
-| Ausgangsdatei | angelegt | Werte gleich | alte Ansichtseinträge |
+| Source file | created | Values equal | old view entries |
 |---|---:|---:|---:|
-| 120 Dokumente | 28 von 40 | 196/196 | 0 |
-| 60 davon gelöscht | 63 von 150 | 361/361 | 0 |
-| ebenso, danach `ncompact` | 7 von 80 | 112/112 | 0 |
-| zwei Lücken in der ID-Liste | 30 von 30 | 150/150 | 0 |
+| 120 documents | 28 of 40 | 196/196 | 0 |
+| 60 of them deleted | 63 of 150 | 361/361 | 0 |
+| same, then `ncompact` | 7 of 80 | 112/112 | 0 |
+| two gaps in the ID list | 30 of 30 | 150/150 | 0 |
 
-Abgelehnt wurde nur mangels Platz im Bucket. `nfixup` fand keine Fehler. Notes legte
-danach 50 Dokumente an, löschte eines und kompaktierte; die Werte blieben gleich.
+Refusals occurred only for lack of space in the bucket. `nfixup` found no errors. Notes then
+created 50 documents, deleted one and compacted; the values stayed the same.
 
-Der erste Durchgang zeigte zwei falsche Werte: Listeneinträge, die nur aus einem
-Zeilenumbruch bestehen. Notes speichert sie anders; der Writer jetzt auch.
+The first pass showed two wrong values: list entries that consist only of a line break.
+Notes stores them differently; the writer now does too.
 
-`edit_sample` in Kopien von sieben vorhandenen Datenbanken:
+`edit_sample` in copies of seven existing databases:
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---:|
-| geänderte Felder | 250 |
-| angelegte Dokumente | 113 |
-| andere Items verändert (eigener Leser) | 0 |
-| Items bytegleich zwischen Notes und Leser | 55.088 |
-| Items mit anderem Wert | 0 |
-| Dokumente über die Universal-ID gefunden | 1.271 von 1.271 |
+| changed fields | 250 |
+| created documents | 113 |
+| other items changed (own reader) | 0 |
+| items byte-identical between Notes and reader | 55,088 |
+| items with a different value | 0 |
+| documents found by universal ID | 1,271 of 1,271 |
 
-`nfixup` meldete nichts. 49 Notes öffnet Notes nicht, dieselben wie in den Originalen;
-die 83 nur vom Leser gezeigten Items sind die bekannten Objektverweise. Das jeweils
-neueste Dokument ließ sich in Notes ändern und erneut speichern.
+`nfixup` reported nothing. Notes does not open 49 notes, the same ones as in the originals;
+the 83 items shown only by the reader are the known object references. The newest document in
+each case could be changed and saved again in Notes.
 
-74 Tests laufen durch, darunter einer mit zufällig beschädigten Dateien. Der Leser ist
-in diesem Schritt unverändert.
+74 tests pass, including one with randomly damaged files. The reader is unchanged in this
+step.
 
-### 22.4 Grenzen
+### 22.4 Limits
 
-- In diesem Schritt wurden keine Seiten belegt. Abgelehnt wurde, wenn kein Bucket Platz
-  hatte, wenn die Verzeichnisseite der Universal-ID voll war (acht von 25 Versuchen in
-  `log.nsf`) oder wenn der RRV-Bucket voll war. Behoben in Abschnitt 23.
-- Feldnamen mussten in der Datenbank schon vorkommen (behoben in Abschnitt 24). Namen
-  mit `$` sind gesperrt; neue
-  Dokumente haben deshalb kein `$UpdatedBy`.
-- Datumswerte (behoben in Abschnitt 25), Rich-Text (Abschnitt 26), Anhänge und
-  Antwortdokumente fehlen.
-- Eine Datenbank, die noch nie ein Dokument enthielt, wurde abgelehnt (behoben in
-  Abschnitt 26).
-- Replikation und Volltextindex sind nicht geprüft.
+- No pages were allocated in this step. Refusal occurred if no bucket had space, if the page
+  of the universal ID index was full (eight of 25 attempts in `log.nsf`) or if the RRV
+  bucket was full. Fixed in section 23.
+- Field names had to occur in the database already (fixed in section 24). Names with `$` are
+  blocked; new documents therefore have no `$UpdatedBy`.
+- Date values (fixed in section 25), rich text (section 26), attachments (section 28)
+  and response documents (section 29) are missing.
+- A database that had never contained a document was refused (fixed in section 26).
+- Replication and full-text index are not verified (replication: sections 27 to 29).
 
-## 23. Schreiben: neuer Platz (2026-12-22)
+## 23. Writing: new space (2026-12-22)
 
-`set_field` und `create_document` belegen jetzt selbst Platz. Die Regeln stammen aus
-Dateien, in die Notes schrittweise Dokumente schrieb, bis die jeweilige Struktur voll
-war: Summary-Buckets und ihre Karte, Bitmaps, Daten-RRV-Buckets mit BDB sowie Seiten im
-Verzeichnis der Universal-IDs. Das Ergebnis steht in `docs/format-notes.md`.
+`set_field` and `create_document` now allocate space themselves. The rules come from
+files into which Notes wrote documents step by step until the respective structure was
+full: summary buckets and their map, bitmaps, data RRV buckets with BDB, and pages in the
+universal ID index. The result is in `docs/format-notes.md`.
 
-### 23.1 Gefundene Fehler
+### 23.1 Errors found
 
-- **Prüfsumme im BDB-Header:** Sie war falsch berechnet. Notes ignorierte den Block und
-  meldete „RRV container header was invalid“.
-- **Zweite Seite der Bucket-Karte (Leser):** Der Leser rechnete die Kartenlänge nur für
-  eine Seite richtig aus. Außerdem war die Nibble-Schicht der ausgelagerten Seite
-  unbekannt; er riet Bucketpositionen aus Nachbareinträgen. Beides ist ersetzt.
-- **Zweite Seite der Bucket-Karte (Writer):** Der erste Versuch ließ das Nibble des
-  ersten Sektors aus. Notes öffnete die Datei mit allen 12.210 Dokumenten, aber
-  `nfixup` ließ davon nur 267 übrig. Notes' eigene Dateien blieben dabei vollständig.
-  Nach der Korrektur bleiben alle 12.210 erhalten.
+- **Checksum in the BDB header:** It was calculated incorrectly. Notes ignored the block
+  and reported "RRV container header was invalid".
+- **Second page of the bucket map (reader):** The reader calculated the map length
+  correctly for one page only. In addition, the nibble layer of the page stored elsewhere
+  was unknown; the reader guessed bucket positions from neighbouring entries. Both have
+  been replaced.
+- **Second page of the bucket map (writer):** The first attempt left out the nibble of the
+  first sector. Notes opened the file with all 12,210 documents, but `nfixup` left only
+  267 of them. Notes' own files remained complete in the process. After the correction,
+  all 12,210 are kept.
 
-### 23.2 Vergleich mit Notes
+### 23.2 Comparison with Notes
 
-`edit_many` legt Dokumente an und ändert dazwischen zufällig Felder. Danach laufen
-`nfixup`, der Wertevergleich und, wo angegeben, der Vergleich der Ansicht. Dann legt
-Notes 50 Dokumente an, löscht eines und kompaktiert, und alles wird erneut geprüft:
+`edit_many` creates documents and randomly changes fields in between. After that come
+`nfixup`, the value comparison and, where stated, the comparison of the view. Then Notes
+creates 50 documents, deletes one and compacts, and everything is checked again:
 
-| Ausgangsdatei | angelegt | Änderungen | Werte gleich, vorher und nachher | alte Ansichtseinträge |
+| Source file | created | changes | values equal, before and after | stale view entries |
 |---|---:|---:|---:|---:|
-| 120 Dokumente, neue RRV-Buckets | 1.500 | 300 | 7.611/7.611 | 0 |
-| Hälfte der Dokumente gelöscht | 700 | 200 | 3.565/3.565 | 0 |
-| ebenso, danach `ncompact` | 80 | 300 | 517/517 | 0 |
-| Texte bis 12.000 Zeichen, drei Bitmaps | 900 | 500 | 4.651/4.651 | nicht geprüft |
-| 540 Buckets, die Karte wird voll | 450 | 87 | 2.336/2.336 | nicht geprüft |
-| Karte hat schon zwei Seiten | 200 | 198 | 1.194/1.194 | nicht geprüft |
+| 120 documents, new RRV buckets | 1,500 | 300 | 7,611/7,611 | 0 |
+| half of the documents deleted | 700 | 200 | 3,565/3,565 | 0 |
+| same, then `ncompact` | 80 | 300 | 517/517 | 0 |
+| texts up to 12,000 characters, three bitmaps | 900 | 500 | 4,651/4,651 | not checked |
+| 540 buckets, the map becomes full | 450 | 87 | 2,336/2,336 | not checked |
+| map already has two pages | 200 | 198 | 1,194/1,194 | not checked |
 
-Kein Versuch wurde mehr mangels Platz abgelehnt.
+No attempt was refused for lack of space any more.
 
-`edit_sample` in Kopien von sieben vorhandenen Datenbanken, 250 geänderte Felder und
-1.350 neue Dokumente:
+`edit_sample` in copies of seven existing databases, 250 changed fields and 1,350 new
+documents:
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---:|
-| andere Items verändert (eigener Leser) | 0 |
-| Items bytegleich zwischen Notes und Leser | 86.247 |
-| Items mit anderem Wert | 0 |
-| Dokumente über die Universal-ID gefunden | 2.508 von 2.508 |
+| other items changed (own reader) | 0 |
+| items byte-identical between Notes and reader | 86,247 |
+| items with a different value | 0 |
+| documents found via the universal ID | 2,508 of 2,508 |
 
-`nfixup` meldete nichts. Die 83 nur vom Leser gezeigten Items sind die bekannten
-Objektverweise, und 49 Notes öffnet Notes nicht, beides wie in Abschnitt 22. Das jeweils
-neueste Dokument ließ sich in Notes erneut speichern.
+`nfixup` reported nothing. The 83 items shown only by the reader are the known object
+references, and there are 49 notes that Notes does not open, both as in section 22. The
+newest document in each case could be saved again in Notes.
 
-### 23.3 Größengrenzen
+### 23.3 Size limits
 
-Gemessen durch Speichern über COM und verglichen mit
-[HCLs Liste der Grenzen](https://help.hcl-software.com/notes/14.5.0/client/fram_limits_of_notes_r.html):
+Measured by saving via COM and compared with
+[HCL's list of limits](https://help.hcl-software.com/notes/14.5.0/client/fram_limits_of_notes_r.html):
 
-| Grenze | gemessen | laut HCL |
+| Limit | measured | according to HCL |
 |---|---|---|
-| Wert eines Felds | 32.767 Byte mit Typkennung | 32 KB |
-| Summary-Daten je Dokument | 63 KB gespeichert, 64.000 Byte abgelehnt | 64 KB |
+| value of a field | 32,767 bytes including type identifier | 32 KB |
+| summary data per document | 63 KB saved, 64,000 bytes refused | 64 KB |
 
-HCL nennt höhere Werte für Datenbanken, in denen die Grenze für Summary-Daten auf 16 MB
-angehoben ist. Der Writer bleibt auch dort bei den kleineren.
+HCL gives higher values for databases in which the limit for summary data has been raised
+to 16 MB. The writer stays with the smaller ones there too.
 
-### 23.4 Weitere Prüfungen
+### 23.4 Further checks
 
-- 80 Tests laufen durch. Einer beschädigt Dateien zufällig, auch in den Strukturen, die
-  jetzt mitwachsen; es gibt keinen Absturz.
-- Export von 18 Testdatenbanken vor und nach der Änderung am Leser: 8.863 Notes,
-  0 Unterschiede.
-- Byte-Roundtrip: 16 von 18 Dateien gleich. Die anderen beiden sind alte, verschlüsselte
-  Fassungen von App-A und App-B, deren Buckets nicht lesbar sind.
+- 80 tests pass. One of them damages files at random, including in the structures that now
+  grow along; there is no crash.
+- Export of 18 test databases before and after the change to the reader: 8,863 notes,
+  0 differences.
+- Byte round trip: 16 of 18 files equal. The other two are old, encrypted versions of
+  App-A and App-B whose buckets are not readable.
 
-### 23.5 Grenzen
+### 23.5 Limits
 
-- Das Verzeichnis der Universal-IDs wächst bis 512 Einträge, das reicht für etwa 36.000
-  bis 50.000 Dokumente (geschätzt). Danach wird abgelehnt.
-- Der Superblock und der BDB-Block müssen in ihren vorhandenen Platz passen.
-- Weiterhin gilt: nur ODS 55. Damals gingen nur Text, Textlisten und Zahlen, und die
-  Datenbank musste schon einmal ein Dokument enthalten haben (behoben in den
-  Abschnitten 24 bis 26).
-- Replikation und Volltextindex sind nicht geprüft.
+- The universal ID index grows up to 512 entries, which is enough for about 36,000 to
+  50,000 documents (estimated). After that, the writer refuses.
+- The superblock and the BDB block must fit into their existing space.
+- Still applies: ODS 55 only. At that time only text, text lists and numbers worked, and
+  the database had to have contained a document at least once (fixed in sections 24 to
+  26).
+- Replication and full-text index have not been checked (replication: sections 27 to 29).
 
-## 24. Schreiben: neue Feldnamen (2026-12-22)
+## 24. Writing: new field names (2026-12-22)
 
-`create_document` trägt unbekannte Feldnamen in die Namenstabelle (BDB) ein.
-`add_field` ergänzt ein Feld in einem vorhandenen Dokument.
+`create_document` enters unknown field names in the name table (BDB). `add_field` adds a
+field to an existing document.
 
-### 24.1 Hashtabelle der Namen
+### 24.1 Hash table of the names
 
-Für 130 gezielt gewählte Namen, die Notes in sechs Schritten in wachsende Tabellen
-eintrug, ließ sich der volle Hashwert aus den Resten nach verschiedenen Tabellengrößen
-berechnen. Die daraus abgeleitete Funktion erzeugt alle Tabellen der Testdatenbanken
-genau so, wie Notes sie geschrieben hat. Vor jedem Eintrag baut der Writer die vorhandene
-Tabelle nach und lehnt ab, wenn sie abweicht.
+For 130 specifically chosen names, which Notes entered into growing tables in six steps,
+the full hash value could be calculated from the remainders for different table sizes. The
+function derived from this produces all tables of the test databases exactly as Notes wrote
+them. Before each entry, the writer rebuilds the existing table and refuses if it differs.
 
-Der Leser verstand zwei Formen sehr großer Namenstabellen nicht: mehrere Textblöcke
-(über 64 KB Namen) und unkomprimierte CX-Segmente. Beides ist ergänzt.
+The reader did not understand two forms of very large name tables: several text blocks
+(more than 64 KB of names) and uncompressed CX segments. Both have been added.
 
-### 24.2 Vergleich mit Notes
+### 24.2 Comparison with Notes
 
-`edit_many` legt Dokumente mit zusätzlichen Feldern an und ergänzt Felder in anderen,
-mit Umlauten im Namen und wechselndem Werttyp:
+`edit_many` creates documents with additional fields and adds fields to others, with
+umlauts in the name and varying value types:
 
-| Prüfung | Datei 1 | Datei 2 |
+| Check | File 1 | File 2 |
 |---|---:|---:|
-| neue Feldnamen | 40 | 502 |
-| neue Dokumente / ergänzte Felder | 300 / 70 | 500 / 51 |
-| Werte gleich in Notes | 1.965/1.965 | 3.154/3.154 |
-| alte Ansichtseinträge | 0 | 0 |
+| new field names | 40 | 502 |
+| new documents / added fields | 300 / 70 | 500 / 51 |
+| values equal in Notes | 1,965/1,965 | 3,154/3,154 |
+| stale view entries | 0 | 0 |
 
-Danach schrieb Notes ein Dokument mit allen diesen Namen in Großbuchstaben und 30
-eigenen. Es fand jeden vorhandenen Namen wieder: Die Tabelle wuchs um genau 30. Auch nach
-`ncompact` waren alle Werte gleich.
+After that, Notes wrote a document with all of these names in upper case and 30 of its
+own. It found every existing name again: the table grew by exactly 30. All values were
+still equal after `ncompact` as well.
 
-`edit_sample` in Kopien von sieben vorhandenen und sechs umgewandelten Datenbanken
-(24.4): 333 geänderte und 332 ergänzte Felder, 935 neue Dokumente.
+`edit_sample` in copies of seven existing and six converted databases (24.4): 333 changed
+and 332 added fields, 935 new documents.
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---:|
-| andere Items verändert (eigener Leser) | 0 |
-| Items gleich zwischen Notes und Leser | 627.287 |
-| Items mit anderem Wert | 1 |
-| Dokumente über die Universal-ID gefunden | 4.773 von 4.773 |
+| other items changed (own reader) | 0 |
+| items equal between Notes and reader | 627,287 |
+| items with a different value | 1 |
+| documents found via the universal ID | 4,773 of 4,773 |
 
-Der eine andere Wert (Typ `0x0100`) weicht auch in der unbearbeiteten Datei ab.
-`nfixup` meldete nichts.
+The one different value (type `0x0100`) also differs in the unedited file. `nfixup`
+reported nothing.
 
-Dabei fielen zwei unnötige Ablehnungen auf, beide behoben: Datenbanken mit Anhängen haben
-ein zweites Verzeichnis mit kürzeren Schlüsseln, und in Dokumenten mit Antworten stehen
-die Antwort-IDs vor den Non-Summary-Werten. Die Antwortbeziehungen blieben erhalten.
+Two unnecessary refusals came to light in the process, both fixed: databases with
+attachments have a second index with shorter keys, and in documents with responses the
+response IDs come before the non-summary values. The response relationships were preserved.
 
-### 24.3 Grenzen
+### 24.3 Limits
 
-Notes erlaubt 250 Zeichen je Name und nahm in einer Datenbank knapp 65.535 Namen an. Der
-Writer lehnt ab:
+Notes allows 250 characters per name and accepted just under 65,535 names in one database.
+The writer refuses:
 
-- Namen, die mit `$` beginnen, leer oder länger als 250 Zeichen sind,
-- neue Namen mit anderen Zeichen als denen aus CP850 (westeuropäische Schrift), weil nur
-  deren Kleinschreibung mit Notes verglichen ist,
-- neue Namen, wenn alle zusammen mehr als 64.918 Byte brauchen,
-- neue Felder in Profildokumenten, wenn die Änderungszeit mitgeschrieben wird: Sie stehen
-  nicht im Verzeichnis der Universal-IDs.
+- names that begin with `$`, are empty or are longer than 250 characters,
+- new names with characters other than those from CP850 (Western European script), because
+  only their lower-casing has been compared with Notes,
+- new names if all of them together need more than 64,918 bytes,
+- new fields in profile documents if the modification time is written as well: they are not
+  in the universal ID index.
 
-87 Tests laufen durch. Der Export der 18 Testdatenbanken ist unverändert (8.863 Notes, 0
-Unterschiede).
+87 tests pass. The export of the 18 test databases is unchanged (8,863 notes, 0
+differences).
 
-### 24.4 Ältere Datenbanken umwandeln
+### 24.4 Converting older databases
 
-Der Writer schreibt nur ODS 55. `ncompact -c` der installierten Notes-Version bringt
-Kopien älterer Datenbanken ohne weitere Einstellung auf diesen Stand. Geprüft mit fünf
-Dateien in ODS 43, einer in ODS 52 und einer in ODS 20, vorher und nachher mit dem
-eigenen Leser gelesen:
+The writer writes ODS 55 only. `ncompact -c` of the installed Notes version brings copies
+of older databases to this level without any further setting. Checked with five files in
+ODS 43, one in ODS 52 and one in ODS 20, read before and after with the project's own
+reader:
 
-| Prüfung | Ergebnis |
+| Check | Result |
 |---|---:|
-| Notes vorher / nachher | 3.494 / 3.491 |
-| gleiche Note-ID und Universal-ID | 3.491 |
-| gleiche Items | 551.108 |
+| notes before / after | 3,494 / 3,491 |
+| same note ID and universal ID | 3,491 |
+| same items | 551,108 |
 
-Die drei fehlenden Einträge hatten kein einziges Feld. Anders sind nur `$Flags`, `$Daos`
-und `$LargeSummary`, die Notes beim Umwandeln selbst setzt. Sechs der sieben Ergebnisse
-hat der Writer danach bearbeitet (24.2); die siebte enthält keine Dokumente.
+The three missing entries did not have a single field. The only differences are `$Flags`,
+`$Daos` and `$LargeSummary`, which Notes itself sets during conversion. The writer then
+edited six of the seven results (24.2); the seventh contains no documents.
 
-## 25. Schreiben: Datumswerte (2026-12-22)
+## 25. Writing: date values (2026-12-22)
 
-`FieldValue::Time` schreibt ein Datum, eine Uhrzeit oder einen Zeitpunkt,
-`FieldValue::TimeList` Listen und Zeiträume. Vorlage waren rund 50 Werte, die Notes selbst
-gespeichert hat, darunter Zeitzonen, Grenzen des Kalenders und Zeiträume.
+`FieldValue::Time` writes a date, a time or a point in time, `FieldValue::TimeList` writes
+lists and date ranges. The models were around 50 values that Notes itself saved, including
+time zones, limits of the calendar and date ranges.
 
-### 25.1 Vergleich mit Notes
+### 25.1 Comparison with Notes
 
-`edit_many` erzeugte zwei Datenbanken mit zufälligen Datumswerten neben Texten und Zahlen:
-Datum 1753 bis 2954, Zeitpunkte 1980 bis 2101, Abstand zu UTC bis ±12:45 Stunden. Der Vergleich
-rechnet die erwarteten Zeitpunkte mit Windows in die Ortszeit um, nicht mit `nsf-core`:
+`edit_many` produced two databases with random date values alongside texts and numbers:
+dates 1753 to 2954, points in time 1980 to 2101, offset from UTC up to ±12:45 hours. The
+comparison converts the expected points in time to local time with Windows, not with
+`nsf-core`:
 
-| Prüfung | Datei 1 | Datei 2 |
+| Check | File 1 | File 2 |
 |---|---:|---:|
-| Werte gleich in Notes | 1.971/1.971 | 2.541/2.541 |
-| davon Datumsfelder | 191 | 217 |
-| alte Ansichtseinträge | 0 | 0 |
-| nach Arbeit in Notes, `ncompact` und `nfixup` gleich | 1.971 | 2.541 |
+| values equal in Notes | 1,971/1,971 | 2,541/2,541 |
+| of which date fields | 191 | 217 |
+| stale view entries | 0 | 0 |
+| equal after work in Notes, `ncompact` and `nfixup` | 1,971 | 2,541 |
 
-`nfixup` meldete nichts. In einem Dokument mit allen Formen rechnen `@Year`, `@Hour`,
-`@Adjust`, `@Date` und Vergleiche richtig, die Suche nach Datum findet es, und eine nach
-Datum sortierte Ansicht reiht es zwischen Dokumenten von Notes ein.
+`nfixup` reported nothing. In a document with all forms, `@Year`, `@Hour`, `@Adjust`,
+`@Date` and comparisons calculate correctly, the search by date finds it, and a view sorted
+by date places it between documents from Notes.
 
-`edit_sample` in Kopien von zwölf vorhandenen Datenbanken, jedes dritte ergänzte Feld ein
-Datum: 0 andere Items verändert, 87.744 Items gleich zwischen Notes und Leser, 1 anders
-(dasselbe wie in 24.2, auch in der unbearbeiteten Datei).
+`edit_sample` in copies of twelve existing databases, every third added field a date: 0
+other items changed, 87,744 items equal between Notes and reader, 1 different (the same one
+as in 24.2, also in the unedited file).
 
-### 25.2 Leser
+### 25.2 Reader
 
-- Datum ohne Uhrzeit, Uhrzeit ohne Datum und leere Werte gab der Leser bisher als Bytes
-  aus, ebenso Zeitpunkte ab 2269. Jetzt stehen sie als ISO 8601 in `show` und `export`.
-- `export` gibt auch Datumslisten und Zeiträume aus. In den 18 Testdatenbanken kommen
-  dadurch 5.279 Werte dazu; die übrigen 143.861 Felder sind unverändert.
-- Der 29. Februar 2000 wurde als 1. März ausgegeben. Ein Test prüft jetzt jeden Tag von
-  1753 bis 9999.
-- 838 Datumsfelder bleiben im Export `null`: Fast alle bestehen aus Nullbytes.
+- Until now the reader output dates without a time, times without a date and empty values
+  as bytes, and likewise points in time from 2269 onwards. They now appear as ISO 8601 in
+  `show` and `export`.
+- `export` also outputs date lists and date ranges. In the 18 test databases this adds
+  5,279 values; the remaining 143,861 fields are unchanged.
+- 29 February 2000 was output as 1 March. A test now checks every day from 1753 to 9999.
+- 838 date fields remain `null` in the export: almost all of them consist of null bytes.
 
-### 25.3 Grenzen
+### 25.3 Limits
 
-Der Writer lehnt ab:
+The writer refuses:
 
-- Zeitpunkte ohne Abstand zu UTC oder mit einem, der keine Viertelstunde trifft,
-- Jahre vor 1753, weil Notes dort nach dem julianischen Kalender zählt,
-- Zeiträume, deren Ende vor dem Anfang liegt (außer bei Uhrzeiten) oder deren Enden
-  verschiedene Formen haben,
-- leere Einträge in Listen.
+- points in time without an offset from UTC or with one that does not fall on a quarter of
+  an hour,
+- years before 1753, because Notes counts by the Julian calendar there,
+- date ranges whose end lies before the start (except for times) or whose ends have
+  different forms,
+- empty entries in lists.
 
-Stehen in einer Liste auch Zeiträume, kommen sie wie in Notes hinter die Einzelwerte.
-`@Elements` zählt sie dort nicht mit, auch nicht bei Listen, die Notes selbst anlegt.
-Ein Datumsfeld lässt sich nicht in eine Liste ändern, weil der Feldtyp bleibt.
+If a list also contains date ranges, they come after the single values, as in Notes.
+`@Elements` does not count them there, not even in lists that Notes itself creates. A date
+field cannot be changed into a list, because the field type stays.
 
-91 Tests laufen durch.
+91 tests pass.
 
-## 26. Schreiben: lange Texte, Rich-Text, leere Datenbanken (2026-12-22)
+## 26. Writing: long texts, rich text, empty databases (2026-12-22)
 
-`FieldValue::LongText` legt einen Text außerhalb der Summary-Werte ab,
-`FieldValue::RichText` schreibt Text mit Absätzen, Fett, Kursiv, Unterstrichen,
-Durchgestrichen und Schriftgröße. Die Ablage richtet sich nach Notes: kurze Werte im
-Record, längere in einem Objekt mit eigenen Seiten. `set_field` ändert damit auch Werte,
-die schon außerhalb des Records stehen.
+`FieldValue::LongText` stores a text outside the summary values, `FieldValue::RichText`
+writes text with paragraphs, bold, italic, underline, strikethrough and font size. Storage
+follows Notes: short values in the record, longer ones in an object with its own pages.
+With this, `set_field` also changes values that are already outside the record.
 
-### 26.1 Gefundene Regeln
+### 26.1 Rules found
 
-`nfixup` erklärte die ersten Versuche für beschädigt und löschte die Dokumente. Drei
-Angaben fehlten; jede ist an vorhandenen Dateien nachgeprüft:
+`nfixup` declared the first attempts damaged and deleted the documents. Three pieces of
+information were missing; each has been verified against existing files:
 
-| Regel | Beleg |
+| Rule | Evidence |
 |---|---|
-| Flag `0x2000` im Note-Header bei Werten im Record | alle 341 solchen Notes |
-| Prüfsumme im Objekt, je Wert neu ausgerichtet | 8.884 von 8.884 Objekten |
-| Byte 62 des Objekts gleich Byte 84 der Note | 8.702 von 8.702 Objekten |
+| flag `0x2000` in the note header for values in the record | all 341 such notes |
+| checksum in the object, realigned for each value | 8,884 of 8,884 objects |
+| byte 62 of the object equals byte 84 of the note | 8,702 of 8,702 objects |
 
-Zur Gegenprobe setzt der Writer jede Note von 21 Dateien unverändert neu zusammen: 9.610
-Records und alle 8.884 Objekte sind bytegleich, abgesehen von ihrem Ort und ungenutzten
-Bytes am Ende des Records. Bei 292 Notes liegen mehr als 400 Byte im Record; dafür legt der
-Writer ein Objekt an, und Notes nimmt das an.
+As a cross-check, the writer reassembles every note of 21 files unchanged: 9,610 records
+and all 8,884 objects are byte-identical, apart from their location and unused bytes at the
+end of the record. In 292 notes, more than 400 bytes are in the record; for these the
+writer creates an object, and Notes accepts that.
 
-### 26.2 Vergleich mit Notes
+### 26.2 Comparison with Notes
 
-`edit_many` mit zufälligen Texten bis 1.000.000 Zeichen je Rich-Text-Feld, gemischt mit den
-bisherigen Feldtypen:
+`edit_many` with random texts of up to 1,000,000 characters per rich text field, mixed with
+the previous field types:
 
-| Datei | Werte gleich in Notes | nach Arbeit in Notes und `ncompact` |
+| File | values equal in Notes | after work in Notes and `ncompact` |
 |---|---:|---:|
-| 200 neue Dokumente, 600 Änderungen | 1.886/1.886 | 1.886 |
-| 600 neue Dokumente, 1.500 Änderungen | 5.342/5.342 | 5.342 |
-| 60 neue Dokumente, Rich-Text bis 1.000.000 Zeichen | 583/583 | 583 |
-| 700 neue Dokumente, vorher nur eine Ansicht | 4.900/4.900 | 4.900 |
-| 60 neue Dokumente, vorher ganz leer | 480/480 | 480 |
+| 200 new documents, 600 changes | 1,886/1,886 | 1,886 |
+| 600 new documents, 1,500 changes | 5,342/5,342 | 5,342 |
+| 60 new documents, rich text up to 1,000,000 characters | 583/583 | 583 |
+| 700 new documents, previously only one view | 4,900/4,900 | 4,900 |
+| 60 new documents, previously completely empty | 480/480 | 480 |
 
-- `nfixup` meldet in keiner Datei etwas.
-- Im DXL-Export von Notes stehen alle vier Stile und Größen von 10 bis 250 Punkt richtig.
-- Notes ergänzte in 200 Dokumenten den Rich-Text und ersetzte den langen Text. `nfixup`
-  meldet danach nichts, und der Leser findet alle 200 Ergänzungen.
-- Ansichten zeigen keine veralteten Werte.
+- `nfixup` reports nothing in any file.
+- In the DXL export from Notes, all four styles and sizes from 10 to 250 points are
+  correct.
+- Notes added to the rich text in 200 documents and replaced the long text. `nfixup`
+  reports nothing afterwards, and the reader finds all 200 additions.
+- Views show no stale values.
 
-`edit_sample` in Kopien von 13 vorhandenen Datenbanken, jedes dritte ergänzte Feld ein
-langer Text oder Rich-Text: 0 andere Items verändert, 616.725 Items gleich zwischen Notes
-und Leser, 1 anders (dasselbe wie in 24.2). `nfixup` meldet nichts.
+`edit_sample` in copies of 13 existing databases, every third added field a long text or
+rich text: 0 other items changed, 616,725 items equal between Notes and reader, 1 different
+(the same one as in 24.2). `nfixup` reports nothing.
 
-### 26.3 Leser
+### 26.3 Reader
 
-Der Leser hielt Notes für nicht vollständig erklärt, wenn hinter Werten im Record Platz für
-einen Objekt-Header frei war oder die Note Antworten hatte. Beides zählt jetzt mit; in
-einer umgewandelten Datei betraf das 291 Notes, die der Writer deshalb ablehnte. Der
-Export der 18 Testdatenbanken ist unverändert (8.863 Notes).
+The reader considered notes not fully explained if there was free space for an object header
+after values in the record or if the note had responses. Both are now taken into account; in
+one converted file this affected 291 notes, which the writer refused for that reason. The
+export of the 18 test databases is unchanged (8,863 notes).
 
-### 26.4 Grenzen
+### 26.4 Limits
 
-- Ansichten und Suchformeln sehen Werte außerhalb des Records nicht. Texte für Ansichten
-  gehören deshalb in `Text`, nicht in `LongText`. Das ist in Notes ebenso.
-- Ein langer Text bleibt auf 32 KB begrenzt, ein Rich-Text-Feld auf etwa 7 MB.
-- Rich-Text wird als Ganzes ersetzt, samt Bildern und Verweisen auf Anhänge. Die
-  Anhänge selbst bleiben in der Note.
-- Schreiben lassen sich keine Bilder, Tabellen, Links, Farben und andere Schriftarten.
-- Abgelehnt werden signierte, verschlüsselte und komprimierte Werte, außerdem Änderungen
-  an Werten in gemeinsamen Non-Summary-Buckets.
-- Beim ersten Dokument reserviert Notes zusätzlich einen RRV-Eintrag für Gestaltung. Der
-  Writer lässt das weg; Notes legt danach trotzdem fehlerfrei weitere Dokumente an.
+- Views and search formulas do not see values outside the record. Texts for views therefore
+  belong in `Text`, not in `LongText`. This is the same in Notes.
+- A long text remains limited to 32 KB, a rich text field to about 7 MB.
+- Rich text is replaced as a whole, including images and references to attachments. The
+  attachments themselves remain in the note.
+- Images, tables, links, colours and other fonts cannot be written.
+- Signed, encrypted and compressed values are refused, as are changes to values in shared
+  non-summary buckets.
+- For the first document, Notes additionally reserves an RRV entry for design. The writer
+  leaves this out; Notes nevertheless creates further documents afterwards without errors.
 
-97 Tests laufen durch.
+97 tests pass.
 
-## 27. Dokumente löschen (2026-12-22)
+## 27. Deleting documents (2026-12-22)
 
-`nsf_writer::delete_document` löscht ein Dokument und hinterlässt einen Löschvermerk, damit
-die Replikation es auch in anderen Repliken löscht. Es entsteht immer eine neue Datei, und
-nur ODS 55 wird angenommen.
+`nsf_writer::delete_document` deletes a document and leaves a deletion stub behind so that
+replication also deletes it in other replicas. A new file is always created, and only
+ODS 55 is accepted.
 
-### 27.1 Was Notes beim Löschen ändert
+### 27.1 What Notes changes when deleting
 
-Notes löschte in Kopien einer Testdatenbank einzelne Dokumente (einfach, mit Werten im
-Record, mit Objekt, mit einem und zwei Anhängen, Eltern und Antworten auf drei Ebenen) und
-mehrere nacheinander, zusammen 16 Fälle. Der Aufbau der Vermerke steht in
+In copies of a test database, Notes deleted individual documents (simple, with values in
+the record, with an object, with one and two attachments, parents and responses on three
+levels) and several in succession, 16 cases in total. The structure of the stubs is
+described in `docs/format-notes.md`.
+
+The writer produces the same state in all 16 cases: stubs, response lists, RRV entries, ID
+list, log, universal ID index, free pages and counters. What differs are the times, the
+compression of the superblock, unused bytes at the end of records and the position in the
+bucket: the writer closes gaps, Notes leaves them.
+
+Three errors came to light in the process:
+
+- The counter `0x336` counts pages, not documents. For documents of about 384 bytes or more
+  and for new buckets, the writer had counted too few until now.
+- In an empty log, the value for the highest entry remained unset.
+- The **reader** took a deleted document with remaining responses for a live one without
+  fields. It now recognises it by the flag. This did not occur in the 18 test databases;
+  their export is unchanged (8,863 notes).
+
+### 27.2 Comparison with Notes
+
+`edit_many` deletes between random changes and new documents:
+
+| File | deleted | checks equal in Notes | after work in Notes and `ncompact` |
+|---|---:|---:|---:|
+| 200 new documents, 600 changes, with responses and attachments | 120 | 1,463/1,463 | 1,463 |
+| 500 new documents, 1,200 changes | 350 | 2,554/2,554 | 2,554 |
+| 60 new documents, previously completely empty | 50 | 130/130 | 130 |
+
+- `nfixup` reports nothing in any file, and views show no deleted or stale entries.
+- **Replication:** Notes synchronised the first file with a copy of the initial state. All
+  120 deleted documents are then gone there too, and 844 compared values of the remaining
+  ones match. For this, Notes ran with its own, empty data directory.
+- A folder loses the deleted documents, as it does after deletion by Notes.
+
+`edit_sample` deleted 281 documents with 32 attachments in copies of 12 existing databases.
+Notes no longer opens any of them and opens all other notes. 69,279 items are equal between
+Notes and reader, 1 different (the same one as in 24.2). All remaining attachments are
+byte-identical, `nfixup` reports nothing. In another copy, all 41 documents were deleted;
+Notes creates new ones there afterwards.
+
+### 27.3 Limits
+
+- Responses are kept when the parent document is deleted, as in Notes.
+- Only documents from the list of documents are deleted, no design and no profile
+  documents.
+- Documents are refused if they have objects of an unknown kind, an attachment that another
+  note also uses, or values in shared non-summary buckets. In the ODS 55 files checked,
+  this did not occur in any document.
+- The content is not overwritten everywhere afterwards. Remnants can remain in unused parts
+  of the file until Notes compacts it.
+- The soft deletion (trash) of some databases is not reproduced; the writer deletes
+  permanently.
+- Notes removes stubs that are older than the purge interval of the database.
+
+105 tests passed.
+
+## 28. Adding attachments
+
+`nsf_writer::attach_file` attaches a file to a document, with a reference in the rich text
+if requested. It is stored uncompressed, which Notes itself does for files that compress
+poorly.
+
+### 28.1 Comparison with Notes
+
+Notes attached 13 files of 0 to 300,000 bytes and three of 7 to 20 MB in copies. For the 10
+uncompressed smaller ones, the writer produces **byte-identical objects**. ID assignment,
+counters and allocation follow the same rules; the structure is described in
 `docs/format-notes.md`.
 
-Der Writer erzeugt in allen 16 Fällen denselben Zustand: Vermerke, Antwortlisten,
-RRV-Einträge, ID-Liste, Log, Verzeichnis der Universal-IDs, freie Seiten und Zähler. Anders
-sind die Zeiten, die Kompression des Superblocks, ungenutzte Bytes am Ende von Records und
-die Lage im Bucket: Der Writer schließt Lücken, Notes lässt sie.
+Notes extracts every file with the correct content (SHA-256), also after `nfixup` and
+`ncompact`: all sizes including 0 bytes and 20 MB, 600 files in three documents (which fills
+up an ID page), umlauts and euro signs in the name, the first document of an empty database
+and a rich text field created by Notes that already contained two files.
 
-Dabei fielen drei Fehler auf:
-
-- Der Zähler `0x336` zählt Seiten, nicht Dokumente. Bei Dokumenten ab etwa 384 Byte und bei
-  neuen Buckets zählte der Writer bisher zu wenig.
-- In einem leeren Log blieb die Angabe des höchsten Eintrags unbesetzt.
-- Der **Leser** hielt ein gelöschtes Dokument mit verbliebenen Antworten für ein lebendes
-  ohne Felder. Er erkennt es jetzt am Flag. In den 18 Testdatenbanken kam das nicht vor, ihr
-  Export ist unverändert (8.863 Notes).
-
-### 27.2 Vergleich mit Notes
-
-`edit_many` löscht zwischen zufälligen Änderungen und neuen Dokumenten:
-
-| Datei | gelöscht | Prüfungen gleich in Notes | nach Arbeit in Notes und `ncompact` |
+| File from `edit_many` | attached | checks equal in Notes | after `ncompact` |
 |---|---:|---:|---:|
-| 200 neue Dokumente, 600 Änderungen, mit Antworten und Anhängen | 120 | 1.463/1.463 | 1.463 |
-| 500 neue Dokumente, 1.200 Änderungen | 350 | 2.554/2.554 | 2.554 |
-| 60 neue Dokumente, vorher ganz leer | 50 | 130/130 | 130 |
+| 60 new documents, 400 changes, 15 deleted | 114 | 838/838 | 838 |
+| 150 new documents, 1,200 changes, 60 deleted | 369 | 1,847/1,847 | 1,847 |
+| 60 new documents, previously completely empty | 45 | 501/501 | 501 |
 
-- `nfixup` meldet in keiner Datei etwas, Ansichten zeigen keine gelöschten oder
-  veralteten Einträge.
-- **Replikation:** Notes glich die erste Datei mit einer Kopie des Ausgangszustands ab. Alle
-  120 gelöschten Dokumente sind danach auch dort weg, und 844 verglichene Werte der übrigen
-  stimmen. Dafür lief Notes mit einem eigenen, leeren Datenverzeichnis.
-- Ein Ordner verliert die gelöschten Dokumente, wie nach dem Löschen durch Notes.
+- **Continuing to work in Notes:** attaching another file, removing one and deleting a
+  document with files works; `nfixup` reports nothing afterwards.
+- **Replication:** After synchronisation with a copy of the initial state, all 104 files are
+  present there and equal.
 
-`edit_sample` löschte in Kopien von 12 vorhandenen Datenbanken 281 Dokumente mit 32
-Anhängen. Notes öffnet keines davon mehr und alle anderen Notes. 69.279 Items sind gleich
-zwischen Notes und Leser, 1 anders (dasselbe wie in 24.2). Alle übrigen Anhänge sind
-bytegleich, `nfixup` meldet nichts. In einer weiteren Kopie wurden alle 41 Dokumente
-gelöscht; Notes legt dort danach neue an.
+`edit_sample` attached 593 files in copies of 12 existing databases, half of them with a
+reference. Notes returns all 593 correctly, before and after `ncompact`. 76,663 items are
+equal between Notes and reader, 1 different (the same one as in 24.2). `nfixup` reports only
+a duplicate universal ID, which the original already has as well.
 
-### 27.3 Grenzen
+### 28.2 Error in the reader: superblocks of the same age
 
-- Antworten bleiben beim Löschen des Elterndokuments erhalten, wie in Notes.
-- Gelöscht werden nur Dokumente aus der Liste der Dokumente, keine Gestaltung und keine
-  Profildokumente.
-- Abgelehnt werden Dokumente mit Objekten unbekannter Art, mit einem Anhang, den eine
-  andere Note mitbenutzt, und mit Werten in gemeinsamen Non-Summary-Buckets. In den
-  geprüften ODS-55-Dateien kam das bei keinem Dokument vor.
-- Der Inhalt ist danach nicht überall überschrieben. Reste können in unbenutzten Teilen der
-  Datei stehen, bis Notes sie kompaktiert.
-- Das weiche Löschen (Papierkorb) mancher Datenbanken wird nicht nachgebildet; der Writer
-  löscht endgültig.
-- Notes entfernt Vermerke, die älter als das Löschintervall der Datenbank sind.
+In one of the 12 databases, `nfixup` at first considered five documents with new files
+damaged and deleted them. The cause was the selection of the superblock. Both copies carried
+the same time, but the write counters 41 and 39. Reader and writer took the older one, Notes
+the other. The allocation bitmap for the part beyond 16 MB was missing there.
 
-105 Tests liefen durch.
+If the times are equal, the counter now decides. Equal times are common: they occur in 7 of
+25 files checked, and in 6 of those the choice was correct only by chance. The error also
+affected the earlier write functions. The export of the 18 test databases is unchanged
+(8,863 notes).
 
-## 28. Anhänge hinzufügen
+### 28.3 Limits
 
-`nsf_writer::attach_file` hängt eine Datei an ein Dokument an, auf Wunsch mit einem Verweis
-im Rich-Text. Gespeichert wird unkomprimiert, was Notes bei schlecht komprimierbaren Dateien
-selbst tut.
+- A document can contain up to 256 files, each under 2 GB. Checked up to 20 MB.
+- Two files with the same name in one document are refused (upper and lower case do not
+  count), as are encrypted documents.
+- References only go into rich text fields, not into MIME content and signed fields. Without
+  a reference, files can be attached there too. Whether Notes still accepts the signature of
+  such a document afterwards has not been checked.
+- The reference shows the file name as text, without the icon that Notes embeds. It has been
+  checked via the Notes interface, not by clicking on it in the client.
+- The files are not compressed. Notes reads them; the database just becomes larger.
 
-### 28.1 Vergleich mit Notes
+112 tests pass. Robustness: 2,062 cases, 0 panics.
 
-Notes hängte 13 Dateien von 0 bis 300.000 Byte und drei von 7 bis 20 MB in Kopien an. Für die
-10 unkomprimierten kleineren erzeugt der Writer **bytegleiche Objekte**. ID-Vergabe, Zähler
-und Belegung folgen denselben Regeln; der Aufbau steht in `docs/format-notes.md`.
+## 29. Response documents
 
-Notes löst jede Datei mit richtigem Inhalt heraus (SHA-256), auch nach `nfixup` und
-`ncompact`: alle Größen einschließlich 0 Byte und 20 MB, 600 Dateien in drei Dokumenten (dabei
-wird eine ID-Seite voll), Umlaute und Eurozeichen im Namen, das erste Dokument einer leeren
-Datenbank und ein von Notes angelegtes Rich-Text-Feld, das schon zwei Dateien enthielt.
+`nsf_writer::create_response` creates a response to a document, which can itself be a
+response. The response gets `$REF`, the parent document gets an entry in its list.
 
-| Datei von `edit_many` | angehängt | Prüfungen gleich in Notes | nach `ncompact` |
-|---|---:|---:|---:|
-| 60 neue Dokumente, 400 Änderungen, 15 gelöscht | 114 | 838/838 | 838 |
-| 150 neue Dokumente, 1.200 Änderungen, 60 gelöscht | 369 | 1.847/1.847 | 1.847 |
-| 60 neue Dokumente, vorher ganz leer | 45 | 501/501 | 501 |
+### 29.1 Comparison with Notes
 
-- **Weiterarbeiten in Notes:** eine weitere Datei anhängen, eine entfernen und ein Dokument
-  mit Dateien löschen geht; `nfixup` meldet danach nichts.
-- **Replikation:** Nach dem Abgleich mit einer Kopie des Ausgangszustands sind dort alle
-  104 Dateien vorhanden und gleich.
+Notes and the writer created the same responses in copies of the same database: three to one
+document and one to a response. The record of the parent document is **byte-identical** to
+the one from Notes, except for unused bytes at the end, in which Notes leaves remnants. In
+the response, only the universal ID, times and `$UpdatedBy`, which the writer does not
+write, differ. One difference is that Notes keeps counting at `0x3D4` in the file header as
+soon as a file is opened and written to again; the meaning is open.
 
-`edit_sample` hängte in Kopien von 12 vorhandenen Datenbanken 593 Dateien an, die Hälfte mit
-Verweis. Notes liefert alle 593 richtig, vor und nach `ncompact`. 76.663 Items sind gleich
-zwischen Notes und Leser, 1 anders (dasselbe wie in 24.2). `nfixup` meldet nur eine doppelte
-Universal-ID, die auch das Original schon hat.
+In a Notes view, the hierarchy of both files is the same, also for a chain of 34 responses
+(Notes shows 31 levels) and in a database without response lists.
 
-### 28.2 Fehler im Leser: gleich alte Superblöcke
-
-In einer der 12 Datenbanken hielt `nfixup` zunächst fünf Dokumente mit neuen Dateien für
-beschädigt und löschte sie. Ursache war die Auswahl des Superblocks. Beide Kopien trugen
-dieselbe Zeit, aber die Schreibzähler 41 und 39. Leser und Writer nahmen die ältere, Notes
-die andere. Dort fehlte die Belegungskarte für den Teil hinter 16 MB.
-
-Bei gleicher Zeit entscheidet jetzt der Zähler. Gleiche Zeiten sind häufig: In 7 von 25
-geprüften Dateien kommen sie vor, in 6 davon war die Wahl nur zufällig richtig. Der Fehler
-betraf auch die früheren Schreibfunktionen. Der Export der 18 Testdatenbanken ist
-unverändert (8.863 Notes).
-
-### 28.3 Grenzen
-
-- Ein Dokument kann bis zu 256 Dateien enthalten, jede unter 2 GB. Geprüft ist bis 20 MB.
-- Zwei Dateien mit gleichem Namen in einem Dokument werden abgelehnt (Groß- und
-  Kleinschreibung zählt nicht), ebenso verschlüsselte Dokumente.
-- Verweise gehen nur in Rich-Text-Felder, nicht in MIME-Inhalte und signierte Felder. Ohne
-  Verweis lassen sich auch dort Dateien anhängen. Ob Notes die Signatur eines solchen
-  Dokuments danach noch anerkennt, ist nicht geprüft.
-- Der Verweis zeigt den Dateinamen als Text, ohne das Symbol, das Notes einbettet. Geprüft
-  ist er über die Notes-Schnittstelle, nicht durch Anklicken im Client.
-- Die Dateien werden nicht komprimiert. Notes liest sie, die Datenbank wird nur größer.
-
-112 Tests laufen durch. Robustheit: 2.062 Fälle, 0 Panics.
-
-## 29. Antwortdokumente
-
-`nsf_writer::create_response` legt eine Antwort auf ein Dokument an, das selbst eine Antwort
-sein kann. Die Antwort bekommt `$REF`, das Elterndokument einen Eintrag in seiner Liste.
-
-### 29.1 Vergleich mit Notes
-
-Notes und der Writer legten in Kopien derselben Datenbank dieselben Antworten an: drei auf ein
-Dokument und eine auf eine Antwort. Der Record des Elterndokuments ist **bytegleich** mit dem
-von Notes, bis auf unbenutzte Bytes am Ende, in denen Notes Reste stehen lässt. Bei der Antwort
-unterscheiden sich nur Universal-ID, Zeiten und `$UpdatedBy`, das der Writer nicht schreibt.
-Abweichend zählt Notes im Dateikopf bei `0x3D4` weiter, sobald eine Datei erneut geöffnet und
-beschrieben wird; die Bedeutung ist offen.
-
-In einer Notes-Ansicht ist die Hierarchie beider Dateien gleich, auch bei einer Kette von 34
-Antworten (Notes zeigt 31 Ebenen) und in einer Datenbank ohne Antwortlisten.
-
-| Datei von `edit_many` | Antworten | davon gelöscht | Prüfungen gleich in Notes | nach `ncompact` |
+| File from `edit_many` | responses | of which deleted | checks equal in Notes | after `ncompact` |
 |---|---:|---:|---:|---:|
-| 150 neue Dokumente, 400 Änderungen, 40 gelöscht | 99 | 1 | 1.672/1.672 | 1.672 |
-| 120 neue Dokumente, vorher ganz leer, 20 gelöscht | 83 | 8 | 1.039/1.039 | 1.039 |
-| 600 neue Dokumente, 1.500 Änderungen, 150 gelöscht | 404 | 20 | 5.579/5.579 | 5.579 |
+| 150 new documents, 400 changes, 40 deleted | 99 | 1 | 1,672/1,672 | 1,672 |
+| 120 new documents, previously completely empty, 20 deleted | 83 | 8 | 1,039/1,039 | 1,039 |
+| 600 new documents, 1,500 changes, 150 deleted | 404 | 20 | 5,579/5,579 | 5,579 |
 
-Geprüft wird bei jeder Antwort das Elterndokument und bei jedem Dokument die Liste in beide
-Richtungen. „Gelöscht“ sind Antworten, die noch in einer Liste stehen, weil sie selbst Antworten
-haben. Notes liefert sie als ungültige Dokumente und entfernt sie beim Kompaktieren; das ist in
-Dateien, die nur Notes bearbeitet hat, genauso.
+For every response the parent document is checked, and for every document the list in both
+directions. "Deleted" are responses that are still in a list because they have responses
+themselves. Notes returns them as invalid documents and removes them when compacting; this
+is just the same in files that only Notes has edited.
 
-- **Weiterarbeiten in Notes:** auf unsere Antworten antworten, sie ändern und löschen geht,
-  auch abwechselnd mit dem Writer. `nfixup` meldet danach nichts.
-- **Replikation:** Zwei Repliken bekamen verschiedene Antworten auf dasselbe Dokument. Danach
-  haben beide alle vier, in derselben Hierarchie.
+- **Continuing to work in Notes:** responding to our responses, changing them and deleting
+  them works, also alternating with the writer. `nfixup` reports nothing afterwards.
+- **Replication:** Two replicas were given different responses to the same document.
+  Afterwards both have all four, in the same hierarchy.
 
-`edit_sample` legte in Kopien von 12 vorhandenen Datenbanken 396 Antworten an und löschte danach
-einen Teil der Elterndokumente. `nfixup` meldet nichts. Keine Antwort fehlt in der Liste eines
-vorhandenen Elterndokuments. 70.155 Items sind gleich zwischen Notes und Leser, 1 anders
-(dasselbe wie in 24.2). Der Export der 18 Testdatenbanken ist unverändert.
+`edit_sample` created 396 responses in copies of 12 existing databases and then deleted some
+of the parent documents. `nfixup` reports nothing. No response is missing from the list of an
+existing parent document. 70,155 items are equal between Notes and reader, 1 different (the
+same one as in 24.2). The export of the 18 test databases is unchanged.
 
-### 29.2 Grenzen
+### 29.2 Limits
 
-- Ein kleines Dokument kann 15.793 Antworten haben, ein großes weniger. Bis dahin ist es in
-  Notes geprüft. Danach legt Notes die Liste anders ab; der Writer lehnt das ab. Solche
-  Dokumente kann er auch nicht ändern oder löschen, und auch ihre Antworten nicht löschen.
-- Antworten auf Profildokumente, Gestaltung und gelöschte Dokumente werden abgelehnt.
-- Ein vorhandenes Dokument nachträglich zur Antwort zu machen ist nicht möglich.
-- Felder aus dem Elterndokument übernimmt der Writer nicht. In Notes tut das die Maske.
+- A small document can have 15,793 responses, a large one fewer. Up to that point it has been
+  checked in Notes. Beyond that, Notes stores the list differently; the writer refuses this.
+  It also cannot change or delete such documents, nor delete their responses.
+- Responses to profile documents, design and deleted documents are refused.
+- Turning an existing document into a response afterwards is not possible.
+- The writer does not take over fields from the parent document. In Notes, the form does
+  that.
 
-117 Tests laufen durch. Robustheit: 1.086 Fälle, 0 Panics.
+117 tests pass. Robustness: 1,086 cases, 0 panics.

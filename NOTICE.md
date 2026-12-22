@@ -1,28 +1,26 @@
 # NOTICE
 
-NSF-Lens ist ein unabhängiges Interoperabilitäts-/Forensik-Prototypprojekt und
-nicht mit HCL oder IBM verbunden.
+NSF-Lens is an independent prototype for interoperability and forensics and is not affiliated with HCL or IBM.
 
-Teile des Rust-Parsers in `crates/nsf-core` leiten sich von Ideen, Konstanten und
-Algorithmen des folgenden Apache-2.0-Projekts ab:
+Parts of the Rust parser in `crates/nsf-core` are derived from ideas, constants and algorithms of the following
+Apache-2.0 project:
 
-- Sherlock-Forensics/sherlock-nsf-parser, Version 0.1.23,
-  Commit `5e3ee051e072d11f73677f2a65f35ed759aca5c3`,
+- Sherlock-Forensics/sherlock-nsf-parser, version 0.1.23,
+  commit `5e3ee051e072d11f73677f2a65f35ed759aca5c3`,
   <https://github.com/Sherlock-Forensics/sherlock-nsf-parser>
-  Copyright Sherlock Forensics. Lizenziert unter Apache License 2.0.
-  Die Lizenz ist in `LICENSE-APACHE` enthalten.
+  Copyright Sherlock Forensics. Licensed under the Apache License 2.0.
+  The license is included in `LICENSE-APACHE`.
 
-  Der Huffman-Decoder für Dateianhänge folgt `huff.rs` dieses Projekts, das sich
-  seinerseits auf `huff.c` aus nsf2pst (MIT, github.com/rshi0212/nsf2pst) beruft.
+  The Huffman decoder for attachments follows `huff.rs` of that project, which in turn refers to `huff.c` from
+  nsf2pst (MIT, github.com/rshi0212/nsf2pst).
 
-Als ergänzende Formatreferenz wurde gelesen:
+The following was read as an additional format reference:
 
-- libyal/libnsfdb, Commit `3072176db8aacd2535299f86e7b96bf6453b3d6b`,
+- libyal/libnsfdb, commit `3072176db8aacd2535299f86e7b96bf6453b3d6b`,
   <https://github.com/libyal/libnsfdb>, LGPL-3.0-or-later.
-  Es wurde kein Quellcode dieses Projekts übernommen; die Dokumentation diente
-  als Beschreibung des NSF-Formats.
+  No source code of this project was used; its documentation served as a description of the NSF format.
 
-Die Abweichungen und Erweiterungen gegenüber der Sherlock-Baseline (Opaque-
-Container-Erkennung, Slot-basierte Recordfenster, Non-Summary-/Inline-
-Layoutabgleich, Header-Itemanzahl-Rückgewinnung, CLI und Oracle-Werkzeuge) sind
-in `docs/validation.md` und `PLAN.md` beschrieben.
+The differences from and additions to the Sherlock baseline are described in `docs/validation.md`,
+`docs/format-notes.md` and `PLAN.md`. They include the detection of opaque containers, record windows based on slots,
+the matching of non-summary and inline layouts, the recovery of item counts, the nibble layer, LMBCS, LZ1, MIME, the
+command line program, the comparison tools and the writer.
