@@ -6,6 +6,7 @@
 //! note, its RRV entry. No page is allocated, so the allocation bitmap stays
 //! valid. The source image is never changed; the result is a new image.
 
+use crate::index::IdIndex;
 use nsf_core::{
     encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, NoteItem, ResolvedNote,
     Result, SuperblockCopy, SuperblockLayout, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
@@ -23,7 +24,7 @@ const MAP_ENTRIES_PER_PAGE: usize = 567;
 const MAP_TIME: usize = 4;
 const HEADER_BUCKET_TIME: usize = 34;
 /// Modification time of the newest document.
-const HEADER_DOCUMENT_TIME: usize = 0x88;
+pub(crate) const HEADER_DOCUMENT_TIME: usize = 0x88;
 const MAP_GROUPS: usize = 14;
 const MAP_GROUP_LEN: usize = 10;
 const MAP_ENTRIES_PER_GROUP: usize = 27;
@@ -42,14 +43,14 @@ pub enum FieldValue<'a> {
     Number(f64),
 }
 
-fn refuse(field: &str, detail: impl Into<String>) -> Error {
+pub(crate) fn refuse(field: &str, detail: impl Into<String>) -> Error {
     Error::Unsupported {
         what: "field edit",
         detail: format!("field '{field}': {}", detail.into()),
     }
 }
 
-fn damaged(offset: usize, field: &'static str, detail: impl Into<String>) -> Error {
+pub(crate) fn damaged(offset: usize, field: &'static str, detail: impl Into<String>) -> Error {
     Error::BadField {
         structure: "NSF writer",
         offset: offset as u64,
@@ -58,31 +59,31 @@ fn damaged(offset: usize, field: &'static str, detail: impl Into<String>) -> Err
     }
 }
 
-fn u16_of(b: &[u8], at: usize) -> usize {
+pub(crate) fn u16_of(b: &[u8], at: usize) -> usize {
     usize::from(u16::from_le_bytes([b[at], b[at + 1]]))
 }
 
-fn u32_of(b: &[u8], at: usize) -> u32 {
+pub(crate) fn u32_of(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-fn put_u16(b: &mut [u8], at: usize, v: usize, what: &'static str) -> Result<()> {
+pub(crate) fn put_u16(b: &mut [u8], at: usize, v: usize, what: &'static str) -> Result<()> {
     let v = u16::try_from(v).map_err(|_| damaged(at, what, format!("{v} exceeds 16 bits")))?;
     b[at..at + 2].copy_from_slice(&v.to_le_bytes());
     Ok(())
 }
 
-fn put_u32(b: &mut [u8], at: usize, v: u32) {
+pub(crate) fn put_u32(b: &mut [u8], at: usize, v: u32) {
     b[at..at + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-fn put_time(b: &mut [u8], at: usize, time: Timedate) {
+pub(crate) fn put_time(b: &mut [u8], at: usize, time: Timedate) {
     put_u32(b, at, time.inner_0);
     put_u32(b, at + 4, time.inner_1);
 }
 
 /// Like [`put_time`], unless a later time is already there.
-fn advance_time(b: &mut [u8], at: usize, time: Timedate) -> Result<()> {
+pub(crate) fn advance_time(b: &mut [u8], at: usize, time: Timedate) -> Result<()> {
     if Timedate::from_bytes(&b[at..at + 8])?.sort_key() < time.sort_key() {
         put_time(b, at, time);
     }
@@ -94,6 +95,11 @@ fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
         return Err(refuse(field, "text contains a NUL character"));
     }
     let stored = text.replace("\r\n", "\n").replace('\n', "\0");
+    if stored == "\0" {
+        // Notes returns nothing for a value that is a single zero byte. It
+        // stores a line feed itself in this case.
+        return Ok(vec![0x0A]);
+    }
     let bytes = encode_lmbcs(&stored);
     if try_decode_lmbcs(&bytes).as_deref() != Some(&stored) {
         return Err(refuse(field, "text has characters Notes cannot store"));
@@ -101,7 +107,7 @@ fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldKind, Vec<u8>)> {
+pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldKind, Vec<u8>)> {
     Ok(match value {
         FieldValue::Text(text) => (FieldKind::Text, encode_text(field, text)?),
         FieldValue::Number(n) if n.is_finite() => (FieldKind::Number, n.to_le_bytes().to_vec()),
@@ -122,13 +128,36 @@ fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldKind, Vec<u8
     })
 }
 
+pub(crate) fn check_version(db: &Database, what: &'static str) -> Result<()> {
+    match db.header().ods {
+        SUPPORTED_ODS => Ok(()),
+        ods => Err(Error::Unsupported {
+            what,
+            detail: format!("ODS {ods} is not supported"),
+        }),
+    }
+}
+
+/// Notes stores its time zone in the top byte. It does not change the moment,
+/// so a time without one takes over the zone of the database.
+pub(crate) fn with_zone(db: &Database, time: Timedate) -> Timedate {
+    let zone = db.header().bucket_modification.inner_1 & 0xFF00_0000;
+    match time.inner_1 >> 24 {
+        0 => Timedate {
+            inner_1: time.inner_1 | zone,
+            ..time
+        },
+        _ => time,
+    }
+}
+
 /// Replace the value of one item of one note.
 ///
 /// With `modified` the note also gets a new sequence number and the given time
 /// as its modification time, as after saving it in Notes. The time also goes
 /// into its bucket, the bucket map and the file header, where views look for
-/// changes, and the note into the log of changed notes. Without it only the
-/// value changes, and views keep showing the old one.
+/// changes, and the note into the log of changed notes and the universal ID
+/// index. Without it only the value changes, and views keep showing the old one.
 ///
 /// Returns an error, and never a partial result, if the item does not exist
 /// exactly once, has another type, is encrypted, signed, compressed or stored
@@ -141,21 +170,9 @@ pub fn set_field(
     value: FieldValue<'_>,
     modified: Option<Timedate>,
 ) -> Result<Vec<u8>> {
-    let ods = db.header().ods;
-    if ods != SUPPORTED_ODS {
-        return Err(refuse(field, format!("ODS {ods} is not supported")));
-    }
+    check_version(db, "field edit")?;
     let (kind, data) = encode_value(field, value)?;
-    // Notes stores its time zone in the top byte. It does not change the moment,
-    // so a time without one takes over the zone of the database.
-    let zone = db.header().bucket_modification.inner_1 & 0xFF00_0000;
-    let modified = modified.map(|t| match t.inner_1 >> 24 {
-        0 => Timedate {
-            inner_1: t.inner_1 | zone,
-            ..t
-        },
-        _ => t,
-    });
+    let modified = modified.map(|t| with_zone(db, t));
     let enumeration = db.enumerate_notes()?;
     let note = enumeration
         .notes
@@ -169,7 +186,8 @@ pub fn set_field(
         if note.header.note_class == NoteClass(1) {
             advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
         }
-        image.log_change(&record)?;
+        image.log_change(&record, false)?;
+        IdIndex::locate(&image.bytes)?.update(&mut image.bytes, &record[10..38], rrv_identifier)?;
     }
     image.finish()
 }
@@ -303,20 +321,22 @@ fn rebuild_record(
         put_u32(&mut new, 26, sequence);
         put_time(&mut new, 30, time);
         put_time(&mut new, 42, time);
+        // Replication compares the items by this number.
+        new[descriptor + 7] = sequence as u8;
     }
     Ok(new)
 }
 
 /// A decoded copy of the database that is being changed.
-struct Image<'a> {
+pub(crate) struct Image<'a> {
     db: &'a Database,
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     buckets: Vec<u64>,
-    superblock: SuperblockCopy,
+    pub(crate) superblock: SuperblockCopy,
     /// Uncompressed body of the newest superblock.
-    body: Vec<u8>,
-    layout: SuperblockLayout,
-    body_changed: bool,
+    pub(crate) body: Vec<u8>,
+    pub(crate) layout: SuperblockLayout,
+    pub(crate) body_changed: bool,
     modified: Option<Timedate>,
 }
 
@@ -335,7 +355,7 @@ impl Layout {
 }
 
 impl<'a> Image<'a> {
-    fn new(db: &'a Database, modified: Option<Timedate>) -> Result<Self> {
+    pub(crate) fn new(db: &'a Database, modified: Option<Timedate>) -> Result<Self> {
         let superblock = db
             .freshest_superblock()?
             .ok_or_else(|| damaged(0, "superblock", "missing"))?;
@@ -471,9 +491,22 @@ impl<'a> Image<'a> {
             return self.pack(home, &l, &records);
         }
 
-        // Move the note into the bucket that it fills best.
+        // Move the note into another bucket.
+        records[slot].1 = None;
+        self.pack(home, &l, &records)?;
+        let (bucket, slot) = self.insert_record(record, Some(home))?;
+        self.set_rrv_entry(note.rrv_identifier, Some(home), bucket, slot)
+    }
+
+    /// Store a record in the bucket that it fills best and return the bucket's
+    /// index and the slot number.
+    pub(crate) fn insert_record(
+        &mut self,
+        record: &[u8],
+        except: Option<usize>,
+    ) -> Result<(usize, usize)> {
         let mut best: Option<(usize, usize)> = None;
-        for bucket in (0..self.buckets.len()).filter(|&b| b != home) {
+        for bucket in (0..self.buckets.len()).filter(|&b| Some(b) != except) {
             let l = self.bucket_layout(bucket)?;
             let slots = self.slots(&l)?;
             let entry = if slots.contains(&(0, 0)) { 0 } else { 4 };
@@ -488,12 +521,10 @@ impl<'a> Image<'a> {
         }
         let Some((target, _)) = best else {
             return Err(Error::Unsupported {
-                what: "field edit",
+                what: "note",
                 detail: format!("no summary bucket has {} free bytes", record.len()),
             });
         };
-        records[slot].1 = None;
-        self.pack(home, &l, &records)?;
         let l = self.bucket_layout(target)?;
         let slots = self.slots(&l)?;
         let mut records = self.records(&l, &slots);
@@ -504,11 +535,18 @@ impl<'a> Image<'a> {
         records.resize(records.len().max(slot + 1), (0, None));
         records[slot] = (usize::MAX, Some(record.to_vec()));
         self.pack(target, &l, &records)?;
-        self.move_rrv_entry(note.rrv_identifier, home, target, slot + 1)
+        Ok((target, slot + 1))
     }
 
-    /// Point the note's RRV entry to its new bucket and slot.
-    fn move_rrv_entry(&mut self, id: u32, from: usize, to: usize, slot: usize) -> Result<()> {
+    /// Point the note's RRV entry to its new bucket and slot. The entry must
+    /// name the bucket `from`, or be unused.
+    pub(crate) fn set_rrv_entry(
+        &mut self,
+        id: u32,
+        from: Option<usize>,
+        to: usize,
+        slot: usize,
+    ) -> Result<()> {
         let resident = u64::from(self.superblock.header.data_rrv_position) << 8;
         for (offset, bucket) in self.db.rrv_buckets()? {
             let first = nsf_core::RrvBucketHeader::parse(&bucket, offset)?.initial_rrv_identifier;
@@ -521,13 +559,15 @@ impl<'a> Image<'a> {
             }
             let start = offset as usize;
             let (entry, low) = (u32_of(&bucket, at), u32_of(&bucket, at + 4));
-            if entry & 0x8000_0000 == 0 || (entry & 0x00FF_FFFF) as usize != from + 1 {
-                return Err(damaged(
-                    start + at,
-                    "RRV entry",
-                    "does not name the note's bucket",
-                ));
-            }
+            let (entry, low) = match from {
+                Some(from)
+                    if entry & 0x8000_0000 != 0 && (entry & 0x00FF_FFFF) as usize == from + 1 =>
+                {
+                    (entry, low)
+                }
+                None if (entry, low) == (u32::MAX, u32::MAX) => (0x8000_0000, 0),
+                _ => return Err(damaged(start + at, "RRV entry", "has unexpected contents")),
+            };
             let mut bucket = bucket.into_owned();
             let checksum = |b: &[u8]| {
                 b[RRV_HEADER_LEN..]
@@ -606,7 +646,7 @@ impl<'a> Image<'a> {
     }
 
     /// Add the note to the log of changed notes, as Notes does.
-    fn log_change(&mut self, record: &[u8]) -> Result<()> {
+    pub(crate) fn log_change(&mut self, record: &[u8], new: bool) -> Result<()> {
         const HEADER: usize = 12;
         const SHORT_ENTRY: usize = 14;
         const LONG_ENTRY: usize = 94;
@@ -635,7 +675,7 @@ impl<'a> Image<'a> {
         entry[..8].copy_from_slice(&record[42..50]); // modification time
         entry[8..12].copy_from_slice(&record[6..10]); // note ID
         let design = u16_of(record, 40) & 0x7FFF != 1;
-        entry[12] = if design { 0x12 } else { 0x02 }; // an existing note
+        entry[12] = if design { 0x10 } else { 0 } | if new { 0 } else { 0x02 };
         if len == LONG_ENTRY {
             entry[62..64].fill(0xFF);
             entry[66..94].copy_from_slice(&record[10..38]); // originator ID
@@ -659,7 +699,7 @@ impl<'a> Image<'a> {
     }
 
     /// Complete the image: superblock and nibble layer of the buckets.
-    fn finish(mut self) -> Result<Vec<u8>> {
+    pub(crate) fn finish(mut self) -> Result<Vec<u8>> {
         if self.body_changed {
             self.write_superblock()?;
         }
@@ -717,7 +757,13 @@ mod tests {
     fn a_value_can_grow_and_shrink() {
         let seed = embedded_seed_bytes().unwrap();
         let before = Database::open(&seed).unwrap();
-        for text in ["", "ß", "Größer\nund länger – 漢字 😀", &"äx".repeat(900)] {
+        for text in [
+            "",
+            "\n",
+            "ß",
+            "Größer\nund länger – 漢字 😀",
+            &"äx".repeat(900),
+        ] {
             let raw =
                 set_field(&before, NOTE, "TextA", FieldValue::Text(text), Some(TIME)).unwrap();
             assert_eq!(raw.len(), seed.len());
@@ -748,6 +794,15 @@ mod tests {
             let (old, new) = (note(&before).header, n.header);
             assert_eq!(new.sequence_number, old.sequence_number + 1);
             assert_eq!(new.modification_time.sort_key(), TIME.sort_key());
+            // The changed item and the index follow the sequence number.
+            let record = after.note_record(&n).unwrap();
+            let sequences = record[100..].chunks(8).take(items(&after).len());
+            let raised = sequences.filter(|d| u32::from(d[7]) == new.sequence_number);
+            assert_eq!(raised.count(), 1);
+            let index = IdIndex::locate(&raw).unwrap();
+            let mut same = raw.clone();
+            index.update(&mut same, &record[10..38], NOTE).unwrap();
+            assert_eq!(same, raw);
             let header = after.header().bucket_modification;
             assert_eq!(header.sort_key(), TIME.sort_key());
             let document_time = Timedate::from_bytes(&raw[HEADER_DOCUMENT_TIME..][..8]).unwrap();

@@ -1270,8 +1270,82 @@ Originalen. Eine Note öffnet Notes auch im Original nicht.
   Testdatei traf das über die Hälfte der Versuche.
 - Abgelehnt werden auch verschlüsselte, signierte, komprimierte und mehrfach
   vorhandene Felder sowie Werte außerhalb des Note-Records.
-- Andere Feldtypen, neue Felder, neue Dokumente und neue Buckets fehlen noch.
+- Andere Feldtypen, neue Felder und neue Buckets fehlen noch. Neue Dokumente:
+  Abschnitt 22.
 - `$UpdatedBy` und `$Revisions` werden nicht fortgeschrieben. Replikation und
   Volltextindex sind nicht geprüft.
 - Notes-Programme bei Prüfungen nur nacheinander starten. Parallel gestartet meldete
   eines „Shared Memory from a previous Notes/Domino run“ und brach ab.
+
+## 22. Schreiben: neue Dokumente (2026-12-22)
+
+`nsf_writer::create_document` legt ein Dokument mit Texten, Textlisten und Zahlen an.
+Auch hier entsteht immer eine neue Datei, und nur ODS 55 wird angenommen.
+
+### 22.1 Was Notes beim Anlegen ändert
+
+Vergleich einer Datei vor und nach dem Speichern über COM:
+
+- Bucket, Bucket-Karte, RRV-Eintrag und Log wie in Abschnitt 21,
+- Liste der Dokument-IDs im Superblock,
+- drei Zähler und zwei Zeiten im Dateikopf, dazu der unbekannte Zähler `0x336`,
+- das Verzeichnis der Universal-IDs.
+
+Unser Ergebnis ändert dieselben Stellen im selben Sinn. Nicht nachgebildet ist ein
+Zähler (`0x2EC`), den Notes bei jeder Sitzung erhöht.
+
+### 22.2 Verzeichnis der Universal-IDs
+
+Die Hashfunktion ergab sich aus 189 Dokumenten, denen Notes gezielt gewählte
+Universal-IDs gab. Sie trifft für **9.010 von 9.010** Einträgen aus 26 Dateien zu. In
+neun Dateien stimmt außerdem jeder Eintrag mit der Originator-ID im Note-Header überein.
+
+Dabei fiel ein Fehler in `set_field` auf: Es ließ Folgenummer und -zeit im Verzeichnis
+und die Folgenummer des Items auf dem alten Stand. Beides wird jetzt fortgeschrieben.
+
+### 22.3 Vergleich mit Notes
+
+`edit_many` legt Dokumente an und ändert dazwischen zufällig Felder, auch in den neuen
+Dokumenten. Geprüft werden Werte, Ansicht und die Suche über die Universal-ID:
+
+| Ausgangsdatei | angelegt | Werte gleich | alte Ansichtseinträge |
+|---|---:|---:|---:|
+| 120 Dokumente | 28 von 40 | 196/196 | 0 |
+| 60 davon gelöscht | 63 von 150 | 361/361 | 0 |
+| ebenso, danach `ncompact` | 7 von 80 | 112/112 | 0 |
+| zwei Lücken in der ID-Liste | 30 von 30 | 150/150 | 0 |
+
+Abgelehnt wurde nur mangels Platz im Bucket. `nfixup` fand keine Fehler. Notes legte
+danach 50 Dokumente an, löschte eines und kompaktierte; die Werte blieben gleich.
+
+Der erste Durchgang zeigte zwei falsche Werte: Listeneinträge, die nur aus einem
+Zeilenumbruch bestehen. Notes speichert sie anders; der Writer jetzt auch.
+
+`edit_sample` in Kopien von sieben vorhandenen Datenbanken:
+
+| Prüfung | Ergebnis |
+|---|---:|
+| geänderte Felder | 250 |
+| angelegte Dokumente | 113 |
+| andere Items verändert (eigener Leser) | 0 |
+| Items bytegleich zwischen Notes und Leser | 55.088 |
+| Items mit anderem Wert | 0 |
+| Dokumente über die Universal-ID gefunden | 1.271 von 1.271 |
+
+`nfixup` meldete nichts. 49 Notes öffnet Notes nicht, dieselben wie in den Originalen;
+die 83 nur vom Leser gezeigten Items sind die bekannten Objektverweise. Das jeweils
+neueste Dokument ließ sich in Notes ändern und erneut speichern.
+
+74 Tests laufen durch, darunter einer mit zufällig beschädigten Dateien. Der Leser ist
+in diesem Schritt unverändert.
+
+### 22.4 Grenzen
+
+- Es werden keine Seiten belegt. Deshalb wird abgelehnt, wenn kein Bucket Platz hat,
+  wenn die Verzeichnisseite der Universal-ID voll ist (acht von 25 Versuchen in
+  `log.nsf`) oder wenn der RRV-Bucket voll ist.
+- Feldnamen müssen in der Datenbank schon vorkommen. Namen mit `$` sind gesperrt; neue
+  Dokumente haben deshalb kein `$UpdatedBy`.
+- Datumswerte, Rich-Text, Anhänge und Antwortdokumente fehlen.
+- Eine Datenbank, die noch nie ein Dokument enthielt, wird abgelehnt.
+- Replikation und Volltextindex sind nicht geprüft.

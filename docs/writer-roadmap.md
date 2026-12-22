@@ -17,13 +17,15 @@ gleichlange Textänderung. Details: `docs/validation.md`, Abschnitte 9 und 11.
 **Nachtrag W3:** `nsf_writer::set_field` ändert Texte, Textlisten und Zahlen auf
 beliebige Länge, in einer neuen Datei und nur für ODS 55. Ansichten, `nfixup` und
 `ncompact` kommen damit zurecht (`docs/validation.md`, Abschnitt 21).
+`nsf_writer::create_document` legt neue Dokumente in vorhandenen Buckets an
+(Abschnitt 22).
 
 Nächste Schritte:
 
-1. Neue Dokumente in vorhandene Buckets schreiben: freier RRV-Eintrag, neue
-   Originator-ID, `data_note_identifier_table`.
-2. Neue Buckets anlegen: Seiten in der Allocation-Bitmap belegen, Karte erweitern.
-3. Weitere Feldtypen und Werte außerhalb des Records.
+1. Seiten in der Allocation-Bitmap belegen: neue Summary-Buckets, dann volle Seiten
+   im Verzeichnis der Universal-IDs teilen und neue RRV-Buckets anlegen.
+2. Neue Feldnamen in die Namenstabelle (BDB) eintragen.
+3. Weitere Feldtypen (Datum) und Werte außerhalb des Records.
 
 ## Was der Leser bereits über den Schreibpfad gelernt hat
 
@@ -124,8 +126,8 @@ Reader/Writer nicht geöffnet; nur Kopien in Workspace-Verzeichnissen.
   Bucket-Ende) ist geklärt und im Reader implementiert (`docs/validation.md`,
   Abschnitt 10).
 - Prüfsummen, Allocation-Bitmap, Freiplatz und Log geänderter Notes sind geklärt
-  (`docs/validation.md`, Abschnitt 21). Offen sind die Pflege der
-  `data_note_identifier_table` und das Anlegen neuer Buckets.
+  (`docs/validation.md`, Abschnitt 21), ebenso die `data_note_identifier_table` und das
+  Verzeichnis der Universal-IDs (Abschnitt 22). Offen ist das Anlegen neuer Buckets.
 - `set_field` ersetzt nur die neueste Superblock-Kopie. Notes nimmt das an; wie es bei
   einer beschädigten Kopie auf ältere zurückgreift, ist nicht geprüft.
 - Welche Notes-Version/Ods ein Writer als Ziel deklariert und wie er von Notes

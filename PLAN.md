@@ -302,5 +302,6 @@ Reihenfolge ab hier – Lesen vor Schreiben:
 3. ~~**Rich-Text- und MIME-Werte** gegen Notes vergleichen.~~ Erledigt, siehe
    `docs/validation.md`, Abschnitte 18 und 19.
 4. **Schreiben:** ~~LMBCS-Encoder, Allocation-Bitmap, Werte mit anderer Länge.~~
-   Erledigt für ODS 55, siehe `docs/validation.md`, Abschnitt 21. Danach: neue
-   Dokumente, dann neue Buckets (Reihenfolge in `docs/writer-roadmap.md`).
+   Erledigt für ODS 55, siehe `docs/validation.md`, Abschnitt 21. ~~Neue
+   Dokumente~~ in vorhandenen Buckets: Abschnitt 22. Danach: neue Buckets
+   (Reihenfolge in `docs/writer-roadmap.md`).

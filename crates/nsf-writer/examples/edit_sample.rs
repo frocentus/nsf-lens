@@ -1,14 +1,15 @@
 //! Lengthens text fields all over a database and checks with the reader that
-//! nothing else changed.
+//! nothing else changed. Can also create documents.
 //!
-//! `edit_sample <source.nsf> <new.nsf> <edits> [changed.tsv]` lists the changed
-//! fields (note ID, name) so that Notes' view of all others can be compared.
+//! `edit_sample <source.nsf> <new.nsf> <edits> [changed.tsv] [new documents]`
+//! lists the changed fields (note ID, name) so that Notes' view of all others can
+//! be compared. A new document gets the text fields of an existing one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
-use nsf_core::{Database, FieldKind};
-use nsf_writer::{edit::now, set_field, FieldValue};
+use nsf_core::{Database, FieldKind, NoteClass};
+use nsf_writer::{create_document, edit::now, set_field, FieldValue};
 
 type Items = BTreeMap<u32, Vec<(String, u16, Vec<u8>)>>;
 
@@ -37,7 +38,9 @@ fn new_file(path: &str) -> std::io::Result<std::fs::File> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 3 {
-        return Err("usage: edit_sample <source> <new file> <edits> [changed.tsv]".into());
+        return Err(
+            "usage: edit_sample <source> <new file> <edits> [changed.tsv] [documents]".into(),
+        );
     }
     let edits: usize = args[2].parse()?;
     let mut image = std::fs::read(&args[0])?;
@@ -78,7 +81,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    let create: usize = args.get(4).map_or(Ok(0), |v| v.parse())?;
+    let documents: Vec<u32> = db
+        .enumerate_notes()?
+        .notes
+        .iter()
+        .filter(|n| n.header.note_class == NoteClass(1) && !n.header.is_likely_deletion_stub())
+        .map(|n| n.rrv_identifier)
+        .collect();
+    let mut created = Vec::new();
+    for i in 0..create.min(documents.len()) {
+        let model = documents[i * documents.len() / create.min(documents.len())];
+        let mut content = BTreeMap::new();
+        for (_, name, text) in fields.iter().filter(|f| f.0 == model) {
+            content.entry(*name).or_insert(text.as_str());
+        }
+        let content: Vec<_> = content
+            .into_iter()
+            .map(|(name, text)| (name, FieldValue::Text(text)))
+            .collect();
+        match create_document(&Database::open(&image)?, &content, now()?) {
+            Ok(new) => {
+                image = new.image;
+                created.push((new.note_id, content));
+            }
+            Err(e) => *refused.entry(e.to_string()).or_default() += 1,
+        }
+    }
     let after = items(&Database::open(&image)?)?;
+    for (id, content) in &created {
+        let stored = after.get(id).ok_or("a new note is missing")?;
+        let texts = stored
+            .iter()
+            .map(|i| nsf_core::try_decode_lmbcs(&i.2).map(|t| t.replace('\0', "\n")));
+        let expected = content.iter().map(|(_, v)| match v {
+            FieldValue::Text(t) => Some((*t).to_owned()),
+            _ => None,
+        });
+        if !texts.eq(expected) {
+            return Err(format!("note {id:X} has other contents").into());
+        }
+    }
     let mut other = 0;
     for (id, old) in &before {
         let new = after.get(id).ok_or("a note is missing")?;
@@ -99,10 +142,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!(
-        "{} of {} notes, {} changed, {other} other items differ, refused {refused:?}",
+        "{} of {} notes, {} changed, {} created, {other} other items differ, refused {refused:?}",
         after.len(),
         before.len(),
-        changed.len()
+        changed.len(),
+        created.len()
     );
     Ok(())
 }

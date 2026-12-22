@@ -210,7 +210,7 @@ W1-Text-/Zahländerungen aus und schreibt eine neue ODS-55-Datei
 Das ist ein self-contained **Template-basierter** Generator – weiterhin kein
 from-zero-Serializer für Superblöcke, BDB, RRV und Bitmaps.
 
-### W3: Werte ändern
+### W3: Werte ändern und Dokumente anlegen
 
 `nsf_writer::set_field` ersetzt Texte, Textlisten und Zahlen durch Werte beliebiger
 Länge, auch mit Umlauten. Die Quelldatei bleibt unverändert, eine vorhandene Zieldatei
@@ -221,8 +221,17 @@ cargo run --release -p nsf-writer --example set_field -- quelle.nsf neu.nsf 8F6 
 ```
 
 Notes liest die Werte, Ansichten zeigen sie, `nfixup` findet keine Fehler. Das gilt für
-ODS 55 und nur, solange ein vorhandener Bucket Platz hat. Neue Felder und Dokumente
-sind noch nicht möglich. Zahlen und Grenzen: Messprotokoll, Abschnitt 21.
+ODS 55 und nur, solange ein vorhandener Bucket Platz hat.
+
+`nsf_writer::create_document` legt ein neues Dokument an:
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.nsf Form text Kunde Name text "Müller" Tags list "neu|wichtig"
+```
+
+Notes findet es in Ansichten und über seine Universal-ID und kann es weiterbearbeiten.
+Die Feldnamen müssen in der Datenbank schon vorkommen. Zahlen und Grenzen:
+Messprotokoll, Abschnitte 21 und 22.
 
 ## Notes COM als Oracle
 
@@ -248,7 +257,7 @@ Sicherheitshinweise stehen im Messprotokoll.
 ```text
 crates/nsf-core/         Bibliothek (Bytes, Header, CX, BDB, RRV, Buckets, Notes, Items, CD)
 crates/nsf-cli/          CLI `nsf-lens`
-crates/nsf-writer/       Experimentell: Roundtrip und Werte ändern (kein stabiler Writer)
+crates/nsf-writer/       Experimentell: Roundtrip, Werte ändern, Dokumente anlegen
 crates/nsf-core/examples/ Entwickler-Proben (Korpusstatistik, Hilfsdiagnosen)
 scripts/                 Inventar, Fixture-Kopie, Notes-Oracle, Feldvergleich, W0-Import/Verify
 docs/                    Messprotokoll, Formatnotizen, Writer-Roadmap
@@ -257,7 +266,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 68 Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 74 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -268,8 +277,9 @@ Varianten lief ohne Panic.
 ## Grenzen dieses Schnitts
 
 - **Kein allgemeiner NSF-Writer.** W0 importiert über die Notes-API; W1 kann die
-  decodierte In-Memory-Kopie bytegenau re-encodieren; W3 ändert vorhandene Werte. W2b erzeugt eine neue Datei aus einem eingebetteten,
-  von Notes stammenden Template. Superblöcke, BDB, RRV-Buckets, Bitmaps und freie
+  decodierte In-Memory-Kopie bytegenau re-encodieren; W3 ändert Werte und legt
+  Dokumente an. W2b erzeugt eine neue Datei aus einem eingebetteten, von Notes
+  stammenden Template. Superblöcke, BDB, RRV-Buckets, Bitmaps und freie
   Buckets werden nicht von Grund auf neu aufgebaut; W2 im engeren Sinn bleibt
   offen.
 - **Rohwerte vs. Notes-API:** Die frühere Nibble-Abweichung ist durch den

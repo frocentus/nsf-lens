@@ -8,8 +8,11 @@
 use nsf_core::{Database, Error, FieldKind, Result};
 
 pub mod container;
+pub mod create;
 pub mod edit;
+mod index;
 pub mod template;
+pub use create::{create_document, Created};
 pub use edit::{set_field, FieldValue};
 pub use template::synthetic_minimal_database;
 

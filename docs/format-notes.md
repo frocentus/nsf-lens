@@ -58,6 +58,13 @@ Konstanten sind als solche markiert.
 - Zeiten im Dateikopf: Datei-Offset 34 ist die neueste Änderungszeit aller Buckets,
   Offset `0x88` die des neuesten Dokuments. Ansichten aktualisieren sich nur, wenn
   beide mitgeführt werden.
+- Zähler im Dateikopf (Datei-Offsets): `0x46` nächste Note-ID für Dokumente, `0x4A`
+  (`u16`) freie IDs von dort bis zum Ende ihres RRV-Buckets, `0x68` benutzte RRV-
+  Einträge. `0x336` ist unbekannt; ist der Wert nicht 0, zählt Notes ihn je neuem
+  Dokument hoch und je gelöschtem herunter.
+- `data_note_identifier_table`: Liste der nicht gelöschten Dokumente. 18 Byte Kopf mit
+  `u16` Anzahl (+4), `u16` Zahl der Läufe (+6) und `41` bei +8. Danach je Lauf 5 Byte:
+  Länge − 1 (höchstens `FE`) und erste Note-ID; die IDs eines Laufs steigen um 4.
 - BDB (modern): Header 66 Byte, Signatur `01 00`, Version 2, Compression 1 (CX),
   `uncompressed_size` +6, `write_count` +10, `stored_size` +14, UNK-Anzahl +26,
   UNK-Textgröße +34, RRV-Deskriptor-Anzahl +38; Footer 12 Byte. Der dekomprimierte
@@ -134,8 +141,36 @@ in gemeinsamen Buckets.
   RRV-ID, 68-Byte-Header) und ist auf vier Byte aufgefüllt.
 - Karten mit mehreren Seiten sind unbestätigt und werden nicht gelesen.
 
+## Verzeichnis der Universal-IDs
+
+Erweiterbares Hashing in Seiten zu 4096 Byte. Aufbau und Hashfunktion sind aus
+Dateien abgeleitet; alle 9.010 geprüften Einträge passen.
+
+- Seitenkopf: `u32` Seitennummer mit `FF` im obersten Byte, `u32` 4096. In den
+  Sektoren 1 bis 7 (je 512 Byte) ersetzt ein Schreibzähler das untere Nibble des
+  ersten Bytes. Zähler und Originalnibble stehen ab +0x18, oberes Nibble zuerst.
+- Der Inhalt beginnt bei +0x20, alle Offsets darin sind relativ dazu. Seite 2 ist das
+  Verzeichnis (`u32` Blattnummern), Seite 3 der Kopf (`03 EE`, Tiefe +2, Kettenzahl 31
+  bei +3, Einträge je Blatt +8, Verzeichnisgröße +0x24). Seiten 0 bis 3 liegen
+  hintereinander, weitere Blätter anderswo.
+- Blatt: `AF 1E`, Tiefe +2, Anzahl +4, ab +8 je Kette Anfang und Ende (`u16`; Kette 0
+  ist unbenutzt), ab +0x88 Einträge zu 38 Byte: nächster, voriger, null (je `u16`),
+  Originator-ID (28 Byte), Note-ID. Bei gelöschten Notes ist Bit 31 der ID gesetzt.
+- Hash aus den vier `u32` a, b, c, d der Universal-ID (Reihenfolge wie im Note-Header):
+  `a^b^c ^ a<<20 ^ c<<8 ^ c<<16 ^ c<<24 ^ d<<12 ^ d<<20`. Die unteren Bits wählen den
+  Verzeichniseintrag. Kette = 1 + (Hash ohne die unteren *Tiefe* Bits) mod 31.
+- Neue Einträge kommen an den Anfang ihrer Kette. Notes schreibt Folgenummer und
+  -zeit auch beim Ändern einer Note fort.
+- Ein zweites, ähnliches Verzeichnis (`AF 2F`, Kopf `04 EE`) ist nicht untersucht.
+
 ## Note-Header und Items
 
+- Letztes Byte eines Item-Deskriptors: Folgenummer der Note, als das Item zuletzt
+  geändert wurde. Das Byte davor nummeriert Items mit gleichem Namen.
+- Summary-Items mit dem Typ aus der Namenstabelle haben kein Typwort (Flag `0008`);
+  bei einem anderen Typ steht es am Anfang des Werts.
+- Besteht ein Text oder Listeneintrag nur aus einem Zeilenumbruch, speichert Notes `0A`.
+  Ein einzelnes `00` liest es dort als leer.
 - Note-Signatur `04 00`. `size` +2, `rrv_identifier` +6, `note_class` +40,
   `number_of_note_items` +50, `non_summary_data_identifier` +56,
   `non_summary_data_size` +60. Moderne Notes können einen 64-Byte-Compact-Header

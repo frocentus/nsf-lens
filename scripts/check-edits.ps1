@@ -14,6 +14,13 @@ $ok = 0; $bad = 0
 foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $TruthPath).Path)) {
     $id, $field, $hex = $line.Split("`t")
     $expected = -join $(for ($i = 0; $i -lt $hex.Length; $i += 4) { [char][Convert]::ToInt32($hex.Substring($i, 4), 16) })
+    if ($field -eq '@UniversalID') {
+        # The index must lead from the universal ID to the note and back.
+        $doc = $db.GetDocumentByUNID($expected)
+        if ($doc.NoteID -eq $id -and $db.GetDocumentByID($id).UniversalID -ceq $expected) { $ok++ }
+        else { $bad++; "universal ID of $id leads to $($doc.NoteID)" }
+        continue
+    }
     $values = @($db.GetDocumentByID($id).GetItemValue($field))
     $got = if ($field -eq 'Number') { $values[0].ToString([Globalization.CultureInfo]::InvariantCulture) }
            else { ($values | ForEach-Object { ([string]$_).Replace("`r`n", "`n") }) -join [char]1 }
