@@ -297,7 +297,8 @@ Reihenfolge ab hier – Lesen vor Schreiben:
 1. ~~**`$FILE`-Anhänge** lesen, inklusive Huffman/LZ1.~~ Erledigt, siehe
    `docs/validation.md`, Abschnitt 17. Die als `not_a_note_record` gemeldeten
    RRV-Einträge sind Objekte (Signatur `0x001B`).
-2. **Non-Summary-Buckets** (Slot-Adresse `0x81……`), Testfall `alog4.ntf`.
+2. ~~**Non-Summary-Buckets** (Slot-Adresse `0x81……`), Testfall `alog4.ntf`.~~
+   Erledigt, siehe `docs/validation.md`, Abschnitt 20.
 3. ~~**Rich-Text- und MIME-Werte** gegen Notes vergleichen.~~ Erledigt, siehe
    `docs/validation.md`, Abschnitte 18 und 19.
 4. **Schreiben:** LMBCS-Encoder, danach W2 weiter. Die Suche nach der

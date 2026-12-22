@@ -15,7 +15,7 @@ use crate::item::{
 use crate::lmbcs::try_decode_lmbcs;
 use crate::mime::{decode_transfer, Collector, MimeContent, MimeEntity, MimeError, MimePart};
 use crate::note::NoteHeader;
-use crate::reader::{slice, u16_at};
+use crate::reader::{slice, u16_at, u32_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
     select_freshest, SummaryBucketDescriptor, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN,
@@ -28,6 +28,17 @@ const SUMMARY_DESCRIPTOR_LEN: usize = 14;
 const SUMMARY_RESIDENT_PREFIX: usize = 224;
 const SUMMARY_PAGE_HEADER_LEN: usize = 250;
 const SUMMARY_DESCRIPTORS_PER_PAGE: usize = 567;
+/// The non-summary bucket map follows the summary map in the superblock body:
+/// one page with a 70-byte prefix and six bytes per bucket.
+const NON_SUMMARY_PAGE_START: usize = 8206;
+const NON_SUMMARY_PAGE_LEN: usize = 8198;
+const NON_SUMMARY_PREFIX: usize = 70;
+const NON_SUMMARY_DESCRIPTOR_LEN: usize = 6;
+/// Marks a non-summary identifier that names a bucket (low 24 bits, from 1)
+/// and a slot (bits 24 to 30, from 1) instead of a page or an offset.
+const NON_SUMMARY_SLOT_FLAG: u32 = 0x8000_0000;
+/// Header of a non-summary object, in front of the item values.
+const NON_SUMMARY_HEADER_LEN: usize = 0x44;
 pub const MAX_WITHHELD_DETAIL: usize = 10_000;
 
 pub struct Database {
@@ -36,6 +47,8 @@ pub struct Database {
     bdb_cache: OnceLock<std::result::Result<Option<Bdb>, Error>>,
     /// RRV identifier → byte offset of records that have their own pages.
     file_positions: OnceLock<BTreeMap<u32, u64>>,
+    /// File offsets of the non-summary buckets in the order of their numbers.
+    non_summary_buckets: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -215,6 +228,7 @@ pub struct Inspection {
     pub freshest_superblock: Option<SuperblockCopy>,
     pub superblock_body_bytes: Option<usize>,
     pub summary_bucket_descriptors: Option<usize>,
+    pub non_summary_buckets: usize,
     pub bdb: Option<Bdb>,
     pub rrv_buckets: Vec<u64>,
     pub valid_rrv_buckets: usize,
@@ -222,6 +236,47 @@ pub struct Inspection {
     pub enumeration: Option<EnumerationSummary>,
     pub status: ContainerStatus,
     pub diagnostics: Vec<String>,
+}
+
+/// Bucket offsets from the superblock body. Only a map of one page has been
+/// seen, so larger ones are reported instead of guessed.
+fn parse_non_summary_bucket_map(
+    body: &[u8],
+    count: usize,
+    pages: u32,
+    offset: u64,
+) -> Result<Vec<u64>> {
+    let table = NON_SUMMARY_PREFIX + count.saturating_mul(NON_SUMMARY_DESCRIPTOR_LEN);
+    if pages != 1 || table > NON_SUMMARY_PAGE_LEN {
+        return Err(Error::BadField {
+            structure: "non-summary bucket map",
+            offset,
+            field: "descriptor pages",
+            detail: format!("{count} buckets on {pages} pages are not supported"),
+        });
+    }
+    let start = NON_SUMMARY_PAGE_START + NON_SUMMARY_PREFIX;
+    let end = NON_SUMMARY_PAGE_START + table;
+    let map = body.get(start..end).ok_or(Error::TooShort {
+        structure: "non-summary bucket map",
+        offset,
+        needed: end,
+        available: body.len(),
+    })?;
+    Ok(map
+        .chunks_exact(NON_SUMMARY_DESCRIPTOR_LEN)
+        .map(|d| u64::from(u32_at(d, 0)) << 8)
+        .collect())
+}
+
+/// The slot a non-summary identifier with [`NON_SUMMARY_SLOT_FLAG`] names.
+fn non_summary_slot<'a>(bytes: &'a [u8], buckets: &[u64], id: u32) -> Option<&'a [u8]> {
+    let number = (id & 0x00FF_FFFF) as usize;
+    let slot = ((id >> 24) & 0x7F) as u16;
+    let offset = *buckets.get(number.checked_sub(1)?)?;
+    let bucket = bytes.get(usize::try_from(offset).ok()?..)?;
+    let (value, _) = Bucket::parse(bucket, offset).ok()?.slot(slot).ok()?;
+    Some(value)
 }
 
 impl Database {
@@ -232,15 +287,15 @@ impl Database {
             header,
             bdb_cache: OnceLock::new(),
             file_positions: OnceLock::new(),
+            non_summary_buckets: Vec::new(),
         };
         // Bucket payloads from current Notes clients have a nibble-checksum
         // layer. Decode a private copy before any bucket, RRV or note reader
         // sees the bytes. Invalid buckets are left untouched; structural
         // validation still happens later in the normal readers.
-        if let Ok(offsets) = db.summary_bucket_offsets() {
-            for offset in offsets {
-                let _ = crate::bucket::descramble_bucket_nibbles(&mut db.bytes, offset);
-            }
+        db.non_summary_buckets = db.read_non_summary_bucket_map().unwrap_or_default();
+        for offset in db.nibble_bucket_offsets().unwrap_or_default() {
+            let _ = crate::bucket::descramble_bucket_nibbles(&mut db.bytes, offset);
         }
         Ok(db)
     }
@@ -377,6 +432,32 @@ impl Database {
             .into_iter()
             .map(|fp| u64::from(fp) << 8)
             .collect())
+    }
+
+    /// File offsets of the non-summary buckets; bucket 1 comes first. Empty
+    /// if there are none or their map is not supported.
+    pub fn non_summary_bucket_offsets(&self) -> &[u64] {
+        &self.non_summary_buckets
+    }
+
+    /// File offsets of all buckets that carry the nibble layer.
+    pub fn nibble_bucket_offsets(&self) -> Result<Vec<u64>> {
+        let mut offsets = self.summary_bucket_offsets()?;
+        offsets.extend(self.non_summary_buckets.iter().filter(|&&o| o != 0));
+        Ok(offsets)
+    }
+
+    fn read_non_summary_bucket_map(&self) -> Result<Vec<u64>> {
+        let Some(sb) = self.freshest_superblock()? else {
+            return Ok(Vec::new());
+        };
+        let count = sb.header.number_of_non_summary_buckets as usize;
+        let pages = sb.header.non_summary_descriptor_pages;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let body = self.superblock_body(&sb)?;
+        parse_non_summary_bucket_map(&body, count, pages, sb.file_offset)
     }
 
     /// Decode the summary-bucket descriptors of the freshest superblock,
@@ -865,8 +946,8 @@ impl Database {
                 return (Some(nsid - table_end), record.get(nsid..nsid + nssize));
             }
             if let Some(obj) = self.non_summary_object(note) {
-                if obj.len() >= 0x44 {
-                    let payload = &obj[0x44..];
+                if obj.len() >= NON_SUMMARY_HEADER_LEN {
+                    let payload = &obj[NON_SUMMARY_HEADER_LEN..];
                     if let Some(total) = declared_item_bytes(record, n, header_len) {
                         // The object may end in unused bytes; Notes leaves 68 of
                         // them after sealing a small note. The flags decide when
@@ -1088,7 +1169,8 @@ impl Database {
     }
 
     /// Return the complete non-summary object only if its own header agrees
-    /// with the note's identifier and size.
+    /// with the note's identifier and size. It has pages of its own or, in
+    /// databases of older versions, a slot in a non-summary bucket.
     pub fn non_summary_object(&self, note: &ResolvedNote) -> Option<&[u8]> {
         if self.header.uses_byte_positions() {
             return None;
@@ -1098,8 +1180,13 @@ impl Database {
         if id == 0 || size < 10 {
             return None;
         }
-        let off = usize::try_from(u64::from(id) << 8).ok()?;
-        let obj = self.bytes.get(off..off.checked_add(size)?)?;
+        let obj = if id & NON_SUMMARY_SLOT_FLAG != 0 {
+            // The slot is padded to four bytes.
+            non_summary_slot(&self.bytes, &self.non_summary_buckets, id)?.get(..size)?
+        } else {
+            let off = usize::try_from(u64::from(id) << 8).ok()?;
+            self.bytes.get(off..off.checked_add(size)?)?
+        };
         let header_size = u32::from_le_bytes(obj[2..6].try_into().ok()?) as usize;
         let header_rrv = u32::from_le_bytes(obj[6..10].try_into().ok()?);
         if obj[0..2] != [0x10, 0x00] || header_size != size || header_rrv != note.rrv_identifier {
@@ -1292,6 +1379,9 @@ impl Database {
                 Err(e) => diagnostics.push(format!("superblock body: {e}")),
             }
         }
+        if let Err(e) = self.read_non_summary_bucket_map() {
+            diagnostics.push(format!("non-summary bucket map: {e}"));
+        }
         let bdb = match self.bucket_descriptor_block() {
             Ok(v) => v,
             Err(e) => {
@@ -1353,6 +1443,7 @@ impl Database {
             freshest_superblock: freshest,
             superblock_body_bytes,
             summary_bucket_descriptors,
+            non_summary_buckets: self.non_summary_buckets.len(),
             bdb,
             rrv_buckets,
             valid_rrv_buckets,
@@ -1380,6 +1471,52 @@ mod tests {
             header: NoteHeader::parse_modern(&b).unwrap(),
             slot_len: Some(size),
         }
+    }
+
+    #[test]
+    fn non_summary_buckets_are_found_through_the_map() {
+        let mut body = vec![0u8; NON_SUMMARY_PAGE_START + NON_SUMMARY_PAGE_LEN];
+        for (k, page) in [0x2F0u32, 0x410].into_iter().enumerate() {
+            let at = NON_SUMMARY_PAGE_START + NON_SUMMARY_PREFIX + k * NON_SUMMARY_DESCRIPTOR_LEN;
+            body[at..at + 4].copy_from_slice(&page.to_le_bytes());
+        }
+        let map = |count, pages| parse_non_summary_bucket_map(&body, count, pages, 0);
+        assert_eq!(map(2, 1).unwrap(), [0x2_F000, 0x4_1000]);
+        assert!(map(2, 2).is_err());
+        assert!(map(1355, 1).is_err());
+        assert!(parse_non_summary_bucket_map(&body[..8300], 5, 1, 0).is_err());
+    }
+
+    #[test]
+    fn non_summary_slots_are_read_within_bounds() {
+        // The second bucket, at 0x100, holds "first" and "second".
+        let mut file = vec![0u8; 0x100 + 512];
+        let b = &mut file[0x100..];
+        b[0..2].copy_from_slice(&[2, 0x42]);
+        b[6..10].copy_from_slice(&512u32.to_le_bytes());
+        b[44..48].copy_from_slice(&2u32.to_le_bytes());
+        b[50..54].copy_from_slice(&4u32.to_le_bytes());
+        b[100..111].copy_from_slice(b"firstsecond");
+        for (slot, (at, len)) in [(100u16, 5u16), (105, 6)].into_iter().enumerate() {
+            let e = 512 - 4 - 4 * (slot + 1);
+            b[e..e + 2].copy_from_slice(&at.to_le_bytes());
+            b[e + 2..e + 4].copy_from_slice(&len.to_le_bytes());
+        }
+        let buckets = [0, 0x100];
+        let slot = |id| non_summary_slot(&file, &buckets, id);
+        assert_eq!(slot(0x8100_0002), Some(&b"first"[..]));
+        assert_eq!(slot(0x8200_0002), Some(&b"second"[..]));
+        // No such slot, no bucket at this offset, no such bucket number.
+        for id in [
+            0x8000_0002,
+            0x8300_0002,
+            0x8100_0001,
+            0x8100_0000,
+            0xFFFF_FFFF,
+        ] {
+            assert_eq!(slot(id), None);
+        }
+        assert_eq!(non_summary_slot(&file, &[0x10_0000], 0x8100_0001), None);
     }
 
     #[test]

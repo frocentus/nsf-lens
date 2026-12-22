@@ -126,6 +126,10 @@ Notes, und alle **2.761** von Notes als DXL exportierten Bilder sind bytegleich.
 Texte unterscheiden sich höchstens in Leerzeichen, Tabulatoren und Umbrüchen
 (Abschnitt 19).
 
+Rohwerte aller Typen und Notes-Klassen: **152.258 Items** aus 9.042 Notes in 25
+Datenbanken sind bytegleich mit Notes, keines weicht ab. Auch die in `alog4.ntf`
+zuvor ungelesenen Werte sind dabei (Abschnitt 20).
+
 ### Ursache der früheren Roh-/API-Abweichung: Nibble-Schicht geklärt
 
 Die zuvor offenen „gekippten Bits“ waren eine **Bucket-Nibble-Kodierung**: In
@@ -239,7 +243,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 59 Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 61 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -266,8 +270,9 @@ Varianten lief ohne Panic.
   gezeigten Felder validiert, aber keine vollständige Notes-Formula-Engine.
 - **Text:** LMBCS wird nach UTF-8 decodiert (Abschnitt 16.2 im Messprotokoll).
   Formelwerte werden weiterhin nur als Kennung ausgegeben. Der Writer kann noch kein LMBCS erzeugen.
-- **Non-Summary-Buckets:** Werte mit Slot-Adresse (`0x81……`, bisher nur in
-  `alog4.ntf`, ODS 43) werden als `value_in_non_summary` gemeldet, nicht gelesen.
+- **Non-Summary-Buckets** (ODS 43): Gelesen wird eine einseitige Bucket-Karte.
+  Mehrseitige Karten (sehr große alte Dateien) kommen in den Testdaten nicht vor;
+  `inspect` meldet sie, und die betroffenen Werte gelten als ungelesen.
 - **Anhänge:** Verschlüsselte Dateien werden als solche gemeldet, nicht gelesen.
   Das ältere Objektformat (Signatur `0x0007`, vor ODS 43) wird nicht extrahiert.
 - **Rich-Text:** Ausgegeben werden Text, Bilder und Dateiverweise. Schriftstile,

@@ -1130,3 +1130,53 @@ vier Testdateien und 20.000 beschädigte CD-Ströme, 0 Panics.
 
 - Stile, Links, Abschnitte und alte Notes-Bitmaps (`0x95` bis `0x98`) werden nicht
   ausgewertet.
+
+## 20. Non-Summary-Buckets und Rohwerte aller Items (2026-12-22)
+
+### 20.1 Befund
+
+In `alog4.ntf` fehlten Werte von 13 Notes. Sie liegen in einem Non-Summary-Bucket;
+die Adresse nennt Bucket und Slot statt einer Seite. Unter 148 lokalen Dateien
+haben sieben weitere HCL-Vorlagen (alle ODS 43) solche Buckets, zusammen sind es
+46. Sie wurden als Testdaten kopiert. Alle 163 Slot-Adressen führen zu einem
+Objekt mit passender Größe und RRV-ID.
+
+Notes 14.5 legt solche Buckets beim Zurückstufen (`ncompact -c -R`) auf ODS 43
+nicht an. Eine Datei mit mehrseitiger Bucket-Karte ließ sich deshalb nicht
+erzeugen; dieser Fall wird gemeldet und nicht geraten.
+
+### 20.2 Rohwerte aller Items
+
+`scripts/items-raw-oracle.ps1` hasht jeden Itemwert so, wie Notes ihn im Speicher
+hält. Das deckt auch Formeln, Aktionen und andere Typen ab, die der bisherige
+Wertevergleich überspringt, und alle Notes-Klassen.
+
+| Prüfung | Ergebnis |
+|---|---:|
+| Datenbanken | 25 |
+| verglichene Notes | 9.042 |
+| Items bytegleich | 152.258 |
+| Items mit anderem Wert | 0 |
+| nur in Notes vorhanden | 0 |
+| nur vom Leser gezeigt | 164 |
+
+Die 164 Items sind Objektverweise, die Notes ausblendet (in den neuen Dateien alle
+`$ViewContainer`). 51 Notes öffnet Notes nicht.
+
+Der Vergleich zeigte einen kleinen Fehler: Bei Typen ohne eigene Behandlung blieb
+das Typwort am Wert. Betroffen waren sechs Items mit übersetztem LotusScript
+(`0x0014`) und Platzhalter ohne Wert (`0x0000`). `export` gab deshalb 1.227 leere
+Felder als `00 00` aus; sie sind jetzt leer.
+
+### 20.3 Weitere Prüfungen
+
+- Rich-Text der sieben neuen Dateien: 353/353 Items mit gleichen CD-Records, Text
+  in acht Items mit Tabellen nur im Leerraum verschieden; 62/62 Bilder bytegleich.
+  Auch in `alog4.ntf` werden jetzt alle Rich-Text-Items gelesen und stimmen überein.
+- Von 8.863 Notes des bisherigen Korpus ändern sich nur die 13 aus `alog4.ntf` und
+  die oben genannten leeren Felder. Werte (568, 333, 190) und MIME sind
+  unverändert.
+- Der Writer schreibt die Nibble-Schicht auch für diese Buckets zurück: 28 von 28
+  lesbaren Dateien sind nach dem Roundtrip bytegleich.
+- Robustheit: 684 Fälle im Korpus, 266 mit den neuen Dateien, 152 mit den früheren
+  Testdateien, 0 Panics.

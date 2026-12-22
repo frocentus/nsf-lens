@@ -79,6 +79,22 @@ empirisch (aus der Sherlock-Baseline übernommen):
   Bits 16–19 aus Nachbar-Dekriptoren. Akzeptiert wird nur eine Note, deren
   RRV-Kennung exakt der erwarteten entspricht.
 
+## Non-Summary-Buckets
+
+ODS-43-Dateien legen Non-Summary-Objekte oft nicht auf eigenen Seiten ab, sondern
+in gemeinsamen Buckets.
+
+- Hat `non_summary_data_identifier` Bit 31 gesetzt, ist es eine Slot-Adresse:
+  Bits 0–23 Bucketnummer ab 1, Bits 24–30 Slotnummer ab 1.
+- Die Karte steht im Superblock-Body bei 8206, nach der Seite der Summary-Karte:
+  70 Byte Vorspann, dann je Bucket 6 Byte (`u32` Seitennummer, zwei Bytes
+  Freiplatz). Anzahl und Seitenzahl nennt der Superblock-Header (+18, +74).
+- Aufbau, Slot-Tabelle und Nibble-Schicht sind wie bei Summary-Buckets; beobachtet
+  wurden nur Buckets mit 32 KB.
+- Der Slot enthält dasselbe Objekt wie sonst eine eigene Seite (`10 00`, Größe,
+  RRV-ID, 68-Byte-Header) und ist auf vier Byte aufgefüllt.
+- Karten mit mehreren Seiten sind unbestätigt und werden nicht gelesen.
+
 ## Note-Header und Items
 
 - Note-Signatur `04 00`. `size` +2, `rrv_identifier` +6, `note_class` +40,

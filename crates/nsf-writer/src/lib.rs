@@ -20,7 +20,7 @@ fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -
     Ok(changed)
 }
 
-/// Re-encode the nibble layer of all summary buckets in a decoded database.
+/// Re-encode the nibble layer of all buckets in a decoded database.
 ///
 /// The decoded buffer kept by [`Database`] still carries the bucket key
 /// nibble in the low half of byte `0x42` of every bucket's first block. It is
@@ -28,7 +28,7 @@ fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -
 /// that key; `Some(n)` forces a nibble (for controlled compatibility tests).
 pub fn reencode_nibble_layer(db: &Database, forced_key: Option<u8>) -> Result<Vec<u8>> {
     let mut out = db.bytes().to_vec();
-    let offsets = db.summary_bucket_offsets()?;
+    let offsets = db.nibble_bucket_offsets()?;
     encode_buckets(&mut out, &offsets, forced_key)?;
     Ok(out)
 }
@@ -116,7 +116,7 @@ pub fn edit_text_field_same_length(
     }
     let mut out = db.bytes().to_vec();
     out[offset..offset + len].copy_from_slice(new_value.as_bytes());
-    let offsets = db.summary_bucket_offsets()?;
+    let offsets = db.nibble_bucket_offsets()?;
     encode_buckets(&mut out, &offsets, None)?;
     Ok(out)
 }
@@ -213,7 +213,7 @@ pub fn edit_number_field(
     })?;
     let mut out = db.bytes().to_vec();
     out[offset..offset + len].copy_from_slice(&new_value.to_le_bytes());
-    let offsets = db.summary_bucket_offsets()?;
+    let offsets = db.nibble_bucket_offsets()?;
     encode_buckets(&mut out, &offsets, None)?;
     Ok(out)
 }

@@ -716,10 +716,11 @@ fn print_inspection(path: &Path, i: &Inspection) {
             .unwrap_or_default()
     );
     println!(
-        "Summary bucket descriptors: {}",
+        "Summary bucket descriptors: {} | non-summary buckets: {}",
         i.summary_bucket_descriptors
             .map(|n| n.to_string())
-            .unwrap_or_else(|| "unavailable".into())
+            .unwrap_or_else(|| "unavailable".into()),
+        i.non_summary_buckets
     );
     if let Some(bdb) = &i.bdb {
         println!(

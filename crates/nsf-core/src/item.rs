@@ -132,6 +132,9 @@ pub struct NoteItem<'a> {
     unpacked: OnceLock<Option<Vec<u8>>>,
 }
 
+/// TYPE_SEAL2, the highest type of class 0 ("not computable").
+const LAST_CLASS_0_TYPE: u16 = 0x001F;
+
 fn is_empty_type_word(v: u16) -> bool {
     matches!(
         v,
@@ -178,7 +181,9 @@ impl<'a> NoteItem<'a> {
             return None;
         }
         let w = u16_at(self.value, 0);
-        FieldKind::from_type_word(w).map(|_| w)
+        // Types of class 0 have no kind of their own here, among them the
+        // zero word of a placeholder and compiled LotusScript (0x0014).
+        (w <= LAST_CLASS_0_TYPE || FieldKind::from_type_word(w).is_some()).then_some(w)
     }
 
     /// The value without type word, decompressed if necessary. Empty if a
@@ -969,6 +974,12 @@ mod tests {
         let it = &w.items[0];
         assert_eq!(it.type_word(), Some(0x0500));
         assert_eq!(it.render(FieldKind::Unknown), "hello");
+        // Known only by number, and a placeholder without a value.
+        let code = NoteItem::new(1, 0, &[0x14, 0, 7, 8, 9]);
+        assert_eq!(code.data(), [7, 8, 9]);
+        let placeholder = NoteItem::new(1, ITEM_PLACEHOLDER, &[0, 0]);
+        assert!(placeholder.data().is_empty());
+        assert_eq!(placeholder.render(FieldKind::Number), "");
     }
 
     fn record_with(items: &[(u16, u16, &[u8])]) -> Vec<u8> {
