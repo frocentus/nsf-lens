@@ -2,14 +2,14 @@
 //!
 //! An extendible hash table in 4096-byte pages: a directory of leaf pages,
 //! selected by the low bits of the hash, and in every leaf 31 doubly linked
-//! chains. Each entry repeats the originator ID of its note. Layout and hash
-//! function were derived from files written by Notes.
+//! chains. Each entry repeats the originator ID of its note. A table outside
+//! the index says where its pages are. Layout and hash function were derived
+//! from files written by Notes.
 
-use std::collections::BTreeMap;
+use nsf_core::{Error, Result, RrvIter, RrvLocation};
 
-use nsf_core::{Error, Result};
-
-use crate::edit::{damaged, put_u16, put_u32, u16_of, u32_of};
+use crate::edit::{damaged, put_u16, put_u32, u16_of, u32_of, Image};
+use crate::pages::PAGE as FILE_PAGE;
 
 const PAGE: usize = 4096;
 const SECTOR: usize = 512;
@@ -20,13 +20,28 @@ const NIBBLES: usize = 0x18;
 const BODY: usize = 0x20;
 const LEAF: [u8; 2] = [0xAF, 0x1E];
 const HEADER: [u8; 2] = [0x03, 0xEE];
-const DIRECTORY_PAGE: u32 = 2;
-const HEADER_PAGE: u32 = 3;
+const DIRECTORY_PAGE: usize = 2;
+const HEADER_PAGE: usize = 3;
 
+const DEPTH: usize = 2;
 const COUNT: usize = 4;
 const CHAINS: usize = 8;
 const ENTRIES: usize = 0x88;
 const ENTRY: usize = 38;
+/// In the body of the header page. Databases with attachments have a second
+/// index of this kind, whose keys are shorter.
+const HEADER_KEY_SIZE: usize = 4;
+const KEY_SIZE: usize = 16;
+const HEADER_DIRECTORY: usize = 0x20;
+const HEADER_DIRECTORY_SIZE: usize = 0x24;
+
+/// The table of pages: a signature, its size, and an array of positions.
+const TABLE: [u8; 2] = [0x1B, 0x00];
+const TABLE_SIZE: usize = 2;
+const TABLE_COUNT: usize = 0x10B;
+const TABLE_CAPACITY: usize = 0x10F;
+const TABLE_ENTRIES: usize = 0x113;
+const TABLE_ENTRY: usize = 12;
 
 /// Universal ID, sequence number and sequence time.
 pub(crate) const ORIGINATOR_ID: usize = 28;
@@ -59,13 +74,19 @@ fn swap_nibbles(page: &mut [u8], store: bool) {
 
 /// Where the pages of the index are.
 pub(crate) struct IdIndex {
-    leaves: BTreeMap<u32, usize>,
+    /// ID and file offset of the table of pages.
+    table_id: u32,
+    table: usize,
+    /// File offset of every page.
+    pages: Vec<usize>,
+    /// Page number of the leaf for every value of the low hash bits.
     directory: Vec<u32>,
     capacity: usize,
 }
 
 /// A decoded leaf page and the chain that belongs to one universal ID.
 struct Leaf {
+    number: u32,
     offset: usize,
     page: Vec<u8>,
     chain: usize,
@@ -102,86 +123,147 @@ impl Leaf {
         Err(damaged(self.offset, "universal ID index", "broken chain"))
     }
 
-    fn write(mut self, file: &mut [u8]) {
-        swap_nibbles(&mut self.page, true);
-        file[self.offset..self.offset + PAGE].copy_from_slice(&self.page);
+    /// Add an entry at the head of the chain, as Notes does.
+    fn push(&mut self, originator_id: &[u8], note: &[u8]) -> Result<()> {
+        let chain = self.chain;
+        let body = self.body();
+        let count = u16_of(body, COUNT);
+        let new = ENTRIES + count * ENTRY;
+        let head = u16_of(body, chain);
+        let entry = &mut body[new..new + ENTRY];
+        entry.fill(0);
+        put_u16(entry, 0, head, "chain")?;
+        entry[6..6 + ORIGINATOR_ID].copy_from_slice(&originator_id[..ORIGINATOR_ID]);
+        entry[34..38].copy_from_slice(&note[..4]);
+        put_u16(body, chain, new, "chain")?;
+        // The old head, or the end of an empty chain, points back.
+        let back = if head == 0 { chain + 2 } else { head + 2 };
+        put_u16(body, back, new, "chain")?;
+        put_u16(body, COUNT, count + 1, "count")
+    }
+
+    fn write(self, file: &mut [u8]) {
+        write_page(file, self.offset, self.page);
     }
 }
 
+fn read_page(file: &[u8], offset: usize) -> Vec<u8> {
+    let mut page = file[offset..offset + PAGE].to_vec();
+    swap_nibbles(&mut page, false);
+    page
+}
+
+fn write_page(file: &mut [u8], offset: usize, mut page: Vec<u8>) {
+    swap_nibbles(&mut page, true);
+    file[offset..offset + PAGE].copy_from_slice(&page);
+}
+
+/// Place of a hash value's chain in a leaf.
+fn chain(hash: u32, depth: usize) -> usize {
+    CHAINS + 4 * (1 + (hash & (u32::MAX << depth)) as usize % 31)
+}
+
 impl IdIndex {
-    pub(crate) fn locate(file: &[u8]) -> Result<Self> {
-        let is_page = |at: usize, number: u32| {
-            file.get(at..at + PAGE)
-                .is_some_and(|p| u32_of(p, 0) == 0xFF00_0000 | number && u32_of(p, 4) == 4096)
-        };
-        let (mut leaves, mut header) = (BTreeMap::new(), None);
-        for at in (0..file.len().saturating_sub(PAGE - 1)).step_by(256) {
-            let page = &file[at..at + PAGE];
-            if page[3] != 0xFF || u32_of(page, 4) as usize != PAGE {
-                continue;
-            }
-            let number = u32_of(page, 0) & 0x00FF_FFFF;
-            let twice = match page[BODY..BODY + 2] {
-                [a, b] if [a, b] == LEAF => leaves.insert(number, at).is_some(),
-                [a, b] if [a, b] == HEADER && number == HEADER_PAGE => header.replace(at).is_some(),
-                _ => false,
-            };
-            if twice {
-                return Err(unsupported(format!("page {number} exists twice")));
+    pub(crate) fn locate(image: &Image<'_>) -> Result<Self> {
+        let file = &image.bytes[..];
+        let mut found = None;
+        for (&offset, bucket) in &image.rrv {
+            for entry in RrvIter::new(bucket, offset)?.1 {
+                let RrvLocation::FilePosition {
+                    file_position_pages,
+                } = entry.location
+                else {
+                    continue;
+                };
+                let table = file_position_pages as usize * FILE_PAGE;
+                let Some(pages) = Self::pages(file, table) else {
+                    continue;
+                };
+                if found
+                    .replace((entry.rrv_identifier, table, pages))
+                    .is_some()
+                {
+                    return Err(unsupported("exists twice"));
+                }
             }
         }
-        // The first four pages lie next to each other.
-        let missing = || unsupported("not found");
-        let header = header.ok_or_else(missing)?;
-        let directory = header.checked_sub(PAGE).ok_or_else(missing)?;
-        if !is_page(directory, DIRECTORY_PAGE) {
-            return Err(missing());
-        }
-        let body = &file[header + BODY..header + PAGE];
-        let (depth, chains) = (usize::from(body[2]), body[3]);
-        let size = u32_of(body, 0x24) as usize;
+        let (table_id, table, pages) = found.ok_or_else(|| unsupported("not found"))?;
+
+        let body = &file[pages[HEADER_PAGE] + BODY..][..PAGE - BODY];
+        let (depth, chains) = (usize::from(body[DEPTH]), body[3]);
+        let size = u32_of(body, HEADER_DIRECTORY_SIZE) as usize;
         if chains != 31
-            || u32_of(body, 0x20) != DIRECTORY_PAGE
+            || u32_of(body, HEADER_DIRECTORY) as usize != DIRECTORY_PAGE
             || depth > 15
             || size != 1 << depth
-            || BODY + 4 * size > SECTOR
+            || BODY + 4 * size > PAGE
         {
             return Err(unsupported("directory of unknown layout"));
         }
+        let directory = read_page(file, pages[DIRECTORY_PAGE]);
         let index = Self {
+            table_id,
+            table,
             directory: (0..size)
-                .map(|i| u32_of(file, directory + BODY + 4 * i))
+                .map(|i| u32_of(&directory, BODY + 4 * i))
                 .collect(),
-            leaves,
             capacity: u16_of(body, 8),
+            pages,
         };
-        if index.capacity > (PAGE - BODY - ENTRIES) / ENTRY {
+        if index.capacity == 0 || index.capacity > (PAGE - BODY - ENTRIES) / ENTRY {
             return Err(unsupported("leaf pages of unknown size"));
         }
         Ok(index)
+    }
+
+    /// Read the table of pages at `table`, if it is the one of this index.
+    fn pages(file: &[u8], table: usize) -> Option<Vec<usize>> {
+        let head = file.get(table..table.checked_add(TABLE_ENTRIES)?)?;
+        let count = u32_of(head, TABLE_COUNT) as usize;
+        let capacity = u32_of(head, TABLE_CAPACITY) as usize;
+        let size = TABLE_ENTRIES.checked_add(capacity.checked_mul(TABLE_ENTRY)?)?;
+        if head[..2] != TABLE
+            || u32_of(head, TABLE_SIZE) as usize != size
+            || !(HEADER_PAGE + 1..=capacity).contains(&count)
+        {
+            return None;
+        }
+        let entries = file.get(table + TABLE_ENTRIES..table.checked_add(size)?)?;
+        let pages: Vec<usize> = entries
+            .chunks_exact(TABLE_ENTRY)
+            .take(count)
+            .map(|e| u32_of(e, 0) as usize * FILE_PAGE)
+            .collect();
+        let complete = pages.iter().enumerate().all(|(number, &at)| {
+            file.get(at..at + PAGE).is_some_and(|p| {
+                u32_of(p, 0) as usize == 0xFF00_0000 | number && u32_of(p, 4) as usize == PAGE
+            })
+        });
+        let header = pages[HEADER_PAGE] + BODY;
+        let ours = |body: &[u8]| body[..2] == HEADER && u16_of(body, HEADER_KEY_SIZE) == KEY_SIZE;
+        (complete && ours(&file[header..])).then_some(pages)
     }
 
     fn leaf(&self, file: &[u8], unid: &[u8]) -> Result<Leaf> {
         let hash = hash(unid);
         let number = self.directory[hash as usize & (self.directory.len() - 1)];
         let offset = *self
-            .leaves
-            .get(&number)
+            .pages
+            .get(number as usize)
             .ok_or_else(|| unsupported(format!("page {number} is missing")))?;
-        let mut page = file[offset..offset + PAGE].to_vec();
-        swap_nibbles(&mut page, false);
-        let depth = u16_of(&page, BODY + 2);
-        if depth > 15 || 1 << depth > self.directory.len() {
-            return Err(damaged(offset, "universal ID index", "impossible depth"));
+        let page = read_page(file, offset);
+        let depth = u16_of(&page, BODY + DEPTH);
+        if page[BODY..BODY + 2] != LEAF || depth > 15 || 1 << depth > self.directory.len() {
+            return Err(damaged(offset, "universal ID index", "impossible leaf"));
         }
         if u16_of(&page, BODY + COUNT) > self.capacity {
             return Err(damaged(offset, "universal ID index", "too many entries"));
         }
-        let chain = 1 + (hash & (u32::MAX << depth)) as usize % 31;
         Ok(Leaf {
+            number,
             offset,
             page,
-            chain: CHAINS + 4 * chain,
+            chain: chain(hash, depth),
         })
     }
 
@@ -190,43 +272,141 @@ impl IdIndex {
     }
 
     /// Add a note that is not in the index yet.
-    pub(crate) fn insert(&self, file: &mut [u8], originator_id: &[u8], note: u32) -> Result<()> {
-        let mut leaf = self.leaf(file, &originator_id[..16])?;
-        if leaf.find(&originator_id[..16])?.is_some() {
-            return Err(unsupported("the universal ID is already in use"));
+    pub(crate) fn insert(
+        &mut self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+    ) -> Result<()> {
+        loop {
+            let mut leaf = self.leaf(&image.bytes, &originator_id[..16])?;
+            if leaf.find(&originator_id[..16])?.is_some() {
+                return Err(unsupported("the universal ID is already in use"));
+            }
+            if u16_of(leaf.body(), COUNT) < self.capacity {
+                leaf.push(originator_id, &note.to_le_bytes())?;
+                leaf.write(&mut image.bytes);
+                return Ok(());
+            }
+            self.split(image, leaf)?;
         }
-        let chain = leaf.chain;
+    }
+
+    /// Distribute the entries of a full leaf over two, by one more bit of
+    /// their hash values.
+    fn split(&mut self, image: &mut Image<'_>, mut leaf: Leaf) -> Result<()> {
+        let depth = u16_of(leaf.body(), DEPTH);
+        if 1 << depth == self.directory.len() {
+            self.double_directory(&mut image.bytes)?;
+        }
+        let number = self.pages.len() as u32;
+        let offset = image.allocate(PAGE)?;
+        self.add_page(image, offset)?;
+
+        let old = leaf.page.clone();
         let body = leaf.body();
-        let count = u16_of(body, COUNT);
-        if count >= self.capacity {
+        put_u16(body, DEPTH, depth + 1, "depth")?;
+        put_u16(body, COUNT, 0, "count")?;
+        body[CHAINS..].fill(0);
+        let mut new = Leaf {
+            number,
+            offset,
+            page: leaf.page.clone(),
+            chain: 0,
+        };
+        put_u32(&mut new.page, 0, 0xFF00_0000 | number);
+        new.page[NIBBLES..NIBBLES + 4].copy_from_slice(&[0x10, 0, 0, 0]);
+        for i in 0..u16_of(&old, BODY + COUNT) {
+            let entry = &old[BODY + ENTRIES + i * ENTRY..][..ENTRY];
+            let hash = hash(&entry[6..22]);
+            let half = if hash >> depth & 1 == 0 {
+                &mut leaf
+            } else {
+                &mut new
+            };
+            half.chain = chain(hash, depth + 1);
+            half.push(&entry[6..], &entry[34..])?;
+        }
+        for (i, page) in self.directory.iter_mut().enumerate() {
+            if *page == leaf.number && i >> depth & 1 == 1 {
+                *page = new.number;
+            }
+        }
+        leaf.write(&mut image.bytes);
+        new.write(&mut image.bytes);
+        let at = self.pages[DIRECTORY_PAGE];
+        let mut directory = read_page(&image.bytes, at);
+        for (i, page) in self.directory.iter().enumerate() {
+            put_u32(&mut directory, BODY + 4 * i, *page);
+        }
+        write_page(&mut image.bytes, at, directory);
+        Ok(())
+    }
+
+    fn double_directory(&mut self, file: &mut [u8]) -> Result<()> {
+        let size = 2 * self.directory.len();
+        if BODY + 4 * size > PAGE {
             return Err(unsupported("no room for another note"));
         }
-        let new = ENTRIES + count * ENTRY;
-        let head = u16_of(body, chain);
-        let entry = &mut body[new..new + ENTRY];
+        self.directory.extend_from_within(..);
+        let body = self.pages[HEADER_PAGE] + BODY;
+        file[body + DEPTH] += 1;
+        put_u32(file, body + HEADER_DIRECTORY_SIZE, size as u32);
+        Ok(())
+    }
+
+    /// Enter a new page into the table of pages. If the table is full it gets
+    /// twice the size, and another place if necessary.
+    fn add_page(&mut self, image: &mut Image<'_>, offset: usize) -> Result<()> {
+        let count = self.pages.len();
+        let capacity = u32_of(&image.bytes, self.table + TABLE_CAPACITY) as usize;
+        if count == capacity {
+            let old_len = TABLE_ENTRIES + TABLE_ENTRY * capacity;
+            let len = old_len + TABLE_ENTRY * capacity;
+            let old = self.table;
+            if len.div_ceil(FILE_PAGE) > old_len.div_ceil(FILE_PAGE) {
+                self.table = image.allocate(len)?;
+                image.bytes.copy_within(old..old + old_len, self.table);
+                let position = |at: usize| (at / FILE_PAGE) as u32;
+                let (from, to) = (position(old), position(self.table));
+                image.change_rrv_entry(self.table_id, |entry, low| {
+                    (entry == from).then_some((to, low))
+                })?;
+                image.release(old, old_len)?;
+            }
+            let table = &mut image.bytes[self.table..self.table + len];
+            for entry in table[old_len..].chunks_exact_mut(TABLE_ENTRY) {
+                entry.fill(0);
+                put_u32(entry, 4, u32::MAX);
+            }
+            put_u32(table, TABLE_SIZE, len as u32);
+            put_u32(table, TABLE_CAPACITY, 2 * capacity as u32);
+        }
+        let table = &mut image.bytes[self.table..];
+        let entry = &mut table[TABLE_ENTRIES + TABLE_ENTRY * count..][..TABLE_ENTRY];
         entry.fill(0);
-        put_u16(entry, 0, head, "chain")?;
-        entry[6..6 + ORIGINATOR_ID].copy_from_slice(&originator_id[..ORIGINATOR_ID]);
-        put_u32(entry, 34, note);
-        put_u16(body, chain, new, "chain")?;
-        // The old head, or the end of an empty chain, points back.
-        let back = if head == 0 { chain + 2 } else { head + 2 };
-        put_u16(body, back, new, "chain")?;
-        put_u16(body, COUNT, count + 1, "count")?;
-        leaf.write(file);
+        put_u32(entry, 0, (offset / FILE_PAGE) as u32);
+        put_u32(entry, 4, 0xFFFF);
+        put_u32(table, TABLE_COUNT, count as u32 + 1);
+        self.pages.push(offset);
         Ok(())
     }
 
     /// Store a note's new sequence number and time.
-    pub(crate) fn update(&self, file: &mut [u8], originator_id: &[u8], note: u32) -> Result<()> {
-        let mut leaf = self.leaf(file, &originator_id[..16])?;
+    pub(crate) fn update(
+        &self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+    ) -> Result<()> {
+        let mut leaf = self.leaf(&image.bytes, &originator_id[..16])?;
         let at = leaf
             .find(&originator_id[..16])?
             .filter(|&at| u32_of(&leaf.page, BODY + at + 34) == note)
             .ok_or_else(|| unsupported(format!("note {note:X} is missing")))?;
         leaf.body()[at + 6..at + 6 + ORIGINATOR_ID]
             .copy_from_slice(&originator_id[..ORIGINATOR_ID]);
-        leaf.write(file);
+        leaf.write(&mut image.bytes);
         Ok(())
     }
 }
@@ -239,13 +419,13 @@ mod tests {
 
     #[test]
     fn every_note_is_found_with_its_originator_id() {
-        let seed = embedded_seed_bytes().unwrap();
-        let db = Database::open(&seed).unwrap();
-        let index = IdIndex::locate(&seed).unwrap();
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let image = Image::new(&db, None).unwrap();
+        let index = IdIndex::locate(&image).unwrap();
         for note in db.enumerate_notes().unwrap().notes {
             let record = db.note_record(&note).unwrap();
             let oid = &record[10..38];
-            let leaf = index.leaf(&seed, &oid[..16]).unwrap();
+            let leaf = index.leaf(&image.bytes, &oid[..16]).unwrap();
             let at = leaf.find(&oid[..16]).unwrap().unwrap();
             let entry = &leaf.page[BODY + at..][..ENTRY];
             assert_eq!(entry[6..34], *oid);
@@ -254,32 +434,40 @@ mod tests {
     }
 
     #[test]
-    fn a_full_page_is_refused_and_nibbles_survive() {
-        let mut file = embedded_seed_bytes().unwrap();
-        let index = IdIndex::locate(&file).unwrap();
-        let before = file.clone();
-        let mut added = 0u32;
-        let full = loop {
-            // Always the same leaf page, all chains.
+    fn the_index_grows_with_the_number_of_notes() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let mut image = Image::new(&db, None).unwrap();
+        let mut index = IdIndex::locate(&image).unwrap();
+        let (table, pages) = (index.table, index.pages.len());
+        let notes = db.enumerate_notes().unwrap().notes;
+        let oid = |i: u32| {
             let mut oid = [0u8; ORIGINATOR_ID];
-            oid[..4].copy_from_slice(&(added << 4).to_le_bytes());
-            oid[12] = 1;
+            // Eight mixed bytes and a time, like a real universal ID.
+            let mut mixed = (u64::from(i) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            oid[..8].copy_from_slice(&(mixed ^ (mixed >> 27)).to_le_bytes());
+            oid[8..12].copy_from_slice(&[0x63, 0x42, 0x65, 0]);
+            oid[12..16].copy_from_slice(&[0xD5, 0x8E, 0x25, 0xC1]);
             oid[16] = 1;
-            oid[20] = (added * 37) as u8;
-            if index.insert(&mut file, &oid, 0x1000 + added).is_err() {
-                break oid;
-            }
-            assert!(index.contains(&file, &oid[..16]).unwrap());
-            added += 1;
+            oid
         };
-        assert!(added > 50 && !index.contains(&file, &full[..16]).unwrap());
-        for i in 0..added {
-            let mut unid = [0u8; 16];
-            unid[..4].copy_from_slice(&(i << 4).to_le_bytes());
-            unid[12] = 1;
-            assert!(index.contains(&file, &unid).unwrap());
+        for i in 0..9000 {
+            index.insert(&mut image, &oid(i), 0x1000 + 4 * i).unwrap();
         }
-        let changed = before.iter().zip(&file).filter(|(a, b)| a != b).count();
-        assert!(changed < PAGE);
+        assert!(index.directory.len() >= 128 && index.pages.len() > pages + 80);
+        assert!(index.table != table);
+        // The same after reading it again.
+        let again = IdIndex::locate(&image).unwrap();
+        assert_eq!(again.directory, index.directory);
+        assert_eq!(again.pages, index.pages);
+        for i in 0..9000 {
+            let leaf = again.leaf(&image.bytes, &oid(i)[..16]).unwrap();
+            let at = leaf.find(&oid(i)[..16]).unwrap().unwrap();
+            assert_eq!(u32_of(&leaf.page, BODY + at + 34), 0x1000 + 4 * i);
+        }
+        for note in notes {
+            let unid = &db.note_record(&note).unwrap()[10..26];
+            assert!(again.contains(&image.bytes, unid).unwrap());
+        }
     }
 }

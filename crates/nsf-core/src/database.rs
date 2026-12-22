@@ -19,8 +19,8 @@ use crate::note::NoteHeader;
 use crate::reader::{slice, u16_at, u32_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
-    select_freshest, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,
-    SuperblockLayout, SUPERBLOCK_HEADER_LEN,
+    select_freshest, swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock,
+    SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN,
 };
 use crate::{Error, FieldKind, MimeKind, MimeSource, Result, RichText};
 
@@ -86,14 +86,6 @@ pub enum WithheldReason {
 }
 
 impl WithheldReason {
-    fn rank(self) -> u8 {
-        match self {
-            Self::Unresolvable => 0,
-            Self::NotANoteRecord { .. } => 1,
-            Self::IdentityMismatch { .. } => 2,
-        }
-    }
-
     pub fn key(self) -> &'static str {
         match self {
             Self::IdentityMismatch { .. } => "identity_mismatch",
@@ -391,16 +383,18 @@ impl Database {
                     needed: at + 4,
                     available: body.len(),
                 })?;
-            let page_off = u64::from(page_fp) << 8;
-            for k in 0..SUMMARY_DESCRIPTORS_PER_PAGE {
-                let o = page_off + (SUMMARY_PAGE_HEADER_LEN + k * SUMMARY_DESCRIPTOR_LEN) as u64;
-                let fp = usize::try_from(o)
-                    .ok()
-                    .and_then(|o| self.bytes.get(o..o + 4))
-                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                    .unwrap_or(0);
-                fps.push(fp);
-            }
+            let page = usize::try_from(u64::from(page_fp) << 8)
+                .ok()
+                .and_then(|at| self.bytes.get(at..at.checked_add(SUMMARY_MAP_PAGE_LEN)?))
+                .and_then(|page| <[u8; SUMMARY_MAP_PAGE_LEN]>::try_from(page).ok());
+            let Some(mut page) = page else {
+                // Keeps the numbers of the buckets on later pages.
+                fps.extend([0; SUMMARY_DESCRIPTORS_PER_PAGE]);
+                continue;
+            };
+            swap_map_page_nibbles(&mut page, None);
+            let entries = page[SUMMARY_PAGE_HEADER_LEN..].chunks_exact(SUMMARY_DESCRIPTOR_LEN);
+            fps.extend(entries.map(|d| u32_at(d, 0)));
         }
         let prefix = SUMMARY_RESIDENT_PREFIX + pages.saturating_sub(1) * SUMMARY_DESCRIPTOR_LEN;
         let count = copy.header.number_of_summary_buckets as usize;
@@ -705,46 +699,22 @@ impl Database {
         let Some(ordinal) = (bucket_index as usize).checked_sub(1) else {
             return Err(WithheldReason::Unresolvable);
         };
-        let Some(&primary) = raw_fps.get(ordinal) else {
+        let Some(&position) = raw_fps.get(ordinal) else {
             return Err(WithheldReason::Unresolvable);
         };
-        let prev_high = ordinal
-            .checked_sub(1)
-            .and_then(|i| raw_fps.get(i))
-            .map(|f| f & 0x000F_0000)
-            .unwrap_or(0);
-        let next_high = raw_fps
-            .get(ordinal + 1)
-            .map(|f| f & 0x000F_0000)
-            .unwrap_or(0);
-        let candidates = [
-            primary,
-            primary & 0xFFFF_FFF0,
-            (primary & 0xFFF0_FFFF) | prev_high,
-            (primary & 0xFFF0_FFFF) | next_high,
-        ];
-        let mut best = WithheldReason::Unresolvable;
-        for fp in candidates {
-            let bucket_off = u64::from(fp) << 8;
-            let Some(buf) = self.bytes.get(bucket_off as usize..) else {
-                continue;
-            };
-            let Ok(bucket) = Bucket::parse(buf, bucket_off) else {
-                continue;
-            };
-            let Ok((slot, slot_off)) = bucket.slot(slot_index) else {
-                continue;
-            };
-            match self.note_at_modern(expected, slot_off, u32::try_from(slot.len()).ok()) {
-                Ok(note) => return Ok(note),
-                Err(e) => {
-                    if e.rank() > best.rank() {
-                        best = e;
-                    }
-                }
-            }
-        }
-        Err(best)
+        let offset = u64::from(position) << 8;
+        let slot = usize::try_from(offset)
+            .ok()
+            .and_then(|at| self.bytes.get(at..))
+            .and_then(|buf| Bucket::parse(buf, offset).ok())
+            .and_then(|bucket| {
+                let (slot, at) = bucket.slot(slot_index).ok()?;
+                Some((slot.len(), at))
+            });
+        let Some((len, at)) = slot else {
+            return Err(WithheldReason::Unresolvable);
+        };
+        self.note_at_modern(expected, at, u32::try_from(len).ok())
     }
 
     pub fn enumerate_notes(&self) -> Result<Enumeration> {

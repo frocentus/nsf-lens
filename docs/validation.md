@@ -1266,12 +1266,11 @@ Originalen. Eine Note öffnet Notes auch im Original nicht.
 
 ### 21.7 Grenzen
 
-- Ohne Platz in einem vorhandenen Bucket wird die Änderung abgelehnt. In einer vollen
-  Testdatei traf das über die Hälfte der Versuche.
+- Ohne Platz in einem vorhandenen Bucket wurde die Änderung abgelehnt; in einer vollen
+  Testdatei traf das über die Hälfte der Versuche. Behoben in Abschnitt 23.
 - Abgelehnt werden auch verschlüsselte, signierte, komprimierte und mehrfach
   vorhandene Felder sowie Werte außerhalb des Note-Records.
-- Andere Feldtypen, neue Felder und neue Buckets fehlen noch. Neue Dokumente:
-  Abschnitt 22.
+- Andere Feldtypen und neue Felder fehlen noch. Neue Dokumente: Abschnitt 22.
 - `$UpdatedBy` und `$Revisions` werden nicht fortgeschrieben. Replikation und
   Volltextindex sind nicht geprüft.
 - Notes-Programme bei Prüfungen nur nacheinander starten. Parallel gestartet meldete
@@ -1341,11 +1340,174 @@ in diesem Schritt unverändert.
 
 ### 22.4 Grenzen
 
-- Es werden keine Seiten belegt. Deshalb wird abgelehnt, wenn kein Bucket Platz hat,
-  wenn die Verzeichnisseite der Universal-ID voll ist (acht von 25 Versuchen in
-  `log.nsf`) oder wenn der RRV-Bucket voll ist.
-- Feldnamen müssen in der Datenbank schon vorkommen. Namen mit `$` sind gesperrt; neue
+- In diesem Schritt wurden keine Seiten belegt. Abgelehnt wurde, wenn kein Bucket Platz
+  hatte, wenn die Verzeichnisseite der Universal-ID voll war (acht von 25 Versuchen in
+  `log.nsf`) oder wenn der RRV-Bucket voll war. Behoben in Abschnitt 23.
+- Feldnamen mussten in der Datenbank schon vorkommen (behoben in Abschnitt 24). Namen
+  mit `$` sind gesperrt; neue
   Dokumente haben deshalb kein `$UpdatedBy`.
 - Datumswerte, Rich-Text, Anhänge und Antwortdokumente fehlen.
 - Eine Datenbank, die noch nie ein Dokument enthielt, wird abgelehnt.
 - Replikation und Volltextindex sind nicht geprüft.
+
+## 23. Schreiben: neuer Platz (2026-12-22)
+
+`set_field` und `create_document` belegen jetzt selbst Platz. Die Regeln stammen aus
+Dateien, in die Notes schrittweise Dokumente schrieb, bis die jeweilige Struktur voll
+war: Summary-Buckets und ihre Karte, Bitmaps, Daten-RRV-Buckets mit BDB sowie Seiten im
+Verzeichnis der Universal-IDs. Das Ergebnis steht in `docs/format-notes.md`.
+
+### 23.1 Gefundene Fehler
+
+- **Prüfsumme im BDB-Header:** Sie war falsch berechnet. Notes ignorierte den Block und
+  meldete „RRV container header was invalid“.
+- **Zweite Seite der Bucket-Karte (Leser):** Der Leser rechnete die Kartenlänge nur für
+  eine Seite richtig aus. Außerdem war die Nibble-Schicht der ausgelagerten Seite
+  unbekannt; er riet Bucketpositionen aus Nachbareinträgen. Beides ist ersetzt.
+- **Zweite Seite der Bucket-Karte (Writer):** Der erste Versuch ließ das Nibble des
+  ersten Sektors aus. Notes öffnete die Datei mit allen 12.210 Dokumenten, aber
+  `nfixup` ließ davon nur 267 übrig. Notes' eigene Dateien blieben dabei vollständig.
+  Nach der Korrektur bleiben alle 12.210 erhalten.
+
+### 23.2 Vergleich mit Notes
+
+`edit_many` legt Dokumente an und ändert dazwischen zufällig Felder. Danach laufen
+`nfixup`, der Wertevergleich und, wo angegeben, der Vergleich der Ansicht. Dann legt
+Notes 50 Dokumente an, löscht eines und kompaktiert, und alles wird erneut geprüft:
+
+| Ausgangsdatei | angelegt | Änderungen | Werte gleich, vorher und nachher | alte Ansichtseinträge |
+|---|---:|---:|---:|---:|
+| 120 Dokumente, neue RRV-Buckets | 1.500 | 300 | 7.611/7.611 | 0 |
+| Hälfte der Dokumente gelöscht | 700 | 200 | 3.565/3.565 | 0 |
+| ebenso, danach `ncompact` | 80 | 300 | 517/517 | 0 |
+| Texte bis 12.000 Zeichen, drei Bitmaps | 900 | 500 | 4.651/4.651 | nicht geprüft |
+| 540 Buckets, die Karte wird voll | 450 | 87 | 2.336/2.336 | nicht geprüft |
+| Karte hat schon zwei Seiten | 200 | 198 | 1.194/1.194 | nicht geprüft |
+
+Kein Versuch wurde mehr mangels Platz abgelehnt.
+
+`edit_sample` in Kopien von sieben vorhandenen Datenbanken, 250 geänderte Felder und
+1.350 neue Dokumente:
+
+| Prüfung | Ergebnis |
+|---|---:|
+| andere Items verändert (eigener Leser) | 0 |
+| Items bytegleich zwischen Notes und Leser | 86.247 |
+| Items mit anderem Wert | 0 |
+| Dokumente über die Universal-ID gefunden | 2.508 von 2.508 |
+
+`nfixup` meldete nichts. Die 83 nur vom Leser gezeigten Items sind die bekannten
+Objektverweise, und 49 Notes öffnet Notes nicht, beides wie in Abschnitt 22. Das jeweils
+neueste Dokument ließ sich in Notes erneut speichern.
+
+### 23.3 Größengrenzen
+
+Gemessen durch Speichern über COM und verglichen mit
+[HCLs Liste der Grenzen](https://help.hcl-software.com/notes/14.5.0/client/fram_limits_of_notes_r.html):
+
+| Grenze | gemessen | laut HCL |
+|---|---|---|
+| Wert eines Felds | 32.767 Byte mit Typkennung | 32 KB |
+| Summary-Daten je Dokument | 63 KB gespeichert, 64.000 Byte abgelehnt | 64 KB |
+
+HCL nennt höhere Werte für Datenbanken, in denen die Grenze für Summary-Daten auf 16 MB
+angehoben ist. Der Writer bleibt auch dort bei den kleineren.
+
+### 23.4 Weitere Prüfungen
+
+- 80 Tests laufen durch. Einer beschädigt Dateien zufällig, auch in den Strukturen, die
+  jetzt mitwachsen; es gibt keinen Absturz.
+- Export von 18 Testdatenbanken vor und nach der Änderung am Leser: 8.863 Notes,
+  0 Unterschiede.
+- Byte-Roundtrip: 16 von 18 Dateien gleich. Die anderen beiden sind alte, verschlüsselte
+  Fassungen von App-A und App-B, deren Buckets nicht lesbar sind.
+
+### 23.5 Grenzen
+
+- Das Verzeichnis der Universal-IDs wächst bis 512 Einträge, das reicht für etwa 36.000
+  bis 50.000 Dokumente (geschätzt). Danach wird abgelehnt.
+- Der Superblock und der BDB-Block müssen in ihren vorhandenen Platz passen.
+- Weiterhin gelten: nur ODS 55, nur Text, Textlisten und Zahlen, und die Datenbank muss
+  schon einmal ein Dokument enthalten haben. Neue Feldnamen: Abschnitt 24.
+- Replikation und Volltextindex sind nicht geprüft.
+
+## 24. Schreiben: neue Feldnamen (2026-12-22)
+
+`create_document` trägt unbekannte Feldnamen in die Namenstabelle (BDB) ein.
+`add_field` ergänzt ein Feld in einem vorhandenen Dokument.
+
+### 24.1 Hashtabelle der Namen
+
+Für 130 gezielt gewählte Namen, die Notes in sechs Schritten in wachsende Tabellen
+eintrug, ließ sich der volle Hashwert aus den Resten nach verschiedenen Tabellengrößen
+berechnen. Die daraus abgeleitete Funktion erzeugt alle Tabellen der Testdatenbanken
+genau so, wie Notes sie geschrieben hat. Vor jedem Eintrag baut der Writer die vorhandene
+Tabelle nach und lehnt ab, wenn sie abweicht.
+
+Der Leser verstand zwei Formen sehr großer Namenstabellen nicht: mehrere Textblöcke
+(über 64 KB Namen) und unkomprimierte CX-Segmente. Beides ist ergänzt.
+
+### 24.2 Vergleich mit Notes
+
+`edit_many` legt Dokumente mit zusätzlichen Feldern an und ergänzt Felder in anderen,
+mit Umlauten im Namen und wechselndem Werttyp:
+
+| Prüfung | Datei 1 | Datei 2 |
+|---|---:|---:|
+| neue Feldnamen | 40 | 502 |
+| neue Dokumente / ergänzte Felder | 300 / 70 | 500 / 51 |
+| Werte gleich in Notes | 1.965/1.965 | 3.154/3.154 |
+| alte Ansichtseinträge | 0 | 0 |
+
+Danach schrieb Notes ein Dokument mit allen diesen Namen in Großbuchstaben und 30
+eigenen. Es fand jeden vorhandenen Namen wieder: Die Tabelle wuchs um genau 30. Auch nach
+`ncompact` waren alle Werte gleich.
+
+`edit_sample` in Kopien von sieben vorhandenen und sechs umgewandelten Datenbanken
+(24.4): 333 geänderte und 332 ergänzte Felder, 935 neue Dokumente.
+
+| Prüfung | Ergebnis |
+|---|---:|
+| andere Items verändert (eigener Leser) | 0 |
+| Items gleich zwischen Notes und Leser | 627.287 |
+| Items mit anderem Wert | 1 |
+| Dokumente über die Universal-ID gefunden | 4.773 von 4.773 |
+
+Der eine andere Wert (Typ `0x0100`) weicht auch in der unbearbeiteten Datei ab.
+`nfixup` meldete nichts.
+
+Dabei fielen zwei unnötige Ablehnungen auf, beide behoben: Datenbanken mit Anhängen haben
+ein zweites Verzeichnis mit kürzeren Schlüsseln, und in Dokumenten mit Antworten stehen
+die Antwort-IDs vor den Non-Summary-Werten. Die Antwortbeziehungen blieben erhalten.
+
+### 24.3 Grenzen
+
+Notes erlaubt 250 Zeichen je Name und nahm in einer Datenbank knapp 65.535 Namen an. Der
+Writer lehnt ab:
+
+- Namen, die mit `$` beginnen, leer oder länger als 250 Zeichen sind,
+- neue Namen mit anderen Zeichen als denen aus CP850 (westeuropäische Schrift), weil nur
+  deren Kleinschreibung mit Notes verglichen ist,
+- neue Namen, wenn alle zusammen mehr als 64.918 Byte brauchen,
+- neue Felder in Profildokumenten, wenn die Änderungszeit mitgeschrieben wird: Sie stehen
+  nicht im Verzeichnis der Universal-IDs.
+
+87 Tests laufen durch. Der Export der 18 Testdatenbanken ist unverändert (8.863 Notes, 0
+Unterschiede).
+
+### 24.4 Ältere Datenbanken umwandeln
+
+Der Writer schreibt nur ODS 55. `ncompact -c` der installierten Notes-Version bringt
+Kopien älterer Datenbanken ohne weitere Einstellung auf diesen Stand. Geprüft mit fünf
+Dateien in ODS 43, einer in ODS 52 und einer in ODS 20, vorher und nachher mit dem
+eigenen Leser gelesen:
+
+| Prüfung | Ergebnis |
+|---|---:|
+| Notes vorher / nachher | 3.494 / 3.491 |
+| gleiche Note-ID und Universal-ID | 3.491 |
+| gleiche Items | 551.108 |
+
+Die drei fehlenden Einträge hatten kein einziges Feld. Anders sind nur `$Flags`, `$Daos`
+und `$LargeSummary`, die Notes beim Umwandeln selbst setzt. Sechs der sieben Ergebnisse
+hat der Writer danach bearbeitet (24.2); die siebte enthält keine Dokumente.

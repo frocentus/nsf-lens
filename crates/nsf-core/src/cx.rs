@@ -301,6 +301,9 @@ pub fn decompress_cx(input: &[u8], expected_size: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Flag in the length of a segment that is stored without compression.
+const CX_STORED: u32 = 0x8000_0000;
+
 /// Decompress the length-prefixed CX segment chain used for superblocks,
 /// BDB bodies and name tables. Concatenated output stops at `expected_size`.
 pub fn decompress_cx_chain(input: &[u8], expected_size: usize) -> Result<Vec<u8>> {
@@ -310,7 +313,8 @@ pub fn decompress_cx_chain(input: &[u8], expected_size: usize) -> Result<Vec<u8>
         let Some(len_bytes) = input.get(cursor..cursor + 4) else {
             break;
         };
-        let seg_len = u32::from_le_bytes(len_bytes.try_into().expect("4-byte slice")) as usize;
+        let length = u32::from_le_bytes(len_bytes.try_into().expect("4-byte slice"));
+        let seg_len = (length & !CX_STORED) as usize;
         if seg_len == 0 {
             break;
         }
@@ -325,11 +329,15 @@ pub fn decompress_cx_chain(input: &[u8], expected_size: usize) -> Result<Vec<u8>
             structure: "CX chain",
             detail: format!("segment at {cursor} declares {seg_len} bytes but is truncated"),
         })?;
-        let part = decompress_cx(seg, expected_size - out.len())?;
-        if part.is_empty() {
-            break;
+        if length & CX_STORED != 0 {
+            out.extend_from_slice(&seg[..seg.len().min(expected_size - out.len())]);
+        } else {
+            let part = decompress_cx(seg, expected_size - out.len())?;
+            if part.is_empty() {
+                break;
+            }
+            out.extend_from_slice(&part);
         }
-        out.extend_from_slice(&part);
         cursor = end;
     }
     Ok(out)
@@ -346,6 +354,18 @@ mod tests {
             decompress_cx(&[2, 0, 0], 16),
             Err(Error::Unsupported { .. })
         ));
+    }
+
+    #[test]
+    fn chains_may_contain_stored_segments() {
+        let mut chain = (CX_STORED | 3).to_le_bytes().to_vec();
+        chain.extend_from_slice(b"abc");
+        let packed = compress_cx(b"defdefdef");
+        chain.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        chain.extend_from_slice(&packed);
+        assert_eq!(decompress_cx_chain(&chain, 12).unwrap(), b"abcdefdefdef");
+        assert_eq!(decompress_cx_chain(&chain, 2).unwrap(), b"ab");
+        assert!(decompress_cx_chain(&chain[..6], 12).is_err());
     }
 
     #[test]

@@ -17,15 +17,18 @@ gleichlange Textänderung. Details: `docs/validation.md`, Abschnitte 9 und 11.
 **Nachtrag W3:** `nsf_writer::set_field` ändert Texte, Textlisten und Zahlen auf
 beliebige Länge, in einer neuen Datei und nur für ODS 55. Ansichten, `nfixup` und
 `ncompact` kommen damit zurecht (`docs/validation.md`, Abschnitt 21).
-`nsf_writer::create_document` legt neue Dokumente in vorhandenen Buckets an
-(Abschnitt 22).
+`nsf_writer::create_document` legt neue Dokumente an (Abschnitt 22). Beide belegen bei
+Bedarf neuen Platz: Buckets, Kartenseiten, Bitmaps, RRV-Buckets und Seiten im
+Verzeichnis der Universal-IDs (Abschnitt 23). `nsf_writer::add_field` ergänzt Felder;
+neue Feldnamen werden in die Namenstabelle eingetragen (Abschnitt 24).
+
+**Entschieden:** Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes vorher um
+(Abschnitt 24.4).
 
 Nächste Schritte:
 
-1. Seiten in der Allocation-Bitmap belegen: neue Summary-Buckets, dann volle Seiten
-   im Verzeichnis der Universal-IDs teilen und neue RRV-Buckets anlegen.
-2. Neue Feldnamen in die Namenstabelle (BDB) eintragen.
-3. Weitere Feldtypen (Datum) und Werte außerhalb des Records.
+1. Weitere Feldtypen (Datum) und Werte außerhalb des Records.
+2. Das erste Dokument in einer Datenbank, die noch nie eines enthielt.
 
 ## Was der Leser bereits über den Schreibpfad gelernt hat
 
@@ -127,7 +130,8 @@ Reader/Writer nicht geöffnet; nur Kopien in Workspace-Verzeichnissen.
   Abschnitt 10).
 - Prüfsummen, Allocation-Bitmap, Freiplatz und Log geänderter Notes sind geklärt
   (`docs/validation.md`, Abschnitt 21), ebenso die `data_note_identifier_table` und das
-  Verzeichnis der Universal-IDs (Abschnitt 22). Offen ist das Anlegen neuer Buckets.
+  Verzeichnis der Universal-IDs (Abschnitt 22) und das Anlegen neuer
+  Buckets (Abschnitt 23).
 - `set_field` ersetzt nur die neueste Superblock-Kopie. Notes nimmt das an; wie es bei
   einer beschädigten Kopie auf ältere zurückgreift, ist nicht geprüft.
 - Welche Notes-Version/Ods ein Writer als Ziel deklariert und wie er von Notes

@@ -106,9 +106,32 @@ impl SummaryBucketDescriptor {
     }
 }
 
-const SUMMARY_MAP_LEN: usize = 8206;
+const SUMMARY_PAGE_ENTRY_LEN: usize = 14;
+const SUMMARY_PAGE_LEN: usize = 8192;
 const NON_SUMMARY_MAP_LEN: usize = 8198;
 const BITMAP_DESCRIPTOR_LEN: usize = 20;
+
+/// Length of a page of the summary bucket map in the file.
+pub const SUMMARY_MAP_PAGE_LEN: usize = SUMMARY_PAGE_LEN;
+
+/// Decode the nibble layer of a map page outside the superblock, or encode it
+/// with the given key.
+///
+/// From byte 40 on, the first byte of every 512 has the same low nibble, which
+/// changes with every write. Notes refuses a page where they differ. The
+/// original nibbles are kept at 0x16.
+pub fn swap_map_page_nibbles(page: &mut [u8; SUMMARY_MAP_PAGE_LEN], key: Option<u8>) {
+    for sector in 0..SUMMARY_MAP_PAGE_LEN / 512 {
+        let (at, shift) = (0x16 + sector / 2, 4 * (1 - sector % 2));
+        let first = 40 + sector * 512;
+        if let Some(key) = key {
+            page[at] = page[at] & !(0xF << shift) | (page[first] & 0xF) << shift;
+            page[first] = page[first] & 0xF0 | key & 0xF;
+        } else {
+            page[first] = page[first] & 0xF0 | (page[at] >> shift) & 0xF;
+        }
+    }
+}
 
 /// Where the parts of an uncompressed superblock body start.
 ///
@@ -128,7 +151,10 @@ pub struct SuperblockLayout {
 
 impl SuperblockLayout {
     pub fn new(header: &Superblock, body_len: usize) -> Result<Self> {
-        let maps = SUMMARY_MAP_LEN * usize::from(header.summary_descriptor_pages > 0)
+        // Every map page has an entry, only the last page itself is in here.
+        let pages = header.summary_descriptor_pages as usize;
+        let maps = pages.saturating_mul(SUMMARY_PAGE_ENTRY_LEN)
+            + SUMMARY_PAGE_LEN * usize::from(pages > 0)
             + NON_SUMMARY_MAP_LEN * usize::from(header.non_summary_descriptor_pages > 0);
         let descriptors = maps.saturating_add(
             (header.number_of_bitmaps as usize).saturating_mul(BITMAP_DESCRIPTOR_LEN),
@@ -177,6 +203,11 @@ impl AllocationMap {
     pub fn is_allocated(&self, page: u64) -> Option<bool> {
         let byte = self.bits.get(usize::try_from(page / 8).ok()?)?;
         Some(byte >> (page % 8) & 1 == 0)
+    }
+
+    /// All bitmaps in file order, as they are stored.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bits
     }
 
     /// Number of pages the bitmaps cover.

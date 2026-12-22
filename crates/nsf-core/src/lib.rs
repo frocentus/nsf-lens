@@ -51,7 +51,7 @@ pub use mime::{MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{
-    AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy, SuperblockFooter,
-    SuperblockLayout, SUPERBLOCK_SIGNATURE,
+    swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,
+    SuperblockFooter, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_SIGNATURE,
 };
 pub use time::{DecodedTimedate, Timedate};

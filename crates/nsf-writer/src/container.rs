@@ -325,6 +325,7 @@ pub fn serialize_bdb(bdb: &Bdb) -> Result<Vec<u8>> {
     put_u32(&mut out, 10, bdb.write_count);
     put_u32(&mut out, 14, stored_size as u32);
     put_u32(&mut out, 26, n_unk as u32);
+    put_u32(&mut out, 30, 1); // blocks of name text
     put_u32(&mut out, 34, unk_text_size as u32);
     put_u32(&mut out, 38, n_rrv as u32);
     out[66..66 + compressed.len()].copy_from_slice(&compressed);

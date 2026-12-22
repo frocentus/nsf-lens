@@ -1,15 +1,15 @@
 //! Create documents in an existing database.
 //!
 //! A document takes the next free note ID and is stored in a summary bucket
-//! that has room. Besides the bucket this changes the RRV table, the list of
-//! document IDs, the log of changed notes, the universal ID index and the
-//! counters in the file header, all as Notes does it. No page is allocated.
+//! that has room, or in a new one. Besides the bucket this changes the RRV
+//! table, the list of document IDs, the log of changed notes, the universal ID
+//! index and the counters in the file header, all as Notes does it.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 
 use nsf_core::{
-    Database, Error, FieldKind, Result, Timedate, ITEM_NO_TYPE_WORD, ITEM_SUMMARY, RRV_HEADER_LEN,
+    Database, Error, Result, Timedate, ITEM_NO_TYPE_WORD, ITEM_SUMMARY, RRV_HEADER_LEN,
 };
 
 use crate::edit::{
@@ -17,6 +17,7 @@ use crate::edit::{
     u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::IdIndex;
+use crate::names::type_word;
 use crate::FieldValue;
 
 const NOTE_HEADER: usize = 100;
@@ -46,12 +47,13 @@ pub struct Created {
 
 /// Create a document with the given fields.
 ///
-/// Field names must already be in use in the database; upper and lower case do
-/// not matter. Names starting with `$` are reserved for Notes and refused.
+/// Field names that the database does not have yet are added to it; upper and
+/// lower case do not matter. New names may consist of letters of Western
+/// languages, digits and punctuation. Names starting with `$` are reserved for
+/// Notes and refused.
 ///
-/// Returns an error, and never a partial result, if a value cannot be stored,
-/// if no summary bucket has room, or if the current page of note IDs or of the
-/// universal ID index is full. Only ODS 55 is supported, and the database must
+/// Returns an error, and never a partial result, if a value cannot be stored or
+/// if the document is too large. Only ODS 55 is supported, and the database must
 /// already have contained a document.
 pub fn create_document(
     db: &Database,
@@ -61,8 +63,8 @@ pub fn create_document(
     check_version(db, "new document")?;
     let created = with_zone(db, created);
     let mut image = Image::new(db, Some(created))?;
-    let index = IdIndex::locate(&image.bytes)?;
-    let id = u32_of(&image.bytes, HEADER_NEXT_ID);
+    let mut index = IdIndex::locate(&image)?;
+    let id = take_note_id(&mut image)?;
 
     let mut unid = [0u8; 16];
     put_time(&mut unid, 8, created);
@@ -74,14 +76,13 @@ pub fn create_document(
             break;
         }
     }
-    let record = build_record(db, fields, id, &unid, created)?;
+    let record = build_record(&mut image, fields, id, &unid, created)?;
 
-    take_note_id(db, &mut image, id)?;
     let (bucket, slot) = image.insert_record(&record, None)?;
     image.set_rrv_entry(id, None, bucket, slot)?;
     add_to_id_table(&mut image, id)?;
     image.log_change(&record, true)?;
-    index.insert(&mut image.bytes, &record[10..38], id)?;
+    index.insert(&mut image, &record[10..38], id)?;
     advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
     Ok(Created {
         universal_id: nsf_core::NoteHeader::parse_modern(&record)?.unid_hex(),
@@ -91,48 +92,38 @@ pub fn create_document(
 }
 
 fn build_record(
-    db: &Database,
+    image: &mut Image<'_>,
     fields: &[(&str, FieldValue<'_>)],
     id: u32,
     unid: &[u8; 16],
     created: Timedate,
 ) -> Result<Vec<u8>> {
-    let bdb = db.bucket_descriptor_block()?.ok_or(Error::Unsupported {
-        what: "new document",
-        detail: "database has no field name table".into(),
-    })?;
-    let mut used = Vec::new();
+    let encoded = fields
+        .iter()
+        .map(|&(field, value)| encode_value(field, value))
+        .collect::<Result<Vec<_>>>()?;
+    let kinds: Vec<_> = fields
+        .iter()
+        .zip(&encoded)
+        .map(|(f, e)| (f.0, e.0))
+        .collect();
+    let names = image.name_numbers(&kinds)?;
     let mut values = Vec::new();
     let mut new = vec![0u8; NOTE_HEADER];
-    for &(field, value) in fields {
-        if field.starts_with('$') {
-            return Err(refuse(field, "is reserved for Notes"));
-        }
-        let names = || bdb.unk_names.iter();
-        let name = names()
-            .position(|n| n == field)
-            .or_else(|| names().position(|n| n.eq_ignore_ascii_case(field)))
-            .and_then(|n| u16::try_from(n).ok())
-            .ok_or_else(|| refuse(field, "is not used in this database yet"))?;
-        if used.contains(&name) {
+    for (i, ((&(field, _), (kind, data)), &(name, same_type))) in
+        fields.iter().zip(&encoded).zip(&names).enumerate()
+    {
+        if names[..i].iter().any(|n| n.0 == name) {
             return Err(refuse(field, "is given twice"));
         }
-        used.push(name);
-
-        let (kind, data) = encode_value(field, value)?;
         let start = values.len();
         let mut flags = ITEM_SUMMARY;
-        if bdb.field_kind(name) == kind {
+        if same_type {
             flags |= ITEM_NO_TYPE_WORD;
         } else {
-            let word: u16 = match kind {
-                FieldKind::Number => 0x0300,
-                FieldKind::TextList => 0x0501,
-                _ => 0x0500,
-            };
-            values.extend_from_slice(&word.to_le_bytes());
+            values.extend_from_slice(&type_word(*kind).to_le_bytes());
         }
-        values.extend_from_slice(&data);
+        values.extend_from_slice(data);
         let mut item = [0u8; 8];
         put_u16(&mut item, 0, usize::from(name), "item name")?;
         put_u16(&mut item, 2, usize::from(flags), "item flags")?;
@@ -160,29 +151,34 @@ fn build_record(
     Ok(new)
 }
 
-/// Mark the note ID as used in the file header.
-fn take_note_id(db: &Database, image: &mut Image<'_>, id: u32) -> Result<()> {
-    let unsupported = |detail: String| Error::Unsupported {
-        what: "new document",
-        detail,
+/// Take the next note ID and mark it as used in the file header.
+fn take_note_id(image: &mut Image<'_>) -> Result<u32> {
+    if u32_of(&image.bytes, HEADER_NEXT_ID) == 0 {
+        return Err(Error::Unsupported {
+            what: "new document",
+            detail: "the database never had a document".into(),
+        });
+    }
+    let consistent = |image: &Image<'_>, id: u32, free: usize| {
+        let mut buckets = image.rrv.values().filter(|b| b.len() > RRV_HEADER_LEN);
+        buckets.any(|bucket| {
+            let entries = (bucket.len() - RRV_HEADER_LEN) / 8;
+            u64::from(u32_of(bucket, 6)) + 4 * entries as u64 == u64::from(id) + 4 * free as u64
+                && free <= entries
+        })
     };
-    if id == 0 {
-        return Err(unsupported("the database never had a document".into()));
-    }
-    let free = u16_of(&image.bytes, HEADER_FREE_IDS);
-    let mut consistent = false;
-    for (offset, bucket) in db.rrv_buckets()? {
-        let first = nsf_core::RrvBucketHeader::parse(&bucket, offset)?.initial_rrv_identifier;
-        let entries = (bucket.len() - RRV_HEADER_LEN) / 8;
-        consistent |= u64::from(first) + 4 * entries as u64 == u64::from(id) + 4 * free as u64
-            && free <= entries;
-    }
-    if !consistent {
+    let mut id = u32_of(&image.bytes, HEADER_NEXT_ID);
+    let mut free = u16_of(&image.bytes, HEADER_FREE_IDS);
+    if !consistent(image, id, free) {
         return Err(damaged(HEADER_NEXT_ID, "next note ID", "has no RRV entry"));
     }
-    // What Notes enters after the last ID was not observed.
-    if free < 2 {
-        return Err(unsupported("the page of note IDs is full".into()));
+    if free == 0 {
+        id = image.add_id_bucket()?;
+        free = image
+            .rrv
+            .values()
+            .find(|b| u32_of(b, 6) == id)
+            .map_or(0, |b| (b.len() - RRV_HEADER_LEN) / 8);
     }
     let bytes = &mut image.bytes;
     put_u32(bytes, HEADER_NEXT_ID, id + 4);
@@ -193,7 +189,7 @@ fn take_note_id(db: &Database, image: &mut Image<'_>, id: u32) -> Result<()> {
         0 => {}
         n => put_u32(bytes, HEADER_COUNTER, n.wrapping_add(1)),
     }
-    Ok(())
+    Ok(id)
 }
 
 /// Add an ID to the list of documents in the superblock. The new ID must be
@@ -253,7 +249,7 @@ fn add_to_id_table(image: &mut Image<'_>, id: u32) -> Result<()> {
 mod tests {
     use super::*;
     use crate::template::embedded_seed_bytes;
-    use nsf_core::NoteClass;
+    use nsf_core::{FieldKind, NoteClass};
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -314,9 +310,10 @@ mod tests {
                 assert_eq!(before.note_record(o), db.note_record(same.unwrap()));
             }
             let record = db.note_record(note).unwrap();
-            let index = IdIndex::locate(&raw).unwrap();
+            let mut image = Image::new(&db, None).unwrap();
+            let index = IdIndex::locate(&image).unwrap();
             index
-                .update(&mut raw.clone(), &record[10..38], new.note_id)
+                .update(&mut image, &record[10..38], new.note_id)
                 .unwrap();
             let documents = notes.iter().filter(|x| x.header.note_class == NoteClass(1));
             assert_eq!(u16_of(&table(&db), 4), documents.count());
@@ -325,6 +322,36 @@ mod tests {
                 before.allocation_map().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn a_new_document_may_bring_new_field_names() {
+        let before = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let old = before.bucket_descriptor_block().unwrap().unwrap().unk_names;
+        let fields = [
+            ("Straße", FieldValue::Text("eins")),
+            ("TextA", FieldValue::Text("zwei")),
+            ("Menge", FieldValue::Number(3.0)),
+        ];
+        let new = create_document(&before, &fields, TIME).unwrap();
+        let after = Database::open(&new.image).unwrap();
+        let bdb = after.bucket_descriptor_block().unwrap().unwrap();
+        assert_eq!(bdb.unk_names[..old.len()], old);
+        assert_eq!(bdb.unk_names[old.len()..], ["Straße", "Menge"]);
+        let notes = after.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == new.note_id);
+        let walk = after.note_items_walk(note.unwrap());
+        let names: Vec<_> = walk.items.iter().map(|i| bdb.name(i.name_id)).collect();
+        assert_eq!(names, [Some("Straße"), Some("TextA"), Some("Menge")]);
+        assert_eq!(walk.items[2].data(), 3f64.to_le_bytes());
+        // Known names leave the table alone.
+        let again = create_document(&after, &fields, TIME).unwrap();
+        let again = Database::open(&again.image).unwrap();
+        let same = again.bucket_descriptor_block().unwrap().unwrap();
+        assert_eq!(
+            (same.write_count, same.unk_names),
+            (bdb.write_count, bdb.unk_names)
+        );
     }
 
     #[test]
@@ -357,19 +384,33 @@ mod tests {
     #[test]
     fn impossible_documents_are_refused() {
         let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
-        let long = "x".repeat(70_000);
+        let long = "x".repeat(0x7FFD);
+        let too_long = "x".repeat(0x7FFE);
         let a = ("TextA", FieldValue::Text("a"));
         for fields in [
-            &[("NoSuchField", FieldValue::Text("x"))][..],
-            &[("$UpdatedBy", FieldValue::Text("x"))],
+            &[("$UpdatedBy", FieldValue::Text("x"))][..],
+            &[("$New", FieldValue::Text("x"))],
+            &[
+                ("New", FieldValue::Text("x")),
+                ("NEW", FieldValue::Text("x")),
+            ],
             &[a, ("texta", FieldValue::Text("b"))],
-            &[("TextA", FieldValue::Text(&long))],
-            &[("TextA", FieldValue::Text(&long[..40_000]))],
+            &[("TextA", FieldValue::Text(&too_long))],
+            // Each value is allowed, both together are not.
+            &[
+                ("TextA", FieldValue::Text(&long)),
+                ("TextE", FieldValue::Text(&long)),
+            ],
             &[("NumberA", FieldValue::Number(f64::INFINITY))],
         ] {
             assert!(create_document(&db, fields, TIME).is_err());
         }
         assert!(create_document(&db, &[a], TIME).is_ok());
+        let large = [
+            ("TextA", FieldValue::Text(&long)),
+            ("NumberA", FieldValue::Number(1.0)),
+        ];
+        assert!(create_document(&db, &large, TIME).is_ok());
     }
 
     #[test]
@@ -381,15 +422,26 @@ mod tests {
             .position(|w| w == [0, 0, 0, 0xFF, 0, 0x10, 0, 0])
             .unwrap()
             * 256;
-        let bucket = Database::open(&seed)
+        let intact = Database::open(&seed).unwrap();
+        let bucket = intact.summary_bucket_offsets().unwrap()[0] as usize;
+        let block = intact.info2().unwrap().bdbs[0].position_pages as usize * 256;
+        let table = seed
+            .windows(6)
+            .step_by(256)
+            .position(|w| w[..2] == [0x1B, 0] && w[3..6] == [1, 0, 0])
             .unwrap()
-            .summary_bucket_offsets()
-            .unwrap()[0] as usize;
+            * 256;
         let mut state = 0x9E37_79B9u32;
         let mut accepted = 0;
-        for round in 0..90 {
+        for round in 0..150 {
             let mut raw = seed.clone();
-            let (start, len) = [(0, 0x400), (index, 0x4000), (bucket, 0x100)][round % 3];
+            let (start, len) = [
+                (0, 0x400),
+                (index, 0x4000),
+                (bucket, 0x100),
+                (block, 0x2000),
+                (table, 0x180),
+            ][round % 5];
             for _ in 0..1 + round % 7 {
                 state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 raw[start + (state >> 8) as usize % len] = (state >> 3) as u8;
@@ -400,6 +452,20 @@ mod tests {
             let value = FieldValue::Text("a longer text than before");
             accepted += u32::from(create_document(&db, &[("TextA", value)], TIME).is_ok());
             let _ = crate::set_field(&db, 0x8F6, "TextA", value, Some(TIME));
+            let _ = crate::add_field(&db, 0x8F6, "New name", value, Some(TIME));
+            // Everything that makes room.
+            if let Ok(mut image) = Image::new(&db, Some(TIME)) {
+                let _ = image.add_id_bucket();
+                let _ = image.add_bucket(9000);
+                if let Ok(mut index) = IdIndex::locate(&image) {
+                    for i in 0..150u8 {
+                        let mut oid = [i; 28];
+                        oid[..4].copy_from_slice(&(u32::from(i) << 9).to_le_bytes());
+                        let _ = index.insert(&mut image, &oid, 0x9000 + u32::from(i));
+                    }
+                }
+                let _ = image.finish();
+            }
         }
         assert!(accepted > 0);
     }

@@ -221,7 +221,14 @@ cargo run --release -p nsf-writer --example set_field -- quelle.nsf neu.nsf 8F6 
 ```
 
 Notes liest die Werte, Ansichten zeigen sie, `nfixup` findet keine Fehler. Das gilt für
-ODS 55 und nur, solange ein vorhandener Bucket Platz hat.
+ODS 55. Fehlt Platz, legt der Writer neue Buckets an, auch über die Kartengrenze von
+567 Buckets und über 8-MB-Grenzen hinweg.
+
+`nsf_writer::add_field` ergänzt ein Feld in einem vorhandenen Dokument:
+
+```powershell
+cargo run --release -p nsf-writer --example set_field -- --add quelle.nsf neu.nsf 8F6 "Größe" number 42
+```
 
 `nsf_writer::create_document` legt ein neues Dokument an:
 
@@ -230,8 +237,15 @@ cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.ns
 ```
 
 Notes findet es in Ansichten und über seine Universal-ID und kann es weiterbearbeiten.
-Die Feldnamen müssen in der Datenbank schon vorkommen. Zahlen und Grenzen:
-Messprotokoll, Abschnitte 21 und 22.
+Feldnamen, die es in der Datenbank noch nicht gibt, werden eingetragen; ein Tippfehler
+erzeugt also ein neues Feld. Ein Feld darf höchstens 32 KB lang sein, ein Dokument knapp
+64 KB. Zahlen und Grenzen: Messprotokoll, Abschnitte 21 bis 24.
+
+Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes in einer Kopie um:
+
+```powershell
+& "C:\HCL\Notes\ncompact.exe" -c "C:\Pfad\zur\kopie.nsf"
+```
 
 ## Notes COM als Oracle
 
@@ -266,7 +280,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 74 Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 87 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -279,9 +293,8 @@ Varianten lief ohne Panic.
 - **Kein allgemeiner NSF-Writer.** W0 importiert über die Notes-API; W1 kann die
   decodierte In-Memory-Kopie bytegenau re-encodieren; W3 ändert Werte und legt
   Dokumente an. W2b erzeugt eine neue Datei aus einem eingebetteten, von Notes
-  stammenden Template. Superblöcke, BDB, RRV-Buckets, Bitmaps und freie
-  Buckets werden nicht von Grund auf neu aufgebaut; W2 im engeren Sinn bleibt
-  offen.
+  stammenden Template. Eine Datenbank ganz ohne Vorlage kann er nicht aufbauen; W2
+  im engeren Sinn bleibt offen.
 - **Rohwerte vs. Notes-API:** Die frühere Nibble-Abweichung ist durch den
   kompilierten Decoder behoben; nach dem Öffnen werden die Summary-Werte vor dem
   Parsen in einer privaten Kopie restauriert.

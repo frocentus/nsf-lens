@@ -1,8 +1,10 @@
 //! Changes many fields one after another, each time from the previous result,
 //! and writes the last image plus the values it should now contain.
 //!
-//! `edit_many <source.nsf> <new.nsf> <new truth.tsv> <edits> [longest text] [new documents]`
+//! `edit_many <source.nsf> <new.nsf> <new truth.tsv> <edits> [longest text] [new documents] [new names]`
 //! New documents are created between the edits and then edited like the others.
+//! With new names, every new document gets one of that many further fields, and
+//! some edits add one to an existing document.
 //! Expects the database of `scripts/create-edit-seed.ps1`. The truth file is
 //! checked in Notes by `scripts/check-edits.ps1`.
 
@@ -10,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use nsf_core::{Database, NoteClass};
-use nsf_writer::{create_document, edit::now, set_field, FieldValue};
+use nsf_writer::{add_field, create_document, edit::now, set_field, FieldValue};
 
 const ALPHABET: &[&str] = &[
     "a", "e", " ", "n", "ä", "ö", "ü", "ß", "€", "–", "ł", "Ω", "Ж", "漢", "か", "한", "😀", "\n",
@@ -56,11 +58,43 @@ fn bucket_of(db: &Database, id: u32) -> nsf_core::Result<Option<u64>> {
         .max())
 }
 
+/// One of `names` further fields with a random value, and that value as text.
+struct Extra {
+    name: String,
+    number: f64,
+    texts: Vec<String>,
+}
+
+impl Extra {
+    fn new(random: &mut Random, names: usize) -> Self {
+        let n = random.below(names);
+        let start = ["Größe", "Preis netto ", "Zusatz_", "ÀÉ"][n % 4];
+        Self {
+            name: format!("{start}{n}"),
+            number: random.below(1_000_000) as f64 / 8.0 - 1000.0,
+            texts: (0..random.below(4)).map(|_| random.text(20)).collect(),
+        }
+    }
+
+    fn list(&self) -> Vec<&str> {
+        self.texts.iter().map(String::as_str).collect()
+    }
+
+    /// The type changes from document to document.
+    fn value<'a>(&'a self, list: &'a [&'a str]) -> (FieldValue<'a>, String) {
+        match list {
+            [] => (FieldValue::Number(self.number), self.number.to_string()),
+            [text] => (FieldValue::Text(text), (*text).to_owned()),
+            _ => (FieldValue::TextList(list), list.join("\u{1}")),
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 4 {
         return Err(
-            "usage: edit_many <source> <new file> <new truth file> <edits> [longest] [documents]"
+            "usage: edit_many <source> <new file> <truth file> <edits> [longest] [documents] [names]"
                 .into(),
         );
     }
@@ -68,6 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let longest: usize = args.get(4).map_or(Ok(400), |v| v.parse())?;
     let mut image = std::fs::read(&args[0])?;
     let create: u32 = args.get(5).map_or(Ok(0), |v| v.parse())?;
+    let names: usize = args.get(6).map_or(Ok(0), |v| v.parse())?;
     let mut documents: Vec<u32> = Database::open(&image)?
         .enumerate_notes()?
         .notes
@@ -76,29 +111,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|n| n.rrv_identifier)
         .collect();
     let mut random = Random(0x2545_F491_4F6C_DD1D);
-    let mut truth = BTreeMap::new();
-    let (mut moved, mut full, mut created) = (0, 0, 0);
+    let mut truth = BTreeMap::<(u32, String), String>::new();
+    let (mut moved, mut absent, mut created, mut added) = (0, 0, 0, 0);
     let mut refused = BTreeMap::<String, u32>::new();
     for step in 0..count.max(create) {
         if step * create / count.max(create) != (step + 1) * create / count.max(create) {
             let texts = [random.text(longest), random.text(20), random.text(20)];
             let list: Vec<&str> = texts.iter().map(String::as_str).collect();
             let number = random.below(1_000_000) as f64 / 8.0 - 1000.0;
-            let fields = [
+            let mut fields = vec![
                 ("form", FieldValue::Text("Synthetic")),
                 ("Number", FieldValue::Number(number)),
                 ("Case", FieldValue::Text(&texts[0])),
                 ("List", FieldValue::TextList(&list)),
             ];
+            let extra = (names > 0).then(|| Extra::new(&mut random, names));
+            let extra_list = extra.as_ref().map_or_else(Vec::new, Extra::list);
+            let extra = extra.as_ref().map(|e| (&e.name, e.value(&extra_list)));
+            if let Some((name, (value, _))) = &extra {
+                fields.push((name, *value));
+            }
             match create_document(&Database::open(&image)?, &fields, now()?) {
                 Ok(new) => {
                     image = new.image;
                     documents.push(new.note_id);
-                    truth.insert((new.note_id, "Form"), "Synthetic".into());
-                    truth.insert((new.note_id, "Number"), number.to_string());
-                    truth.insert((new.note_id, "Case"), texts[0].clone());
-                    truth.insert((new.note_id, "List"), texts.join("\u{1}"));
-                    truth.insert((new.note_id, "@UniversalID"), new.universal_id);
+                    truth.insert((new.note_id, "Form".into()), "Synthetic".into());
+                    truth.insert((new.note_id, "Number".into()), number.to_string());
+                    truth.insert((new.note_id, "Case".into()), texts[0].clone());
+                    truth.insert((new.note_id, "List".into()), texts.join("\u{1}"));
+                    truth.insert((new.note_id, "@UniversalID".into()), new.universal_id);
+                    if let Some((name, (_, expected))) = extra {
+                        truth.insert((new.note_id, name.clone()), expected);
+                    }
                     created += 1;
                 }
                 Err(e) => *refused.entry(e.to_string()).or_default() += 1,
@@ -108,6 +152,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let id = documents[random.below(documents.len())];
+        if names > 0 && random.below(4) == 0 {
+            let extra = Extra::new(&mut random, names);
+            let list = extra.list();
+            let (value, expected) = extra.value(&list);
+            let db = Database::open(&image)?;
+            match add_field(&db, id, &extra.name, value, Some(now()?)) {
+                Ok(new) => {
+                    image = new;
+                    truth.insert((id, extra.name.clone()), expected);
+                    added += 1;
+                }
+                Err(e) if e.to_string().contains("already in this note") => {}
+                Err(e) => return Err(e.into()),
+            }
+            continue;
+        }
         let texts = [random.text(longest), random.text(20), random.text(20)];
         let list: Vec<&str> = texts.iter().map(String::as_str).collect();
         let number = random.below(1_000_000) as f64 / 8.0 - 1000.0;
@@ -122,9 +182,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let before = bucket_of(&db, id)?;
                 moved += u32::from(before != bucket_of(&Database::open(&new)?, id)?);
                 image = new;
-                truth.insert((id, field), expected);
+                truth.insert((id, field.into()), expected);
             }
-            Err(e) if e.to_string().contains("no summary bucket") => full += 1,
+            Err(e) if e.to_string().contains("not in this note") => absent += 1,
             Err(e) => return Err(e.into()),
         }
     }
@@ -138,7 +198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{created} documents created, refused {refused:?}");
     }
     println!(
-        "{count} edits: {moved} moved a note, {full} found no room; {} values to check",
+        "{count} edits: {moved} moved a note, {absent} without this field, {added} added one; {} values to check",
         truth.len()
     );
     Ok(())

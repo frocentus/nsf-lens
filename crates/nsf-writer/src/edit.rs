@@ -1,12 +1,16 @@
 //! Replace item values by values of any length.
 //!
 //! The note record is rebuilt and stored again: in its own summary bucket if
-//! that has room, otherwise in another existing one. Everything that describes
-//! the bucket follows: slot table, free space, bucket map and, for a moved
-//! note, its RRV entry. No page is allocated, so the allocation bitmap stays
-//! valid. The source image is never changed; the result is a new image.
+//! that has room, otherwise in another one, which is created if necessary.
+//! Everything that describes the bucket follows: slot table, free space, bucket
+//! map and, for a moved note, its RRV entry. The source image is never changed;
+//! the result is a new image.
+
+use std::collections::BTreeMap;
 
 use crate::index::IdIndex;
+use crate::names::{fold, type_word};
+use crate::pages::HEADER_USED_BUCKETS;
 use nsf_core::{
     encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, NoteItem, ResolvedNote,
     Result, SuperblockCopy, SuperblockLayout, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
@@ -16,21 +20,11 @@ use nsf_core::{
 const SUPPORTED_ODS: u32 = 55;
 /// First byte of the first record in a bucket.
 const BUCKET_DATA: usize = 68;
-const MAP_PAGE_ENTRIES: usize = 224;
-const MAP_ENTRY_LEN: usize = 14;
-/// Entries in a map page outside the superblock.
-const MAP_ENTRIES_PER_PAGE: usize = 567;
-/// Newest modification time of all buckets, which the file header repeats.
-const MAP_TIME: usize = 4;
-const HEADER_BUCKET_TIME: usize = 34;
 /// Modification time of the newest document.
 pub(crate) const HEADER_DOCUMENT_TIME: usize = 0x88;
-const MAP_GROUPS: usize = 14;
-const MAP_GROUP_LEN: usize = 10;
-const MAP_ENTRIES_PER_GROUP: usize = 27;
-/// Free-space value of the group that is still being filled.
-const MAP_GROUP_OPEN: u8 = 248;
 const MAX_SLOTS: usize = 0x7FF;
+/// Notes refuses to store longer values, counted with their type word.
+const MAX_VALUE: usize = 0x7FFF;
 /// Item flag of the C API: the value is covered by the note's signature.
 const ITEM_SIGN: u16 = 0x0001;
 
@@ -108,7 +102,7 @@ fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldKind, Vec<u8>)> {
-    Ok(match value {
+    let encoded = match value {
         FieldValue::Text(text) => (FieldKind::Text, encode_text(field, text)?),
         FieldValue::Number(n) if n.is_finite() => (FieldKind::Number, n.to_le_bytes().to_vec()),
         FieldValue::Number(_) => return Err(refuse(field, "number must be finite")),
@@ -125,7 +119,11 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldK
             texts.iter().for_each(|t| out.extend_from_slice(t));
             (FieldKind::TextList, out)
         }
-    })
+    };
+    if encoded.1.len() + 2 > MAX_VALUE {
+        return Err(refuse(field, "value is longer than Notes allows (32 KB)"));
+    }
+    Ok(encoded)
 }
 
 pub(crate) fn check_version(db: &Database, what: &'static str) -> Result<()> {
@@ -161,7 +159,7 @@ pub(crate) fn with_zone(db: &Database, time: Timedate) -> Timedate {
 ///
 /// Returns an error, and never a partial result, if the item does not exist
 /// exactly once, has another type, is encrypted, signed, compressed or stored
-/// outside the note record, or if no summary bucket has room. Only ODS 55 is
+/// outside the note record, or if the note becomes too large. Only ODS 55 is
 /// supported, the one version checked with Notes.
 pub fn set_field(
     db: &Database,
@@ -173,171 +171,307 @@ pub fn set_field(
     check_version(db, "field edit")?;
     let (kind, data) = encode_value(field, value)?;
     let modified = modified.map(|t| with_zone(db, t));
-    let enumeration = db.enumerate_notes()?;
-    let note = enumeration
-        .notes
-        .iter()
-        .find(|n| n.rrv_identifier == rrv_identifier)
-        .ok_or_else(|| refuse(field, format!("no note {rrv_identifier:X}")))?;
-    let record = rebuild_record(db, note, field, kind, &data, modified)?;
+    let note = find_note(db, rrv_identifier, field)?;
+    let record = Record::read(db, &note, field)?.with_value(field, kind, &data, modified)?;
+    store(Image::new(db, modified)?, &note, &record)
+}
+
+/// Add an item to a note that has none of this name.
+///
+/// If the database does not know the field name, it is added as well, under the
+/// conditions of [`crate::create_document`]. `modified` works as in
+/// [`set_field`].
+///
+/// Returns an error, and never a partial result, if the note already has the
+/// field or cannot be read completely, or if it becomes too large.
+pub fn add_field(
+    db: &Database,
+    rrv_identifier: u32,
+    field: &str,
+    value: FieldValue<'_>,
+    modified: Option<Timedate>,
+) -> Result<Vec<u8>> {
+    check_version(db, "field edit")?;
+    let (kind, data) = encode_value(field, value)?;
+    let modified = modified.map(|t| with_zone(db, t));
+    let note = find_note(db, rrv_identifier, field)?;
+    let record = Record::read(db, &note, field)?;
+    let bdb = db.bucket_descriptor_block()?;
+    let present = |i: &NoteItem<'_>| {
+        let name = bdb.as_ref().and_then(|b| b.name(i.name_id));
+        name.is_some_and(|n| fold(n) == fold(field))
+    };
+    if record.items.iter().any(present) {
+        return Err(refuse(field, "is already in this note"));
+    }
     let mut image = Image::new(db, modified)?;
-    image.store_record(note, &record)?;
-    if let Some(time) = modified {
+    let (name, same_type) = image.name_numbers(&[(field, kind)])?[0];
+    let word = (!same_type).then(|| type_word(kind));
+    let record = record.with_item(field, name, word, &data, modified)?;
+    store(image, &note, &record)
+}
+
+fn find_note(db: &Database, rrv_identifier: u32, field: &str) -> Result<ResolvedNote> {
+    db.enumerate_notes()?
+        .notes
+        .into_iter()
+        .find(|n| n.rrv_identifier == rrv_identifier)
+        .ok_or_else(|| refuse(field, format!("no note {rrv_identifier:X}")))
+}
+
+/// Put the new record of a note into the image and complete it.
+fn store(mut image: Image<'_>, note: &ResolvedNote, record: &[u8]) -> Result<Vec<u8>> {
+    image.store_record(note, record)?;
+    if let Some(time) = image.modified {
         if note.header.note_class == NoteClass(1) {
             advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
         }
-        image.log_change(&record, false)?;
-        IdIndex::locate(&image.bytes)?.update(&mut image.bytes, &record[10..38], rrv_identifier)?;
+        image.log_change(record, false)?;
+        IdIndex::locate(&image)?.update(&mut image, &record[10..38], note.rrv_identifier)?;
     }
     image.finish()
 }
 
-/// The note record with the new value, padded to a multiple of four bytes.
-fn rebuild_record(
-    db: &Database,
-    note: &ResolvedNote,
-    field: &str,
-    kind: FieldKind,
-    data: &[u8],
-    modified: Option<Timedate>,
-) -> Result<Vec<u8>> {
-    let bdb = db
-        .bucket_descriptor_block()?
-        .ok_or_else(|| refuse(field, "database has no field name table"))?;
-    let old_len = note
-        .slot_len
-        .ok_or_else(|| refuse(field, "note is not stored in a bucket"))? as usize;
-    let start = note.file_offset as usize;
-    let old = &db.bytes()[start..start + old_len];
-    if note.header.size as usize != old_len {
-        return Err(refuse(field, "note size and slot size differ"));
-    }
-    let walk = db.note_items_walk(note);
-    if walk.stop != nsf_core::ItemWalkStop::Complete
-        || !walk.unreached.is_empty()
-        || walk.header_count_adjusted
-    {
-        return Err(refuse(field, "the note is not completely readable"));
-    }
-    let base = db.bytes().as_ptr() as usize + start;
-    let inline = |item: &NoteItem<'_>| {
-        let at = (item.value.as_ptr() as usize).wrapping_sub(base);
-        (at < old_len).then_some(at)
-    };
-    let mut found =
-        (0..walk.items.len()).filter(|&i| bdb.name(walk.items[i].name_id) == Some(field));
-    let (index, None) = (
-        found
-            .next()
-            .ok_or_else(|| refuse(field, "not in this note"))?,
-        found.next(),
-    ) else {
-        return Err(refuse(field, "occurs several times in this note"));
-    };
-    let item = &walk.items[index];
-    let flags = item.type_flags;
-    let stored_kind = item.effective_kind(bdb.field_kind(item.name_id));
-    if flags & ITEM_SEALED != 0 {
-        return Err(refuse(field, "is encrypted"));
-    }
-    if flags & (ITEM_COMPRESSED | ITEM_PLACEHOLDER) != 0 {
-        return Err(refuse(field, "is compressed or a placeholder"));
-    }
-    if flags & ITEM_SIGN != 0
-        && walk
-            .items
-            .iter()
-            .any(|i| bdb.name(i.name_id) == Some("$Signature"))
-    {
-        return Err(refuse(
-            field,
-            "is signed; a new value would break the signature",
-        ));
-    }
-    if stored_kind != kind {
-        return Err(refuse(
-            field,
-            format!("is of type {}, not {}", stored_kind.label(), kind.label()),
-        ));
-    }
-    let at = inline(item)
-        .filter(|_| flags & ITEM_SUMMARY != 0)
-        .ok_or_else(|| refuse(field, "is stored outside the note record"))?;
+/// A completely understood note record.
+struct Record<'a> {
+    db: &'a Database,
+    note: &'a ResolvedNote,
+    bytes: &'a [u8],
+    items: Vec<NoteItem<'a>>,
+    /// End of the values and response note IDs.
+    used: usize,
+    /// Unused bytes behind that.
+    spare: usize,
+    non_summary_inside: bool,
+}
 
-    // Values are followed by the response note IDs and up to eleven unused
-    // bytes, 68 more if the record also holds the non-summary values.
-    let prefix = item.value.len() - item.data().len();
-    debug_assert!(prefix == 0 || flags & ITEM_NO_TYPE_WORD == 0);
-    let value_end = at + item.value.len();
-    let used = walk
-        .items
-        .iter()
-        .filter_map(|i| inline(i).map(|a| a + i.value.len()))
-        .max()
-        .unwrap_or(value_end)
-        + 4 * usize::from(note.header.number_of_responses);
-    let non_summary_inside =
-        note.header.non_summary_data_size != 0 && db.non_summary_object(note).is_none();
-    let most = if non_summary_inside { 11 + 68 } else { 11 };
-    let spare = old_len
-        .checked_sub(used)
-        .filter(|&n| n <= most)
-        .ok_or_else(|| refuse(field, "the note record has unknown contents"))?
-        / 4
-        * 4;
-    let mut new = Vec::with_capacity(old_len + data.len() + 12);
-    new.extend_from_slice(&old[..at + prefix]);
-    new.extend_from_slice(data);
-    new.extend_from_slice(&old[value_end..used]);
-    new.resize((new.len() + spare).next_multiple_of(4), 0);
-
-    let descriptor = usize::from(note.header.header_len) + 8 * index;
-    if u16_of(&new, descriptor) != usize::from(item.name_id)
-        || u16_of(&new, descriptor + 4) != item.value.len()
-    {
-        return Err(damaged(
-            start + descriptor,
-            "item descriptor",
-            "unexpected position",
-        ));
+impl<'a> Record<'a> {
+    fn read(db: &'a Database, note: &'a ResolvedNote, field: &str) -> Result<Self> {
+        let len = note
+            .slot_len
+            .ok_or_else(|| refuse(field, "note is not stored in a bucket"))?
+            as usize;
+        let start = note.file_offset as usize;
+        if note.header.size as usize != len {
+            return Err(refuse(field, "note size and slot size differ"));
+        }
+        let walk = db.note_items_walk(note);
+        if walk.stop != nsf_core::ItemWalkStop::Complete
+            || !walk.unreached.is_empty()
+            || walk.header_count_adjusted
+        {
+            return Err(refuse(field, "the note is not completely readable"));
+        }
+        let non_summary_inside =
+            note.header.non_summary_data_size != 0 && db.non_summary_object(note).is_none();
+        let mut record = Self {
+            db,
+            note,
+            bytes: &db.bytes()[start..start + len],
+            items: walk.items,
+            used: 0,
+            spare: 0,
+            non_summary_inside,
+        };
+        // The summary values are followed by the response note IDs, those by the
+        // non-summary values if they are in the record, and by up to eleven
+        // unused bytes, 68 more in that case.
+        let responses = record.end_of_summary() + 4 * usize::from(note.header.number_of_responses);
+        record.used = record.end_of_values(|_| true).max(responses);
+        let most = if non_summary_inside { 11 + 68 } else { 11 };
+        record.spare = len
+            .checked_sub(record.used)
+            .filter(|&n| n <= most)
+            .ok_or_else(|| refuse(field, "the note record has unknown contents"))?
+            / 4
+            * 4;
+        Ok(record)
     }
-    put_u16(&mut new, descriptor + 4, prefix + data.len(), "item size")?;
-    let size = new.len() as u32;
-    put_u32(&mut new, 2, size);
-    // Non-summary values inside the record are addressed by their offset.
-    let non_summary = note.header.non_summary_data_identifier as usize;
-    if non_summary_inside {
-        if non_summary < value_end || non_summary > used {
+
+    fn descriptor(&self, index: usize) -> usize {
+        usize::from(self.note.header.header_len) + 8 * index
+    }
+
+    /// Offset of a value stored in the record.
+    fn inline(&self, item: &NoteItem<'_>) -> Option<usize> {
+        let at = (item.value.as_ptr() as usize).wrapping_sub(self.bytes.as_ptr() as usize);
+        (at < self.bytes.len()).then_some(at)
+    }
+
+    fn end_of_summary(&self) -> usize {
+        self.end_of_values(|i| i.type_flags & ITEM_SUMMARY != 0)
+            .max(self.descriptor(self.items.len()))
+    }
+
+    fn end_of_values(&self, which: impl Fn(&NoteItem<'_>) -> bool) -> usize {
+        let items = self.items.iter().filter(|i| which(i));
+        items
+            .filter_map(|i| self.inline(i).map(|at| at + i.value.len()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Put `new` in place of `old` and adapt the size and the place of
+    /// non-summary values, which are addressed by their offset.
+    fn replace(&self, field: &str, old: std::ops::Range<usize>, new: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(self.bytes.len() + new.len() + 12);
+        out.extend_from_slice(&self.bytes[..old.start]);
+        out.extend_from_slice(new);
+        out.extend_from_slice(&self.bytes[old.end..self.used]);
+        out.resize((out.len() + self.spare).next_multiple_of(4), 0);
+        if self.non_summary_inside {
+            let at = self.note.header.non_summary_data_identifier as usize;
+            let responses = 4 * usize::from(self.note.header.number_of_responses);
+            if at < self.end_of_summary() + responses || at > self.used {
+                return Err(refuse(
+                    field,
+                    "the note has non-summary data at an unknown place",
+                ));
+            }
+            put_u32(&mut out, 56, (at + new.len() - old.len()) as u32);
+        }
+        Ok(out)
+    }
+
+    /// The record with a new value of an existing item.
+    fn with_value(
+        &self,
+        field: &str,
+        kind: FieldKind,
+        data: &[u8],
+        modified: Option<Timedate>,
+    ) -> Result<Vec<u8>> {
+        let bdb = self
+            .db
+            .bucket_descriptor_block()?
+            .ok_or_else(|| refuse(field, "database has no field name table"))?;
+        let mut found =
+            (0..self.items.len()).filter(|&i| bdb.name(self.items[i].name_id) == Some(field));
+        let (index, None) = (
+            found
+                .next()
+                .ok_or_else(|| refuse(field, "not in this note"))?,
+            found.next(),
+        ) else {
+            return Err(refuse(field, "occurs several times in this note"));
+        };
+        let item = &self.items[index];
+        let flags = item.type_flags;
+        let stored_kind = item.effective_kind(bdb.field_kind(item.name_id));
+        if flags & ITEM_SEALED != 0 {
+            return Err(refuse(field, "is encrypted"));
+        }
+        if flags & (ITEM_COMPRESSED | ITEM_PLACEHOLDER) != 0 {
+            return Err(refuse(field, "is compressed or a placeholder"));
+        }
+        if flags & ITEM_SIGN != 0
+            && self
+                .items
+                .iter()
+                .any(|i| bdb.name(i.name_id) == Some("$Signature"))
+        {
             return Err(refuse(
                 field,
-                "the note has non-summary data at an unknown place",
+                "is signed; a new value would break the signature",
             ));
         }
-        let moved = non_summary + prefix + data.len() - item.value.len();
-        put_u32(&mut new, 56, moved as u32);
+        if stored_kind != kind {
+            return Err(refuse(
+                field,
+                format!("is of type {}, not {}", stored_kind.label(), kind.label()),
+            ));
+        }
+        let at = self
+            .inline(item)
+            .filter(|_| flags & ITEM_SUMMARY != 0)
+            .ok_or_else(|| refuse(field, "is stored outside the note record"))?;
+        let prefix = item.value.len() - item.data().len();
+        debug_assert!(prefix == 0 || flags & ITEM_NO_TYPE_WORD == 0);
+        let mut new = self.replace(field, at + prefix..at + item.value.len(), data)?;
+
+        let descriptor = self.descriptor(index);
+        if u16_of(&new, descriptor) != usize::from(item.name_id)
+            || u16_of(&new, descriptor + 4) != item.value.len()
+        {
+            return Err(damaged(
+                self.note.file_offset as usize + descriptor,
+                "item descriptor",
+                "unexpected position",
+            ));
+        }
+        put_u16(&mut new, descriptor + 4, prefix + data.len(), "item size")?;
+        finish_record(&mut new, descriptor, modified);
+        Ok(new)
     }
+
+    /// The record with one more item. `word` is the type of the value unless
+    /// the field name implies it.
+    fn with_item(
+        &self,
+        field: &str,
+        name: u16,
+        word: Option<u16>,
+        data: &[u8],
+        modified: Option<Timedate>,
+    ) -> Result<Vec<u8>> {
+        // After the values of the other summary items, whose order is that of
+        // their descriptors.
+        let descriptor = self.descriptor(self.items.len());
+        let at = self.end_of_summary();
+        let mut value = word.map_or_else(Vec::new, |w| w.to_le_bytes().to_vec());
+        value.extend_from_slice(data);
+        let mut item = [0u8; 8];
+        put_u16(&mut item, 0, usize::from(name), "item name")?;
+        let implied = if word.is_none() { ITEM_NO_TYPE_WORD } else { 0 };
+        put_u16(
+            &mut item,
+            2,
+            usize::from(ITEM_SUMMARY | implied),
+            "item flags",
+        )?;
+        put_u16(&mut item, 4, value.len(), "item size")?;
+        item[7] = 1;
+        let new = [&item[..], &self.bytes[descriptor..at], &value].concat();
+        let mut new = self.replace(field, descriptor..at, &new)?;
+        put_u16(&mut new, 50, self.items.len() + 1, "number of items")?;
+        finish_record(&mut new, descriptor, modified);
+        Ok(new)
+    }
+}
+
+/// Enter the size of a record and, if wanted, the change of one item.
+fn finish_record(record: &mut [u8], descriptor: usize, modified: Option<Timedate>) {
+    let size = record.len() as u32;
+    put_u32(record, 2, size);
     if let Some(time) = modified {
-        let sequence = u32_of(&new, 26).wrapping_add(1);
-        put_u32(&mut new, 26, sequence);
-        put_time(&mut new, 30, time);
-        put_time(&mut new, 42, time);
+        let sequence = u32_of(record, 26).wrapping_add(1);
+        put_u32(record, 26, sequence);
+        put_time(record, 30, time);
+        put_time(record, 42, time);
         // Replication compares the items by this number.
-        new[descriptor + 7] = sequence as u8;
+        record[descriptor + 7] = sequence as u8;
     }
-    Ok(new)
 }
 
 /// A decoded copy of the database that is being changed.
 pub(crate) struct Image<'a> {
     db: &'a Database,
     pub(crate) bytes: Vec<u8>,
-    buckets: Vec<u64>,
+    /// Offsets of the summary buckets, and of those created here.
+    pub(crate) buckets: Vec<u64>,
+    pub(crate) new_buckets: Vec<u64>,
+    /// Current contents of the RRV buckets by offset.
+    pub(crate) rrv: BTreeMap<u64, Vec<u8>>,
+    /// Current contents of all allocation bitmaps.
+    pub(crate) bitmap: Vec<u8>,
     pub(crate) superblock: SuperblockCopy,
     /// Uncompressed body of the newest superblock.
     pub(crate) body: Vec<u8>,
     pub(crate) layout: SuperblockLayout,
     pub(crate) body_changed: bool,
-    modified: Option<Timedate>,
+    pub(crate) modified: Option<Timedate>,
+    /// Which copy of the descriptor block was written here.
+    pub(crate) block_copy: Option<usize>,
 }
 
 /// Position and extent of a bucket's slot table.
@@ -364,11 +498,21 @@ impl<'a> Image<'a> {
             db,
             bytes: db.bytes().to_vec(),
             buckets: db.summary_bucket_offsets()?,
+            new_buckets: Vec::new(),
+            rrv: db
+                .rrv_buckets()?
+                .into_iter()
+                .map(|(offset, bucket)| (offset, bucket.into_owned()))
+                .collect(),
+            bitmap: db
+                .allocation_map()?
+                .map_or_else(Vec::new, |map| map.as_bytes().to_vec()),
             layout: SuperblockLayout::new(&superblock.header, body.len())?,
             superblock,
             body,
             body_changed: false,
             modified,
+            block_copy: None,
         })
     }
 
@@ -519,14 +663,16 @@ impl<'a> Image<'a> {
                 }
             }
         }
-        let Some((target, _)) = best else {
-            return Err(Error::Unsupported {
-                what: "note",
-                detail: format!("no summary bucket has {} free bytes", record.len()),
-            });
+        let target = match best {
+            Some((bucket, _)) => bucket,
+            None => self.add_bucket(record.len())?,
         };
         let l = self.bucket_layout(target)?;
         let slots = self.slots(&l)?;
+        if slots.is_empty() && self.bytes[l.start + 10..l.start + 18] == [0; 8] {
+            let used = u32_of(&self.bytes, HEADER_USED_BUCKETS).wrapping_add(1);
+            put_u32(&mut self.bytes, HEADER_USED_BUCKETS, used);
+        }
         let mut records = self.records(&l, &slots);
         let slot = slots
             .iter()
@@ -547,9 +693,33 @@ impl<'a> Image<'a> {
         to: usize,
         slot: usize,
     ) -> Result<()> {
+        self.change_rrv_entry(id, |entry, low| {
+            let (entry, low) = match from {
+                Some(from)
+                    if entry & 0x8000_0000 != 0 && (entry & 0x00FF_FFFF) as usize == from + 1 =>
+                {
+                    (entry, low)
+                }
+                None if (entry, low) == (u32::MAX, u32::MAX) => (0x8000_0000, 0),
+                _ => return None,
+            };
+            Some((
+                entry & 0xFF00_0000 | (to as u32 + 1),
+                low & !0x7FF | slot as u32,
+            ))
+        })
+    }
+
+    /// Replace both halves of an RRV entry. `change` returns `None` if they are
+    /// not what it expects.
+    pub(crate) fn change_rrv_entry(
+        &mut self,
+        id: u32,
+        change: impl Fn(u32, u32) -> Option<(u32, u32)>,
+    ) -> Result<()> {
         let resident = u64::from(self.superblock.header.data_rrv_position) << 8;
-        for (offset, bucket) in self.db.rrv_buckets()? {
-            let first = nsf_core::RrvBucketHeader::parse(&bucket, offset)?.initial_rrv_identifier;
+        for (&offset, bucket) in &mut self.rrv {
+            let first = nsf_core::RrvBucketHeader::parse(bucket, offset)?.initial_rrv_identifier;
             let Some(index) = id.checked_sub(first).map(|d| d as usize / 4) else {
                 continue;
             };
@@ -558,17 +728,6 @@ impl<'a> Image<'a> {
                 continue;
             }
             let start = offset as usize;
-            let (entry, low) = (u32_of(&bucket, at), u32_of(&bucket, at + 4));
-            let (entry, low) = match from {
-                Some(from)
-                    if entry & 0x8000_0000 != 0 && (entry & 0x00FF_FFFF) as usize == from + 1 =>
-                {
-                    (entry, low)
-                }
-                None if (entry, low) == (u32::MAX, u32::MAX) => (0x8000_0000, 0),
-                _ => return Err(damaged(start + at, "RRV entry", "has unexpected contents")),
-            };
-            let mut bucket = bucket.into_owned();
             let checksum = |b: &[u8]| {
                 b[RRV_HEADER_LEN..]
                     .chunks_exact(4)
@@ -576,73 +735,24 @@ impl<'a> Image<'a> {
             };
             // Notes keeps no checksum in the superblock's copy of the bucket.
             let in_body = offset == resident && !self.layout.rrv_bucket.is_empty();
-            if !in_body && checksum(&bucket) != u32_of(&bucket, 18) {
+            if !in_body && checksum(bucket) != u32_of(bucket, 18) {
                 return Err(damaged(start, "RRV bucket", "unknown checksum"));
             }
-            put_u32(&mut bucket, at, entry & 0xFF00_0000 | (to as u32 + 1));
-            put_u32(&mut bucket, at + 4, low & !0x7FF | slot as u32);
+            let (entry, low) = change(u32_of(bucket, at), u32_of(bucket, at + 4))
+                .ok_or_else(|| damaged(start + at, "RRV entry", "has unexpected contents"))?;
+            put_u32(bucket, at, entry);
+            put_u32(bucket, at + 4, low);
             if in_body {
-                self.body[self.layout.rrv_bucket.clone()].copy_from_slice(&bucket);
+                self.body[self.layout.rrv_bucket.clone()].copy_from_slice(bucket);
                 self.body_changed = true;
             } else {
-                let new = checksum(&bucket);
-                put_u32(&mut bucket, 18, new);
-                self.bytes[start..start + bucket.len()].copy_from_slice(&bucket);
+                let new = checksum(bucket);
+                put_u32(bucket, 18, new);
+                self.bytes[start..start + bucket.len()].copy_from_slice(bucket);
             }
             return Ok(());
         }
         Err(damaged(0, "RRV entry", format!("no entry for note {id:X}")))
-    }
-
-    /// Enter the free space of a bucket into the bucket map, which counts in
-    /// units of 256 bytes, and the time of the change into every level.
-    fn update_bucket_map(&mut self, bucket: usize, free: usize) -> Result<()> {
-        let offset = self.superblock.file_offset as usize;
-        let header = &self.superblock.header;
-        let earlier = (header.summary_descriptor_pages as usize).saturating_sub(1);
-        let page = earlier * MAP_ENTRY_LEN;
-        let count = header.number_of_summary_buckets as usize;
-        let units = (free >> 8) as u8;
-        let Some(index) = bucket.checked_sub(earlier * MAP_ENTRIES_PER_PAGE) else {
-            return Err(Error::Unsupported {
-                what: "bucket map",
-                detail: format!("bucket {bucket} is listed outside the superblock"),
-            });
-        };
-        let entry = |i: usize| page + MAP_PAGE_ENTRIES + i * MAP_ENTRY_LEN;
-        if index >= count || entry(count) > self.layout.bitmap_descriptors.start {
-            return Err(damaged(offset, "bucket map", "too short"));
-        }
-        if u64::from(u32_of(&self.body, entry(index))) << 8 != self.buckets[bucket] {
-            return Err(damaged(offset, "bucket map", "unexpected order"));
-        }
-        let group = page + MAP_GROUPS + index / MAP_ENTRIES_PER_GROUP * MAP_GROUP_LEN;
-        if let Some(time) = self.modified {
-            advance_time(&mut self.bytes, self.buckets[bucket] as usize + 10, time)?;
-            advance_time(&mut self.bytes, HEADER_BUCKET_TIME, time)?;
-            for at in [entry(index) + 4, group, page + MAP_TIME] {
-                advance_time(&mut self.body, at, time)?;
-            }
-            self.body_changed = true;
-        }
-        if self.body[entry(index) + 13] == units {
-            return Ok(());
-        }
-        self.body[entry(index) + 13] = units;
-        self.body_changed = true;
-        // A group keeps the largest free space of its buckets.
-        let first = index / MAP_ENTRIES_PER_GROUP * MAP_ENTRIES_PER_GROUP;
-        let largest = (first..count.min(first + MAP_ENTRIES_PER_GROUP))
-            .map(|i| self.body[entry(i) + 13])
-            .max()
-            .unwrap_or(0);
-        if self.body[group + 8] != MAP_GROUP_OPEN {
-            self.body[group + 8] = largest;
-            if self.body[group + 9] != 0 {
-                self.body[group + 9] = largest;
-            }
-        }
-        Ok(())
     }
 
     /// Add the note to the log of changed notes, as Notes does.
@@ -703,7 +813,8 @@ impl<'a> Image<'a> {
         if self.body_changed {
             self.write_superblock()?;
         }
-        for offset in self.db.nibble_bucket_offsets()? {
+        let old = self.db.nibble_bucket_offsets()?;
+        for offset in old.into_iter().chain(self.new_buckets) {
             let key = self.bytes[offset as usize + 0x42] & 0x0F;
             nsf_core::scramble_bucket_nibbles(&mut self.bytes, offset, key)?;
         }
@@ -754,6 +865,49 @@ mod tests {
     }
 
     #[test]
+    fn a_note_can_get_more_fields() {
+        let mut db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let old = items(&db);
+        let list = ["a", "ß"];
+        // A new name, a known one, and a known one with another type.
+        for (field, value, data) in [
+            (
+                "Zusätzlich",
+                FieldValue::Number(2.5),
+                2.5f64.to_le_bytes().to_vec(),
+            ),
+            ("Form", FieldValue::Text("x"), b"x".to_vec()),
+            (
+                "Straße",
+                FieldValue::TextList(&list),
+                vec![2, 0, 1, 0, 1, 0, b'a', 0xE1],
+            ),
+        ] {
+            let before = items(&db);
+            if before.iter().any(|i| i.0 == field) {
+                assert!(add_field(&db, NOTE, field, value, Some(TIME)).is_err());
+                continue;
+            }
+            let raw = add_field(&db, NOTE, field, value, Some(TIME)).unwrap();
+            let sequence = note(&db).header.sequence_number;
+            db = Database::open(&raw).unwrap();
+            let after = items(&db);
+            assert_eq!(after[..before.len()], before);
+            assert_eq!(after.len(), before.len() + 1);
+            let last = after.last().unwrap();
+            assert_eq!((&last.0[..], &last.2), (field, &data));
+            assert_eq!(note(&db).header.sequence_number, sequence + 1);
+            let spelled = field.to_uppercase().replace("SS", "ß");
+            assert!(add_field(&db, NOTE, &spelled, value, Some(TIME)).is_err());
+        }
+        assert!(items(&db).len() >= old.len() + 2);
+        // Fields added this way can be changed like the others.
+        let raw = set_field(&db, NOTE, "Zusätzlich", FieldValue::Number(7.0), None).unwrap();
+        let changed = items(&Database::open(&raw).unwrap());
+        assert_eq!(changed[old.len()].2, 7f64.to_le_bytes());
+    }
+
+    #[test]
     fn a_value_can_grow_and_shrink() {
         let seed = embedded_seed_bytes().unwrap();
         let before = Database::open(&seed).unwrap();
@@ -766,7 +920,6 @@ mod tests {
         ] {
             let raw =
                 set_field(&before, NOTE, "TextA", FieldValue::Text(text), Some(TIME)).unwrap();
-            assert_eq!(raw.len(), seed.len());
             let after = Database::open(&raw).unwrap();
             for (old, new) in items(&before).into_iter().zip(items(&after)) {
                 if old.0 == "TextA" {
@@ -799,10 +952,10 @@ mod tests {
             let sequences = record[100..].chunks(8).take(items(&after).len());
             let raised = sequences.filter(|d| u32::from(d[7]) == new.sequence_number);
             assert_eq!(raised.count(), 1);
-            let index = IdIndex::locate(&raw).unwrap();
-            let mut same = raw.clone();
+            let index = IdIndex::locate(&image).unwrap();
+            let mut same = Image::new(&after, None).unwrap();
             index.update(&mut same, &record[10..38], NOTE).unwrap();
-            assert_eq!(same, raw);
+            assert_eq!(same.bytes, image.bytes);
             let header = after.header().bucket_modification;
             assert_eq!(header.sort_key(), TIME.sort_key());
             let document_time = Timedate::from_bytes(&raw[HEADER_DOCUMENT_TIME..][..8]).unwrap();
@@ -831,7 +984,7 @@ mod tests {
     #[test]
     fn impossible_edits_are_refused() {
         let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
-        let long = "x".repeat(20_000);
+        let long = "x".repeat(MAX_VALUE - 1);
         for (id, field, value) in [
             (NOTE, "TextA", FieldValue::Number(1.0)),
             (NOTE, "TextA", FieldValue::Text("a\0b")),

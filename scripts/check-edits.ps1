@@ -22,7 +22,7 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $TruthPath)
         continue
     }
     $values = @($db.GetDocumentByID($id).GetItemValue($field))
-    $got = if ($field -eq 'Number') { $values[0].ToString([Globalization.CultureInfo]::InvariantCulture) }
+    $got = if ($values[0] -is [double]) { $values[0].ToString([Globalization.CultureInfo]::InvariantCulture) }
            else { ($values | ForEach-Object { ([string]$_).Replace("`r`n", "`n") }) -join [char]1 }
     if ($got -ceq $expected) { $ok++ }
     else { $bad++; if ($bad -le 3) { "differs: $id $field, $($got.Length) instead of $($expected.Length) characters" } }

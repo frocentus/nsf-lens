@@ -1,15 +1,16 @@
 //! Lengthens text fields all over a database and checks with the reader that
-//! nothing else changed. Can also create documents.
+//! nothing else changed. Also adds fields with new names, and creates documents.
 //!
 //! `edit_sample <source.nsf> <new.nsf> <edits> [changed.tsv] [new documents]`
 //! lists the changed fields (note ID, name) so that Notes' view of all others can
-//! be compared. A new document gets the text fields of an existing one.
+//! be compared. A new document gets the text fields of an existing one and one
+//! with a new name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
 use nsf_core::{Database, FieldKind, NoteClass};
-use nsf_writer::{create_document, edit::now, set_field, FieldValue};
+use nsf_writer::{add_field, create_document, edit::now, set_field, FieldValue};
 
 type Items = BTreeMap<u32, Vec<(String, u16, Vec<u8>)>>;
 
@@ -65,7 +66,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     let step = (fields.len() / edits.max(1)).max(1);
+    let documents: Vec<u32> = db
+        .enumerate_notes()?
+        .notes
+        .iter()
+        .filter(|n| n.header.note_class == NoteClass(1) && !n.header.is_likely_deletion_stub())
+        .map(|n| n.rrv_identifier)
+        .collect();
     let (mut changed, mut refused) = (BTreeSet::new(), BTreeMap::<String, u32>::new());
+    let mut added = BTreeMap::<u32, Vec<(String, String)>>::new();
     for (id, field, text) in fields.iter().step_by(step) {
         let value = format!("{text} – geändert, Größe +{}", id % 97);
         let db = Database::open(&image)?;
@@ -81,21 +90,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    for i in 0..if documents.is_empty() { 0 } else { edits } {
+        let id = documents[i * 7 % documents.len()];
+        let (field, value) = (format!("Zusatz {}", i % 40), format!("neu für {id:X}"));
+        let db = Database::open(&image)?;
+        match add_field(&db, id, &field, FieldValue::Text(&value), Some(now()?)) {
+            Ok(new) => {
+                image = new;
+                added.entry(id).or_default().push((field, value));
+            }
+            Err(e) => {
+                let reason = e.to_string();
+                let reason = reason.rsplit("': ").next().unwrap_or_default().to_owned();
+                *refused.entry(reason).or_default() += 1;
+            }
+        }
+    }
     let create: usize = args.get(4).map_or(Ok(0), |v| v.parse())?;
-    let documents: Vec<u32> = db
-        .enumerate_notes()?
-        .notes
-        .iter()
-        .filter(|n| n.header.note_class == NoteClass(1) && !n.header.is_likely_deletion_stub())
-        .map(|n| n.rrv_identifier)
-        .collect();
+    let new_names: Vec<String> = (0..60).map(|i| format!("Größe {i}")).collect();
     let mut created = Vec::new();
-    for i in 0..create.min(documents.len()) {
-        let model = documents[i * documents.len() / create.min(documents.len())];
+    for i in 0..if documents.is_empty() { 0 } else { create } {
+        let model = documents[i * documents.len() / create.min(documents.len()) % documents.len()];
         let mut content = BTreeMap::new();
         for (_, name, text) in fields.iter().filter(|f| f.0 == model) {
             content.entry(*name).or_insert(text.as_str());
         }
+        content.insert(&new_names[i % new_names.len()], "neues Feld");
         let content: Vec<_> = content
             .into_iter()
             .map(|(name, text)| (name, FieldValue::Text(text)))
@@ -125,8 +145,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut other = 0;
     for (id, old) in &before {
         let new = after.get(id).ok_or("a note is missing")?;
-        if old.len() != new.len() {
+        let expected = added.get(id).map_or(&[][..], |a| a);
+        if new.len() != old.len() + expected.len() {
             return Err("an item is missing".into());
+        }
+        for (item, (field, value)) in new[old.len()..].iter().zip(expected) {
+            let text = nsf_core::try_decode_lmbcs(&item.2);
+            if item.0 != *field || text.as_ref() != Some(value) {
+                return Err(format!("note {id:X} has another added field").into());
+            }
         }
         for (a, b) in old.iter().zip(new) {
             if a != b && !changed.contains(&(*id, a.0.as_str())) {
@@ -140,12 +167,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (id, field) in &changed {
             writeln!(out, "{id:08X}\t{field}")?;
         }
+        for (id, fields) in &added {
+            for (field, _) in fields {
+                writeln!(out, "{id:08X}\t{field}")?;
+            }
+        }
     }
     println!(
-        "{} of {} notes, {} changed, {} created, {other} other items differ, refused {refused:?}",
+        "{} of {} notes, {} changed, {} added, {} created, {other} other items differ, refused {refused:?}",
         after.len(),
         before.len(),
         changed.len(),
+        added.values().map(Vec::len).sum::<usize>(),
         created.len()
     );
     Ok(())

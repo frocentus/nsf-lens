@@ -1,17 +1,22 @@
 //! Changes one field in a copy of a database; the length may differ.
 //!
-//! `set_field <source.nsf> <new.nsf> <note-id-hex> <field> <text|number|list> <value>...`
+//! `set_field [--add] <source.nsf> <new.nsf> <note-id-hex> <field> <text|number|list> <value>...`
+//! With `--add` the note gets a new field instead, whose name may be new as well.
 //! The source is only read and an existing output file is never overwritten.
 
 use std::io::Write as _;
 
-use nsf_writer::{set_field, FieldValue};
+use nsf_writer::{add_field, set_field, FieldValue};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let add = args.first().is_some_and(|a| a == "--add");
+    if add {
+        args.remove(0);
+    }
     let [source, output, note, field, kind, values @ ..] = &args[..] else {
         return Err(
-            "usage: set_field <source> <new file> <note id> <field> <text|number|list> <value>..."
+            "usage: set_field [--add] <source> <new file> <note id> <field> <text|number|list> <value>..."
                 .into(),
         );
     };
@@ -26,7 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw = std::fs::read(source)?;
     let db = nsf_core::Database::open(&raw)?;
     let now = nsf_writer::edit::now()?;
-    let edited = set_field(&db, note, field, value, Some(now))?;
+    let change = if add { add_field } else { set_field };
+    let edited = change(&db, note, field, value, Some(now))?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

@@ -77,6 +77,7 @@ impl Bdb {
         let write_count = u32_at(h, 10);
         let stored_size = u32_at(h, 14) as usize;
         let n_unk = u32_at(h, 26) as usize;
+        let text_blocks = u32_at(h, 30) as usize;
         let unk_text_size = u32_at(h, 34) as usize;
         let n_rrv = u32_at(h, 38) as usize;
         if stored_size > available_size as usize {
@@ -150,9 +151,10 @@ impl Bdb {
                     field: "UNK text offset",
                     detail: "overflow".into(),
                 })?;
-        let text_payload_start = text_start.saturating_add(4);
-        // `unk_text_size` counts the name bytes only. The four-byte prefix in
-        // front of them repeats the same length and is not included.
+        // `unk_text_size` counts the name bytes only. The sizes of the blocks
+        // the text is divided into come first and are not included. There is
+        // one block unless the names are longer than about 64 KB.
+        let text_payload_start = text_start.saturating_add(text_blocks.saturating_mul(4));
         let text_end = text_payload_start
             .saturating_add(unk_text_size)
             .min(body.len());
