@@ -109,11 +109,14 @@ impl SummaryBucketDescriptor {
 /// Candidate body offset of an allocation-bitmap-like region in
 /// Notes-14.5/ODS-55 C-API-written superblocks.
 ///
-/// This is NOT a confirmed on-disk rule: the first 2048 bytes of the 4096-byte
-/// window changed with additions, but its bits did not correlate with known
-/// allocated file blocks (superblock/BDB/summary/RRV). Treat the parsed bits as
-/// an experimental candidate only.
-pub const ALLOCATION_BITMAP_BODY_OFFSET: usize = 0x2032;
+/// A systematic fresh-database matrix showed that the earlier `0x2032`
+/// candidate tracks note/object count (and is not an allocation map). This
+/// `0x30B0` window instead grows its zero-bit prefix with text volume (427,
+/// 459, 523 and 643 zero bits for 5/2000/5000/20000-byte text) while staying
+/// unchanged for extra equally-sized notes. The semantics `0 = allocated,
+/// 1 = free` and the bit-to-file-block mapping are still an experimental
+/// candidate, not a confirmed on-disk rule.
+pub const ALLOCATION_BITMAP_BODY_OFFSET: usize = 0x30B0;
 pub const ALLOCATION_BITMAP_BYTES: usize = 2048;
 
 #[derive(Debug, Clone, Copy)]
