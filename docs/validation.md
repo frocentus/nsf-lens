@@ -1287,7 +1287,7 @@ Vergleich einer Datei vor und nach dem Speichern über COM:
 
 - Bucket, Bucket-Karte, RRV-Eintrag und Log wie in Abschnitt 21,
 - Liste der Dokument-IDs im Superblock,
-- drei Zähler und zwei Zeiten im Dateikopf, dazu der unbekannte Zähler `0x336`,
+- drei Zähler und zwei Zeiten im Dateikopf, dazu der Zähler `0x336` (Abschnitt 27),
 - das Verzeichnis der Universal-IDs.
 
 Unser Ergebnis ändert dieselben Stellen im selben Sinn. Nicht nachgebildet ist ein
@@ -1346,8 +1346,10 @@ in diesem Schritt unverändert.
 - Feldnamen mussten in der Datenbank schon vorkommen (behoben in Abschnitt 24). Namen
   mit `$` sind gesperrt; neue
   Dokumente haben deshalb kein `$UpdatedBy`.
-- Datumswerte (behoben in Abschnitt 25), Rich-Text, Anhänge und Antwortdokumente fehlen.
-- Eine Datenbank, die noch nie ein Dokument enthielt, wird abgelehnt.
+- Datumswerte (behoben in Abschnitt 25), Rich-Text (Abschnitt 26), Anhänge und
+  Antwortdokumente fehlen.
+- Eine Datenbank, die noch nie ein Dokument enthielt, wurde abgelehnt (behoben in
+  Abschnitt 26).
 - Replikation und Volltextindex sind nicht geprüft.
 
 ## 23. Schreiben: neuer Platz (2026-12-22)
@@ -1427,9 +1429,9 @@ angehoben ist. Der Writer bleibt auch dort bei den kleineren.
 - Das Verzeichnis der Universal-IDs wächst bis 512 Einträge, das reicht für etwa 36.000
   bis 50.000 Dokumente (geschätzt). Danach wird abgelehnt.
 - Der Superblock und der BDB-Block müssen in ihren vorhandenen Platz passen.
-- Weiterhin gelten: nur ODS 55, nur Text, Textlisten und Zahlen (Datumswerte:
-  Abschnitt 25), und die Datenbank muss
-  schon einmal ein Dokument enthalten haben. Neue Feldnamen: Abschnitt 24.
+- Weiterhin gilt: nur ODS 55. Damals gingen nur Text, Textlisten und Zahlen, und die
+  Datenbank musste schon einmal ein Dokument enthalten haben (behoben in den
+  Abschnitten 24 bis 26).
 - Replikation und Volltextindex sind nicht geprüft.
 
 ## 24. Schreiben: neue Feldnamen (2026-12-22)
@@ -1565,3 +1567,246 @@ Stehen in einer Liste auch Zeiträume, kommen sie wie in Notes hinter die Einzel
 Ein Datumsfeld lässt sich nicht in eine Liste ändern, weil der Feldtyp bleibt.
 
 91 Tests laufen durch.
+
+## 26. Schreiben: lange Texte, Rich-Text, leere Datenbanken (2026-12-22)
+
+`FieldValue::LongText` legt einen Text außerhalb der Summary-Werte ab,
+`FieldValue::RichText` schreibt Text mit Absätzen, Fett, Kursiv, Unterstrichen,
+Durchgestrichen und Schriftgröße. Die Ablage richtet sich nach Notes: kurze Werte im
+Record, längere in einem Objekt mit eigenen Seiten. `set_field` ändert damit auch Werte,
+die schon außerhalb des Records stehen.
+
+### 26.1 Gefundene Regeln
+
+`nfixup` erklärte die ersten Versuche für beschädigt und löschte die Dokumente. Drei
+Angaben fehlten; jede ist an vorhandenen Dateien nachgeprüft:
+
+| Regel | Beleg |
+|---|---|
+| Flag `0x2000` im Note-Header bei Werten im Record | alle 341 solchen Notes |
+| Prüfsumme im Objekt, je Wert neu ausgerichtet | 8.884 von 8.884 Objekten |
+| Byte 62 des Objekts gleich Byte 84 der Note | 8.702 von 8.702 Objekten |
+
+Zur Gegenprobe setzt der Writer jede Note von 21 Dateien unverändert neu zusammen: 9.610
+Records und alle 8.884 Objekte sind bytegleich, abgesehen von ihrem Ort und ungenutzten
+Bytes am Ende des Records. Bei 292 Notes liegen mehr als 400 Byte im Record; dafür legt der
+Writer ein Objekt an, und Notes nimmt das an.
+
+### 26.2 Vergleich mit Notes
+
+`edit_many` mit zufälligen Texten bis 1.000.000 Zeichen je Rich-Text-Feld, gemischt mit den
+bisherigen Feldtypen:
+
+| Datei | Werte gleich in Notes | nach Arbeit in Notes und `ncompact` |
+|---|---:|---:|
+| 200 neue Dokumente, 600 Änderungen | 1.886/1.886 | 1.886 |
+| 600 neue Dokumente, 1.500 Änderungen | 5.342/5.342 | 5.342 |
+| 60 neue Dokumente, Rich-Text bis 1.000.000 Zeichen | 583/583 | 583 |
+| 700 neue Dokumente, vorher nur eine Ansicht | 4.900/4.900 | 4.900 |
+| 60 neue Dokumente, vorher ganz leer | 480/480 | 480 |
+
+- `nfixup` meldet in keiner Datei etwas.
+- Im DXL-Export von Notes stehen alle vier Stile und Größen von 10 bis 250 Punkt richtig.
+- Notes ergänzte in 200 Dokumenten den Rich-Text und ersetzte den langen Text. `nfixup`
+  meldet danach nichts, und der Leser findet alle 200 Ergänzungen.
+- Ansichten zeigen keine veralteten Werte.
+
+`edit_sample` in Kopien von 13 vorhandenen Datenbanken, jedes dritte ergänzte Feld ein
+langer Text oder Rich-Text: 0 andere Items verändert, 616.725 Items gleich zwischen Notes
+und Leser, 1 anders (dasselbe wie in 24.2). `nfixup` meldet nichts.
+
+### 26.3 Leser
+
+Der Leser hielt Notes für nicht vollständig erklärt, wenn hinter Werten im Record Platz für
+einen Objekt-Header frei war oder die Note Antworten hatte. Beides zählt jetzt mit; in
+einer umgewandelten Datei betraf das 291 Notes, die der Writer deshalb ablehnte. Der
+Export der 18 Testdatenbanken ist unverändert (8.863 Notes).
+
+### 26.4 Grenzen
+
+- Ansichten und Suchformeln sehen Werte außerhalb des Records nicht. Texte für Ansichten
+  gehören deshalb in `Text`, nicht in `LongText`. Das ist in Notes ebenso.
+- Ein langer Text bleibt auf 32 KB begrenzt, ein Rich-Text-Feld auf etwa 7 MB.
+- Rich-Text wird als Ganzes ersetzt, samt Bildern und Verweisen auf Anhänge. Die
+  Anhänge selbst bleiben in der Note.
+- Schreiben lassen sich keine Bilder, Tabellen, Links, Farben und andere Schriftarten.
+- Abgelehnt werden signierte, verschlüsselte und komprimierte Werte, außerdem Änderungen
+  an Werten in gemeinsamen Non-Summary-Buckets.
+- Beim ersten Dokument reserviert Notes zusätzlich einen RRV-Eintrag für Gestaltung. Der
+  Writer lässt das weg; Notes legt danach trotzdem fehlerfrei weitere Dokumente an.
+
+97 Tests laufen durch.
+
+## 27. Dokumente löschen (2026-12-22)
+
+`nsf_writer::delete_document` löscht ein Dokument und hinterlässt einen Löschvermerk, damit
+die Replikation es auch in anderen Repliken löscht. Es entsteht immer eine neue Datei, und
+nur ODS 55 wird angenommen.
+
+### 27.1 Was Notes beim Löschen ändert
+
+Notes löschte in Kopien einer Testdatenbank einzelne Dokumente (einfach, mit Werten im
+Record, mit Objekt, mit einem und zwei Anhängen, Eltern und Antworten auf drei Ebenen) und
+mehrere nacheinander, zusammen 16 Fälle. Der Aufbau der Vermerke steht in
+`docs/format-notes.md`.
+
+Der Writer erzeugt in allen 16 Fällen denselben Zustand: Vermerke, Antwortlisten,
+RRV-Einträge, ID-Liste, Log, Verzeichnis der Universal-IDs, freie Seiten und Zähler. Anders
+sind die Zeiten, die Kompression des Superblocks, ungenutzte Bytes am Ende von Records und
+die Lage im Bucket: Der Writer schließt Lücken, Notes lässt sie.
+
+Dabei fielen drei Fehler auf:
+
+- Der Zähler `0x336` zählt Seiten, nicht Dokumente. Bei Dokumenten ab etwa 384 Byte und bei
+  neuen Buckets zählte der Writer bisher zu wenig.
+- In einem leeren Log blieb die Angabe des höchsten Eintrags unbesetzt.
+- Der **Leser** hielt ein gelöschtes Dokument mit verbliebenen Antworten für ein lebendes
+  ohne Felder. Er erkennt es jetzt am Flag. In den 18 Testdatenbanken kam das nicht vor, ihr
+  Export ist unverändert (8.863 Notes).
+
+### 27.2 Vergleich mit Notes
+
+`edit_many` löscht zwischen zufälligen Änderungen und neuen Dokumenten:
+
+| Datei | gelöscht | Prüfungen gleich in Notes | nach Arbeit in Notes und `ncompact` |
+|---|---:|---:|---:|
+| 200 neue Dokumente, 600 Änderungen, mit Antworten und Anhängen | 120 | 1.463/1.463 | 1.463 |
+| 500 neue Dokumente, 1.200 Änderungen | 350 | 2.554/2.554 | 2.554 |
+| 60 neue Dokumente, vorher ganz leer | 50 | 130/130 | 130 |
+
+- `nfixup` meldet in keiner Datei etwas, Ansichten zeigen keine gelöschten oder
+  veralteten Einträge.
+- **Replikation:** Notes glich die erste Datei mit einer Kopie des Ausgangszustands ab. Alle
+  120 gelöschten Dokumente sind danach auch dort weg, und 844 verglichene Werte der übrigen
+  stimmen. Dafür lief Notes mit einem eigenen, leeren Datenverzeichnis.
+- Ein Ordner verliert die gelöschten Dokumente, wie nach dem Löschen durch Notes.
+
+`edit_sample` löschte in Kopien von 12 vorhandenen Datenbanken 281 Dokumente mit 32
+Anhängen. Notes öffnet keines davon mehr und alle anderen Notes. 69.279 Items sind gleich
+zwischen Notes und Leser, 1 anders (dasselbe wie in 24.2). Alle übrigen Anhänge sind
+bytegleich, `nfixup` meldet nichts. In einer weiteren Kopie wurden alle 41 Dokumente
+gelöscht; Notes legt dort danach neue an.
+
+### 27.3 Grenzen
+
+- Antworten bleiben beim Löschen des Elterndokuments erhalten, wie in Notes.
+- Gelöscht werden nur Dokumente aus der Liste der Dokumente, keine Gestaltung und keine
+  Profildokumente.
+- Abgelehnt werden Dokumente mit Objekten unbekannter Art, mit einem Anhang, den eine
+  andere Note mitbenutzt, und mit Werten in gemeinsamen Non-Summary-Buckets. In den
+  geprüften ODS-55-Dateien kam das bei keinem Dokument vor.
+- Der Inhalt ist danach nicht überall überschrieben. Reste können in unbenutzten Teilen der
+  Datei stehen, bis Notes sie kompaktiert.
+- Das weiche Löschen (Papierkorb) mancher Datenbanken wird nicht nachgebildet; der Writer
+  löscht endgültig.
+- Notes entfernt Vermerke, die älter als das Löschintervall der Datenbank sind.
+
+105 Tests liefen durch.
+
+## 28. Anhänge hinzufügen
+
+`nsf_writer::attach_file` hängt eine Datei an ein Dokument an, auf Wunsch mit einem Verweis
+im Rich-Text. Gespeichert wird unkomprimiert, was Notes bei schlecht komprimierbaren Dateien
+selbst tut.
+
+### 28.1 Vergleich mit Notes
+
+Notes hängte 13 Dateien von 0 bis 300.000 Byte und drei von 7 bis 20 MB in Kopien an. Für die
+10 unkomprimierten kleineren erzeugt der Writer **bytegleiche Objekte**. ID-Vergabe, Zähler
+und Belegung folgen denselben Regeln; der Aufbau steht in `docs/format-notes.md`.
+
+Notes löst jede Datei mit richtigem Inhalt heraus (SHA-256), auch nach `nfixup` und
+`ncompact`: alle Größen einschließlich 0 Byte und 20 MB, 600 Dateien in drei Dokumenten (dabei
+wird eine ID-Seite voll), Umlaute und Eurozeichen im Namen, das erste Dokument einer leeren
+Datenbank und ein von Notes angelegtes Rich-Text-Feld, das schon zwei Dateien enthielt.
+
+| Datei von `edit_many` | angehängt | Prüfungen gleich in Notes | nach `ncompact` |
+|---|---:|---:|---:|
+| 60 neue Dokumente, 400 Änderungen, 15 gelöscht | 114 | 838/838 | 838 |
+| 150 neue Dokumente, 1.200 Änderungen, 60 gelöscht | 369 | 1.847/1.847 | 1.847 |
+| 60 neue Dokumente, vorher ganz leer | 45 | 501/501 | 501 |
+
+- **Weiterarbeiten in Notes:** eine weitere Datei anhängen, eine entfernen und ein Dokument
+  mit Dateien löschen geht; `nfixup` meldet danach nichts.
+- **Replikation:** Nach dem Abgleich mit einer Kopie des Ausgangszustands sind dort alle
+  104 Dateien vorhanden und gleich.
+
+`edit_sample` hängte in Kopien von 12 vorhandenen Datenbanken 593 Dateien an, die Hälfte mit
+Verweis. Notes liefert alle 593 richtig, vor und nach `ncompact`. 76.663 Items sind gleich
+zwischen Notes und Leser, 1 anders (dasselbe wie in 24.2). `nfixup` meldet nur eine doppelte
+Universal-ID, die auch das Original schon hat.
+
+### 28.2 Fehler im Leser: gleich alte Superblöcke
+
+In einer der 12 Datenbanken hielt `nfixup` zunächst fünf Dokumente mit neuen Dateien für
+beschädigt und löschte sie. Ursache war die Auswahl des Superblocks. Beide Kopien trugen
+dieselbe Zeit, aber die Schreibzähler 41 und 39. Leser und Writer nahmen die ältere, Notes
+die andere. Dort fehlte die Belegungskarte für den Teil hinter 16 MB.
+
+Bei gleicher Zeit entscheidet jetzt der Zähler. Gleiche Zeiten sind häufig: In 7 von 25
+geprüften Dateien kommen sie vor, in 6 davon war die Wahl nur zufällig richtig. Der Fehler
+betraf auch die früheren Schreibfunktionen. Der Export der 18 Testdatenbanken ist
+unverändert (8.863 Notes).
+
+### 28.3 Grenzen
+
+- Ein Dokument kann bis zu 256 Dateien enthalten, jede unter 2 GB. Geprüft ist bis 20 MB.
+- Zwei Dateien mit gleichem Namen in einem Dokument werden abgelehnt (Groß- und
+  Kleinschreibung zählt nicht), ebenso verschlüsselte Dokumente.
+- Verweise gehen nur in Rich-Text-Felder, nicht in MIME-Inhalte und signierte Felder. Ohne
+  Verweis lassen sich auch dort Dateien anhängen. Ob Notes die Signatur eines solchen
+  Dokuments danach noch anerkennt, ist nicht geprüft.
+- Der Verweis zeigt den Dateinamen als Text, ohne das Symbol, das Notes einbettet. Geprüft
+  ist er über die Notes-Schnittstelle, nicht durch Anklicken im Client.
+- Die Dateien werden nicht komprimiert. Notes liest sie, die Datenbank wird nur größer.
+
+112 Tests laufen durch. Robustheit: 2.062 Fälle, 0 Panics.
+
+## 29. Antwortdokumente
+
+`nsf_writer::create_response` legt eine Antwort auf ein Dokument an, das selbst eine Antwort
+sein kann. Die Antwort bekommt `$REF`, das Elterndokument einen Eintrag in seiner Liste.
+
+### 29.1 Vergleich mit Notes
+
+Notes und der Writer legten in Kopien derselben Datenbank dieselben Antworten an: drei auf ein
+Dokument und eine auf eine Antwort. Der Record des Elterndokuments ist **bytegleich** mit dem
+von Notes, bis auf unbenutzte Bytes am Ende, in denen Notes Reste stehen lässt. Bei der Antwort
+unterscheiden sich nur Universal-ID, Zeiten und `$UpdatedBy`, das der Writer nicht schreibt.
+Abweichend zählt Notes im Dateikopf bei `0x3D4` weiter, sobald eine Datei erneut geöffnet und
+beschrieben wird; die Bedeutung ist offen.
+
+In einer Notes-Ansicht ist die Hierarchie beider Dateien gleich, auch bei einer Kette von 34
+Antworten (Notes zeigt 31 Ebenen) und in einer Datenbank ohne Antwortlisten.
+
+| Datei von `edit_many` | Antworten | davon gelöscht | Prüfungen gleich in Notes | nach `ncompact` |
+|---|---:|---:|---:|---:|
+| 150 neue Dokumente, 400 Änderungen, 40 gelöscht | 99 | 1 | 1.672/1.672 | 1.672 |
+| 120 neue Dokumente, vorher ganz leer, 20 gelöscht | 83 | 8 | 1.039/1.039 | 1.039 |
+| 600 neue Dokumente, 1.500 Änderungen, 150 gelöscht | 404 | 20 | 5.579/5.579 | 5.579 |
+
+Geprüft wird bei jeder Antwort das Elterndokument und bei jedem Dokument die Liste in beide
+Richtungen. „Gelöscht“ sind Antworten, die noch in einer Liste stehen, weil sie selbst Antworten
+haben. Notes liefert sie als ungültige Dokumente und entfernt sie beim Kompaktieren; das ist in
+Dateien, die nur Notes bearbeitet hat, genauso.
+
+- **Weiterarbeiten in Notes:** auf unsere Antworten antworten, sie ändern und löschen geht,
+  auch abwechselnd mit dem Writer. `nfixup` meldet danach nichts.
+- **Replikation:** Zwei Repliken bekamen verschiedene Antworten auf dasselbe Dokument. Danach
+  haben beide alle vier, in derselben Hierarchie.
+
+`edit_sample` legte in Kopien von 12 vorhandenen Datenbanken 396 Antworten an und löschte danach
+einen Teil der Elterndokumente. `nfixup` meldet nichts. Keine Antwort fehlt in der Liste eines
+vorhandenen Elterndokuments. 70.155 Items sind gleich zwischen Notes und Leser, 1 anders
+(dasselbe wie in 24.2). Der Export der 18 Testdatenbanken ist unverändert.
+
+### 29.2 Grenzen
+
+- Ein kleines Dokument kann 15.793 Antworten haben, ein großes weniger. Bis dahin ist es in
+  Notes geprüft. Danach legt Notes die Liste anders ab; der Writer lehnt das ab. Solche
+  Dokumente kann er auch nicht ändern oder löschen, und auch ihre Antworten nicht löschen.
+- Antworten auf Profildokumente, Gestaltung und gelöschte Dokumente werden abgelehnt.
+- Ein vorhandenes Dokument nachträglich zur Antwort zu machen ist nicht möglich.
+- Felder aus dem Elterndokument übernimmt der Writer nicht. In Notes tut das die Maske.
+
+117 Tests laufen durch. Robustheit: 1.086 Fälle, 0 Panics.

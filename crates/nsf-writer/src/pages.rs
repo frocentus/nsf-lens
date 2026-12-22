@@ -16,13 +16,20 @@ const BITMAP: usize = 4096;
 const PAGES_PER_BITMAP: usize = BITMAP * 8;
 const DESCRIPTOR: usize = 20;
 
+/// Position of the current RRV bucket for everything but documents.
+const HEADER_DATA_RRV_POSITION: usize = 0x14;
 const HEADER_BITMAPS: usize = 0x3C;
 const HEADER_RRV_POSITION: usize = 0x3E;
+/// Lowest ID of a document.
+const HEADER_FIRST_DOCUMENT_ID: usize = 0x42;
 const HEADER_FILE_PAGES: usize = 0x58;
 /// Counts how often space was allocated.
 const HEADER_ALLOCATIONS: usize = 0x70;
 /// Counts how often space was given back.
 const HEADER_RELEASES: usize = 0x6C;
+/// Pages with data: summary buckets, objects, and once more the note records,
+/// rounded with every change.
+const HEADER_DATA_PAGES: usize = 0x336;
 /// Summary buckets that have ever held a note.
 pub(crate) const HEADER_USED_BUCKETS: usize = 0x3B6;
 
@@ -75,6 +82,42 @@ fn bitmap_summary(bits: &[u8]) -> [u8; 12] {
 impl Image<'_> {
     /// Offset of `len` unused bytes, filled with zeros.
     pub(crate) fn allocate(&mut self, len: usize) -> Result<usize> {
+        self.allocate_at(len, ALIGN)
+    }
+
+    /// Room for the long values of a note or an attached file. Such objects
+    /// start at any page and may be larger than the part of one bitmap.
+    pub(crate) fn allocate_object(&mut self, size: usize) -> Result<usize> {
+        let start = self.allocate_at(size, 1)?;
+        self.count_data(size.div_ceil(PAGE) as i32);
+        Ok(start)
+    }
+
+    pub(crate) fn release_object(&mut self, start: usize, size: usize) -> Result<()> {
+        self.release(start, size)?;
+        self.count_data(-(size.div_ceil(PAGE) as i32));
+        Ok(())
+    }
+
+    /// Change the number of pages with data. Notes does not count them in some
+    /// databases; there it is zero.
+    fn count_data(&mut self, change: i32) {
+        match u32_of(&self.bytes, HEADER_DATA_PAGES) {
+            0 => {}
+            n => put_u32(
+                &mut self.bytes,
+                HEADER_DATA_PAGES,
+                n.wrapping_add_signed(change),
+            ),
+        }
+    }
+
+    /// Count a note record that had `old` bytes and has `new` bytes now.
+    pub(crate) fn count_record(&mut self, old: usize, new: usize) {
+        self.count_data(((new as f64 - old as f64) / PAGE as f64).round() as i32);
+    }
+
+    fn allocate_at(&mut self, len: usize, align: usize) -> Result<usize> {
         let bitmaps = self.superblock.header.number_of_bitmaps as usize;
         if self.layout.bitmap.len() != BITMAP
             || self.layout.bitmap_descriptors.len() != DESCRIPTOR * bitmaps
@@ -83,14 +126,14 @@ impl Image<'_> {
             return Err(full("allocation bitmaps of unknown size"));
         }
         let pages = len.div_ceil(PAGE);
-        let start = match self.free_run(pages) {
-            Some(start) => start,
-            None => {
+        let mut start = self.free_run(pages, align);
+        for _ in 0..=pages.div_ceil(PAGES_PER_BITMAP) {
+            if start.is_none() {
                 self.add_bitmap()?;
-                self.free_run(pages)
-                    .ok_or_else(|| full(format!("no {len} bytes in one piece")))?
+                start = self.free_run(pages, align);
             }
-        };
+        }
+        let start = start.ok_or_else(|| full(format!("no {len} bytes in one piece")))?;
         self.mark(start, pages, false)?;
         let range = start * PAGE..(start + pages) * PAGE;
         if range.end > self.bytes.len() {
@@ -119,14 +162,22 @@ impl Image<'_> {
         self.mark(start / PAGE, pages, true)
     }
 
-    fn free_run(&self, pages: usize) -> Option<usize> {
+    /// The first run of free pages. Only objects, which need no alignment, may
+    /// cross the border between two bitmaps.
+    fn free_run(&self, pages: usize, align: usize) -> Option<usize> {
         let free = |page: usize| self.bitmap[page / 8] >> (page % 8) & 1 != 0;
-        (0..self.bitmap.len() / BITMAP)
-            .map(|i| i * PAGES_PER_BITMAP)
-            .flat_map(|first| {
-                (first..(first + PAGES_PER_BITMAP + 1).saturating_sub(pages)).step_by(ALIGN)
-            })
-            .find(|&start| (start..start + pages).all(free))
+        let mut start = 0;
+        for page in 0..self.bitmap.len() * 8 {
+            if align != 1 && page % PAGES_PER_BITMAP == 0 {
+                start = page;
+            }
+            if !free(page) {
+                start = (page + 1).next_multiple_of(align);
+            } else if page + 1 == start + pages {
+                return Some(start);
+            }
+        }
+        None
     }
 
     /// Set the state of pages that all have the other state now.
@@ -219,9 +270,13 @@ impl Image<'_> {
                 what: "note",
                 detail: format!("a record of {record} bytes fits into no bucket"),
             })?;
+        if self.superblock.header.summary_descriptor_pages == 0 && self.buckets.is_empty() {
+            self.create_bucket_map()?;
+        }
         let bucket = self.buckets.len();
         let free = size - BUCKET_DATA - footer;
         let start = self.allocate(size)?;
+        self.count_data((size / PAGE) as i32);
         let header = &mut self.bytes[start..start + BUCKET_DATA];
         header[..2].copy_from_slice(&[0x02, 0x42]);
         put_u32(header, 2, bucket as u32);
@@ -238,48 +293,43 @@ impl Image<'_> {
         Ok(bucket)
     }
 
-    /// Create the next page of note IDs. The current one must be full.
+    /// Create the next page of note IDs, or the first one for documents. The
+    /// current one must be full.
     pub(crate) fn add_id_bucket(&mut self) -> Result<u32> {
         const ENTRIES: u32 = ((RRV_BUCKET - RRV_HEADER_LEN) / 8) as u32;
         let old = self.superblock.header.data_rrv_position;
-        if self.layout.rrv_bucket.len() != RRV_BUCKET
+        let resident = self.layout.rrv_bucket.clone();
+        if (resident.len() != RRV_BUCKET && !(resident.is_empty() && old == 0))
             || u32_of(&self.bytes, HEADER_RRV_POSITION) != old
         {
             return Err(full("page of note IDs in an unknown place"));
         }
-        // Data and other notes share the range of IDs.
-        let first = self
-            .rrv
-            .values()
-            .map(|b| u64::from(u32_of(b, 6)) + 4 * u64::from(ENTRIES))
-            .max()
-            .and_then(|id| u32::try_from(id).ok())
-            .filter(|&id| id < 0x7FFF_0000)
-            .ok_or_else(|| full("no note IDs left"))?;
+        let first = self.next_id_range()?;
 
-        // The old bucket is complete in the file from now on.
-        let old_offset = old as usize * PAGE;
-        let mut full_bucket = self.body[self.layout.rrv_bucket.clone()].to_vec();
-        let checksum = xor_words(&full_bucket[RRV_HEADER_LEN..]);
-        put_u32(&mut full_bucket, 18, checksum);
-        self.bytes
-            .get_mut(old_offset..old_offset + RRV_BUCKET)
-            .ok_or_else(|| damaged(old_offset, "RRV bucket", "outside the file"))?
-            .copy_from_slice(&full_bucket);
-        self.rrv.insert(old_offset as u64, full_bucket);
+        if resident.is_empty() {
+            // The database has had no document until now.
+            let zeros = [0u8; RRV_BUCKET];
+            self.body.splice(resident.start..resident.start, zeros);
+            let header = &mut self.superblock.header;
+            header.rrv_bucket_size = RRV_BUCKET as u32;
+            header.uncompressed_size += RRV_BUCKET as u32;
+            self.layout = nsf_core::SuperblockLayout::new(header, self.body.len())?;
+            put_u32(&mut self.bytes, HEADER_FIRST_DOCUMENT_ID, first);
+        } else {
+            // The old bucket is complete in the file from now on.
+            let old_offset = old as usize * PAGE;
+            let mut full_bucket = self.body[resident].to_vec();
+            let checksum = xor_words(&full_bucket[RRV_HEADER_LEN..]);
+            put_u32(&mut full_bucket, 18, checksum);
+            self.bytes
+                .get_mut(old_offset..old_offset + RRV_BUCKET)
+                .ok_or_else(|| damaged(old_offset, "RRV bucket", "outside the file"))?
+                .copy_from_slice(&full_bucket);
+            self.rrv.insert(old_offset as u64, full_bucket);
+        }
 
-        let start = self.allocate(RRV_BUCKET)?;
-        let position = (start / PAGE) as u32;
-        let mut bucket = vec![0xFF; RRV_BUCKET];
-        bucket[..RRV_HEADER_LEN].fill(0);
-        bucket[0] = nsf_core::RRV_SIGNATURE;
-        bucket[1] = RRV_HEADER_LEN as u8;
-        put_u32(&mut bucket, 2, old);
-        put_u32(&mut bucket, 6, first);
-        put_u16(&mut bucket, 16, 0x0100, "RRV bucket")?;
-        self.bytes[start..start + RRV_BUCKET].copy_from_slice(&bucket);
+        let (position, bucket) = self.new_rrv_bucket(old, first)?;
         self.body[self.layout.rrv_bucket.clone()].copy_from_slice(&bucket);
-        self.rrv.insert(start as u64, bucket);
         let header = &mut self.superblock.header;
         header.data_rrv_position = position;
         header.rrv_identifier_low = first;
@@ -292,6 +342,47 @@ impl Image<'_> {
         put_u32(&mut descriptor, 4, first);
         self.add_rrv_descriptor(&descriptor)?;
         Ok(first)
+    }
+
+    /// Create the next page of IDs for objects and other data. The current one
+    /// must be full.
+    pub(crate) fn add_data_id_bucket(&mut self) -> Result<u32> {
+        let old = u32_of(&self.bytes, HEADER_DATA_RRV_POSITION);
+        let first = self.next_id_range()?;
+        let (position, _) = self.new_rrv_bucket(old, first)?;
+        put_u32(&mut self.bytes, HEADER_DATA_RRV_POSITION, position);
+        let mut descriptor = [0u8; 8];
+        put_u32(&mut descriptor, 0, position);
+        put_u32(&mut descriptor, 4, first);
+        self.add_rrv_descriptor(&descriptor)?;
+        Ok(first)
+    }
+
+    /// First ID behind all pages of IDs. Documents and data share the range.
+    fn next_id_range(&self) -> Result<u32> {
+        let ends = self.rrv.values().map(|b| {
+            let entries = b.len().saturating_sub(RRV_HEADER_LEN) / 8;
+            u64::from(u32_of(b, 6)) + 4 * entries as u64
+        });
+        ends.max()
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|&id| id < 0x7FFF_0000)
+            .ok_or_else(|| full("no note IDs left"))
+    }
+
+    /// Store an empty RRV bucket and return its position and contents.
+    fn new_rrv_bucket(&mut self, previous: u32, first: u32) -> Result<(u32, Vec<u8>)> {
+        let start = self.allocate(RRV_BUCKET)?;
+        let mut bucket = vec![0xFF; RRV_BUCKET];
+        bucket[..RRV_HEADER_LEN].fill(0);
+        bucket[0] = nsf_core::RRV_SIGNATURE;
+        bucket[1] = RRV_HEADER_LEN as u8;
+        put_u32(&mut bucket, 2, previous);
+        put_u32(&mut bucket, 6, first);
+        put_u16(&mut bucket, 16, 0x0100, "RRV bucket")?;
+        self.bytes[start..start + RRV_BUCKET].copy_from_slice(&bucket);
+        self.rrv.insert(start as u64, bucket.clone());
+        Ok(((start / PAGE) as u32, bucket))
     }
 }
 

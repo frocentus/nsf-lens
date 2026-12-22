@@ -7,17 +7,24 @@
 
 use nsf_core::{Database, Error, FieldKind, Result};
 
+pub mod attach;
 pub mod container;
 pub mod create;
+pub mod delete;
 pub mod edit;
 mod index;
 mod map;
 mod names;
 mod pages;
+mod record;
+mod richtext;
 pub mod template;
-pub use create::{create_document, Created};
+pub use attach::{attach_file, NewFile};
+pub use create::{create_document, create_response, Created};
+pub use delete::delete_document;
 pub use edit::{add_field, set_field, FieldValue};
 pub use nsf_core::{TimeEntry, Timedate};
+pub use richtext::{TextRun, TextStyle};
 pub use template::synthetic_minimal_database;
 
 fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {

@@ -21,15 +21,19 @@ beliebige Länge, in einer neuen Datei und nur für ODS 55. Ansichten, `nfixup` 
 Bedarf neuen Platz: Buckets, Kartenseiten, Bitmaps, RRV-Buckets und Seiten im
 Verzeichnis der Universal-IDs (Abschnitt 23). `nsf_writer::add_field` ergänzt Felder;
 neue Feldnamen werden in die Namenstabelle eingetragen (Abschnitt 24). Datumswerte,
-Datumslisten und Zeiträume: Abschnitt 25.
+Datumslisten und Zeiträume: Abschnitt 25. Lange Texte, Rich-Text und das erste Dokument
+einer leeren Datenbank: Abschnitt 26. `nsf_writer::delete_document` löscht Dokumente mit
+Löschvermerk für die Replikation (Abschnitt 27). `nsf_writer::attach_file` hängt Dateien
+an (Abschnitt 28), `nsf_writer::create_response` legt Antwortdokumente an (Abschnitt 29).
 
 **Entschieden:** Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes vorher um
 (Abschnitt 24.4).
 
-Nächste Schritte:
+Die geplanten Schritte sind damit umgesetzt. Bekannte Lücken, noch ohne Reihenfolge:
 
-1. Werte außerhalb des Records (lange Texte, Rich-Text).
-2. Das erste Dokument in einer Datenbank, die noch nie eines enthielt.
+- Verschlüsselte Dokumente und Felder in signierten Dokumenten ändern.
+- Anhänge komprimieren, einzelne Anhänge entfernen, MIME-Inhalte schreiben.
+- Dokumente, die Notes wegen ihrer Größe anders ablegt (etwa mehr als 15.800 Antworten).
 
 ## Was der Leser bereits über den Schreibpfad gelernt hat
 

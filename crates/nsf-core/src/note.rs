@@ -92,6 +92,9 @@ pub struct NoteHeader {
     pub header_len: u16,
 }
 
+/// Flag of a deleted note.
+const NOTE_DELETED: u16 = 0x0001;
+
 impl NoteHeader {
     pub fn parse_modern(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < NOTE_HEADER_SHORT_LEN {
@@ -175,12 +178,15 @@ impl NoteHeader {
     }
 
     /// A 64-byte DOCUMENT-class header with no items and no non-summary data
-    /// is the shape Notes uses for a deletion stub. This is a shape-based
-    /// classification, not a documented flag check; callers should render it
-    /// as "likely deletion stub", not as a live document.
+    /// is the shape Notes uses for a deletion stub. The stub of a document with
+    /// responses keeps the full header and their list; there a flag tells that
+    /// it is deleted. This is derived from files, not from documentation;
+    /// callers should render it as "likely deletion stub", not as a live
+    /// document.
     pub fn is_likely_deletion_stub(&self) -> bool {
         self.note_class.is_document()
-            && self.header_len == NOTE_HEADER_SHORT_LEN as u16
+            && (self.header_len == NOTE_HEADER_SHORT_LEN as u16
+                || self.status_flags & NOTE_DELETED != 0)
             && self.number_of_note_items == 0
             && self.non_summary_data_size == 0
             && self.non_summary_data_identifier == 0
@@ -211,6 +217,23 @@ mod tests {
         let h = NoteHeader::parse_modern(&buf).unwrap();
         assert_eq!(h.header_len, 100);
         assert!(!h.is_likely_deletion_stub());
+    }
+
+    #[test]
+    fn stub_of_a_document_with_responses_is_recognised() {
+        let mut buf = vec![0u8; 104];
+        buf[0..2].copy_from_slice(&NOTE_SIGNATURE);
+        buf[2..6].copy_from_slice(&104u32.to_le_bytes());
+        buf[38..40].copy_from_slice(&0x0043u16.to_le_bytes());
+        buf[40..42].copy_from_slice(&1u16.to_le_bytes());
+        buf[54..56].copy_from_slice(&1u16.to_le_bytes());
+        assert!(NoteHeader::parse_modern(&buf)
+            .unwrap()
+            .is_likely_deletion_stub());
+        buf[38] = 0x40;
+        assert!(!NoteHeader::parse_modern(&buf)
+            .unwrap()
+            .is_likely_deletion_stub());
     }
 
     #[test]

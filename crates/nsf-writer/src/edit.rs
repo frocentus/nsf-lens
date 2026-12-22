@@ -3,18 +3,20 @@
 //! The note record is rebuilt and stored again: in its own summary bucket if
 //! that has room, otherwise in another one, which is created if necessary.
 //! Everything that describes the bucket follows: slot table, free space, bucket
-//! map and, for a moved note, its RRV entry. The source image is never changed;
-//! the result is a new image.
+//! map and, for a moved note, its RRV entry. Long texts and rich text follow
+//! the summary values in the record or have an object with its own pages. The
+//! source image is never changed; the result is a new image.
 
 use std::collections::BTreeMap;
 
 use crate::index::IdIndex;
-use crate::names::{fold, type_word};
+use crate::names::fold;
 use crate::pages::HEADER_USED_BUCKETS;
+use crate::record::Record;
+use crate::richtext::{encode_rich_text, TextRun};
 use nsf_core::{
-    encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, NoteItem, ResolvedNote,
-    Result, SuperblockCopy, SuperblockLayout, TimeEntry, Timedate, ITEM_COMPRESSED,
-    ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEALED, ITEM_SUMMARY, RRV_HEADER_LEN,
+    encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, ResolvedNote, Result,
+    SuperblockCopy, SuperblockLayout, TimeEntry, Timedate, RRV_HEADER_LEN,
 };
 
 const SUPPORTED_ODS: u32 = 55;
@@ -25,10 +27,8 @@ pub(crate) const HEADER_DOCUMENT_TIME: usize = 0x88;
 const MAX_SLOTS: usize = 0x7FF;
 /// Notes refuses to store longer values, counted with their type word.
 const MAX_VALUE: usize = 0x7FFF;
-/// Item flag of the C API: the value is covered by the note's signature.
-const ITEM_SIGN: u16 = 0x0001;
 
-/// A new value for an existing item. The item keeps its type.
+/// The value of a field. An existing item keeps its type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FieldValue<'a> {
     /// `\n` separates lines, as in [`nsf_core::NoteItem::as_multiline_text`].
@@ -40,6 +40,20 @@ pub enum FieldValue<'a> {
     Time(Timedate),
     /// Ranges go behind the single values, as in Notes.
     TimeList(&'a [TimeEntry]),
+    /// A text that is stored outside the note record. It does not count towards
+    /// the 64 KB of the record, but views and searches by formula cannot use it.
+    LongText(&'a str),
+    /// Rich text of any length; `\n` starts a new paragraph.
+    RichText(&'a [TextRun<'a>]),
+}
+
+/// A value as it is stored, without type words.
+pub(crate) struct Encoded {
+    pub(crate) kind: FieldKind,
+    /// `None` for a value that may stay where it is.
+    pub(crate) summary: Option<bool>,
+    /// One value per item; only rich text has several.
+    pub(crate) values: Vec<Vec<u8>>,
 }
 
 pub(crate) fn refuse(field: &str, detail: impl Into<String>) -> Error {
@@ -89,7 +103,7 @@ pub(crate) fn advance_time(b: &mut [u8], at: usize, time: Timedate) -> Result<()
     Ok(())
 }
 
-fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
+pub(crate) fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
     if text.contains('\0') {
         return Err(refuse(field, "text contains a NUL character"));
     }
@@ -155,9 +169,11 @@ fn encode_time_list(field: &str, entries: &[TimeEntry]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldKind, Vec<u8>)> {
-    let encoded = match value {
-        FieldValue::Text(text) => (FieldKind::Text, encode_text(field, text)?),
+pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded> {
+    let (kind, data) = match value {
+        FieldValue::Text(text) | FieldValue::LongText(text) => {
+            (FieldKind::Text, encode_text(field, text)?)
+        }
         FieldValue::Number(n) if n.is_finite() => (FieldKind::Number, n.to_le_bytes().to_vec()),
         FieldValue::Number(_) => return Err(refuse(field, "number must be finite")),
         FieldValue::TextList(entries) => {
@@ -175,11 +191,22 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<(FieldK
         }
         FieldValue::Time(time) => (FieldKind::Time, encode_time(field, time)?.to_vec()),
         FieldValue::TimeList(entries) => (FieldKind::TimeRange, encode_time_list(field, entries)?),
+        FieldValue::RichText(runs) => {
+            return Ok(Encoded {
+                kind: FieldKind::RichText,
+                summary: Some(false),
+                values: encode_rich_text(field, runs)?,
+            })
+        }
     };
-    if encoded.1.len() + 2 > MAX_VALUE {
+    if data.len() + 2 > MAX_VALUE {
         return Err(refuse(field, "value is longer than Notes allows (32 KB)"));
     }
-    Ok(encoded)
+    Ok(Encoded {
+        kind,
+        summary: matches!(value, FieldValue::LongText(_)).then_some(false),
+        values: vec![data],
+    })
 }
 
 pub(crate) fn check_version(db: &Database, what: &'static str) -> Result<()> {
@@ -213,10 +240,14 @@ pub(crate) fn with_zone(db: &Database, time: Timedate) -> Timedate {
 /// changes, and the note into the log of changed notes and the universal ID
 /// index. Without it only the value changes, and views keep showing the old one.
 ///
+/// Rich text is replaced as a whole, with all pictures and references to
+/// attachments. A text outside the record stays there; [`FieldValue::LongText`]
+/// moves one out of it.
+///
 /// Returns an error, and never a partial result, if the item does not exist
-/// exactly once, has another type, is encrypted, signed, compressed or stored
-/// outside the note record, or if the note becomes too large. Only ODS 55 is
-/// supported, the one version checked with Notes.
+/// exactly once, has another type, is encrypted or signed, or if the note
+/// becomes too large. Only ODS 55 is supported, the one version checked with
+/// Notes.
 pub fn set_field(
     db: &Database,
     rrv_identifier: u32,
@@ -225,11 +256,13 @@ pub fn set_field(
     modified: Option<Timedate>,
 ) -> Result<Vec<u8>> {
     check_version(db, "field edit")?;
-    let (kind, data) = encode_value(field, value)?;
+    let value = encode_value(field, value)?;
     let modified = modified.map(|t| with_zone(db, t));
     let note = find_note(db, rrv_identifier, field)?;
-    let record = Record::read(db, &note, field)?.with_value(field, kind, &data, modified)?;
-    store(Image::new(db, modified)?, &note, &record)
+    let mut record = Record::read(db, &note, field)?;
+    record.touch(modified);
+    record.set_value(field, value)?;
+    store(Image::new(db, modified)?, &note, record)
 }
 
 /// Add an item to a note that has none of this name.
@@ -248,26 +281,21 @@ pub fn add_field(
     modified: Option<Timedate>,
 ) -> Result<Vec<u8>> {
     check_version(db, "field edit")?;
-    let (kind, data) = encode_value(field, value)?;
+    let value = encode_value(field, value)?;
     let modified = modified.map(|t| with_zone(db, t));
     let note = find_note(db, rrv_identifier, field)?;
-    let record = Record::read(db, &note, field)?;
-    let bdb = db.bucket_descriptor_block()?;
-    let present = |i: &NoteItem<'_>| {
-        let name = bdb.as_ref().and_then(|b| b.name(i.name_id));
-        name.is_some_and(|n| fold(n) == fold(field))
-    };
-    if record.items.iter().any(present) {
+    let mut record = Record::read(db, &note, field)?;
+    if record.has(|name| fold(name) == fold(field)) {
         return Err(refuse(field, "is already in this note"));
     }
     let mut image = Image::new(db, modified)?;
-    let (name, same_type) = image.name_numbers(&[(field, kind)])?[0];
-    let word = (!same_type).then(|| type_word(kind));
-    let record = record.with_item(field, name, word, &data, modified)?;
-    store(image, &note, &record)
+    let (name, same_type) = image.name_numbers(&[(field, value.kind)])?[0];
+    record.touch(modified);
+    record.add_value(field, name, same_type, value)?;
+    store(image, &note, record)
 }
 
-fn find_note(db: &Database, rrv_identifier: u32, field: &str) -> Result<ResolvedNote> {
+pub(crate) fn find_note(db: &Database, rrv_identifier: u32, field: &str) -> Result<ResolvedNote> {
     db.enumerate_notes()?
         .notes
         .into_iter()
@@ -276,242 +304,23 @@ fn find_note(db: &Database, rrv_identifier: u32, field: &str) -> Result<Resolved
 }
 
 /// Put the new record of a note into the image and complete it.
-fn store(mut image: Image<'_>, note: &ResolvedNote, record: &[u8]) -> Result<Vec<u8>> {
-    image.store_record(note, record)?;
+pub(crate) fn store(mut image: Image<'_>, note: &ResolvedNote, record: Record) -> Result<Vec<u8>> {
+    let parent = record.reference();
+    let record = &record.write(&mut image)?;
+    image.store_record(note.rrv_identifier, record)?;
     if let Some(time) = image.modified {
         if note.header.note_class == NoteClass(1) {
             advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
         }
-        image.log_change(record, false)?;
+        image.log_change(record, false, parent.as_ref())?;
         IdIndex::locate(&image)?.update(&mut image, &record[10..38], note.rrv_identifier)?;
     }
     image.finish()
 }
 
-/// A completely understood note record.
-struct Record<'a> {
-    db: &'a Database,
-    note: &'a ResolvedNote,
-    bytes: &'a [u8],
-    items: Vec<NoteItem<'a>>,
-    /// End of the values and response note IDs.
-    used: usize,
-    /// Unused bytes behind that.
-    spare: usize,
-    non_summary_inside: bool,
-}
-
-impl<'a> Record<'a> {
-    fn read(db: &'a Database, note: &'a ResolvedNote, field: &str) -> Result<Self> {
-        let len = note
-            .slot_len
-            .ok_or_else(|| refuse(field, "note is not stored in a bucket"))?
-            as usize;
-        let start = note.file_offset as usize;
-        if note.header.size as usize != len {
-            return Err(refuse(field, "note size and slot size differ"));
-        }
-        let walk = db.note_items_walk(note);
-        if walk.stop != nsf_core::ItemWalkStop::Complete
-            || !walk.unreached.is_empty()
-            || walk.header_count_adjusted
-        {
-            return Err(refuse(field, "the note is not completely readable"));
-        }
-        let non_summary_inside =
-            note.header.non_summary_data_size != 0 && db.non_summary_object(note).is_none();
-        let mut record = Self {
-            db,
-            note,
-            bytes: &db.bytes()[start..start + len],
-            items: walk.items,
-            used: 0,
-            spare: 0,
-            non_summary_inside,
-        };
-        // The summary values are followed by the response note IDs, those by the
-        // non-summary values if they are in the record, and by up to eleven
-        // unused bytes, 68 more in that case.
-        let responses = record.end_of_summary() + 4 * usize::from(note.header.number_of_responses);
-        record.used = record.end_of_values(|_| true).max(responses);
-        let most = if non_summary_inside { 11 + 68 } else { 11 };
-        record.spare = len
-            .checked_sub(record.used)
-            .filter(|&n| n <= most)
-            .ok_or_else(|| refuse(field, "the note record has unknown contents"))?
-            / 4
-            * 4;
-        Ok(record)
-    }
-
-    fn descriptor(&self, index: usize) -> usize {
-        usize::from(self.note.header.header_len) + 8 * index
-    }
-
-    /// Offset of a value stored in the record.
-    fn inline(&self, item: &NoteItem<'_>) -> Option<usize> {
-        let at = (item.value.as_ptr() as usize).wrapping_sub(self.bytes.as_ptr() as usize);
-        (at < self.bytes.len()).then_some(at)
-    }
-
-    fn end_of_summary(&self) -> usize {
-        self.end_of_values(|i| i.type_flags & ITEM_SUMMARY != 0)
-            .max(self.descriptor(self.items.len()))
-    }
-
-    fn end_of_values(&self, which: impl Fn(&NoteItem<'_>) -> bool) -> usize {
-        let items = self.items.iter().filter(|i| which(i));
-        items
-            .filter_map(|i| self.inline(i).map(|at| at + i.value.len()))
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Put `new` in place of `old` and adapt the size and the place of
-    /// non-summary values, which are addressed by their offset.
-    fn replace(&self, field: &str, old: std::ops::Range<usize>, new: &[u8]) -> Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(self.bytes.len() + new.len() + 12);
-        out.extend_from_slice(&self.bytes[..old.start]);
-        out.extend_from_slice(new);
-        out.extend_from_slice(&self.bytes[old.end..self.used]);
-        out.resize((out.len() + self.spare).next_multiple_of(4), 0);
-        if self.non_summary_inside {
-            let at = self.note.header.non_summary_data_identifier as usize;
-            let responses = 4 * usize::from(self.note.header.number_of_responses);
-            if at < self.end_of_summary() + responses || at > self.used {
-                return Err(refuse(
-                    field,
-                    "the note has non-summary data at an unknown place",
-                ));
-            }
-            put_u32(&mut out, 56, (at + new.len() - old.len()) as u32);
-        }
-        Ok(out)
-    }
-
-    /// The record with a new value of an existing item.
-    fn with_value(
-        &self,
-        field: &str,
-        kind: FieldKind,
-        data: &[u8],
-        modified: Option<Timedate>,
-    ) -> Result<Vec<u8>> {
-        let bdb = self
-            .db
-            .bucket_descriptor_block()?
-            .ok_or_else(|| refuse(field, "database has no field name table"))?;
-        let mut found =
-            (0..self.items.len()).filter(|&i| bdb.name(self.items[i].name_id) == Some(field));
-        let (index, None) = (
-            found
-                .next()
-                .ok_or_else(|| refuse(field, "not in this note"))?,
-            found.next(),
-        ) else {
-            return Err(refuse(field, "occurs several times in this note"));
-        };
-        let item = &self.items[index];
-        let flags = item.type_flags;
-        let stored_kind = item.effective_kind(bdb.field_kind(item.name_id));
-        if flags & ITEM_SEALED != 0 {
-            return Err(refuse(field, "is encrypted"));
-        }
-        if flags & (ITEM_COMPRESSED | ITEM_PLACEHOLDER) != 0 {
-            return Err(refuse(field, "is compressed or a placeholder"));
-        }
-        if flags & ITEM_SIGN != 0
-            && self
-                .items
-                .iter()
-                .any(|i| bdb.name(i.name_id) == Some("$Signature"))
-        {
-            return Err(refuse(
-                field,
-                "is signed; a new value would break the signature",
-            ));
-        }
-        if stored_kind != kind {
-            return Err(refuse(
-                field,
-                format!("is of type {}, not {}", stored_kind.label(), kind.label()),
-            ));
-        }
-        let at = self
-            .inline(item)
-            .filter(|_| flags & ITEM_SUMMARY != 0)
-            .ok_or_else(|| refuse(field, "is stored outside the note record"))?;
-        let prefix = item.value.len() - item.data().len();
-        debug_assert!(prefix == 0 || flags & ITEM_NO_TYPE_WORD == 0);
-        let mut new = self.replace(field, at + prefix..at + item.value.len(), data)?;
-
-        let descriptor = self.descriptor(index);
-        if u16_of(&new, descriptor) != usize::from(item.name_id)
-            || u16_of(&new, descriptor + 4) != item.value.len()
-        {
-            return Err(damaged(
-                self.note.file_offset as usize + descriptor,
-                "item descriptor",
-                "unexpected position",
-            ));
-        }
-        put_u16(&mut new, descriptor + 4, prefix + data.len(), "item size")?;
-        finish_record(&mut new, descriptor, modified);
-        Ok(new)
-    }
-
-    /// The record with one more item. `word` is the type of the value unless
-    /// the field name implies it.
-    fn with_item(
-        &self,
-        field: &str,
-        name: u16,
-        word: Option<u16>,
-        data: &[u8],
-        modified: Option<Timedate>,
-    ) -> Result<Vec<u8>> {
-        // After the values of the other summary items, whose order is that of
-        // their descriptors.
-        let descriptor = self.descriptor(self.items.len());
-        let at = self.end_of_summary();
-        let mut value = word.map_or_else(Vec::new, |w| w.to_le_bytes().to_vec());
-        value.extend_from_slice(data);
-        let mut item = [0u8; 8];
-        put_u16(&mut item, 0, usize::from(name), "item name")?;
-        let implied = if word.is_none() { ITEM_NO_TYPE_WORD } else { 0 };
-        put_u16(
-            &mut item,
-            2,
-            usize::from(ITEM_SUMMARY | implied),
-            "item flags",
-        )?;
-        put_u16(&mut item, 4, value.len(), "item size")?;
-        item[7] = 1;
-        let new = [&item[..], &self.bytes[descriptor..at], &value].concat();
-        let mut new = self.replace(field, descriptor..at, &new)?;
-        put_u16(&mut new, 50, self.items.len() + 1, "number of items")?;
-        finish_record(&mut new, descriptor, modified);
-        Ok(new)
-    }
-}
-
-/// Enter the size of a record and, if wanted, the change of one item.
-fn finish_record(record: &mut [u8], descriptor: usize, modified: Option<Timedate>) {
-    let size = record.len() as u32;
-    put_u32(record, 2, size);
-    if let Some(time) = modified {
-        let sequence = u32_of(record, 26).wrapping_add(1);
-        put_u32(record, 26, sequence);
-        put_time(record, 30, time);
-        put_time(record, 42, time);
-        // Replication compares the items by this number.
-        record[descriptor + 7] = sequence as u8;
-    }
-}
-
 /// A decoded copy of the database that is being changed.
 pub(crate) struct Image<'a> {
-    db: &'a Database,
+    pub(crate) db: &'a Database,
     pub(crate) bytes: Vec<u8>,
     /// Offsets of the summary buckets, and of those created here.
     pub(crate) buckets: Vec<u64>,
@@ -673,18 +482,35 @@ impl<'a> Image<'a> {
             .collect()
     }
 
-    fn store_record(&mut self, note: &ResolvedNote, record: &[u8]) -> Result<()> {
-        let at = note.file_offset;
-        let home = (0..self.buckets.len())
-            .filter(|&b| self.buckets[b] < at)
-            .max_by_key(|&b| self.buckets[b])
-            .ok_or_else(|| damaged(at as usize, "note", "is in no bucket"))?;
+    /// Index of the bucket that holds a note, and of its slot there.
+    fn find_record(&mut self, id: u32) -> Result<(usize, usize)> {
+        let mut found = None;
+        self.change_rrv_entry(id, |entry, low| {
+            let bucket = (entry & 0x00FF_FFFF) as usize;
+            let slot = (low & 0x7FF) as usize;
+            found = (entry & 0x8000_0000 != 0 && bucket != 0 && slot != 0)
+                .then(|| (bucket - 1, slot - 1));
+            found.map(|_| (entry, low))
+        })?;
+        let missing = || damaged(0, "note", format!("{id:X} is in no slot of its bucket"));
+        let (bucket, slot) = found
+            .filter(|&(bucket, _)| bucket < self.buckets.len())
+            .ok_or_else(missing)?;
+        let l = self.bucket_layout(bucket)?;
+        let slots = self.slots(&l)?;
+        let &(at, _) = slots.get(slot).filter(|s| s.1 >= 10).ok_or_else(missing)?;
+        if u32_of(&self.bytes, l.start + at + 6) != id {
+            return Err(missing());
+        }
+        Ok((bucket, slot))
+    }
+
+    /// Replace the record of a note. Other notes may get another position.
+    pub(crate) fn store_record(&mut self, id: u32, record: &[u8]) -> Result<()> {
+        let (home, slot) = self.find_record(id)?;
         let l = self.bucket_layout(home)?;
         let slots = self.slots(&l)?;
-        let slot = slots
-            .iter()
-            .position(|&(o, len)| (l.start + o) as u64 == at && Some(len as u32) == note.slot_len)
-            .ok_or_else(|| damaged(at as usize, "note", "is in no slot of its bucket"))?;
+        self.count_record(slots[slot].1, record.len());
         let mut records = self.records(&l, &slots);
         if self.room(&l, &slots) + slots[slot].1 >= record.len() {
             records[slot].1 = Some(record.to_vec());
@@ -695,7 +521,7 @@ impl<'a> Image<'a> {
         records[slot].1 = None;
         self.pack(home, &l, &records)?;
         let (bucket, slot) = self.insert_record(record, Some(home))?;
-        self.set_rrv_entry(note.rrv_identifier, Some(home), bucket, slot)
+        self.set_rrv_entry(id, Some(home), bucket, slot)
     }
 
     /// Store a record in the bucket that it fills best and return the bucket's
@@ -771,18 +597,22 @@ impl<'a> Image<'a> {
     pub(crate) fn change_rrv_entry(
         &mut self,
         id: u32,
-        change: impl Fn(u32, u32) -> Option<(u32, u32)>,
+        mut change: impl FnMut(u32, u32) -> Option<(u32, u32)>,
     ) -> Result<()> {
         let resident = u64::from(self.superblock.header.data_rrv_position) << 8;
-        for (&offset, bucket) in &mut self.rrv {
+        // The ranges of two buckets may overlap. Then the entry in use counts.
+        let mut found = None;
+        for (&offset, bucket) in &self.rrv {
             let first = nsf_core::RrvBucketHeader::parse(bucket, offset)?.initial_rrv_identifier;
-            let Some(index) = id.checked_sub(first).map(|d| d as usize / 4) else {
-                continue;
-            };
-            let at = RRV_HEADER_LEN + 8 * index;
-            if at + 8 > bucket.len() {
-                continue;
+            let index = id.checked_sub(first).map(|d| d as usize / 4);
+            let at = index.map(|i| RRV_HEADER_LEN + 8 * i);
+            if let Some(at) = at.filter(|at| at + 8 <= bucket.len()) {
+                let used = u32_of(bucket, at) != u32::MAX;
+                found = found.max(Some((used, first, offset, at)));
             }
+        }
+        if let Some((_, _, offset, at)) = found {
+            let bucket = self.rrv.entry(offset).or_default();
             let start = offset as usize;
             let checksum = |b: &[u8]| {
                 b[RRV_HEADER_LEN..]
@@ -812,7 +642,18 @@ impl<'a> Image<'a> {
     }
 
     /// Add the note to the log of changed notes, as Notes does.
-    pub(crate) fn log_change(&mut self, record: &[u8], new: bool) -> Result<()> {
+    pub(crate) fn log_change(
+        &mut self,
+        record: &[u8],
+        new: bool,
+        parent: Option<&[u8; 16]>,
+    ) -> Result<()> {
+        let design = u16_of(record, 40) & 0x7FFF != 1;
+        let kind = if design { 0x10 } else { 0 } | if new { 0 } else { 0x02 };
+        self.log(record, kind, parent)
+    }
+
+    pub(crate) fn log(&mut self, record: &[u8], kind: u8, parent: Option<&[u8; 16]>) -> Result<()> {
         const HEADER: usize = 12;
         const SHORT_ENTRY: usize = 14;
         const LONG_ENTRY: usize = 94;
@@ -829,7 +670,8 @@ impl<'a> Image<'a> {
         }
         let capacity = u32_of(log, 0) as usize;
         let next = u32_of(log, 4) as usize;
-        let last = u32_of(log, 8);
+        // Highest index used so far; an empty log has none.
+        let last = Some(u32_of(log, 8)).filter(|&last| last != u32::MAX);
         let len = (log.len() - HEADER).checked_div(capacity).unwrap_or(0);
         if (len != SHORT_ENTRY && len != LONG_ENTRY) || next > capacity {
             return Err(unknown());
@@ -840,14 +682,16 @@ impl<'a> Image<'a> {
         entry.fill(0);
         entry[..8].copy_from_slice(&record[42..50]); // modification time
         entry[8..12].copy_from_slice(&record[6..10]); // note ID
-        let design = u16_of(record, 40) & 0x7FFF != 1;
-        entry[12] = if design { 0x10 } else { 0 } | if new { 0 } else { 0x02 };
+        entry[12] = kind;
         if len == LONG_ENTRY {
+            if let Some(parent) = parent {
+                entry[46..62].copy_from_slice(parent);
+            }
             entry[62..64].fill(0xFF);
             entry[66..94].copy_from_slice(&record[10..38]); // originator ID
         }
         put_u32(log, 4, index as u32 + 1);
-        put_u32(log, 8, last.max(index as u32));
+        put_u32(log, 8, last.unwrap_or(0).max(index as u32));
         self.body_changed = true;
         Ok(())
     }
@@ -880,7 +724,12 @@ impl<'a> Image<'a> {
 
 /// The current time as Notes stores it, in UTC.
 pub fn now() -> Result<Timedate> {
-    let since = std::time::SystemTime::now()
+    time_of(std::time::SystemTime::now())
+}
+
+/// A system time as Notes stores it, in UTC.
+pub fn time_of(time: std::time::SystemTime) -> Result<Timedate> {
+    let since = time
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| damaged(0, "clock", "is before 1970"))?;
     let day = since.as_secs() / 86_400 + 2_440_588;
@@ -893,6 +742,7 @@ pub fn now() -> Result<Timedate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::PAGE;
     use crate::template::embedded_seed_bytes;
 
     const NOTE: u32 = 0x8F6;
@@ -1100,6 +950,110 @@ mod tests {
             .2;
         assert_eq!(value, (-1.5f64).to_le_bytes());
         assert_eq!(note(&after).header, note(&db).header);
+    }
+
+    /// Where the long values are: 0 nowhere, 1 in the record, 2 in an object
+    /// whose header fits the note.
+    fn place(db: &Database) -> u32 {
+        let n = note(db);
+        let size = n.header.non_summary_data_size;
+        let record = db.note_record(&n).unwrap();
+        let object = db.non_summary_object(&n);
+        assert_eq!(record[39] & 0x20 != 0, size != 0 && object.is_none());
+        let Some(object) = object else {
+            return u32::from(size != 0);
+        };
+        assert_eq!(object[6..38], record[6..38]);
+        assert_eq!(object[38..46], record[42..50]);
+        assert_eq!(object[62..64], record[84..86]);
+        let walk = db.note_items_walk(&n);
+        let long = walk.items.iter().filter(|i| i.type_flags & 4 == 0);
+        let sum = long.fold(0, |sum, i| sum ^ crate::pages::xor_words(i.value));
+        assert_eq!(u32_of(object, 58), sum);
+        2
+    }
+
+    #[test]
+    fn long_values_move_between_record_and_object() {
+        let mut db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let others = items(&db);
+        let used = |db: &Database| {
+            let map = db.allocation_map().unwrap().unwrap();
+            let free: u32 = map.as_bytes().iter().map(|b| b.count_ones()).sum();
+            8 * map.as_bytes().len() - free as usize
+        };
+        let before = used(&db);
+        let long = "Größe ".repeat(500);
+        let (medium, rich) = ("m".repeat(300), "ab\nc ".repeat(20_000));
+        let run = |text| [crate::TextRun::from(text)];
+        let (empty_runs, runs) = (run(""), run(rich.as_str()));
+        // Object pages in use after each step.
+        for (field, value, expected, pages) in [
+            ("Body", FieldValue::RichText(&empty_runs), 0, 0),
+            ("Lang", FieldValue::LongText("kurz"), 1, 0),
+            ("Lang", FieldValue::Text(&medium), 1, 0),
+            ("Lang", FieldValue::Text(&long), 2, 12),
+            ("TextA", FieldValue::Text("nur im Record"), 2, 12),
+            ("Lang", FieldValue::Text("k"), 2, 1),
+            ("Body", FieldValue::RichText(&runs), 2, 1_100),
+            ("Body", FieldValue::RichText(&empty_runs), 2, 1),
+            ("TextB", FieldValue::LongText("ß"), 2, 1),
+        ] {
+            let exists = items(&db).iter().any(|i| i.0 == field);
+            let change = if exists { set_field } else { add_field };
+            let raw = change(&db, NOTE, field, value, Some(TIME)).unwrap();
+            let old = db;
+            db = Database::open(&raw).unwrap();
+            assert_eq!(place(&db), expected, "{field}");
+            let size = note(&db).header.non_summary_data_size as usize;
+            let object = if expected == 2 {
+                size.div_ceil(PAGE)
+            } else {
+                0
+            };
+            assert!(object.abs_diff(pages) <= pages / 20, "{object} pages");
+            // Pages with data: objects, and note records rounded.
+            let counted = |db: &Database| {
+                let size = f64::from(note(db).header.size) / PAGE as f64;
+                (u32_of(db.bytes(), 0x336), used(db), size)
+            };
+            let (old, new) = (counted(&old), counted(&db));
+            if old.0 != 0 {
+                let pages = new.1 as i64 - old.1 as i64 + (new.2 - old.2).round() as i64;
+                assert_eq!(i64::from(new.0) - i64::from(old.0), pages);
+            }
+            // Pages of a replaced object are free again.
+            assert_eq!(used(&db) - object, before);
+        }
+        let after = items(&db);
+        for old in others
+            .iter()
+            .filter(|i| !["TextA", "TextB"].contains(&&i.0[..]))
+        {
+            assert!(after.contains(old));
+        }
+        let find = |name: &str| after.iter().find(|i| i.0 == name).unwrap();
+        assert_eq!((find("Lang").1 & 4, &find("Lang").2[..]), (0, &b"k"[..]));
+        assert_eq!(
+            (find("TextB").1 & 4, &find("TextB").2[..]),
+            (0, &[0xE1][..])
+        );
+        assert_eq!(find("Body").2, []);
+    }
+
+    #[test]
+    fn overlapping_id_tables_lead_to_the_entry_in_use() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let mut image = Image::new(&db, None).unwrap();
+        let place = image.find_record(NOTE).unwrap();
+        for first in [NOTE - 400, NOTE] {
+            let mut empty = vec![0xFF; 4096];
+            empty[..RRV_HEADER_LEN].fill(0);
+            empty[..2].copy_from_slice(&[nsf_core::RRV_SIGNATURE, RRV_HEADER_LEN as u8]);
+            put_u32(&mut empty, 6, first);
+            image.rrv.insert(u64::from(first), empty);
+        }
+        assert_eq!(image.find_record(NOTE).unwrap(), place);
     }
 
     #[test]

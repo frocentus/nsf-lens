@@ -1,0 +1,372 @@
+//! Attach files to documents.
+//!
+//! The bytes of a file are an object with pages and an ID of its own. The note
+//! refers to it with a `$FILE` item, and its rich text may name the file where
+//! readers should find it. Files are stored without compression, which Notes
+//! allows for every file.
+
+use sha1::{Digest, Sha1};
+
+use nsf_core::{Database, Error, FieldKind, NoteClass, Result, Timedate};
+
+use crate::create::take_data_id;
+use crate::edit::{
+    check_version, encode_text, find_note, put_time, put_u16, put_u32, refuse, store, with_zone,
+    Encoded, Image,
+};
+use crate::pages::PAGE;
+use crate::record::Record;
+use crate::richtext::file_reference;
+
+const FILE: &str = "$FILE";
+const DESCRIPTOR: usize = 36;
+const MAX_NAME: usize = 255;
+/// The object and its size have to fit into 31 bits.
+const MAX_FILE: usize = 0x7FFF_0000;
+
+const OBJECT_HEADER: usize = 115;
+const OBJECT_KIND: usize = 10;
+const OBJECT_SEVERAL_PAGES: usize = 22;
+/// 40 hexadecimal digits SHA-1 and 8 of the length.
+const OBJECT_DIGEST: usize = 24;
+const OBJECT_DIGEST_FLAG: usize = 97;
+
+/// A file to attach. The times are those of the file itself.
+#[derive(Debug, Clone, Copy)]
+pub struct NewFile<'a> {
+    /// Without a folder.
+    pub name: &'a str,
+    pub data: &'a [u8],
+    pub created: Timedate,
+    pub modified: Timedate,
+}
+
+/// Attach a file to a document.
+///
+/// With `rich_text` the name of the file is appended to that field as a new
+/// paragraph, and is a link to the file. The field is created if the document does not
+/// have it. Without it Notes shows the file below the document, like the ones
+/// of mails from the Internet. `modified` works as in [`crate::set_field`].
+///
+/// Returns an error, and never a partial result, if the document already has a
+/// file of this name, if it is encrypted, or if the rich text field cannot be
+/// changed. Only ODS 55 is supported.
+pub fn attach_file(
+    db: &Database,
+    note_id: u32,
+    file: NewFile<'_>,
+    rich_text: Option<&str>,
+    modified: Option<Timedate>,
+) -> Result<Vec<u8>> {
+    check_version(db, "attachment")?;
+    let name = encode_file_name(file.name)?;
+    if file.data.len() > MAX_FILE {
+        return Err(refuse(FILE, "the file is larger than 2 GB"));
+    }
+    let modified = modified.map(|t| with_zone(db, t));
+    let note = find_note(db, note_id, FILE)?;
+    if note.header.note_class != NoteClass(1) || note.header.is_likely_deletion_stub() {
+        return Err(refuse(FILE, format!("note {note_id:X} is not a document")));
+    }
+    let mut record = Record::read(db, &note, FILE)?;
+    if record.has(|name| name == "$Seal") {
+        return Err(refuse(FILE, "the document is encrypted"));
+    }
+    let lower = |name: &[u8]| nsf_core::decode_lmbcs(name).to_lowercase();
+    if record.file_names().iter().any(|n| lower(n) == lower(&name)) {
+        return Err(refuse(FILE, "the document has a file of this name"));
+    }
+
+    let mut image = Image::new(db, modified)?;
+    record.touch(modified);
+    let object = store_object(&mut image, file.data)?;
+    let mut descriptor = vec![0u8; DESCRIPTOR];
+    put_u32(&mut descriptor, 2, object);
+    put_u16(&mut descriptor, 6, name.len(), "file name")?;
+    put_u32(&mut descriptor, 16, file.data.len() as u32);
+    put_time(&mut descriptor, 20, with_zone(db, file.created));
+    put_time(&mut descriptor, 28, with_zone(db, file.modified));
+    descriptor.extend_from_slice(&name);
+    descriptor.push(0);
+    let (number, _) = image.all_name_numbers(&[(FILE, FieldKind::Object)])?[0];
+    record.add_file(number, &descriptor)?;
+
+    if let Some(field) = rich_text {
+        let reference = file_reference(&name);
+        if record.has(|name| name == field) {
+            record.append_rich_text(field, &reference)?;
+        } else {
+            let value = Encoded {
+                kind: FieldKind::RichText,
+                summary: Some(false),
+                values: vec![reference],
+            };
+            let (number, same_type) = image.name_numbers(&[(field, value.kind)])?[0];
+            record.add_value(field, number, same_type, value)?;
+        }
+    }
+    store(image, &note, record)
+}
+
+fn encode_file_name(name: &str) -> Result<Vec<u8>> {
+    let forbidden = |c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c);
+    if name.is_empty() || name.trim() != name || name.ends_with('.') || name.contains(forbidden) {
+        return Err(refuse(FILE, "this is not a valid file name"));
+    }
+    let bytes = encode_text(FILE, name)?;
+    if bytes.len() > MAX_NAME {
+        return Err(refuse(FILE, "the file name is too long"));
+    }
+    Ok(bytes)
+}
+
+/// Store the bytes of a file and return the ID of the object.
+fn store_object(image: &mut Image<'_>, data: &[u8]) -> Result<u32> {
+    let id = take_data_id(image)?;
+    let size = OBJECT_HEADER + data.len();
+    let start = image.allocate_object(size)?;
+    let object = &mut image.bytes[start..start + size];
+    object[0] = 0x1B;
+    put_u32(object, 2, size as u32);
+    object[6] = 1;
+    object[OBJECT_KIND] = 0x80;
+    if !data.is_empty() {
+        object[OBJECT_KIND] |= 0x01;
+        object[OBJECT_SEVERAL_PAGES] = u8::from(size > PAGE);
+        let digest = format!("{:X}{:08X}", Sha1::digest(data), data.len());
+        object[OBJECT_DIGEST..OBJECT_DIGEST + 48].copy_from_slice(digest.as_bytes());
+        object[OBJECT_DIGEST_FLAG] = 0x08;
+    }
+    object[99..101].fill(0xFF);
+    object[OBJECT_HEADER..].copy_from_slice(data);
+    let entry = ((start / PAGE) as u32, 0);
+    image
+        .change_rrv_entry(id, |old, _| (old == u32::MAX).then_some(entry))
+        .map_err(|_| Error::Unsupported {
+            what: "attachment",
+            detail: format!("the ID {id:X} for its data is in use"),
+        })?;
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::u32_of;
+    use crate::template::{embedded_seed_bytes, empty_seed_bytes};
+    use crate::{add_field, create_document, delete_document, set_field, FieldValue};
+    use nsf_core::{FileCompression, ResolvedNote};
+
+    const TIME: Timedate = Timedate {
+        inner_0: 6_000_000,
+        inner_1: 2_470_000,
+    };
+
+    fn open(image: &[u8]) -> Database {
+        Database::open(image).unwrap()
+    }
+
+    fn note(db: &Database, id: u32) -> ResolvedNote {
+        let notes = db.enumerate_notes().unwrap().notes;
+        *notes.iter().find(|n| n.rrv_identifier == id).unwrap()
+    }
+
+    fn file<'a>(name: &'a str, data: &'a [u8]) -> NewFile<'a> {
+        NewFile {
+            name,
+            data,
+            created: TIME,
+            modified: TIME,
+        }
+    }
+
+    fn with_document(image: &[u8]) -> (Vec<u8>, u32) {
+        let fields = [("Form", FieldValue::Text("Test"))];
+        let new = create_document(&open(image), &fields, TIME).unwrap();
+        (new.image, new.note_id)
+    }
+
+    fn free_pages(db: &Database) -> u32 {
+        let map = db.allocation_map().unwrap().unwrap();
+        map.as_bytes().iter().map(|b| b.count_ones()).sum()
+    }
+
+    /// Names and contents of the attached files.
+    fn files(db: &Database, id: u32) -> Vec<(String, Vec<u8>)> {
+        let files = db.file_objects(&note(db, id)).into_iter();
+        files
+            .map(|f| {
+                assert_eq!(f.compression, FileCompression::None);
+                (f.name.clone(), db.read_file_object(&f).unwrap())
+            })
+            .collect()
+    }
+
+    fn text(db: &Database, id: u32) -> String {
+        let fields = db.rich_text(&note(db, id));
+        fields.into_iter().map(|f| f.text).collect()
+    }
+
+    #[test]
+    fn files_of_all_sizes_are_read_back_and_other_notes_stay() {
+        let (mut image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let start = open(&image);
+        let mut expected = Vec::new();
+        for size in [0, 1, 141, 142, 5000, 70_000] {
+            let data: Vec<u8> = (0..size)
+                .map(|n: u32| (n.wrapping_mul(n) / 7) as u8)
+                .collect();
+            let name = format!("Größe {size} €.bin");
+            let field = (size % 2 == 0).then_some("Body");
+            let db = open(&image);
+            image = attach_file(&db, id, file(&name, &data), field, Some(TIME)).unwrap();
+            let after = open(&image);
+            let pages = (OBJECT_HEADER + data.len()).div_ceil(PAGE) as u32;
+            // The rich text gets pages of its own once it is too long for the note.
+            let long = |db: &Database| {
+                let note = note(db, id);
+                let inside = db.note_record(&note).unwrap()[39] & 0x20 != 0;
+                let size = note.header.non_summary_data_size;
+                if inside {
+                    0
+                } else {
+                    size.div_ceil(256)
+                }
+            };
+            assert_eq!(
+                free_pages(&db) + long(&db),
+                free_pages(&after) + long(&after) + pages
+            );
+            let info = after.file_objects(&note(&after, id)).pop().unwrap();
+            assert_eq!((info.size, info.host_type), (size, 0));
+            assert_eq!(
+                (info.created.inner_0, info.modified.inner_0),
+                (6_000_000, 6_000_000)
+            );
+            expected.push((name, data));
+        }
+        let db = open(&image);
+        assert_eq!(files(&db, id), expected);
+        let linked = expected.iter().filter(|f| f.1.len() % 2 == 0);
+        let linked: Vec<_> = linked.map(|f| f.0.as_str()).collect();
+        assert_eq!(text(&db, id), linked.join("\n"));
+        assert_eq!(note(&db, id).header.sequence_number, 7);
+        for old in start.enumerate_notes().unwrap().notes {
+            if old.rrv_identifier != id {
+                let new = note(&db, old.rrv_identifier);
+                assert_eq!(start.note_record(&old), db.note_record(&new));
+            }
+        }
+        // Deleting the document releases everything.
+        let deleted = delete_document(&db, id, TIME).unwrap();
+        assert_eq!(free_pages(&open(&deleted)), free_pages(&start));
+    }
+
+    #[test]
+    fn a_link_is_appended_to_the_rich_text() {
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        for length in [0, 5, 6, 29_950] {
+            let long = "x".repeat(length);
+            let runs = [long.as_str().into()];
+            let value = FieldValue::RichText(&runs);
+            let image = add_field(&open(&image), id, "Body", value, None).unwrap();
+            let one = file("a.txt", b"eins");
+            let image = attach_file(&open(&image), id, one, Some("Body"), None).unwrap();
+            let db = open(&image);
+            assert_eq!(
+                text(&db, id),
+                match length {
+                    0 => "a.txt".to_owned(),
+                    _ => format!("{long}\na.txt"),
+                }
+            );
+            assert_eq!(files(&db, id), [("a.txt".to_owned(), b"eins".to_vec())]);
+            // A new text does not remove the file.
+            let image = set_field(&db, id, "Body", FieldValue::RichText(&[]), None).unwrap();
+            assert_eq!(files(&open(&image), id).len(), 1);
+        }
+    }
+
+    #[test]
+    fn an_empty_database_and_full_pages_of_ids_work() {
+        let (mut image, id) = with_document(&empty_seed_bytes().unwrap());
+        // Objects without a note, until few IDs of the page are left.
+        let db = open(&image);
+        let mut full = Image::new(&db, None).unwrap();
+        let mut objects = std::collections::BTreeSet::new();
+        while objects.is_empty() || crate::edit::u16_of(&full.bytes, 0x1C) > 10 {
+            assert!(objects.insert(store_object(&mut full, b"").unwrap()));
+        }
+        assert!(objects.len() > 400);
+        image = full.finish().unwrap();
+        let pages = |image: &[u8]| open(image).rrv_buckets().unwrap().len();
+        let before = pages(&image);
+        for i in 0..30u32 {
+            let (name, data) = (format!("{i}.txt"), i.to_le_bytes());
+            image = attach_file(&open(&image), id, file(&name, &data), None, None).unwrap();
+            assert_eq!(pages(&image), before + usize::from(i >= 10));
+        }
+        let db = open(&image);
+        for (i, (name, data)) in (0..).zip(files(&db, id)) {
+            assert_eq!((name, u32_of(&data, 0)), (format!("{i}.txt"), i));
+        }
+        for file in db.file_objects(&note(&db, id)) {
+            assert!(objects.insert(file.object_identifier));
+        }
+        // Documents still take their IDs from their own page.
+        let (image, next) = with_document(&image);
+        assert_eq!(next, id + 4);
+        assert_eq!(files(&open(&image), id).len(), 30);
+    }
+
+    #[test]
+    fn a_file_may_be_larger_than_one_bitmap() {
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let data: Vec<u8> = (0..17_000_000u32).map(|n| (n / 251) as u8).collect();
+        let image = attach_file(&open(&image), id, file("groß", &data), None, None).unwrap();
+        let small = file("klein", b"danach");
+        let image = attach_file(&open(&image), id, small, None, None).unwrap();
+        let found = files(&open(&image), id);
+        assert!(found[0].1 == data);
+        assert_eq!(found[1].1, b"danach");
+    }
+
+    #[test]
+    fn unsuitable_files_and_targets_are_refused() {
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let image = attach_file(&open(&image), id, file("Ä.txt", b"1"), None, None).unwrap();
+        let db = open(&image);
+        let long = "n".repeat(256);
+        for name in ["", " a", "a.", "a/b", "c:\\d", "a\n", "ä.TXT", &long] {
+            assert!(
+                attach_file(&db, id, file(name, b""), None, None).is_err(),
+                "{name}"
+            );
+        }
+        for field in ["Form", "$FILE", "", "$Neu"] {
+            assert!(attach_file(&db, id, file("b", b""), Some(field), None).is_err());
+        }
+        for n in db.enumerate_notes().unwrap().notes {
+            let result = attach_file(&db, n.rrv_identifier, file("b", b""), None, None);
+            assert_eq!(result.is_ok(), n.header.note_class == NoteClass(1));
+        }
+        let deleted = delete_document(&db, id, TIME).unwrap();
+        assert!(attach_file(&open(&deleted), id, file("b", b""), None, None).is_err());
+    }
+
+    #[test]
+    fn damaged_databases_cause_errors_at_most() {
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let image = attach_file(&open(&image), id, file("a", b"1"), Some("Body"), None).unwrap();
+        let start = note(&open(&image), id).file_offset as usize;
+        for i in 0..240 {
+            let mut raw = image.clone();
+            // The file header, the note, and the table of data IDs.
+            let table = u32_of(&raw, 0x14) as usize * PAGE;
+            raw[[0x10, start, table][i % 3] + i / 3] ^= 1 << (i % 8) | 0x80;
+            if let Ok(db) = Database::open(&raw) {
+                let _ = attach_file(&db, id, file("b", b"2"), Some("Body"), None);
+            }
+        }
+    }
+}

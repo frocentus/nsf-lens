@@ -43,6 +43,9 @@ const TABLE_CAPACITY: usize = 0x10F;
 const TABLE_ENTRIES: usize = 0x113;
 const TABLE_ENTRY: usize = 12;
 
+/// Set in the note ID of a deleted note.
+const DELETED: u32 = 0x8000_0000;
+
 /// Universal ID, sequence number and sequence time.
 pub(crate) const ORIGINATOR_ID: usize = 28;
 
@@ -399,6 +402,26 @@ impl IdIndex {
         originator_id: &[u8],
         note: u32,
     ) -> Result<()> {
+        self.store(image, originator_id, note, note)
+    }
+
+    /// Like [`IdIndex::update`], for a note that is deleted now.
+    pub(crate) fn mark_deleted(
+        &self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+    ) -> Result<()> {
+        self.store(image, originator_id, note, note | DELETED)
+    }
+
+    fn store(
+        &self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+        new: u32,
+    ) -> Result<()> {
         let mut leaf = self.leaf(&image.bytes, &originator_id[..16])?;
         let at = leaf
             .find(&originator_id[..16])?
@@ -406,6 +429,7 @@ impl IdIndex {
             .ok_or_else(|| unsupported(format!("note {note:X} is missing")))?;
         leaf.body()[at + 6..at + 6 + ORIGINATOR_ID]
             .copy_from_slice(&originator_id[..ORIGINATOR_ID]);
+        put_u32(leaf.body(), at + 34, new);
         leaf.write(&mut image.bytes);
         Ok(())
     }

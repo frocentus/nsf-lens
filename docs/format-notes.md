@@ -29,7 +29,8 @@ Konstanten sind als solche markiert.
   Nutzlast ist eine Folge length-prefixierter CX-Segmente.
 - Vier Superblock-Slots werden in Information2 genannt; nicht initialisierte
   Slots sind leer oder mit `AA` gefüllt. Die frischeste Kopie wird über
-  (Julian Day, Centiseconds) des TIMEDATE gewählt.
+  (Julian Day, Centiseconds) des TIMEDATE gewählt. Notes schreibt beide Kopien oft
+  mit derselben Zeit; dann gilt die mit dem höheren `write_count`.
 - CX ist ein bitorientierter LZ77-Variant (LSB-first, 3-Bit-Modus, Literal- und
   Backreference-Tokens, `run`-kodierte Längen/Offsets, Endemarke Länge ≥ `0x102`).
   Der Superblock-Body kann aus mehreren CX-Segmenten bestehen; im Body folgt
@@ -61,9 +62,11 @@ Konstanten sind als solche markiert.
   weiteren RRV-Deskriptor.
 - Log geänderter Notes: `u32` Kapazität, `u32` nächster Eintrag, `u32` höchster
   benutzter Eintrag; danach ein Ringpuffer. Eintrag: TIMEDATE, Note-ID, `u16` Art
-  (`02` vorhandenes Dokument, `12` vorhandene Design-Note, ohne Bit `02` neu). In
+  (`02` vorhandenes Dokument, `12` vorhandene Design-Note, ohne Bit `02` neu, `01`
+  gelöscht, `09` gelöscht mit verbliebenen Antworten). In
   ODS 55 ist er 94 Byte lang, mit `FFFF` bei +62 und der Originator-ID bei +66, in
-  ODS 43 nur 14 Byte.
+  ODS 43 nur 14 Byte. Bei Antworten, auch bei späteren Änderungen, steht bei +46 die
+  Universal-ID des Elterndokuments, beim Löschen nicht.
 - Zeiten im Dateikopf: Datei-Offset 34 ist die neueste Änderungszeit aller Buckets,
   Offset `0x88` die des neuesten Dokuments. Ansichten aktualisieren sich nur, wenn
   beide mitgeführt werden.
@@ -71,12 +74,18 @@ Konstanten sind als solche markiert.
   (`u16`) freie IDs von dort bis zum Ende ihres RRV-Buckets, `0x68` benutzte RRV-
   Einträge, `0x3E` Seite des aktuellen Daten-RRV-Buckets, `0x3C` (`u16`) Anzahl der
   Bitmaps, `0x58` Dateilänge in Seiten, `0x3B6` Summary-Buckets, die je eine Note
-  enthielten. `0x70` steigt beim Belegen von Platz, `0x6C` vermutlich beim Freigeben.
-  `0x336` ist unbekannt; ist der Wert nicht 0, zählt Notes ihn je neuem
-  Dokument hoch und je gelöschtem herunter.
+  enthielten. `0x70` steigt beim Belegen von Platz, `0x6C` beim Freigeben. `0x336` zählt
+  Seiten mit Daten: Summary-Buckets, Objekte und zusätzlich die Note-Records. Bei jeder
+  Änderung eines Records kommt die Differenz der Größen dazu, geteilt durch 256 und
+  gerundet. Steht dort 0, zählt Notes nicht mit.
+- Datenbank ohne Dokument: `0x3E`, `0x42`, `0x46`, `0x4A` sind 0, im Superblock fehlen der
+  Daten-RRV-Bucket und die Position dazu. Beim ersten Dokument entsteht der Bucket wie
+  oben, mit Vorgänger 0; `0x42` nennt seitdem die erste Note-ID. Ohne jede Gestaltung
+  fehlen auch die Summary-Karte und alle Namen in der BDB, samt der Länge vor dem UNK-Text.
 - `data_note_identifier_table`: Liste der nicht gelöschten Dokumente. 18 Byte Kopf mit
   `u16` Anzahl (+4), `u16` Zahl der Läufe (+6) und `41` bei +8. Danach je Lauf 5 Byte:
   Länge − 1 (höchstens `FE`) und erste Note-ID; die IDs eines Laufs steigen um 4.
+  Gelöschte Dokumente fehlen, ein Lauf wird dafür geteilt. Profildokumente stehen nie darin.
 - BDB (modern): Header 66 Byte, Signatur `01 00`, Version 2, Compression 1 (CX),
   `uncompressed_size` +6, `write_count` +10, `stored_size` +14, UNK-Anzahl +26,
   UNK-Textgröße +34, RRV-Deskriptor-Anzahl +38; Footer 12 Byte. Der dekomprimierte
@@ -260,8 +269,59 @@ Dateien abgeleitet; alle 9.010 geprüften Einträge passen.
 - Vor dem 14.09.1752 zählt Notes im julianischen Kalender.
 - Datumslisten und Zeiträume (`0x0401`): `u16` Einzelwerte, `u16` Zeiträume, dann alle
   Einzelwerte zu 8 Byte, dahinter die Zeiträume zu 16 Byte.
+- **Kurze Non-Summary-Werte** stehen im Record, hinter den Antwort-IDs. In kleinen Records
+  geschah das bis 408 Byte und ab 448 nicht mehr, in Records um 20 KB bis 2.940 Byte. `non_summary_data_identifier` ist dann ihre Position, die Größe
+  zählt nur die Werte, und das Flag `0x2000` bei +38 ist gesetzt. Ohne dieses Flag gilt die
+  Note als beschädigt.
+- **Non-Summary-Objekt** mit eigenen Seiten: beginnt auf einer beliebigen Seite. Header 68
+  Byte: `10 00`, Größe `u32` (+2, noch einmal +46), RRV-ID (+6), Originator-ID der Note
+  (+10, 28 Byte), Änderungszeit (+38), Prüfsumme (+58), Kopie der zwei Byte bei +84 im
+  Note-Header (+62, meist 2). Danach alle Non-Summary-Werte in der Reihenfolge der
+  Deskriptoren, ohne Lücken.
+- Prüfsumme des Objekts: XOR aller `u32` der Werte. Jeder Wert beginnt mit einem neuen
+  Wort und wird mit Nullen ergänzt.
+- Ändern sich nur Summary-Werte, bleibt das Objekt stehen; Folgenummer und Zeiten in seinem
+  Header werden angepasst. Sonst legt Notes ein neues an und gibt das alte frei.
 - Lange HTML-Werte (`0x0015`) stehen in mehreren gleichnamigen Items; das erste
   beginnt mit 76 Nullbytes, das letzte endet mit einem.
+
+### Antwortdokumente
+
+- Die Antwort hat das Item `$REF` (Typ `0x0004`, Summary): `u16` Anzahl 1 und die 16 Byte der
+  Universal-ID des Elterndokuments. Dessen Note-ID steht im Header der Antwort bei +80.
+- Das Elterndokument zählt seine Antworten bei +54. Ihre Note-IDs (`u32`) stehen hinter den
+  Summary-Werten, die neueste zuletzt. Dafür nutzt Notes die unbenutzten Bytes am Ende;
+  reichen sie nicht, wächst der Record um 12 Byte.
+- Eine neue Antwort gilt nicht als Änderung des Elterndokuments. Version, Zeiten und
+  Sequenznummer bleiben, und es bekommt keinen Eintrag im Log.
+- Passt der Record in keinen Bucket mehr, zieht die Liste in ein eigenes Objekt um: Flag
+  `0x0080` bei +38, und statt der IDs steht die Seite des Objekts im Record. Bei einem kleinen
+  Dokument geschah das mit der 15.794. Antwort. Der Aufbau des Objekts ist nicht untersucht.
+- Die Datenbankoption „Don't support specialized response hierarchy“ (38,
+  `LARGE_UNKTABLE` in der Meldung von Notes) setzt im Dateikopf bei `0x2C8` das Bit `0x80`
+  und beim nächsten Kompaktieren das Bit `0x40`. Erst dann führt Notes keine Listen mehr:
+  +54 und +80 bleiben 0, und nur `$REF` verbindet die Dokumente.
+- Beim Kompaktieren entfernt Notes gelöschte Antworten aus den Listen.
+
+### Löschvermerke
+
+Von einem gelöschten Dokument bleibt ein Record an seinem Platz, mit derselben Note-ID und
+Universal-ID. Die Sequenznummer steigt um 1, Sequenz- und Änderungszeit sind die der
+Löschung. Items, Werte, Objekt und Anhänge entfallen.
+
+- **Ohne Antworten:** 64 Byte, Flags (+38) `0x0003`, Klasse 1, ab +50 nur Nullen. In älteren
+  Dateien kommen die Flags `0x0001` vor.
+- **Mit Antworten:** voller Header von 100 Byte und dahinter die Antwort-IDs, Flags `0x0043`.
+  Zugriffszeit (+64) ist die Löschzeit, die Anlagezeit (+72), die ID des Elterndokuments
+  (+80) und die Anzahl der Antworten (+54) bleiben.
+- Ein gelöschtes Dokument ohne Antworten verschwindet aus der Antwortliste seines
+  Elterndokuments. Ist auch dieses gelöscht und war es die letzte Antwort, schrumpft es auf
+  64 Byte und verschwindet seinerseits aus der Liste darüber.
+- Der Wert bei +84 im vollen Header steigt mit jedem Speichern und beim Löschen um 1.
+- Der RRV-Eintrag der Note bleibt. Im Verzeichnis der Universal-IDs bekommt ihre Note-ID das
+  Bit `0x80000000`.
+- Der RRV-Eintrag eines Anhangs wird `7FFFFFFF 00000000`, seine Seiten sind wieder frei.
+  Jedes Dokument hat ein eigenes Objekt, auch bei gleichem Inhalt.
 
 ## Komprimierte Werte
 
@@ -284,6 +344,10 @@ Passt die Größe nach dem Entpacken nicht, gilt der Wert als beschädigt.
   Records sind auf gerade Grenzen ausgerichtet.
 - `CDTEXT` (`0x85`): 4 Byte FONTID, danach LMBCS. NUL steht für einen
   Zeilenumbruch. Ein Record ist ein Textlauf mit einheitlichem Stil, kein Absatz.
+- FONTID: Schriftart, Attribute (1 fett, 2 kursiv, 4 unterstrichen, 8 durchgestrichen),
+  Farbe, Größe in Punkt. Vorgabe von Notes: `01 00 00 0A`.
+- Notes schreibt Records mit höchstens 16.128 Byte und Items bis etwa 30.300 Byte. Die
+  Items tragen die Flags `000B` und sind im vorletzten Byte des Deskriptors nummeriert.
 - `CDPARAGRAPH` (`0x81`) beginnt einen Absatz. `0x6D` ist entgegen früherer
   Annahme kein Absatz, sondern `CDDECSFIELD`.
 - Tabellen: `0xA3` Beginn, `0xA4` Zelle (`u8` Zeile, `u8` Spalte), `0xA5` Ende.
@@ -315,8 +379,22 @@ ist auch bei jedem unverschlüsselten Anhang gesetzt.
 `0x001B` @0, Gesamtgröße `u32` @2, SHA-1 als 40 Hexziffern @24, Länge als 8
 Hexziffern @64, Daten ab @115. SHA-1 und Länge gelten für die **gespeicherten**,
 also gegebenenfalls komprimierten Daten. Bei leeren Dateien ist das Feld null. Die
-übrigen Kopffelder sind nicht gedeutet. Anders als Summary-Buckets haben diese
+übrigen Kopffelder sind nicht gedeutet, für unkomprimierte Dateien aber fest: 1 @6;
+@10 `0x80`, mit Daten `0x81`; 1 @22, wenn der Record länger als eine Seite ist; 8 @97,
+wenn Daten da sind; `FF FF` @99; sonst null. Anders als Summary-Buckets haben diese
 Records keine Nibble-Schicht.
+
+Der Record belegt ganze Seiten an einem Stück, ohne Ausrichtung und auch über 8-MB-Grenzen
+hinweg (beobachtet bis 20 MB). Seine ID kommt aus einem eigenen RRV-Bucket: Datei-Offset
+`0x14` ist dessen Seite, `0x18` die nächste ID, `0x1C` (`u16`) die Zahl der freien. Ist er
+voll, folgt ein neuer mit dem nächsten Bereich hinter allen vorhandenen, wie bei Dokumenten.
+Jede Datei hat ein eigenes Objekt, auch bei gleichem Inhalt. Das `$FILE`-Item trägt die
+Flags `0x0007`, hinter dem Namen steht ein Füllbyte, und die Note das Flag `0x0004`.
+
+**Verweis im Rich-Text:** Hotspot-Record `A9 FF`, `u16` Länge, `u16` Typ 4 (Datei), `u32`
+Flags (`9`), `u16` Länge der Namen, dann der Name im Item und der angezeigte, beide mit
+Nullbyte. Es folgt, was zu sehen ist (bei Notes Symbol und Name), und `AA 02` als Ende.
+Ohne Verweis zeigt Notes die Datei unter dem Dokument.
 
 **Huffman:** `u32` Summe aller Originalbytes, dann Blöcke aus `u16` Tabellengröße,
 Baum (`i16`-Paare) und Codebits, höchstwertiges Bit zuerst. Knoten `n` hat die

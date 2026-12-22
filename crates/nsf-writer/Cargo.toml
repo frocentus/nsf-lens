@@ -8,3 +8,4 @@ description = "Experimental, copy-only NSF roundtrip writer (W1/W2)."
 
 [dependencies]
 nsf-core = { path = "../nsf-core" }
+sha1.workspace = true

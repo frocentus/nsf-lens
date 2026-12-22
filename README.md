@@ -210,9 +210,9 @@ W1-Text-/Zahländerungen aus und schreibt eine neue ODS-55-Datei
 Das ist ein self-contained **Template-basierter** Generator – weiterhin kein
 from-zero-Serializer für Superblöcke, BDB, RRV und Bitmaps.
 
-### W3: Werte ändern und Dokumente anlegen
+### W3: Werte ändern, Dokumente anlegen und löschen, Dateien anhängen
 
-`nsf_writer::set_field` ersetzt Texte, Textlisten, Zahlen und Datumswerte durch Werte
+`nsf_writer::set_field` ersetzt Texte, Textlisten, Zahlen, Datumswerte und Rich-Text durch Werte
 beliebiger Länge, auch mit Umlauten. Die Quelldatei bleibt unverändert, eine vorhandene Zieldatei
 wird nicht überschrieben:
 
@@ -243,11 +243,46 @@ Ein Zeitpunkt braucht den Abstand zu UTC, damit er eindeutig ist:
 cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.nsf Form text Termin Tag date 2024-07-15 Beginn date 2024-07-15T14:30:00+02:00 Urlaub dates "2024-08-01/2024-08-14|2024-12-24"
 ```
 
+Rich-Text kommt aus einer Textdatei in UTF-8 (`richtextfile`) oder direkt aus der Zeile
+(`richtext`). Fett, Kursiv und Schriftgröße gehen über die Bibliothek (`TextRun`):
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- quelle.nsf neu.nsf Form text Brief Body richtextfile brief.txt
+```
+
+`longtext` legt einen Text außerhalb des Note-Records ab, damit er nicht zu dessen Grenze
+von 64 KB zählt. Ansichten zeigen solche Felder nicht.
+
+`nsf_writer::create_response` legt eine Antwort auf ein Dokument an. Im Beispielprogramm
+nennt `--response-to` dessen Note-ID:
+
+```powershell
+cargo run --release -p nsf-writer --example create_document -- --response-to 8F6 quelle.nsf neu.nsf Form text Antwort Body richtext "Einverstanden."
+```
+
+`nsf_writer::attach_file` hängt Dateien an ein Dokument an. Mit einem Rich-Text-Feld wie
+`Body` steht dort ein Verweis auf die Datei, mit `-` erscheint sie unter dem Dokument:
+
+```powershell
+cargo run --release -p nsf-writer --example attach_file -- quelle.nsf neu.nsf 8F6 Body rechnung.pdf foto.jpg
+```
+
+`nsf_writer::delete_document` löscht Dokumente samt Anhängen und hinterlässt den Vermerk, mit
+dem die Replikation sie auch in anderen Repliken löscht:
+
+```powershell
+cargo run --release -p nsf-writer --example delete_document -- quelle.nsf neu.nsf 8F6 8FA
+```
+
+Antworten auf ein gelöschtes Dokument bleiben, wie in Notes. Profildokumente und Gestaltung
+werden nicht gelöscht.
+
 Notes findet neue Dokumente in Ansichten und über ihre Universal-ID und kann sie
 weiterbearbeiten.
 Feldnamen, die es in der Datenbank noch nicht gibt, werden eingetragen; ein Tippfehler
 erzeugt also ein neues Feld. Ein Feld darf höchstens 32 KB lang sein, ein Dokument knapp
-64 KB. Zahlen und Grenzen: Messprotokoll, Abschnitte 21 bis 25.
+64 KB; Rich-Text und `longtext` zählen dabei nicht mit, und Rich-Text darf etwa 7 MB
+erreichen. Zahlen und Grenzen: Messprotokoll, Abschnitte 21 bis 29.
 
 Geschrieben wird nur ODS 55. Ältere Datenbanken wandelt Notes in einer Kopie um:
 
@@ -279,7 +314,7 @@ Sicherheitshinweise stehen im Messprotokoll.
 ```text
 crates/nsf-core/         Bibliothek (Bytes, Header, CX, BDB, RRV, Buckets, Notes, Items, CD)
 crates/nsf-cli/          CLI `nsf-lens`
-crates/nsf-writer/       Experimentell: Roundtrip, Werte ändern, Dokumente anlegen
+crates/nsf-writer/       Experimentell: Roundtrip, Werte ändern, Dokumente anlegen und löschen, Dateien anhängen
 crates/nsf-core/examples/ Entwickler-Proben (Korpusstatistik, Hilfsdiagnosen)
 scripts/                 Inventar, Fixture-Kopie, Notes-Oracle, Feldvergleich, W0-Import/Verify
 docs/                    Messprotokoll, Formatnotizen, Writer-Roadmap
@@ -288,7 +323,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 91 Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 117 Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -299,8 +334,8 @@ Varianten lief ohne Panic.
 ## Grenzen dieses Schnitts
 
 - **Kein allgemeiner NSF-Writer.** W0 importiert über die Notes-API; W1 kann die
-  decodierte In-Memory-Kopie bytegenau re-encodieren; W3 ändert Werte und legt
-  Dokumente an. W2b erzeugt eine neue Datei aus einem eingebetteten, von Notes
+  decodierte In-Memory-Kopie bytegenau re-encodieren; W3 ändert Werte, legt
+  Dokumente an, löscht sie und hängt Dateien an. W2b erzeugt eine neue Datei aus einem eingebetteten, von Notes
   stammenden Template. Eine Datenbank ganz ohne Vorlage kann er nicht aufbauen; W2
   im engeren Sinn bleibt offen.
 - **Rohwerte vs. Notes-API:** Die frühere Nibble-Abweichung ist durch den

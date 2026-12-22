@@ -305,4 +305,7 @@ Reihenfolge ab hier – Lesen vor Schreiben:
    Erledigt für ODS 55, siehe `docs/validation.md`, Abschnitt 21. ~~Neue
    Dokumente~~: Abschnitt 22. ~~Neue Buckets~~: Abschnitt 23. ~~Neue
    Feldnamen~~: Abschnitt 24. ~~Datumswerte~~: Abschnitt 25.
-   Danach: Werte außerhalb des Records (Reihenfolge in `docs/writer-roadmap.md`).
+   ~~Lange Texte, Rich-Text, leere Datenbanken~~: Abschnitt 26.
+   ~~Dokumente löschen~~: Abschnitt 27. ~~Anhänge hinzufügen~~: Abschnitt 28.
+   ~~Antwortdokumente~~: Abschnitt 29. Die Liste der nächsten Schritte in
+   `docs/writer-roadmap.md` ist damit abgearbeitet.

@@ -25,6 +25,9 @@ const PER_PAGE: usize = GROUPS * PER_GROUP;
 const ENTRIES: usize = GROUPS * GROUP;
 const PAGE_BODY: usize = ENTRIES + PER_PAGE * ENTRY;
 
+/// Room for one page and its entry in the superblock.
+const MAP_IN_SUPERBLOCK: usize = 8206;
+
 const FILE_HEADER: usize = 40;
 /// Signature of a page in the file and its other constant bytes.
 const FILE_SIGNATURE: [u8; 14] = [0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
@@ -62,6 +65,21 @@ fn largest_in_group(page: &[u8], group: usize, count: usize) -> [u8; 2] {
 impl Image<'_> {
     fn map_pages(&self) -> usize {
         self.superblock.header.summary_descriptor_pages as usize
+    }
+
+    /// Start the map of a database that has had no bucket until now.
+    pub(crate) fn create_bucket_map(&mut self) -> Result<()> {
+        let mut page = vec![0u8; ENTRY + PAGE_BODY];
+        page[ENTRY - 2] = OPEN;
+        page[ENTRY + GROUP_FREE] = OPEN;
+        page.resize(MAP_IN_SUPERBLOCK, 0xFF);
+        self.body.splice(0..0, page);
+        let header = &mut self.superblock.header;
+        header.summary_descriptor_pages = 1;
+        header.uncompressed_size += MAP_IN_SUPERBLOCK as u32;
+        self.layout = nsf_core::SuperblockLayout::new(header, self.body.len())?;
+        self.body_changed = true;
+        Ok(())
     }
 
     /// Number of buckets on a map page, and an error for impossible sizes.
@@ -166,7 +184,7 @@ impl Image<'_> {
         free: usize,
     ) -> Result<usize> {
         let mut index = self.map_count(self.map_pages().wrapping_sub(1))?;
-        if index == 0 {
+        if index == 0 && self.map_pages() > 1 {
             return Err(Error::Unsupported {
                 what: "bucket map",
                 detail: "without a bucket on its last page".into(),

@@ -1066,10 +1066,12 @@ impl Database {
 
     /// Does an item table of `n` entries account for the whole note record?
     ///
-    /// Header, table and inline values are followed only by an optional
-    /// eight-byte trailer and padding to four bytes, so at most 11 bytes may
-    /// remain. A shorter table can always look valid on its own; without this
-    /// check it would silently drop the remaining items.
+    /// Header, table, inline values and the IDs of the responses are followed
+    /// only by an optional eight-byte trailer and padding to four bytes, so at
+    /// most 11 bytes may remain. Behind non-summary values Notes also leaves
+    /// the room for the 68-byte header of their object. A shorter table can
+    /// always look valid on its own; without this check it would silently drop
+    /// the remaining items.
     fn item_table_covers_note(
         note: &ResolvedNote,
         n: u16,
@@ -1078,14 +1080,18 @@ impl Database {
         in_record: bool,
     ) -> bool {
         const MAX_TRAILING_BYTES: usize = 11;
+        const OBJECT_HEADER_LEN: usize = 68;
         let table_end = header_len + usize::from(n) * 8;
         let ns = note.header.non_summary_data_size as usize;
         let size = note.header.size as usize;
+        let responses = 4 * usize::from(note.header.number_of_responses);
         inline_sum
-            .and_then(|v| v.checked_add(table_end))
+            .and_then(|v| v.checked_add(table_end + responses))
             .and_then(|v| v.checked_add(if in_record { ns } else { 0 }))
             .and_then(|used| size.checked_sub(used))
-            .is_some_and(|rest| rest <= MAX_TRAILING_BYTES)
+            .is_some_and(|rest| {
+                rest <= MAX_TRAILING_BYTES + if in_record { OBJECT_HEADER_LEN } else { 0 }
+            })
     }
 
     pub fn note_items_walk(&self, note: &ResolvedNote) -> ItemWalk<'_> {
@@ -1549,6 +1555,36 @@ mod tests {
         assert!(Database::item_table_covers_note(&n, 2, 100, Some(30), true));
         // The same size stored in an external object does not.
         assert!(!Database::item_table_covers_note(
+            &n,
+            2,
+            100,
+            Some(30),
+            false
+        ));
+        // Notes leaves room for the header of an object behind them.
+        let n = note(100 + 16 + 30 + 40 + 68 + 8, 100 + 16 + 30, 40);
+        assert!(Database::item_table_covers_note(&n, 2, 100, Some(30), true));
+        assert!(!Database::item_table_covers_note(
+            &n,
+            2,
+            100,
+            Some(20),
+            true
+        ));
+    }
+
+    #[test]
+    fn response_ids_count_towards_the_note() {
+        let mut n = note(100 + 16 + 30 + 3 * 4 + 8, 0, 0);
+        assert!(!Database::item_table_covers_note(
+            &n,
+            2,
+            100,
+            Some(30),
+            false
+        ));
+        n.header.number_of_responses = 3;
+        assert!(Database::item_table_covers_note(
             &n,
             2,
             100,

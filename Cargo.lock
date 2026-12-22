@@ -193,6 +193,7 @@ name = "nsf-writer"
 version = "0.1.0"
 dependencies = [
  "nsf-core",
+ "sha1",
 ]
 
 [[package]]

@@ -38,7 +38,17 @@ fn decode_hex(text: &str) -> Result<Vec<u8>> {
 
 /// Expand the embedded RLE stream into the 327,680-byte Notes-created seed.
 pub fn embedded_seed_bytes() -> Result<Vec<u8>> {
-    let packed = decode_hex(TEMPLATE_HEX)?;
+    expand(TEMPLATE_HEX)
+}
+
+/// The same without any document, as created by Notes.
+#[cfg(test)]
+pub(crate) fn empty_seed_bytes() -> Result<Vec<u8>> {
+    expand(include_str!("../templates/empty.rle.hex"))
+}
+
+fn expand(hex: &str) -> Result<Vec<u8>> {
+    let packed = decode_hex(hex)?;
     let mut out = Vec::with_capacity(327_680);
     let mut i = 0usize;
     while i < packed.len() {

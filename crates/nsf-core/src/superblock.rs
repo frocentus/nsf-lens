@@ -239,12 +239,12 @@ pub struct SuperblockCopy {
     pub header: Superblock,
 }
 
-/// Select the copy with the greatest (Julian day, centiseconds) key. Ties keep
-/// the later slot, matching `max_by_key`'s behaviour in the baseline.
+/// Select the current copy: the one with the latest time. Notes often writes both
+/// copies with the same time, and then the higher write count decides.
 pub fn select_freshest(copies: &[SuperblockCopy]) -> Option<SuperblockCopy> {
     copies
         .iter()
-        .max_by_key(|c| c.header.modification_time.sort_key())
+        .max_by_key(|c| (c.header.modification_time.sort_key(), c.header.write_count))
         .copied()
 }
 
@@ -263,6 +263,28 @@ mod tests {
         assert_eq!(map.is_allocated(15), Some(false));
         assert_eq!(map.is_allocated(16), None);
         assert_eq!(map.pages(), 16);
+    }
+
+    #[test]
+    fn write_count_decides_between_copies_of_the_same_time() {
+        let mut raw = vec![0u8; SUPERBLOCK_HEADER_LEN];
+        raw[..2].copy_from_slice(&SUPERBLOCK_SIGNATURE);
+        let copy = |slot, day: u32, write_count| {
+            let mut header = Superblock::parse(&raw).unwrap();
+            header.modification_time.inner_1 = 0xC100_0000 | day;
+            header.write_count = write_count;
+            SuperblockCopy {
+                slot,
+                file_offset: 0x800 * slot as u64,
+                header,
+            }
+        };
+        let slot = |copies: &[_]| select_freshest(copies).map(|c| c.slot);
+        let day = 0x25_8ED5;
+        assert_eq!(slot(&[copy(0, day, 41), copy(1, day, 39)]), Some(0));
+        assert_eq!(slot(&[copy(0, day, 39), copy(1, day, 41)]), Some(1));
+        assert_eq!(slot(&[copy(0, day + 1, 3), copy(1, day, 41)]), Some(0));
+        assert_eq!(slot(&[]), None);
     }
 
     #[test]

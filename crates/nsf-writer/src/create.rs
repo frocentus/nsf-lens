@@ -9,27 +9,31 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 
 use nsf_core::{
-    Database, Error, Result, Timedate, ITEM_NO_TYPE_WORD, ITEM_SUMMARY, RRV_HEADER_LEN,
+    Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate, RRV_HEADER_LEN,
 };
 
 use crate::edit::{
     advance_time, check_version, damaged, encode_value, put_time, put_u16, put_u32, refuse, u16_of,
-    u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
+    u32_of, with_zone, Encoded, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::IdIndex;
-use crate::names::type_word;
+use crate::record::{Record, REFERENCE_FIELD};
 use crate::FieldValue;
 
-const NOTE_HEADER: usize = 100;
 /// ID that the next document gets, and the number of unused IDs from there to
 /// the end of its RRV bucket.
 const HEADER_NEXT_ID: usize = 0x46;
 const HEADER_FREE_IDS: usize = 0x4A;
+/// The same for objects and other data.
+const HEADER_NEXT_DATA_ID: usize = 0x18;
+const HEADER_FREE_DATA_IDS: usize = 0x1C;
 /// Number of RRV entries in use.
 const HEADER_USED_IDS: usize = 0x68;
-/// Meaning unknown. Unless it is zero, Notes counts it up with every new
-/// document and down with every deleted one.
-const HEADER_COUNTER: usize = 0x336;
+/// Options of the database.
+const HEADER_OPTIONS: usize = 0x2C8;
+/// Documents do not list their responses. Set by Notes when it compacts the
+/// database after the option was chosen.
+const NO_RESPONSE_LISTS: u8 = 0x40;
 
 const ID_TABLE_HEADER: usize = 18;
 const ID_TABLE_RUN: usize = 5;
@@ -53,15 +57,71 @@ pub struct Created {
 /// Notes and refused.
 ///
 /// Returns an error, and never a partial result, if a value cannot be stored or
-/// if the document is too large. Only ODS 55 is supported, and the database must
-/// already have contained a document.
+/// if the document is too large. Only ODS 55 is supported.
 pub fn create_document(
     db: &Database,
     fields: &[(&str, FieldValue<'_>)],
     created: Timedate,
 ) -> Result<Created> {
+    create(db, fields, None, created)
+}
+
+/// Create a response to a document, which may be a response itself.
+///
+/// Fields and errors are those of [`create_document`]. The response gets the
+/// field `$REF` besides, and the other document lists it. That does not count
+/// as a change of the other document, which keeps its time and signature.
+///
+/// Some databases are set up not to keep lists of responses. There `$REF` is
+/// all that connects the two.
+pub fn create_response(
+    db: &Database,
+    parent: u32,
+    fields: &[(&str, FieldValue<'_>)],
+    created: Timedate,
+) -> Result<Created> {
+    create(db, fields, Some(parent), created)
+}
+
+/// The document `id`, which is to get a response.
+fn read_parent(db: &Database, id: u32) -> Result<(ResolvedNote, Record)> {
+    let refuse = |detail: &str| Error::Unsupported {
+        what: "response",
+        detail: format!("note {id:X} {detail}"),
+    };
+    let notes = db.enumerate_notes()?.notes;
+    let note = notes.into_iter().find(|n| n.rrv_identifier == id);
+    let note = note.ok_or_else(|| refuse("does not exist"))?;
+    if note.header.note_class != NoteClass(1) {
+        return Err(refuse("is not a document"));
+    }
+    let record = Record::read(db, &note, "*")?;
+    if record.is_deleted() || note.header.is_likely_deletion_stub() {
+        return Err(refuse("is deleted"));
+    }
+    let listed = read_id_table(&Image::new(db, None)?)?
+        .into_iter()
+        .any(|(more, first)| (first..=first + 4 * u32::from(more)).contains(&id));
+    if !listed {
+        return Err(refuse(
+            "is not in the list of documents (profile documents are not)",
+        ));
+    }
+    Ok((note, record))
+}
+
+fn create(
+    db: &Database,
+    fields: &[(&str, FieldValue<'_>)],
+    parent: Option<u32>,
+    created: Timedate,
+) -> Result<Created> {
     check_version(db, "new document")?;
     let created = with_zone(db, created);
+    let parent = parent.map(|id| read_parent(db, id)).transpose()?;
+    let reference = parent.as_ref().map(|(_, record)| record.universal_id());
+    // The database may not keep lists of responses.
+    let listed = parent.filter(|_| db.bytes()[HEADER_OPTIONS] & NO_RESPONSE_LISTS == 0);
     let mut image = Image::new(db, Some(created))?;
     let mut index = IdIndex::locate(&image)?;
     let id = take_note_id(&mut image)?;
@@ -76,14 +136,35 @@ pub fn create_document(
             break;
         }
     }
-    let record = build_record(&mut image, fields, id, &unid, created)?;
+    let mut record = Record::new(id, &unid, created)?;
+    add_fields(&mut record, &mut image, fields)?;
+    if let Some(unid) = &reference {
+        let (name, same_type) =
+            image.all_name_numbers(&[(REFERENCE_FIELD, FieldKind::NoteRefList)])?[0];
+        let value = Encoded {
+            kind: FieldKind::NoteRefList,
+            summary: None,
+            values: vec![[&[1, 0], &unid[..]].concat()],
+        };
+        record.add_value(REFERENCE_FIELD, name, same_type, value)?;
+    }
+    if let Some((note, _)) = &listed {
+        record.set_parent(note.rrv_identifier);
+    }
+    let record = record.write(&mut image)?;
 
     let (bucket, slot) = image.insert_record(&record, None)?;
+    image.count_record(0, record.len());
     image.set_rrv_entry(id, None, bucket, slot)?;
     add_to_id_table(&mut image, id)?;
-    image.log_change(&record, true)?;
+    image.log_change(&record, true, reference.as_ref())?;
     index.insert(&mut image, &record[10..38], id)?;
     advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
+    if let Some((note, mut parent)) = listed {
+        parent.add_response(id);
+        let bytes = parent.write(&mut image)?;
+        image.store_record(note.rrv_identifier, &bytes)?;
+    }
     Ok(Created {
         universal_id: nsf_core::NoteHeader::parse_modern(&record)?.unid_hex(),
         image: image.finish()?,
@@ -91,13 +172,11 @@ pub fn create_document(
     })
 }
 
-fn build_record(
+fn add_fields(
+    record: &mut Record,
     image: &mut Image<'_>,
     fields: &[(&str, FieldValue<'_>)],
-    id: u32,
-    unid: &[u8; 16],
-    created: Timedate,
-) -> Result<Vec<u8>> {
+) -> Result<()> {
     let encoded = fields
         .iter()
         .map(|&(field, value)| encode_value(field, value))
@@ -105,60 +184,41 @@ fn build_record(
     let kinds: Vec<_> = fields
         .iter()
         .zip(&encoded)
-        .map(|(f, e)| (f.0, e.0))
+        .map(|(f, e)| (f.0, e.kind))
         .collect();
     let names = image.name_numbers(&kinds)?;
-    let mut values = Vec::new();
-    let mut new = vec![0u8; NOTE_HEADER];
-    for (i, ((&(field, _), (kind, data)), &(name, same_type))) in
-        fields.iter().zip(&encoded).zip(&names).enumerate()
-    {
+    for (i, (&(field, _), value)) in fields.iter().zip(encoded).enumerate() {
+        let (name, same_type) = names[i];
         if names[..i].iter().any(|n| n.0 == name) {
             return Err(refuse(field, "is given twice"));
         }
-        let start = values.len();
-        let mut flags = ITEM_SUMMARY;
-        if same_type {
-            flags |= ITEM_NO_TYPE_WORD;
-        } else {
-            values.extend_from_slice(&type_word(*kind).to_le_bytes());
-        }
-        values.extend_from_slice(data);
-        let mut item = [0u8; 8];
-        put_u16(&mut item, 0, usize::from(name), "item name")?;
-        put_u16(&mut item, 2, usize::from(flags), "item flags")?;
-        put_u16(&mut item, 4, values.len() - start, "item size")
-            .map_err(|_| refuse(field, "value is too long"))?;
-        item[7] = 1; // sequence number of the note when the item was changed
-        new.extend_from_slice(&item);
+        record.add_value(field, name, same_type, value)?;
     }
-    new.extend_from_slice(&values);
-    new.resize((new.len() + 8).next_multiple_of(4), 0);
-
-    let size = new.len() as u32;
-    new[0] = 0x04;
-    put_u32(&mut new, 2, size);
-    put_u32(&mut new, 6, id);
-    new[10..26].copy_from_slice(unid);
-    put_u32(&mut new, 26, 1); // sequence number
-    put_u16(&mut new, 40, 1, "note class")?;
-    put_u16(&mut new, 50, fields.len(), "number of items")?;
-    // Sequence, modification, access and creation time.
-    for at in [30, 42, 64, 72] {
-        put_time(&mut new, at, created);
-    }
-    new[84] = 2; // the value every new document gets
-    Ok(new)
+    Ok(())
 }
 
 /// Take the next note ID and mark it as used in the file header.
 fn take_note_id(image: &mut Image<'_>) -> Result<u32> {
-    if u32_of(&image.bytes, HEADER_NEXT_ID) == 0 {
-        return Err(Error::Unsupported {
-            what: "new document",
-            detail: "the database never had a document".into(),
-        });
-    }
+    take_id(image, HEADER_NEXT_ID, HEADER_FREE_IDS, |i| {
+        i.add_id_bucket()
+    })
+}
+
+/// Take the next ID for an object, and mark it as used in the file header.
+pub(crate) fn take_data_id(image: &mut Image<'_>) -> Result<u32> {
+    take_id(image, HEADER_NEXT_DATA_ID, HEADER_FREE_DATA_IDS, |i| {
+        i.add_data_id_bucket()
+    })
+}
+
+/// `next` and `left` are the places of the next ID and of the number of unused
+/// ones in the file header.
+fn take_id(
+    image: &mut Image<'_>,
+    next: usize,
+    left: usize,
+    add_bucket: fn(&mut Image<'_>) -> Result<u32>,
+) -> Result<u32> {
     let consistent = |image: &Image<'_>, id: u32, free: usize| {
         let mut buckets = image.rrv.values().filter(|b| b.len() > RRV_HEADER_LEN);
         buckets.any(|bucket| {
@@ -167,13 +227,14 @@ fn take_note_id(image: &mut Image<'_>) -> Result<u32> {
                 && free <= entries
         })
     };
-    let mut id = u32_of(&image.bytes, HEADER_NEXT_ID);
-    let mut free = u16_of(&image.bytes, HEADER_FREE_IDS);
-    if !consistent(image, id, free) {
-        return Err(damaged(HEADER_NEXT_ID, "next note ID", "has no RRV entry"));
+    let mut id = u32_of(&image.bytes, next);
+    let mut free = u16_of(&image.bytes, left);
+    // Both are zero as long as the database had no document.
+    if (id, free) != (0, 0) && !consistent(image, id, free) {
+        return Err(damaged(next, "next note ID", "has no RRV entry"));
     }
     if free == 0 {
-        id = image.add_id_bucket()?;
+        id = add_bucket(image)?;
         free = image
             .rrv
             .values()
@@ -181,22 +242,17 @@ fn take_note_id(image: &mut Image<'_>) -> Result<u32> {
             .map_or(0, |b| (b.len() - RRV_HEADER_LEN) / 8);
     }
     let bytes = &mut image.bytes;
-    put_u32(bytes, HEADER_NEXT_ID, id + 4);
-    put_u16(bytes, HEADER_FREE_IDS, free - 1, "free note IDs")?;
+    put_u32(bytes, next, id + 4);
+    put_u16(bytes, left, free - 1, "free note IDs")?;
     let used = u32_of(bytes, HEADER_USED_IDS);
     put_u32(bytes, HEADER_USED_IDS, used + 1);
-    match u32_of(bytes, HEADER_COUNTER) {
-        0 => {}
-        n => put_u32(bytes, HEADER_COUNTER, n.wrapping_add(1)),
-    }
     Ok(id)
 }
 
-/// Add an ID to the list of documents in the superblock. The new ID must be
-/// larger than all others.
-fn add_to_id_table(image: &mut Image<'_>, id: u32) -> Result<()> {
-    let range = image.layout.bitmap.end..image.layout.modified_note_log.start;
-    let table = &image.body[range.clone()];
+/// The list of document IDs in the superblock: runs of consecutive IDs, each
+/// with its length less one and its first ID.
+fn read_id_table(image: &Image<'_>) -> Result<Vec<(u8, u32)>> {
+    let table = &image.body[image.layout.bitmap.end..image.layout.modified_note_log.start];
     let unknown = |detail: &str| Error::Unsupported {
         what: "list of document IDs",
         detail: detail.into(),
@@ -204,52 +260,89 @@ fn add_to_id_table(image: &mut Image<'_>, id: u32) -> Result<()> {
     if table.len() < ID_TABLE_HEADER || u32_of(table, 0) != 4 || table[8] != 0x41 {
         return Err(unknown("unknown layout"));
     }
-    let (count, runs) = (u16_of(table, 4), u16_of(table, 6));
     let lists = &table[ID_TABLE_HEADER..];
-    if table.len() != ID_TABLE_HEADER + ID_TABLE_RUN * runs {
+    if lists.len() != ID_TABLE_RUN * u16_of(table, 6) {
         return Err(unknown("unknown size"));
     }
-    // Every run is its length less one and the first ID.
-    let run = |i: usize| {
-        let at = i * ID_TABLE_RUN;
-        (lists[at], u32_of(lists, at + 1))
-    };
+    let runs: Vec<_> = lists
+        .chunks_exact(ID_TABLE_RUN)
+        .map(|run| (run[0], u32_of(run, 1)))
+        .collect();
     let (mut total, mut last) = (0, 0);
-    for i in 0..runs {
-        let (more, first) = run(i);
-        if first <= last || more > ID_TABLE_LONGEST {
-            return Err(unknown("not in order"));
-        }
-        last = first + 4 * u32::from(more);
+    for &(more, first) in &runs {
+        let end = first.checked_add(4 * u32::from(more));
+        last = end
+            .filter(|_| first > last && more <= ID_TABLE_LONGEST)
+            .ok_or_else(|| unknown("not in order"))?;
         total += usize::from(more) + 1;
     }
-    if total != count || id <= last || count >= usize::from(u16::MAX) {
+    if total != u16_of(table, 4) {
         return Err(unknown("does not match its number of entries"));
     }
-    let extend = runs > 0 && id == last + 4 && run(runs - 1).0 < ID_TABLE_LONGEST;
-    let end = range.start + ID_TABLE_HEADER + ID_TABLE_RUN * runs;
-    if extend {
-        image.body[end - ID_TABLE_RUN] += 1;
-    } else {
-        let mut run = [0u8; ID_TABLE_RUN];
-        put_u32(&mut run, 1, id);
-        image.body.splice(end..end, run);
-        put_u16(&mut image.body, range.start + 6, runs + 1, "ID runs")?;
-        let header = &mut image.superblock.header;
-        header.data_note_identifier_table_size += ID_TABLE_RUN as u32;
-        header.uncompressed_size += ID_TABLE_RUN as u32;
-        image.layout = nsf_core::SuperblockLayout::new(header, image.body.len())?;
+    Ok(runs)
+}
+
+fn write_id_table(image: &mut Image<'_>, runs: &[(u8, u32)]) -> Result<()> {
+    let range = image.layout.bitmap.end..image.layout.modified_note_log.start;
+    let count = runs.iter().map(|run| usize::from(run.0) + 1).sum();
+    let mut table = image.body[range.start..range.start + ID_TABLE_HEADER].to_vec();
+    put_u16(&mut table, 4, count, "ID count")?;
+    put_u16(&mut table, 6, runs.len(), "ID runs")?;
+    for (more, first) in runs {
+        table.push(*more);
+        table.extend(first.to_le_bytes());
     }
-    put_u16(&mut image.body, range.start + 4, count + 1, "ID count")?;
+    let (old, new) = (range.len() as u32, table.len() as u32);
+    image.body.splice(range, table);
+    let header = &mut image.superblock.header;
+    header.data_note_identifier_table_size = header.data_note_identifier_table_size - old + new;
+    header.uncompressed_size = header.uncompressed_size - old + new;
+    image.layout = nsf_core::SuperblockLayout::new(header, image.body.len())?;
     image.body_changed = true;
     Ok(())
+}
+
+/// Add an ID, which must be larger than all others.
+fn add_to_id_table(image: &mut Image<'_>, id: u32) -> Result<()> {
+    let mut runs = read_id_table(image)?;
+    let next = |&(more, first): &(u8, u32)| first + 4 * (u32::from(more) + 1);
+    match runs.last_mut() {
+        Some(last) if id < next(last) => {
+            return Err(damaged(HEADER_NEXT_ID, "next note ID", "is already in use"))
+        }
+        Some(last) if id == next(last) && last.0 < ID_TABLE_LONGEST => last.0 += 1,
+        _ => runs.push((0, id)),
+    }
+    write_id_table(image, &runs)
+}
+
+/// Remove an ID and return whether it was there.
+pub(crate) fn remove_from_id_table(image: &mut Image<'_>, id: u32) -> Result<bool> {
+    let mut runs = read_id_table(image)?;
+    let place = runs.iter().enumerate().find_map(|(i, &(more, first))| {
+        let d = id.checked_sub(first)?;
+        (d % 4 == 0 && d / 4 <= u32::from(more)).then_some((i, (d / 4) as u8))
+    });
+    let Some((i, before)) = place else {
+        return Ok(false);
+    };
+    let (more, first) = runs[i];
+    let mut rest = Vec::new();
+    if before > 0 {
+        rest.push((before - 1, first));
+    }
+    if before < more {
+        rest.push((more - before - 1, id + 4));
+    }
+    runs.splice(i..=i, rest);
+    write_id_table(image, &runs)?;
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::template::embedded_seed_bytes;
-    use nsf_core::{FieldKind, NoteClass};
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -259,6 +352,31 @@ mod tests {
     fn table(db: &Database) -> Vec<u8> {
         let image = Image::new(db, None).unwrap();
         image.body[image.layout.bitmap.end..image.layout.modified_note_log.start].to_vec()
+    }
+
+    #[test]
+    fn an_empty_database_can_get_its_first_document() {
+        let db = Database::open(&crate::template::empty_seed_bytes().unwrap()).unwrap();
+        let others = db.enumerate_notes().unwrap().notes.len();
+        assert_eq!(u32_of(db.bytes(), HEADER_NEXT_ID), 0);
+        let fields = [("Form", FieldValue::Text("Erstes"))];
+        let first = create_document(&db, &fields, TIME).unwrap();
+        // The ID Notes gives to the first document as well.
+        assert_eq!(first.note_id, 0x8F6);
+        let db = Database::open(&first.image).unwrap();
+        assert_eq!(crate::pages::check_descriptor_blocks(db.bytes()), 2);
+        assert_eq!(
+            table(&db),
+            [4, 0, 0, 0, 1, 0, 1, 0, 0x41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF6, 8, 0, 0]
+        );
+        let mut image = first.image;
+        for i in 1..600 {
+            let new = create_document(&Database::open(&image).unwrap(), &fields, TIME).unwrap();
+            assert_eq!(new.note_id, 0x8F6 + 4 * i);
+            image = new.image;
+        }
+        let db = Database::open(&image).unwrap();
+        assert_eq!(db.enumerate_notes().unwrap().notes.len(), others + 600);
     }
 
     #[test]
@@ -354,6 +472,178 @@ mod tests {
         );
     }
 
+    fn note(db: &Database, id: u32) -> ResolvedNote {
+        let notes = db.enumerate_notes().unwrap().notes;
+        *notes.iter().find(|n| n.rrv_identifier == id).unwrap()
+    }
+
+    fn record(db: &Database, id: u32) -> Vec<u8> {
+        db.note_record(&note(db, id)).unwrap().to_vec()
+    }
+
+    /// IDs of the responses a note lists. They follow the summary values.
+    fn responses(db: &Database, id: u32) -> Vec<u32> {
+        let (_, record) = read_parent(db, id).unwrap();
+        record.responses()
+    }
+
+    /// Entry of the log for the last change.
+    fn last_logged(db: &Database) -> Vec<u8> {
+        let image = Image::new(db, None).unwrap();
+        let log = &image.body[image.layout.modified_note_log.clone()];
+        log[12 + 94 * (u32_of(log, 4) as usize - 1)..][..94].to_vec()
+    }
+
+    const ANSWER: [(&str, FieldValue<'_>); 1] = [("Form", FieldValue::Text("Antwort"))];
+
+    #[test]
+    fn a_response_and_its_parent_refer_to_each_other() {
+        let start = create_document(
+            &Database::open(&embedded_seed_bytes().unwrap()).unwrap(),
+            &[("Form", FieldValue::Text("Thema"))],
+            TIME,
+        )
+        .unwrap();
+        let top = start.note_id;
+        let before = Database::open(&start.image).unwrap();
+        let mut image = start.image.clone();
+        let mut expected = Vec::new();
+        for n in 1..=20 {
+            let db = Database::open(&image).unwrap();
+            let new = create_response(&db, top, &ANSWER, TIME).unwrap();
+            image = new.image;
+            expected.push(new.note_id);
+            let db = Database::open(&image).unwrap();
+            assert_eq!(responses(&db, top), expected);
+            let (old, parent) = (record(&before, top), record(&db, top));
+            // Neither the version nor the times or values of the parent change.
+            assert_eq!(parent[6..54], old[6..54]);
+            let used = old.len() - 11;
+            assert_eq!(parent[56..used], old[56..used]);
+            assert_eq!(
+                parent.len(),
+                old.len() + if n <= 2 { 0 } else { 12 * ((n - 3) / 3 + 1) }
+            );
+
+            let response = record(&db, new.note_id);
+            assert_eq!(u32_of(&response, 80), top);
+            let note = note(&db, new.note_id);
+            let walk = db.note_items_walk(&note);
+            let item = walk.items.last().unwrap();
+            let bdb = db.bucket_descriptor_block().unwrap().unwrap();
+            assert_eq!(bdb.name(item.name_id), Some("$REF"));
+            assert_eq!(
+                item.effective_kind(bdb.field_kind(item.name_id)),
+                FieldKind::NoteRefList
+            );
+            assert_eq!(item.data(), [&[1, 0], &parent[10..26]].concat());
+            assert_eq!(last_logged(&db)[8..12], new.note_id.to_le_bytes());
+            assert_eq!(last_logged(&db)[46..62], parent[10..26]);
+        }
+        // A later change of a response names the parent as well, one of the parent does not.
+        let db = Database::open(&image).unwrap();
+        let text = FieldValue::Text("neu");
+        let changed = crate::set_field(&db, expected[3], "Form", text, Some(TIME)).unwrap();
+        let changed = Database::open(&changed).unwrap();
+        assert_eq!(last_logged(&changed)[46..62], record(&db, top)[10..26]);
+        let changed = crate::set_field(&db, top, "Form", text, Some(TIME)).unwrap();
+        let changed = Database::open(&changed).unwrap();
+        assert_eq!(last_logged(&changed)[46..62], [0; 16]);
+        assert_eq!(responses(&changed, top), expected);
+    }
+
+    #[test]
+    fn responses_can_have_responses_and_be_deleted() {
+        let mut raw = crate::template::empty_seed_bytes().unwrap();
+        let mut ids = vec![];
+        for level in 0..35 {
+            let db = Database::open(&raw).unwrap();
+            let new = match ids.last() {
+                None => create_document(&db, &ANSWER, TIME),
+                Some(&last) => create_response(&db, last, &ANSWER, TIME),
+            };
+            let new = new.unwrap();
+            assert_eq!(ids.len(), level);
+            ids.push(new.note_id);
+            raw = new.image;
+        }
+        let db = Database::open(&raw).unwrap();
+        for pair in ids.windows(2) {
+            assert_eq!(responses(&db, pair[0]), [pair[1]]);
+        }
+        let deleted = crate::delete_document(&db, ids[34], TIME).unwrap();
+        let db = Database::open(&deleted).unwrap();
+        assert_eq!(responses(&db, ids[33]), []);
+        let middle = crate::delete_document(&db, ids[10], TIME).unwrap();
+        let db = Database::open(&middle).unwrap();
+        assert_eq!(responses(&db, ids[9]), [ids[10]]);
+        assert!(create_response(&db, ids[10], &ANSWER, TIME).is_err());
+        assert!(create_response(&db, ids[11], &ANSWER, TIME).is_ok());
+    }
+
+    #[test]
+    fn a_document_can_have_as_many_responses_as_fit_into_a_bucket() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let top = create_document(&db, &ANSWER, TIME).unwrap();
+        let db = Database::open(&top.image).unwrap();
+        let with = |count: u32| {
+            let mut image = Image::new(&db, None).unwrap();
+            let (_, mut parent) = read_parent(&db, top.note_id).unwrap();
+            (0..count).for_each(|n| parent.add_response(0x10_0002 + 4 * n));
+            let bytes = parent.write(&mut image).unwrap();
+            image.store_record(top.note_id, &bytes)?;
+            image.finish()
+        };
+        let full = Database::open(&with(15_800).unwrap()).unwrap();
+        let listed = responses(&full, top.note_id);
+        assert_eq!(listed.len(), 15_800);
+        assert_eq!(listed[15_799], 0x10_0002 + 4 * 15_799);
+        assert!(with(16_000).is_err());
+
+        // Notes then keeps the list elsewhere, which is not supported.
+        let mut outside = top.image.clone();
+        outside[note(&db, top.note_id).file_offset as usize + 38] |= 0x80;
+        let db = Database::open(&outside).unwrap();
+        let error = create_response(&db, top.note_id, &ANSWER, TIME).unwrap_err();
+        assert!(error.to_string().contains("too many responses"), "{error}");
+    }
+
+    #[test]
+    fn a_database_without_lists_of_responses_gets_none() {
+        let mut raw = embedded_seed_bytes().unwrap();
+        raw[HEADER_OPTIONS] |= NO_RESPONSE_LISTS;
+        let db = Database::open(&raw).unwrap();
+        let top = create_document(&db, &ANSWER, TIME).unwrap();
+        let db = Database::open(&top.image).unwrap();
+        let new = create_response(&db, top.note_id, &ANSWER, TIME).unwrap();
+        let after = Database::open(&new.image).unwrap();
+        assert_eq!(record(&db, top.note_id), record(&after, top.note_id));
+        assert_eq!(u32_of(&record(&after, new.note_id), 80), 0);
+        let last = last_logged(&after);
+        assert_eq!(last[46..62], record(&db, top.note_id)[10..26]);
+    }
+
+    #[test]
+    fn only_documents_can_get_responses() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let table = read_id_table(&Image::new(&db, None).unwrap()).unwrap();
+        for n in db.enumerate_notes().unwrap().notes {
+            let id = n.rrv_identifier;
+            let listed = table
+                .iter()
+                .any(|r| r.1 <= id && id <= r.1 + 4 * u32::from(r.0));
+            let result = create_response(&db, id, &ANSWER, TIME);
+            assert_eq!(
+                result.is_ok(),
+                listed && n.header.note_class == NoteClass(1)
+            );
+        }
+        assert!(create_response(&db, 0x7FF2, &ANSWER, TIME).is_err());
+        let own = [("$REF", FieldValue::Text("x"))];
+        let document = table[0].1;
+        assert!(create_response(&db, document, &own, TIME).is_err());
+    }
+
     #[test]
     fn a_gap_starts_a_new_run_of_ids() {
         let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
@@ -414,8 +704,26 @@ mod tests {
     }
 
     #[test]
-    fn damaged_files_cause_errors_and_no_panics() {
-        let seed = embedded_seed_bytes().unwrap();
+    fn damaged_files_cause_errors_and_no_panics_1() {
+        change_damaged_files(0);
+    }
+
+    #[test]
+    fn damaged_files_cause_errors_and_no_panics_2() {
+        change_damaged_files(1);
+    }
+
+    #[test]
+    fn damaged_files_cause_errors_and_no_panics_3() {
+        change_damaged_files(2);
+    }
+
+    /// One third of the damaged files, so that the tests run side by side.
+    fn change_damaged_files(part: usize) {
+        let long = "ß".repeat(1000);
+        let long = FieldValue::LongText(&long);
+        let plain = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let seed = crate::add_field(&plain, 0x8F6, "Long", long, None).unwrap();
         let index = seed
             .windows(8)
             .step_by(256)
@@ -425,6 +733,10 @@ mod tests {
         let intact = Database::open(&seed).unwrap();
         let bucket = intact.summary_bucket_offsets().unwrap()[0] as usize;
         let block = intact.info2().unwrap().bdbs[0].position_pages as usize * 256;
+        let notes = intact.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == 0x8F6).unwrap();
+        let object = note.header.non_summary_data_identifier as usize * 256;
+        let record = note.file_offset as usize;
         let table = seed
             .windows(6)
             .step_by(256)
@@ -433,7 +745,7 @@ mod tests {
             * 256;
         let mut state = 0x9E37_79B9u32;
         let mut accepted = 0;
-        for round in 0..150 {
+        for round in 0..210 {
             let mut raw = seed.clone();
             let (start, len) = [
                 (0, 0x400),
@@ -441,18 +753,26 @@ mod tests {
                 (bucket, 0x100),
                 (block, 0x2000),
                 (table, 0x180),
-            ][round % 5];
-            for _ in 0..1 + round % 7 {
+                (record, 0x100),
+                (object, 68),
+            ][round % 7];
+            for _ in 0..1 + round % 6 {
                 state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 raw[start + (state >> 8) as usize % len] = (state >> 3) as u8;
+            }
+            if round % 3 != part {
+                continue;
             }
             let Ok(db) = Database::open(&raw) else {
                 continue;
             };
+            let _ = crate::delete_document(&db, 0x8F6, TIME);
             let value = FieldValue::Text("a longer text than before");
             accepted += u32::from(create_document(&db, &[("TextA", value)], TIME).is_ok());
             let _ = crate::set_field(&db, 0x8F6, "TextA", value, Some(TIME));
             let _ = crate::add_field(&db, 0x8F6, "New name", value, Some(TIME));
+            let _ = crate::set_field(&db, 0x8F6, "Long", value, Some(TIME));
+            let _ = crate::add_field(&db, 0x8F6, "More", long, Some(TIME));
             // Everything that makes room.
             if let Ok(mut image) = Image::new(&db, Some(TIME)) {
                 let _ = image.add_id_bucket();

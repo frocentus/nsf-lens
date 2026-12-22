@@ -1,20 +1,24 @@
 //! Creates one document in a copy of a database.
 //!
-//! `create_document <source.nsf> <new.nsf> <field> <text|number|list|date|dates> <value> ...`
-//! The entries of a list are separated by `|`. Dates are written as in `set_field`. The source is only read and an
+//! `create_document [--response-to <note-id-hex>] <source.nsf> <new.nsf> <field> <type> <value> ...`
+//! With `--response-to` it is a response to that document.
+//! The entries of a list are separated by `|`. Types and dates
+//! are those of `set_field`. The source is only read and an
 //! existing output file is never overwritten.
 
 use std::io::Write as _;
 
-use nsf_writer::{create_document, FieldValue, TimeEntry, Timedate};
+use nsf_writer::{create_document, create_response, FieldValue, TimeEntry, Timedate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut parent = None;
+    if args.len() > 2 && args[0] == "--response-to" {
+        parent = Some(u32::from_str_radix(args[1].trim_start_matches("0x"), 16)?);
+        args.drain(..2);
+    }
     if args.len() < 5 || args.len() % 3 != 2 {
-        return Err(
-            "usage: create_document <source> <new file> <field> <text|number|list|date|dates> <value> ..."
-                .into(),
-        );
+        return Err("usage: create_document [--response-to <note id>] <source> <new file> <field> <type> <value> ...".into());
     }
     let lists: Vec<Vec<&str>> = args[2..]
         .chunks(3)
@@ -25,20 +29,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|list| list.iter().map(|v| TimeEntry::from_iso8601(v)).collect())
         .collect();
     let no_date = "expected a date such as 2024-07-15 or 2024-07-15T14:30:05+02:00";
+    let files = args[2..]
+        .chunks(3)
+        .map(|f| match f[1].as_str() {
+            "richtextfile" => std::fs::read_to_string(&f[2]),
+            _ => Ok(f[2].clone()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let runs: Vec<_> = files.iter().map(|t| [t.as_str().into()]).collect();
     let mut fields = Vec::new();
-    for ((field, list), dates) in args[2..].chunks(3).zip(&lists).zip(&dates) {
+    for (((field, list), dates), runs) in args[2..].chunks(3).zip(&lists).zip(&dates).zip(&runs) {
         let value = match field[1].as_str() {
             "text" => FieldValue::Text(&field[2]),
             "number" => FieldValue::Number(field[2].parse()?),
             "list" => FieldValue::TextList(list),
             "date" => FieldValue::Time(Timedate::from_iso8601(&field[2]).ok_or(no_date)?),
+            "longtext" => FieldValue::LongText(&field[2]),
+            "richtext" | "richtextfile" => FieldValue::RichText(runs),
             "dates" => FieldValue::TimeList(dates.as_ref().ok_or(no_date)?),
             other => return Err(format!("unknown type {other}").into()),
         };
         fields.push((field[0].as_str(), value));
     }
     let db = nsf_core::Database::open(&std::fs::read(&args[0])?)?;
-    let created = create_document(&db, &fields, nsf_writer::edit::now()?)?;
+    let now = nsf_writer::edit::now()?;
+    let created = match parent {
+        Some(parent) => create_response(&db, parent, &fields, now)?,
+        None => create_document(&db, &fields, now)?,
+    };
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

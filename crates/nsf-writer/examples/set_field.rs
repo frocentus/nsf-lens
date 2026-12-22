@@ -1,7 +1,9 @@
 //! Changes one field in a copy of a database; the length may differ.
 //!
-//! `set_field [--add] <source.nsf> <new.nsf> <note-id-hex> <field> <text|number|list|date|dates> <value>...`
+//! `set_field [--add] <source.nsf> <new.nsf> <note-id-hex> <field> <type> <value>...`
 //! With `--add` the note gets a new field instead, whose name may be new as well.
+//! Types: `text`, `number`, `list`, `date`, `dates`, `longtext` (stored outside the
+//! note record), `richtext` and `richtextfile` (rich text from a UTF-8 text file).
 //! Dates are written as `2024-07-15`, `14:30` or `2024-07-15T14:30:05+02:00`, ranges
 //! in `dates` with a `/` between start and end.
 //! The source is only read and an existing output file is never overwritten.
@@ -18,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let [source, output, note, field, kind, values @ ..] = &args[..] else {
         return Err(
-            "usage: set_field [--add] <source> <new file> <note id> <field> <text|number|list|date|dates> <value>..."
+            "usage: set_field [--add] <source> <new file> <note id> <field> <type> <value>..."
                 .into(),
         );
     };
@@ -26,11 +28,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let list: Vec<&str> = values.iter().map(String::as_str).collect();
     let dates: Option<Vec<_>> = list.iter().map(|v| TimeEntry::from_iso8601(v)).collect();
     let no_date = "expected a date such as 2024-07-15 or 2024-07-15T14:30:05+02:00";
+    let file = match (kind.as_str(), &list[..]) {
+        ("richtextfile", [path]) => std::fs::read_to_string(path)?,
+        _ => String::new(),
+    };
+    let runs = [list.first().copied().unwrap_or_default().into()];
+    let file_runs = [file.as_str().into()];
     let value = match (kind.as_str(), &list[..]) {
         ("text", [v]) => FieldValue::Text(v),
         ("number", [v]) => FieldValue::Number(v.parse()?),
         ("list", _) => FieldValue::TextList(&list),
         ("date", [v]) => FieldValue::Time(Timedate::from_iso8601(v).ok_or(no_date)?),
+        ("longtext", [v]) => FieldValue::LongText(v),
+        ("richtext", [_]) => FieldValue::RichText(&runs),
+        ("richtextfile", [_]) => FieldValue::RichText(&file_runs),
         ("dates", _) => FieldValue::TimeList(dates.as_ref().ok_or(no_date)?),
         _ => return Err("unknown type or wrong number of values".into()),
     };

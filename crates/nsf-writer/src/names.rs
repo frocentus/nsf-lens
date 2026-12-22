@@ -90,9 +90,6 @@ fn encode_name(name: &str) -> Result<Vec<u8>> {
     if name.is_empty() || name.trim() != name {
         return Err(refuse(name, "is empty or has spaces around it"));
     }
-    if name.starts_with('$') {
-        return Err(refuse(name, "is reserved for Notes"));
-    }
     if bytes.iter().any(|&b| b < 0x20 || b == 0x7F) || decode_lmbcs(&bytes) != name {
         return Err(refuse(name, "has characters not supported in a new name"));
     }
@@ -109,6 +106,9 @@ pub(crate) fn type_word(kind: FieldKind) -> u16 {
         FieldKind::TextList => 0x0501,
         FieldKind::Time => 0x0400,
         FieldKind::TimeRange => 0x0401,
+        FieldKind::RichText => 0x0001,
+        FieldKind::Object => 0x0003,
+        FieldKind::NoteRefList => 0x0004,
         _ => 0x0500,
     }
 }
@@ -325,15 +325,23 @@ impl Image<'_> {
         &mut self,
         fields: &[(&str, FieldKind)],
     ) -> Result<Vec<(u16, bool)>> {
+        match fields.iter().find(|f| f.0.starts_with('$')) {
+            Some((field, _)) => Err(refuse(field, "is reserved for Notes")),
+            None => self.all_name_numbers(fields),
+        }
+    }
+
+    /// Like [`Image::name_numbers`], but also for names of Notes itself.
+    pub(crate) fn all_name_numbers(
+        &mut self,
+        fields: &[(&str, FieldKind)],
+    ) -> Result<Vec<(u16, bool)>> {
         let mut block = self.read_block()?;
         let mut names = block.names();
         let old = names.len();
         let mut folded: Vec<String> = names.iter().map(|n| fold(n)).collect();
         let mut numbers = Vec::new();
         for &(field, kind) in fields {
-            if field.starts_with('$') {
-                return Err(refuse(field, "is reserved for Notes"));
-            }
             let same = names.iter().position(|n| n == field);
             let wanted = fold(field);
             if let Some(i) = same.or_else(|| folded.iter().position(|n| *n == wanted)) {
@@ -348,6 +356,10 @@ impl Image<'_> {
                 let table = hash_table(block.table.len(), &names)
                     .ok()
                     .filter(|_| !block.table.is_empty());
+                if old == 0 && block.sizes.is_empty() {
+                    // A database without any name has no block of text either.
+                    block.sizes = vec![0; 4];
+                }
                 if block.sizes.len() != 4
                     || table
                         .as_ref()
