@@ -1,12 +1,18 @@
 //! Note item descriptors and summary values.
 
+use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
 use crate::reader::u16_at;
 use crate::time::Timedate;
 
 pub const ITEM_DESCRIPTOR_LEN: usize = 8;
 pub const ITEM_SUMMARY: u16 = 0x0004;
 /// The value is sealed/encrypted (on `$FILE`: the referenced object is sealed).
+/// The item is to be sealed when its note is encrypted. Says nothing about
+/// whether it is encrypted; see [`ITEM_SEALED`].
 pub const ITEM_SEAL: u16 = 0x0002;
+/// The value, or the object it points to, is encrypted. Not in the C API;
+/// observed on every item that Notes sealed and on no other.
+pub const ITEM_SEALED: u16 = 0x0010;
 /// The value is bare data of the UNK-declared kind instead of carrying a type word.
 pub const ITEM_NO_TYPE_WORD: u16 = 0x0008;
 pub const ITEM_PLACEHOLDER: u16 = 0x0100;
@@ -116,6 +122,11 @@ fn is_empty_type_word(v: u16) -> bool {
     )
 }
 
+/// Decode a Notes text value; NUL is a line break inside Notes text.
+fn notes_text(bytes: &[u8]) -> String {
+    decode_lmbcs(bytes).replace('\0', "\n")
+}
+
 fn hex_summary(bytes: &[u8]) -> String {
     let mut s = bytes
         .iter()
@@ -194,22 +205,29 @@ impl<'a> NoteItem<'a> {
         let mut off = header;
         for len in lengths {
             let end = off + len;
-            out.push(String::from_utf8_lossy(&v[off..end]).into_owned());
+            out.push(notes_text(&v[off..end]));
             off = end;
         }
         Some(out)
     }
 
+    /// The value decoded as LMBCS text, with Notes line breaks as `'\n'`.
     pub fn as_text(&self) -> String {
+        notes_text(self.data())
+    }
+
+    /// Like [`Self::as_text`], but only if every byte belongs to a defined
+    /// LMBCS sequence and no control characters other than tabs and line
+    /// breaks occur, i.e. the value does not look like binary data.
+    pub fn as_strict_text(&self) -> Option<String> {
         let v = self.data();
-        let mut out = String::with_capacity(v.len());
-        for &b in v {
-            match b {
-                0x20..=0x7E | b'\t' | b'\r' | b'\n' => out.push(b as char),
-                _ => out.push('.'),
-            }
+        if v.is_empty() || v.first() == Some(&0) {
+            return None;
         }
-        out
+        let text = try_decode_lmbcs(v)?.replace('\0', "\n");
+        text.chars()
+            .all(|c| !c.is_control() || matches!(c, '\t' | '\r' | '\n'))
+            .then_some(text)
     }
 
     pub fn is_printable_text(&self) -> bool {
@@ -330,6 +348,11 @@ impl<'a> NoteItem<'a> {
         match kind {
             FieldKind::TextList if self.as_text_list().is_some() => {
                 self.as_text_list().unwrap_or_default().join("; ")
+            }
+            FieldKind::Text | FieldKind::TextList | FieldKind::Html
+                if self.as_strict_text().is_some() =>
+            {
+                self.as_strict_text().unwrap_or_default()
             }
             FieldKind::Text
             | FieldKind::TextList

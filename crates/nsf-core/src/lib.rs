@@ -9,6 +9,7 @@
 //! of a local HCL Notes 14.5 installation. The parser is read-only: it only
 //! borrows the bytes supplied by the caller.
 
+mod attachment;
 mod bdb;
 mod bucket;
 mod cd;
@@ -17,12 +18,15 @@ mod database;
 mod error;
 mod header;
 mod item;
+mod lmbcs;
+mod lmbcs_tables;
 mod note;
 mod reader;
 mod rrv;
 mod superblock;
 mod time;
 
+pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
 pub use cd::{walk_cd, Attachment, AttachmentKind, CdRecord, NoteContent};
@@ -39,8 +43,9 @@ pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
     ItemWalk, ItemWalkStop, NoteItem, UnreachedReason, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER,
-    ITEM_SEAL, ITEM_SUMMARY,
+    ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
+pub use lmbcs::{decode_lmbcs, try_decode_lmbcs};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{

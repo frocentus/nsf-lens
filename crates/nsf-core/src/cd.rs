@@ -4,6 +4,7 @@
 //! `[sig:u8][0xFF][u16 len]` (4), `[sig:u8][0x00][u32 len]` (6), or
 //! `[sig:u8][len:u8]` (2). `len` includes the header; records are word padded.
 
+use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
 
 pub const CD_STREAM_START: usize = 0x44;
@@ -33,7 +34,8 @@ pub enum AttachmentKind {
 pub struct Attachment {
     pub name: String,
     pub kind: AttachmentKind,
-    /// Empty for a file hotspot whose `$FILE` object has not been resolved.
+    /// Image bytes. Always empty for a file hotspot, which only names the file;
+    /// see [`crate::Database::file_objects`] for its contents.
     #[serde(skip)]
     pub data: Vec<u8>,
 }
@@ -92,8 +94,8 @@ fn walk_cd_from(object: &[u8], start: usize, base_file_offset: u64) -> Vec<CdRec
     out
 }
 
-/// Parse a modern non-summary object. Text is ASCII-rendered from CDTEXT runs;
-/// non-ASCII LMBCS bytes are intentionally not guessed here.
+/// Parse a modern non-summary object. Text is decoded from the LMBCS bytes of the
+/// CDTEXT runs; control characters other than tab and line breaks are dropped.
 pub fn parse_cd(object: &[u8], object_file_offset: u64) -> NoteContent {
     let records = walk_cd_from(object, CD_STREAM_START, object_file_offset);
     let mut content = NoteContent {
@@ -104,12 +106,11 @@ pub fn parse_cd(object: &[u8], object_file_offset: u64) -> NoteContent {
     for r in &records {
         if r.sig == SIG_TEXT {
             let text = r.body.get(4..).unwrap_or(&[]);
-            for &b in text {
-                match b {
-                    0x09 | 0x0A | 0x0D | 0x20..=0x7E => content.body_text.push(b as char),
-                    _ => {}
-                }
-            }
+            content.body_text.extend(
+                decode_lmbcs(text)
+                    .chars()
+                    .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r')),
+            );
             content.body_text.push('\n');
         } else if r.sig == SIG_PARAGRAPH {
             content.body_text.push('\n');
@@ -185,7 +186,7 @@ fn hotspot_file_name(body: &[u8]) -> Option<String> {
     let len = usize::from(u16_at(body, 6));
     let data = body.get(8..8usize.checked_add(len)?)?;
     let unique = data.split(|&b| b == 0).next()?;
-    (!unique.is_empty()).then(|| String::from_utf8_lossy(unique).into_owned())
+    (!unique.is_empty()).then(|| decode_lmbcs(unique))
 }
 
 fn image_ext(declared: u16, data: &[u8]) -> &'static str {

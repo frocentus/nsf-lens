@@ -10,8 +10,8 @@ param(
 # can be compared semantically: text, text-list and number values are compared;
 # binary/rich-text/time values are counted as skipped by Notes item type.
 $ErrorActionPreference = 'Stop'
-$export = Get-Content -LiteralPath $ExportJson -Raw | ConvertFrom-Json
-$oracle = Get-Content -LiteralPath $OracleJson -Raw | ConvertFrom-Json
+$export = Get-Content -LiteralPath $ExportJson -Raw -Encoding UTF8 | ConvertFrom-Json
+$oracle = Get-Content -LiteralPath $OracleJson -Raw -Encoding UTF8 | ConvertFrom-Json
 
 $exDocs = @{}
 foreach ($d in @($export.documents)) { $exDocs[[int64]$d.note_id] = $d }
@@ -36,7 +36,9 @@ $stats = [ordered]@{
     system_matched         = 0
     system_mismatched      = 0
     system_missing         = 0
-    ascii_fold_matches     = 0
+    non_ascii_matches      = 0
+    times_matched          = 0
+    times_mismatched       = 0
     skipped_by_type        = [ordered]@{}
     extra_export_fields    = 0
     export_fields_compared = 0
@@ -67,9 +69,7 @@ function Short-Text {
 
 function Normalize-Text {
     param([string]$Value)
-    # The prototype deliberately renders non-ASCII LMBCS bytes as `.`.
-    # Fold the oracle side the same way and count these matches separately.
-    return ($Value -replace "`r`n", "`n" -replace "`r", "`n" -replace '[^\x20-\x7E\n\t]', '.')
+    return ($Value -replace "`r`n", "`n" -replace "`r", "`n")
 }
 
 function Export-Text {
@@ -128,26 +128,23 @@ foreach ($noteId in ($orDocs.Keys | Sort-Object)) {
             # oracle texts can be compared reliably.
             foreach ($oracleText in $originalOracleTexts) {
                 $matched = $false
-                $matchedByAsciiFold = $false
                 $seenExport = @()
                 foreach ($ci in $candidateIndexes) {
                     $exportText = Export-Text $efields[$ci].value
                     if ($null -eq $exportText) { $seenExport += '<null>'; continue }
                     $exportText = Normalize-Text $exportText
                     $seenExport += $exportText
-                    $foldEquivalent = (($exportText -replace '\.{2,}', '.') -ceq $oracleText)
-                    if (($exportText -ceq $oracleText) -or $foldEquivalent) {
+                    if ($exportText -ceq $oracleText) {
                         if (-not $used[$ci]) {
                             $used[$ci] = $true
                             $matched = $true
-                            $matchedByAsciiFold = ($exportText -cne $oracleText) -and $foldEquivalent
                             break
                         }
                     }
                 }
                 if ($matched) {
                     $stats.values_matched++
-                    if ($matchedByAsciiFold) { $stats.ascii_fold_matches++ }
+                    if ($oracleText -match '[^\x00-\x7F]') { $stats.non_ascii_matches++ }
                     if ($system) { $stats.system_matched++ } else { $stats.business_matched++ }
                 }
                 else {
@@ -208,6 +205,30 @@ foreach ($noteId in ($orDocs.Keys | Sort-Object)) {
                 Add-Example 'number_mismatch' ([uint32]$noteId) $name (Short-Text $items[0].text) (Short-Text ($seenExport -join ' || '))
             }
         }
+        elseif ($type -eq 1024 -and @($candidateIndexes | Where-Object { $null -ne $efields[$_].value -and $efields[$_].value.iso }).Count -gt 0) {
+            # Notes renders times in the local zone with the user's formats and
+            # without fractions of a second.
+            $oracleTime = [datetime]::MinValue
+            $matched = $false
+            $seenExport = @()
+            if ([datetime]::TryParse([string]$items[0].text, [Globalization.CultureInfo]::CurrentCulture, [Globalization.DateTimeStyles]::None, [ref]$oracleTime)) {
+                foreach ($ci in $candidateIndexes) {
+                    if ($null -eq $efields[$ci].value) { continue }
+                    $local = [datetimeoffset]::Parse([string]$efields[$ci].value.iso, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime
+                    $seenExport += $local.ToString('s')
+                    if (-not $used[$ci] -and $local.ToString('s') -eq $oracleTime.ToString('s')) {
+                        $used[$ci] = $true
+                        $matched = $true
+                        break
+                    }
+                }
+            }
+            if ($matched) { $stats.times_matched++ }
+            else {
+                $stats.times_mismatched++
+                Add-Example 'time_mismatch' ([uint32]$noteId) $name (Short-Text $items[0].text) ($seenExport -join ' || ')
+            }
+        }
         else {
             $key = [string]$type
             if (-not $stats.skipped_by_type.Contains($key)) { $stats.skipped_by_type[$key] = 0 }
@@ -236,6 +257,7 @@ if ($ReportJson) {
 "UNIDs exact=$($stats.unid_exact) mismatch=$($stats.unid_mismatch)"
 "values matched=$($stats.values_matched) mismatched=$($stats.values_mismatched); missing fields=$($stats.fields_missing); extra export fields=$($stats.extra_export_fields)"
 "export fields not value-checked (binary/time/rich text or unexposed duplicate values)=$($stats.export_fields_not_checked)"
+"non-ASCII texts matched exactly=$($stats.non_ascii_matches); times matched=$($stats.times_matched) mismatched=$($stats.times_mismatched)"
 "business matched=$($stats.business_matched) mismatched=$($stats.business_mismatched) missing=$($stats.business_missing)"
 "system matched=$($stats.system_matched) mismatched=$($stats.system_mismatched) missing=$($stats.system_missing)"
 "skipped item types (not value-compared): " + (($stats.skipped_by_type.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')

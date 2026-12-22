@@ -16,6 +16,11 @@ $ErrorActionPreference = 'Stop'
 $fieldList = @($Fields -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $session = New-Object -Com 'Lotus.NotesSession'
 $session.Initialize()
+# Otherwise COM converts MIME bodies to rich text on access and reports items
+# ($FILE, an extended $MIMETrack) that are not stored in the note.
+$session.ConvertMime = $false
+# The redirected console default is the OEM code page, which loses characters.
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $db = $session.GetDatabase('', (Resolve-Path -LiteralPath $DatabasePath).Path)
 if ($null -eq $db -or -not $db.IsOpen) {
     throw "Notes could not open $DatabasePath"

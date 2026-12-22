@@ -79,6 +79,11 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
             "note_class": note.header.note_class,
             "form": form,
             "fields": fields,
+            "attached_files": db
+                .file_objects(note)
+                .iter()
+                .map(crate::attachments::describe)
+                .collect::<Vec<_>>(),
             "item_walk_stop": walk.stop,
             "unreached": walk.unreached,
             "header_count_adjusted": walk.header_count_adjusted,

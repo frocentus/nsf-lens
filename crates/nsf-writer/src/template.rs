@@ -141,4 +141,18 @@ mod tests {
         let number = fields.iter().find(|i| i.name_id == number_id).unwrap();
         assert_eq!(number.as_number(), Some(42.0));
     }
+
+    /// The seed was written by Notes, so it is independent of our serializer.
+    #[test]
+    fn every_field_name_of_the_notes_seed_is_read() {
+        let bytes = embedded_seed_bytes().unwrap();
+        let db = nsf_core::Database::open(&bytes).unwrap();
+        let bdb = db.bucket_descriptor_block().unwrap().unwrap();
+        assert!(!bdb.unk_names.is_empty());
+        assert!(
+            bdb.unk_names.iter().all(|n| !n.is_empty()),
+            "{:?}",
+            bdb.unk_names
+        );
+    }
 }

@@ -8,3 +8,5 @@ description = "Read-only, bounds-checked Rust reader for Lotus Notes NSF contain
 
 [dependencies]
 serde.workspace = true
+encoding_rs.workspace = true
+sha1.workspace = true

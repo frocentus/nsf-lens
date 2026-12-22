@@ -7,6 +7,15 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+fn exercise(db: &nsf_core::Database) {
+    let _ = db.inspect();
+    for note in db.enumerate_notes().map(|e| e.notes).unwrap_or_default() {
+        for file in db.file_objects(&note) {
+            let _ = db.read_file_object(&file);
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::args()
         .nth(1)
@@ -53,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cases += 1;
             let result = catch_unwind(AssertUnwindSafe(|| {
                 if let Ok(db) = nsf_core::Database::open(bytes) {
-                    let _ = db.inspect();
+                    exercise(&db);
                     true
                 } else {
                     false
@@ -77,7 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cases += 1;
             let result = catch_unwind(AssertUnwindSafe(|| {
                 if let Ok(db) = nsf_core::Database::open(&mutated) {
-                    let _ = db.inspect();
+                    exercise(&db);
                 }
             }));
             if result.is_err() {

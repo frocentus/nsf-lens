@@ -54,12 +54,17 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 # Dokumente auflisten und eines ansehen (nur Textausgabe)
 .\target\release\nsf-lens.exe notes corpus\fixtures\help145_client.nsf --documents-only --limit 10
 .\target\release\nsf-lens.exe show corpus\fixtures\help145_client.nsf 0x8FA
+.\target\release\nsf-lens.exe attachments corpus\fixtures\mail145.ntf --extract out\anhaenge
 ```
 
 `show --json` liefert strukturierte Feldinformationen; `--max-chars 0` hebt die
 Kürzung auf, `--full-body` gibt den gesamten erkannten Body aus. Standardmäßig wird
 die Ausgabe gekürzt, damit lange Felder die Konsole nicht überfluten.
 `export` schreibt das versionierte JSON für den Feldvergleich und den W0-Import.
+`attachments` listet die Dateianhänge mit Größe und SHA-256; mit `--extract DIR`
+werden sie nach `DIR\<NoteID>\<Name>` geschrieben. `DIR` muss neu oder leer sein,
+vorhandene Dateien werden nie überschrieben. `--note` und `--documents-only`
+schränken die Auswahl ein. Ist ein Anhang nicht lesbar, endet der Befehl mit Fehler.
 
 **Wichtig:** Das sind lokale Testdaten. `corpus/`, `out/` und `references/` sind
 gitignoriert; die Dokumentation enthält nur Zähler und technische IDs, keine
@@ -82,16 +87,26 @@ liest der Parser
 NoteID-Mengen stimmen vollständig überein. 105 bzw. 133 Notes werden
 identitätsgeprüft. Nach der unten beschriebenen Nibble-Decodierung haben im
 gesamten lesbaren Korpus **7.235 von 7.235 Notes (100 %)** einen vollständigen
-Item-Walk. Ein geprüfter Rich-Text-Body war nach Whitespace- und
+Item-Walk (diese Angabe war zu optimistisch, siehe „Stand 2026-12-22“ unten).
+Ein geprüfter Rich-Text-Body war nach Whitespace- und
 ®-Normalisierung zeichengleich mit `NotesItem.Text` aus Notes COM.
 
+### Stand 2026-12-22
+
 Der automatisierte Feldvergleich gegen Notes COM (`nsf-lens export` +
-`scripts/notes-oracle.ps1 -AllItems` + `scripts/compare-oracle.ps1`) findet bei
-**812 von 818 vergleichbaren Business-Werten** Übereinstimmung – **0 Wertabweichungen**.
-Sieben dieser Treffer sind die bekannte ASCII-Faltung mehrbytiger Nicht-ASCII-
-Zeichen; die übrigen sind exakt. Die **6 fehlenden Feldnamen** sind Werte, die
-vorhanden sind, deren Name aber in der BDB-Namenstabelle fehlt (`deaktiviert`,
-NameID 107). Alle 61 UNIDs stimmen jetzt exakt mit Notes COM überein.
+`scripts/notes-oracle.ps1 -AllItems` + `scripts/compare-oracle.ps1`) ergibt für
+die beiden Anwendungsdatenbanken **901 von 901 Text-/Listen-/Zahlenwerten** und
+12 von 12 verglichenen Zeitwerten exakt gleich, ohne ASCII-Toleranz; keine
+fehlenden oder überzähligen Felder, 61 von 61 UNIDs.
+
+Über den Fixture-Korpus wurden die Itemnamen von 8.622 Notes **aller Klassen**
+mit COM verglichen: 8.271 identisch, 338 nur dadurch verschieden, dass COM interne
+Objekt-Items ausblendet oder gleichnamige Items zusammenfasst, 13 vom Leser
+selbst als unaufgelöst gemeldet (`alog4.ntf`), 0 unerklärt. Details:
+[docs/validation.md](docs/validation.md), Abschnitt 16.
+
+Dateianhänge werden gelesen, unkomprimiert sowie mit Huffman und LZ1: **208 von
+208** haben denselben SHA-256 wie die von Notes extrahierte Datei (Abschnitt 17).
 
 ### Ursache der früheren Roh-/API-Abweichung: Nibble-Schicht geklärt
 
@@ -206,7 +221,7 @@ PLAN.md                  Plan und fortgeschriebener Annahmenstatus
 
 Der Parser nimmt eine unveränderliche `&[u8]` entgegen und enthält keine
 Schreiboperationen auf die NSF. Alle Dateigrenzen werden geprüft; fehlerhafte
-Eingaben liefern `Error`, keine Panics. Die 33 Unit-Tests decken unter anderem
+Eingaben liefern `Error`, keine Panics. Die 40 Unit-Tests decken unter anderem
 CX-Dekomprimierung, TIMEDATE, Item-Layout-Varianten, Header-Grenzen und die
 Bucket-Nibble-Tabelle ab.
 `cargo clippy --all-targets -- -D warnings` läuft auf der GNU-Toolchain sauber;
@@ -224,20 +239,22 @@ Varianten lief ohne Panic.
   offen.
 - **Rohwerte vs. Notes-API:** Die frühere Nibble-Abweichung ist durch den
   kompilierten Decoder behoben; nach dem Öffnen werden die Summary-Werte vor dem
-  Parsen in einer privaten Kopie restauriert. Die bekannten Grenzen sind
-  mehrbyteige Nicht-ASCII-Zeichen und fehlende BDB-Namen.
+  Parsen in einer privaten Kopie restauriert.
 - **Keine Entschlüsselung.** Verschlüsselte Container werden als solche gemeldet,
   nicht geöffnet.
 - **Keine vollständige Notes-Semantik.** Formulare, Ansichten, ACL-Auswertung,
   Replikationslogik und Signaturprüfung sind nicht implementiert. Feldtypen werden
   überwiegend aus der UNK-Tabelle und Item-Flags abgeleitet; das ist für die
   gezeigten Felder validiert, aber keine vollständige Notes-Formula-Engine.
-- **Text nur ASCII-basiert.** LMBCS-Sonderzeichen werden in `body_text` nicht
-  dargestellt; in Textfeldern erscheinen Nicht-ASCII-Bytes als `.`. Das geprüfte
-  Help-Dokument war nach Entfernen der ®-Zeichen ASCII-identisch.
-- **Anhänge:** eingebettete Bilder werden gesammelt, `$FILE`-Dateianhänge und
-  LZ1-/Huffman-Objektströme noch nicht extrahiert. Bildbytes wurden noch nicht
-  byteweise gegen Notes geprüft.
+- **Text:** LMBCS wird nach UTF-8 decodiert (Abschnitt 16.2 im Messprotokoll).
+  MIME-, RFC822- und Formelwerte werden weiterhin nur als Rohtext bzw. Kennung
+  ausgegeben. Der Writer kann noch kein LMBCS erzeugen.
+- **Non-Summary-Buckets:** Werte mit Slot-Adresse (`0x81……`, bisher nur in
+  `alog4.ntf`, ODS 43) werden als `value_in_non_summary` gemeldet, nicht gelesen.
+- **Anhänge:** Verschlüsselte Dateien werden als solche gemeldet, nicht gelesen.
+  Dateien in MIME-Teilen und das ältere Objektformat (Signatur `0x0007`, vor ODS
+  43) werden nicht extrahiert. Eingebettete Bilder werden gesammelt, ihre Bytes
+  sind noch nicht gegen Notes geprüft.
 - **Kein Fuzzing abgeschlossen.** Truncation-/Einheitentests sind vorhanden; ein
   breiter Mutationslauf über den Korpus ist der nächste Härtungsschritt.
 

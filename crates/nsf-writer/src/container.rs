@@ -275,6 +275,12 @@ pub fn serialize_bdb(bdb: &Bdb) -> Result<Vec<u8>> {
     let mut text = Vec::new();
     let mut entries = Vec::with_capacity(n_unk * 10);
     for (index, name) in bdb.unk_names.iter().enumerate() {
+        if !name.is_ascii() {
+            return Err(Error::Unsupported {
+                what: "BDB serializer",
+                detail: "non-ASCII field names need an LMBCS encoder".into(),
+            });
+        }
         let bytes = name.as_bytes();
         if bytes.len() > u16::MAX as usize || text.len() > u32::MAX as usize {
             return Err(Error::BadField {
@@ -291,9 +297,9 @@ pub fn serialize_bdb(bdb: &Bdb) -> Result<Vec<u8>> {
         entries.extend_from_slice(&[0u8, 0u8]);
         text.extend_from_slice(bytes);
     }
-    // The reader expects a four-byte prefix at the text start and measures
-    // unk_text_size from that prefix through the payload.
-    let unk_text_size = text.len() + 4;
+    // Notes stores the name text length twice: in the header and as a prefix
+    // in front of the text. Neither value includes the four prefix bytes.
+    let unk_text_size = text.len();
     body.extend_from_slice(&entries);
     body.extend_from_slice(&(text.len() as u32).to_le_bytes());
     body.extend_from_slice(&text);

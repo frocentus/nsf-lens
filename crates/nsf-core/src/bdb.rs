@@ -2,6 +2,7 @@
 
 use crate::cx::decompress_cx_chain;
 use crate::item::{field_kind, FieldKind};
+use crate::lmbcs::decode_lmbcs;
 use crate::reader::{slice, u16_at, u32_at};
 use crate::{Error, Result};
 
@@ -150,7 +151,11 @@ impl Bdb {
                     detail: "overflow".into(),
                 })?;
         let text_payload_start = text_start.saturating_add(4);
-        let text_end = text_start.saturating_add(unk_text_size).min(body.len());
+        // `unk_text_size` counts the name bytes only. The four-byte prefix in
+        // front of them repeats the same length and is not included.
+        let text_end = text_payload_start
+            .saturating_add(unk_text_size)
+            .min(body.len());
         let text = if text_payload_start <= text_end {
             &body[text_payload_start..text_end]
         } else {
@@ -170,7 +175,7 @@ impl Bdb {
             let name = off
                 .checked_add(len)
                 .and_then(|end| text.get(off..end))
-                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .map(decode_lmbcs)
                 .unwrap_or_default();
             unk_names.push(name);
             unk_type_bytes.push(e[6]);
@@ -247,7 +252,7 @@ impl Bdb {
             let name = off
                 .checked_add(len)
                 .and_then(|end| text.get(off..end))
-                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .map(decode_lmbcs)
                 .unwrap_or_default();
             unk_names.push(name);
             unk_type_bytes.push(block[p + 4]);

@@ -12,6 +12,9 @@ Algorithmen des folgenden Apache-2.0-Projekts ab:
   Copyright Sherlock Forensics. Lizenziert unter Apache License 2.0.
   Die Lizenz ist in `LICENSE-APACHE` enthalten.
 
+  Der Huffman-Decoder für Dateianhänge folgt `huff.rs` dieses Projekts, das sich
+  seinerseits auf `huff.c` aus nsf2pst (MIT, github.com/rshi0212/nsf2pst) beruft.
+
 Als ergänzende Formatreferenz wurde gelesen:
 
 - libyal/libnsfdb, Commit `3072176db8aacd2535299f86e7b96bf6453b3d6b`,

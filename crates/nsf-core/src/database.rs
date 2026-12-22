@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+use crate::attachment::{decode_payload, object_payload, AttachmentError, FileObject};
 use crate::bdb::Bdb;
 use crate::bucket::Bucket;
 use crate::cd::parse_cd;
 use crate::header::{BdbSlot, DbHeader, Info2};
 use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
-    ItemWalkStop,
+    ItemWalkStop, ITEM_SEALED,
 };
 use crate::note::NoteHeader;
 use crate::reader::{slice, u16_at};
@@ -31,6 +32,8 @@ pub struct Database {
     bytes: Vec<u8>,
     header: DbHeader,
     bdb_cache: OnceLock<std::result::Result<Option<Bdb>, Error>>,
+    /// RRV identifier → byte offset of records that have their own pages.
+    file_positions: OnceLock<BTreeMap<u32, u64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -226,6 +229,7 @@ impl Database {
             bytes: bytes.to_vec(),
             header,
             bdb_cache: OnceLock::new(),
+            file_positions: OnceLock::new(),
         };
         // Bucket payloads from current Notes clients have a nibble-checksum
         // layer. Decode a private copy before any bucket, RRV or note reader
@@ -890,15 +894,15 @@ impl Database {
             }
             let declared = bdb.field_kind(item.name_id);
             let ok = match item.effective_kind(declared) {
-                crate::FieldKind::Text
-                | crate::FieldKind::Rfc822Text
-                | crate::FieldKind::Html
-                | crate::FieldKind::MimePart => {
+                crate::FieldKind::Text | crate::FieldKind::Html => {
+                    item.as_strict_text().is_some() || item.as_multiline_text().is_some()
+                }
+                crate::FieldKind::Rfc822Text | crate::FieldKind::MimePart => {
                     item.is_printable_text() || item.as_multiline_text().is_some()
                 }
                 crate::FieldKind::TextList => {
                     item.as_text_list().is_some()
-                        || item.is_printable_text()
+                        || item.as_strict_text().is_some()
                         || item.as_multiline_text().is_some()
                 }
                 crate::FieldKind::Number => item.as_number().is_some(),
@@ -912,11 +916,39 @@ impl Database {
         invalid
     }
 
-    fn walk_is_clean(&self, walk: &ItemWalk<'_>) -> bool {
+    fn walk_is_structurally_complete(walk: &ItemWalk<'_>) -> bool {
         walk.stop == ItemWalkStop::Complete
             && walk.unreached.is_empty()
             && walk.external_bytes_used == walk.external_bytes_available
-            && self.invalid_typed_values(walk) == 0
+    }
+
+    fn walk_is_clean(&self, walk: &ItemWalk<'_>) -> bool {
+        Self::walk_is_structurally_complete(walk) && self.invalid_typed_values(walk) == 0
+    }
+
+    /// Does an item table of `n` entries account for the whole note record?
+    ///
+    /// Header, table and inline values are followed only by an optional
+    /// eight-byte trailer and padding to four bytes, so at most 11 bytes may
+    /// remain. A shorter table can always look valid on its own; without this
+    /// check it would silently drop the remaining items.
+    fn item_table_covers_note(
+        note: &ResolvedNote,
+        n: u16,
+        header_len: usize,
+        inline_sum: Option<usize>,
+    ) -> bool {
+        const MAX_TRAILING_BYTES: usize = 11;
+        let table_end = header_len + usize::from(n) * 8;
+        let id = note.header.non_summary_data_identifier as usize;
+        let ns = note.header.non_summary_data_size as usize;
+        let size = note.header.size as usize;
+        let in_record = id >= table_end && id.checked_add(ns).is_some_and(|e| e <= size);
+        inline_sum
+            .and_then(|v| v.checked_add(table_end))
+            .and_then(|v| v.checked_add(if in_record { ns } else { 0 }))
+            .and_then(|used| size.checked_sub(used))
+            .is_some_and(|rest| rest <= MAX_TRAILING_BYTES)
     }
 
     pub fn note_items_walk(&self, note: &ResolvedNote) -> ItemWalk<'_> {
@@ -954,8 +986,20 @@ impl Database {
             let mut fallback: Option<ItemWalk<'_>> = None;
             for n in (1..=upper).rev() {
                 let (inline_sum, payload) = self.modern_layout_for(note, record, n, header_len);
+                let covers = Self::item_table_covers_note(note, n, header_len, inline_sum);
+                if n != declared && !covers && fallback.is_some() {
+                    continue;
+                }
                 let mut walk = walk_items_adaptive(record, n, header_len, inline_sum, payload);
-                if self.walk_is_clean(&walk) {
+                // The declared count is trusted when it explains the record,
+                // whatever the values look like. A smaller one needs both.
+                let accepted = if n == declared {
+                    self.walk_is_clean(&walk)
+                        || (covers && Self::walk_is_structurally_complete(&walk))
+                } else {
+                    covers && self.walk_is_clean(&walk)
+                };
+                if accepted {
                     if n != declared {
                         // Keep both facts visible: what the header claimed and
                         // how many descriptors actually produced a clean layout.
@@ -1021,6 +1065,66 @@ impl Database {
         let obj = self.non_summary_object(note)?;
         let content = parse_cd(obj, u64::from(note.header.non_summary_data_identifier) << 8);
         (!content.is_empty()).then_some(content)
+    }
+
+    /// The files attached to a note, from its `$FILE` items. A `$FILE` item
+    /// whose value is not an object descriptor describes no file.
+    pub fn file_objects(&self, note: &ResolvedNote) -> Vec<FileObject> {
+        let Ok(Some(bdb)) = self.bucket_descriptor_block() else {
+            return Vec::new();
+        };
+        self.note_items_walk(note)
+            .items
+            .iter()
+            .filter(|item| {
+                bdb.name(item.name_id)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("$FILE"))
+            })
+            .filter_map(|item| FileObject::parse(item.value, item.type_flags & ITEM_SEALED != 0))
+            .collect()
+    }
+
+    /// The bytes of an attached file, decompressed. Returned only when the
+    /// size and all check values stored with the file agree.
+    pub fn read_file_object(
+        &self,
+        file: &FileObject,
+    ) -> std::result::Result<Vec<u8>, AttachmentError> {
+        let identifier = file.object_identifier;
+        let record = self
+            .file_positions()
+            .get(&identifier)
+            .and_then(|&offset| self.bytes.get(usize::try_from(offset).ok()?..))
+            .ok_or(AttachmentError::ObjectNotFound { identifier })?;
+        decode_payload(file, object_payload(record)?)
+    }
+
+    fn file_positions(&self) -> &BTreeMap<u32, u64> {
+        self.file_positions.get_or_init(|| {
+            let mut positions = BTreeMap::new();
+            if self.header.uses_byte_positions() {
+                for (_, bucket) in self.legacy_rrv_buckets() {
+                    positions.extend(bucket.entries());
+                }
+                return positions;
+            }
+            let Ok(Some((bucket_size, offsets))) = self.modern_rrv_layout() else {
+                return positions;
+            };
+            for offset in offsets {
+                let Ok(bucket) = slice(&self.bytes, offset, bucket_size, "RRV bucket") else {
+                    continue;
+                };
+                let Ok((_, entries)) = RrvIter::new(bucket, offset) else {
+                    continue;
+                };
+                positions.extend(
+                    entries
+                        .filter_map(|e| Some((e.rrv_identifier, e.location.file_byte_offset()?))),
+                );
+            }
+            positions
+        })
     }
 
     /// Non-fatal layered inspection for CLI/report use. It still never invents
@@ -1135,5 +1239,48 @@ impl Database {
             status,
             diagnostics,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(size: u32, id: u32, ns: u32) -> ResolvedNote {
+        let mut b = vec![0u8; 128];
+        b[0..2].copy_from_slice(&crate::NOTE_SIGNATURE);
+        b[2..6].copy_from_slice(&size.to_le_bytes());
+        b[56..60].copy_from_slice(&id.to_le_bytes());
+        b[60..64].copy_from_slice(&ns.to_le_bytes());
+        ResolvedNote {
+            rrv_identifier: 0,
+            file_offset: 0,
+            header: NoteHeader::parse_modern(&b).unwrap(),
+            slot_len: Some(size),
+        }
+    }
+
+    #[test]
+    fn item_table_must_account_for_the_whole_note() {
+        // 100-byte header, three items with 50 value bytes, eight-byte trailer
+        // and two bytes of padding.
+        let n = note(100 + 24 + 50 + 10, 0, 0);
+        let covers = |count, sum| Database::item_table_covers_note(&n, count, 100, sum);
+        assert!(covers(3, Some(50)));
+        // A valid-looking prefix of the table leaves values unexplained.
+        assert!(!covers(1, Some(20)));
+        assert!(!covers(2, Some(45)));
+        // More than the note can hold, or an unknown layout.
+        assert!(!covers(4, Some(80)));
+        assert!(!covers(3, None));
+    }
+
+    #[test]
+    fn in_record_non_summary_values_count_towards_the_note() {
+        let n = note(100 + 16 + 30 + 40 + 2, 100 + 16 + 30, 40);
+        assert!(Database::item_table_covers_note(&n, 2, 100, Some(30)));
+        // The same size stored in an external object does not.
+        let n = note(100 + 16 + 30 + 40 + 2, 0x1000, 40);
+        assert!(!Database::item_table_covers_note(&n, 2, 100, Some(30)));
     }
 }

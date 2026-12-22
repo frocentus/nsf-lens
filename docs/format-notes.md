@@ -41,6 +41,18 @@ Konstanten sind als solche markiert.
   `u32 initial_rrv_identifier`), danach UNK-Tabelle und -Text.
 - UNK-Eintrag (modern): 10 Byte, Textoffset `u32`, Länge `u16`, Typ- und Klassenbyte
   bei +6/+7. Daraus werden Feldname und `FieldKind` abgeleitet.
+- Vor dem UNK-Text steht ein `u32` mit derselben Länge wie im Header (+34).
+  Beide zählen **nur die Namensbytes**, nicht die vier Präfixbytes. Hinter dem
+  Text folgen weitere, noch nicht modellierte Bytes.
+- Text ist LMBCS mit Optimierungsgruppe 1: Bytes ab `0x80` ohne Präfix sind
+  CP850. Präfixe: `01` CP850-Zusatz, `02` Griechisch, `03` CP1255, `04` CP1256,
+  `05` CP1251, `06` CP852, `08` CP1254, `0B` Thai, `0F` Steuerzeichen (+`0x20`),
+  `10`/`11`/`12`/`13` CP932/949/950/936 (zwei Bytes; verdoppeltes Präfix = ein
+  Byte), `14` UTF-16BE (`14 F6 hh` steht für Low-Byte null). `00` ist in
+  Notes-Text ein Zeilenumbruch.
+- Moderner Note-Record: Header, Itemtabelle, Inline-Werte (ggf. Non-Summary im
+  Record), dann optional 8 Byte Trailer und Auffüllung auf 4 Byte. Nach den
+  Werten bleiben also höchstens 11 Byte.
 - RRV-Bucket: Signatur `06`, Header-Größe `0x20`, Initial-ID bei +6; danach
   8-Byte-Einträge. Bit 31 clear: direkte Dateiposition in Seiten (leer: 0 oder
   `0x7FFFFFFF`). Bit 31 set: Bucket-Index in den unteren 24 Bit, Slot in den
@@ -118,8 +130,51 @@ empirisch (aus der Sherlock-Baseline übernommen):
 - `CDTEXT` (Sig `0x85`): erste 4 Byte FONTID, danach Text (hier ASCII-basiert).
   `CDPARAGRAPH` (`0x6D`) erzeugt einen Absatzumbruch. Images: Header `0x7D`,
   Segmente `0x7C` (Größe `u16` bei +0, Daten ab +4). Datei-Hotspots `0xA9` mit
-  Typ 4 liefern einen Namen; die zugehörigen `$FILE`-Bytes werden noch nicht
-  aufgelöst.
+  Typ 4 liefern nur einen Namen; die Bytes stehen im `$FILE`-Objekt.
+
+## Dateianhänge
+
+Ein `$FILE`-Item beschreibt die Datei, ihre Bytes stehen in einem eigenen Objekt.
+Alle Werte little-endian.
+
+`$FILE`-Wert: Typwort 3 @0, Objekttyp @2 (0 = Datei; Bits `0xE000` sind Flags),
+RRV-ID des Objekts `u32` @4, Namenslänge @8, Hosttyp @10 (Maske `0x0F00`),
+Kompression @12 (Maske `0x000F`: 0 keine, 1 Huffman, 2 LZ1), Dateiattribute @14,
+Flags @16, Originalgröße `u32` @18, angelegt und geändert (TIMEDATE) @22 und @30,
+Name (LMBCS) @38. Ein `$FILE`-Item mit anderem Typwort beschreibt keine Datei.
+
+**Verschlüsselung:** Item-Flag `0x0010` heißt „verschlüsselt“. Es steht nicht im
+SDK; belegt ist es durch dieselben Dokumente vor und nach `Encrypt()`. Das
+bekannte `ITEM_SEAL` (`0x0002`) heißt nur „beim Verschlüsseln mit versiegeln“ und
+ist auch bei jedem unverschlüsselten Anhang gesetzt.
+
+**Objektrecord** (über den RRV-Eintrag als Dateiposition erreichbar): Signatur
+`0x001B` @0, Gesamtgröße `u32` @2, SHA-1 als 40 Hexziffern @24, Länge als 8
+Hexziffern @64, Daten ab @115. SHA-1 und Länge gelten für die **gespeicherten**,
+also gegebenenfalls komprimierten Daten. Bei leeren Dateien ist das Feld null. Die
+übrigen Kopffelder sind nicht gedeutet. Anders als Summary-Buckets haben diese
+Records keine Nibble-Schicht.
+
+**Huffman:** `u32` Summe aller Originalbytes, dann Blöcke aus `u16` Tabellengröße,
+Baum (`i16`-Paare) und Codebits, höchstwertiges Bit zuerst. Knoten `n` hat die
+Einträge `2n` (Bit 1) und `2n+1` (Bit 0); `-m` führt zu Knoten `m`, 0–255 ist ein
+Byte, 256 beendet den Block. Der nächste Block beginnt an der Bytegrenze.
+
+**LZ1** (nirgends dokumentiert, aus Paaren bekannter Dateien und der von Notes
+geschriebenen Objekte abgeleitet): Folge von Chunks aus `u32` gespeicherter Größe,
+`u32` Originalgröße, `u16` Flags (1 komprimiert, 2 unverändert, 4 letzter Chunk)
+und Daten. Chunks sind unabhängig, beobachtet bis 16.385 Originalbytes. Codes,
+höchstwertiges Bit zuerst:
+
+| Bits | Bedeutung |
+|---|---|
+| `0` + 8 | Byte |
+| `10` + 7 | Distanz 1–128 |
+| `11` + 11, erste drei Bits nicht `111` | Distanz 129–1920 |
+| `11111` + 12 | Distanz ab 1921; zwölf Einsen beenden den Chunk |
+
+Nach jeder Distanz folgt die Länge: 4 Bits `k`. 0–7 bedeutet `k + 2`; bei 8–11
+folgen 4 Bits zu `10 + 16·(k−8)`, bei 12–15 folgen 8 Bits zu `74 + 256·(k−12)`.
 
 ## Verschlüsselung / Opaque-Container
 

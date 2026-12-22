@@ -1,6 +1,6 @@
 # NSF-Lens – Plan, Annahmen und Nachweise
 
-Stand: 2026-12-21. Dieser Plan wird nach jedem Prototyp anhand der Messergebnisse
+Stand: 2026-12-22. Dieser Plan wird nach jedem Prototyp anhand der Messergebnisse
 fortgeschrieben. Er ist kein Versprechen, dass ein Format vollständig beherrscht wird:
 Jede Aussage bekommt eine Probe, eine Quelle und – wo möglich – einen unabhängigen
 Vergleich.
@@ -153,7 +153,7 @@ mit Hash-/Backup-Nachweis und Notes-Öffnungstest.
 | H2 RRV → Bucket/Slot → Note mit Identitätsprüfung | **bestätigt** | 17 lesbare Ausgangs-Fixtures: nach Nibble-Decodierung 7.235 verifizierte Notes aus 7.860 RRV-Einträgen (Sherlock-Baseline ohne Decoding: 7.184). Nach Entschlüsselung zusätzlich 41 + 20 Live-Dokumente, NoteID-Mengen deckungsgleich mit Notes COM. |
 | H3 Feldnamen aus BDB/UNK | **bestätigt** | 108 bzw. 85 Feldnamen in den entschlüsselten Anwendungs-DBs; typische Formulare und Werte stimmen mit COM überein. |
 | H4 Items typisiert und direkt lesbar | **bestätigt nach Korrektur** | 7.235 von 7.235 Notes (100 %) mit vollständigem Item-Walk. `ITEM_SUMMARY` allein reicht nicht: Inline-/Non-Summary-Layout muss über Offset/Größen abgeglichen werden; Itemanzahl im Header kann veraltet sein. |
-| H5 Rich-Text/Anhänge über CD-Stream | **teilweise bestätigt** | Text eines Help-Dokuments stimmt nach Whitespace-/®-Normalisierung exakt mit `NotesItem.Text` überein (871 Zeichen). Eingebettete Bilder werden gesammelt; `$FILE`-Anhänge und LZ1/Huffman-Objekte sind noch nicht extrahiert. |
+| H5 Rich-Text/Anhänge über CD-Stream | **teilweise bestätigt** | Text eines Help-Dokuments stimmt nach Whitespace-/®-Normalisierung exakt mit `NotesItem.Text` überein (871 Zeichen). Eingebettete Bilder werden gesammelt. `$FILE`-Anhänge (unkomprimiert, Huffman, LZ1) sind **bestätigt**: 208/208 per SHA-256 gegen Notes. |
 | H6 Notes COM als Oracle | **bestätigt mit Korrektur** | Nicht `Notes.NotesSession`, sondern `New-Object -Com 'Lotus.NotesSession'` + `.Initialize()` funktioniert in Windows PowerShell. |
 | H7 Schreiben separat | **bestätigt** | Kein NSF-Writer implementiert. Nach Entschlüsselung war ein Notes-seitiges `db.Compact()` nötig, bevor die Dokument-RRV vollständig auf Platte war. Siehe Writer-Roadmap. |
 
@@ -282,3 +282,24 @@ Roundtrip von Header, Body und Footer ist getestet.
 `serialize_note_header` schreibt die modellierten Felder des kompakten
 64-Byte- und des vollen 100-Byte-Note-Headers; der Parser-Roundtrip ist an den
 Seed-Notes getestet.
+
+## 14. Stand 2026-12-22 und nächste Schritte
+
+Korrigiert (Belege in `docs/validation.md`, Abschnitt 16):
+
+- **H3** galt nur fast: Der letzte Feldname jeder modernen Datei fehlte.
+- **H4** galt nicht für 100 Notes, deren Itemliste still verkürzt wurde. Die
+  Angaben „100 %“ in den Abschnitten 9–11 sind damit überholt.
+- LMBCS wird decodiert; Umlaute stimmen exakt mit Notes überein.
+
+Reihenfolge ab hier – Lesen vor Schreiben:
+
+1. ~~**`$FILE`-Anhänge** lesen, inklusive Huffman/LZ1.~~ Erledigt, siehe
+   `docs/validation.md`, Abschnitt 17. Die als `not_a_note_record` gemeldeten
+   RRV-Einträge sind Objekte (Signatur `0x001B`).
+2. **Non-Summary-Buckets** (Slot-Adresse `0x81……`), Testfall `alog4.ntf`.
+3. **Rich-Text- und MIME-Werte** gegen COM vergleichen, einschließlich Dateien,
+   die in MIME-Teilen stecken.
+4. **Schreiben:** LMBCS-Encoder, danach W2 weiter. Die Suche nach der
+   Allocation-Bitmap ist ergebnislos geblieben; vor weiterem Aufwand klären, ob
+   Notes eine Datei auch mit neu aufzubauender Bitmap akzeptiert.

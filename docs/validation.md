@@ -154,8 +154,8 @@ Aggregat über die 17 lesbaren Ausgangs-Fixtures (mit dem aktuellen Parser):
   keine `ValueOverrunsRecord`/`Unexplained`-Fälle im Ausgangskorpus.
 - **2.555 Notes** mit nichtleerem CD-Stream, **273.912 CD-Records**,
   **2.406 eingebettete Bilder** mit zusammen ca. **12,48 MB** extrahierten Bytes.
-- **0 `$FILE`-Dateianhänge** wurden extrahiert; diese Auswertung ist noch nicht
-  implementiert (siehe Grenzen).
+- **0 `$FILE`-Dateianhänge** wurden extrahiert; diese Auswertung war damals noch
+  nicht implementiert (jetzt Abschnitt 17).
 - Die Non-Summary-Payload-Abrechnung (`external_bytes_used == available`) stimmt
   bei allen Notes mit Non-Summary-Daten überein.
 
@@ -285,12 +285,12 @@ Konsistenz herstellen, nicht nur Bytes kopieren.
   ausreichende Speicherort-Heuristik; Non-Summary-Identifier kann relativ im Record
   oder als Seitenoffset auf ein Objekt zeigen; Header-Itemanzahl kann veraltet sein.
 - **Teilweise:** Eingebettete Bilder werden gesammelt und benannt, aber nicht gegen
-  Notes byteweise geprüft. `$FILE`-Dateianhänge werden nicht extrahiert. Text ist
+  Notes byteweise geprüft. `$FILE`-Dateianhänge: siehe Abschnitt 17. Text ist
   ASCII-basiert; LMBCS-Sonderzeichen werden in `body_text` nicht dargestellt (in
   normalen Textfeldern werden nicht-ASCII-Bytes als `.` gezeigt).
 - **Nicht gelöst:** decodieren verschlüsselter DBs (benötigt Notes-ID/Schlüssel);
   verborgene Felder/Semantik von Formularen und Ansichten; mehrere
-  Non-Summary-Objekte pro Note; LZ1/Huffman-Objektkompression; unbekannte
+  Non-Summary-Objekte pro Note; unbekannte
   UNID-/Form-Abweichungen; Writer.
 - **Keine Panics als Ziel:** Alle Längen/Offsets werden geprüft. Der deterministische
   Smoke-Test `cargo run --release -p nsf-core --example robustness_smoke -- corpus/fixtures`
@@ -877,3 +877,120 @@ Rohwerte base->recover_only: 0x2EC 0x10->0x0E (unbenannter DBINFO-Zaehler); 0x33
 ### 15.8.4 Cross-State-Validierung der unbekannten Felder
 
 In fuenf Zustaenden (empty, len5000, del_short, del_long, grow20) aendert RECOVER_SPACE_ONLY: Header-DWORD 0x2EC jeweils um -2 (16->14,21->19,17->15,17->15,18->16); Superblock-write_count der beiden Kopien ebenfalls um -2 (jeweils der hoehere und der niedrigere). Header-0x2EC ist also ein weiterer Schreibzaehler (um 2 versetzt zur hoechsten Superblockkopie). Das BDB-Feld Header-Offset0x38 aendert sich nur im jeweils aktiven BDB-Slot: empty/grow20 Slot0 (0x3F000) von45894->46310 bzw45328->46532; len5000/del_short/del_long Slot1 (0x40000) von45323->46512,45536->46258,45153->46766. Es ist ein slot-lokaler Zustands-/Pruefwert, kein globaler Bitmapzaehler. Header-Timedate 0x33A aendert wie erwartet. Diese Felder sind damit fuer weitere Parser-Modellierung lokalisiert.
+
+## 16. Korrekturen und COM-Vergleich aller Note-Klassen (2026-12-22)
+
+Snapshot: aktuelle Dateien von App-A und App-B, kopiert und nur als Kopie mit
+Notes geöffnet. Beide haben Info2-Trailer 0 und gültige RRV-Buckets; der
+Notes-seitige Compact nach dem Abschalten der Verschlüsselung ist enthalten, ein
+weiterer ist nicht nötig. Die SHA-256 der Originale blieben unverändert.
+
+### 16.1 Letzter Feldname fehlte in jeder modernen Datei
+
+Die „Namenslücke“ aus Abschnitt 8 und 10 (`deaktiviert`, NameID 107) war **kein
+Merkmal der Datei, sondern ein Lesefehler**: Die Textlänge im BDB-Header enthält
+die vier Präfixbytes nicht, der Leser schnitt den Text deshalb vier Bytes zu früh
+ab. Betroffen war der letzte Name in allen geprüften modernen BDBs, im Korpus 848
+Feldvorkommen. Der BDB-Serialisierer enthielt denselben Fehler, weshalb der
+eigene Roundtrip ihn nicht zeigen konnte. Der neue Test liest die von Notes
+geschriebene Vorlage. Unbenannt bleibt nur NameID 707 in `bookmark.nsf/.ntf`.
+
+### 16.2 LMBCS
+
+`scripts/lmbcs-oracle.ps1` lässt Notes selbst (`nnotes.dll!OSTranslate`) die
+Unicode-Zeichen bis U+1FFFF nach LMBCS und zurück übersetzen. Der Decoder stimmt
+bei **129.023 von 129.023** Zeichen überein (`lmbcs_check`). Die Einzelbyte-
+Tabellen sind Messwerte, die CJK-Gruppen kommen aus `encoding_rs`; nur der
+CP950-Nutzerbereich wird gesondert berechnet, weil der Web-Standard dort andere
+Zeichen vorsieht. U+1FFFF ist die Messgrenze, nicht die Grenze des Decoders.
+
+### 16.3 Verkürzte Itemlisten
+
+Die bisherige Aussage „100 % vollständige Item-Walks“ war **zu optimistisch**.
+Passte ein Wert nicht zur Typheuristik, probierte der Leser kürzere Itemtabellen,
+bis eine unauffällig aussah, und meldete dann `complete`. Bei 100 Korpus-Notes
+änderte die Korrektur die Itemliste, z. B. von 1 auf 22 Items.
+
+Messung über alle Notes (`walk_coverage`): Nach Header, Tabelle und Werten bleiben
+bei modernen Records 0–3 oder 8–11 Byte, vereinzelt 6–7. Eine verkürzte Tabelle
+wird jetzt nur akzeptiert, wenn sie den Record so weit erklärt; die im Header
+genannte Anzahl gilt, wenn sie es tut, auch bei ungewöhnlichen Werten.
+
+### 16.4 Ergebnis
+
+| Vergleich mit Notes COM | Ergebnis |
+|---|---|
+| App-A, Werte | 568/568, 7/7 Zeiten, 41/41 UNIDs |
+| App-B, Werte | 333/333, 5/5 Zeiten, 20/20 UNIDs |
+| Itemnamen im Korpus, 8.622 Notes | 8.271 identisch |
+| … COM blendet Objekt-Items aus / fasst gleichnamige zusammen | 338 |
+| … vom Leser als unaufgelöst gemeldet (`alog4.ntf`) | 13 |
+| … unerklärt | 0 |
+
+Der Itemvergleich prüft Namen und Reihenfolge, **nicht die Werte** der
+Design-Notes. Nicht wertverglichen sind auch Rich-Text-, MIME-, Objekt- und
+Bereichswerte. Der Korpus zählt inzwischen 8.625 Notes statt 7.235, weil seit
+Abschnitt 14 auch Slots gefunden werden, die über die RRV-Einträge fehlten.
+
+Das Oracle selbst hatte zwei Fehler: COM wandelt MIME beim Zugriff um und meldet
+dann Items, die nicht gespeichert sind (jetzt `ConvertMime = $false`), und die
+Ausgabe lief über die OEM-Codepage (jetzt UTF-8). Die ASCII-Toleranz im
+Vergleichsskript ist entfernt.
+
+## 17. Dateianhänge (2026-12-22)
+
+### 17.1 Testdatei mit bekanntem Inhalt
+
+`scripts/create-attachment-seed.ps1` lässt Notes 17 bekannte Dateien je einmal mit
+Kompression 0, 1 und 2 anhängen: leer, 1 und 2 Bytes, 4.095–4.097 und
+65.535–65.537 Bytes, Nullbytes, Text, Zufall, gemischt (2,7 MB), ein Programm
+(3 MB) und ein Dateiname mit Umlauten. Kleine und nicht komprimierbare Dateien legt
+Notes trotzdem unkomprimiert ab. Der Leser liefert **51 von 51 bytegleich** zurück.
+
+### 17.2 Vergleich mit Notes
+
+`scripts/attachments-oracle.ps1` lässt Notes (`NSFNoteExtractFile`) jedes
+`$FILE`-Item **aller** Notes einer Kopie extrahieren und vergleicht NoteID, Größe
+und SHA-256. Übersehene Anhänge würden also auffallen.
+
+| Datenbank | Notes | Leser | gleich |
+|---|---:|---:|---:|
+| Testdatei | 51 | 51 | 51 |
+| App-A | 18 | 18 | 18 |
+| App-B | 2 | 2 | 2 |
+| `bookmark.nsf` | 65 | 65 | 65 |
+| `bookmark.ntf` | 65 | 65 | 65 |
+| `mail145.ntf` | 7 | 7 | 7 |
+| 13 weitere Fixtures | 0 | 0 | – |
+| **Summe** | **208** | **208** | **208** |
+
+LZ1 kommt außerhalb der Testdatei viermal vor (je zwei in App-A und App-B),
+Huffman dreimal (`mail145.ntf`).
+
+Der erste Lauf zeigte bei App-A drei und bei App-B sechs zusätzliche Dateien von
+Notes. Sie sind **nicht als Anhang gespeichert**: Notes wandelt MIME-Items beim
+Öffnen um und gibt Teile mit unbekanntem Typ (hier serialisierte Java-Objekte und
+MessagePack) als `$FILE` aus. Mit `OPEN_RAW_MIME` entfallen sie. Dateien, die nur
+in MIME-Teilen stecken, liest `attachments` deshalb nicht.
+
+50 Notes (48 in App-B, je eine in `bookmark.nsf` und `log.ntf`) öffnet Notes nicht
+(Status `0x0225`, gelöscht); der Leser meldet dort keine Anhänge.
+
+### 17.3 Verschlüsselte Dokumente
+
+Nach `Encrypt()` auf einer Kopie der Testdatei meldet der Leser alle **51 von 51**
+Dateien als verschlüsselt. Die erste Fassung hielt `ITEM_SEAL` für das Kennzeichen
+und lehnte damit jeden Anhang ab; siehe `docs/format-notes.md`.
+
+### 17.4 Robustheit
+
+Zurückgegeben wird eine Datei nur, wenn SHA-1 und Länge der gespeicherten Daten,
+die Originalgröße und bei Huffman die Bytesumme stimmen. Die 684 Fälle des
+Smoke-Tests lesen jetzt auch alle Anhänge, dazu kommen 20.000 Zufallseingaben für
+die Decoder: 0 Panics.
+
+### 17.5 Offen
+
+- Dateien in MIME-Teilen.
+- Objektsignatur `0x0007` älterer Datenbanken: kein Testfall vorhanden.
+- Über DAOS ausgelagerte Anhänge: kein Testfall vorhanden.
