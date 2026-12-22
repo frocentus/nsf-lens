@@ -120,7 +120,9 @@ foreach ($noteId in ($orDocs.Keys | Sort-Object)) {
             continue
         }
 
-        if ($type -eq 1280 -or $type -eq 1074) {
+        # 1282 is a mail header field: text, or a time for date headers.
+        $isTime = @($candidateIndexes | Where-Object { $null -ne $efields[$_].value -and $efields[$_].value.iso }).Count -gt 0
+        if ($type -eq 1280 -or $type -eq 1074 -or ($type -eq 1282 -and -not $isTime)) {
             $stats.export_fields_compared++
             $originalOracleTexts = @($items | ForEach-Object { Normalize-Text ([string]$_.text) } | Select-Object -Unique)
             # Notes' Items enumeration returns the first value for duplicate
@@ -205,7 +207,7 @@ foreach ($noteId in ($orDocs.Keys | Sort-Object)) {
                 Add-Example 'number_mismatch' ([uint32]$noteId) $name (Short-Text $items[0].text) (Short-Text ($seenExport -join ' || '))
             }
         }
-        elseif ($type -eq 1024 -and @($candidateIndexes | Where-Object { $null -ne $efields[$_].value -and $efields[$_].value.iso }).Count -gt 0) {
+        elseif (($type -eq 1024 -or $type -eq 1282) -and $isTime) {
             # Notes renders times in the local zone with the user's formats and
             # without fractions of a second.
             $oracleTime = [datetime]::MinValue

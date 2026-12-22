@@ -20,6 +20,7 @@ mod header;
 mod item;
 mod lmbcs;
 mod lmbcs_tables;
+mod mime;
 mod note;
 mod reader;
 mod rrv;
@@ -42,10 +43,11 @@ pub use error::{Error, Result};
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
-    ItemWalk, ItemWalkStop, NoteItem, UnreachedReason, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER,
-    ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
+    ItemWalk, ItemWalkStop, NoteItem, Rfc822Value, UnreachedReason, ITEM_NO_TYPE_WORD,
+    ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 pub use lmbcs::{decode_lmbcs, try_decode_lmbcs};
+pub use mime::{MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{

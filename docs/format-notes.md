@@ -95,7 +95,10 @@ empirisch (aus der Sherlock-Baseline übernommen):
   **relative Position innerhalb des Records** ist. Dann folgen dort die
   Non-Summary-Bytes. Ist der Identifier dagegen eine **Seitenzahl** und zeigt auf
   ein Objekt (`10 00`, Größe, passende RRV-ID, 68-Byte-Header), kommen die Bytes
-  aus dessen Payload ab +68. Der Parser leitet die Inline-Summe aus dem Record bzw.
+  aus dessen Payload ab +68. Eine kleine Seitenzahl kann in einer langen Note wie
+  eine Position aussehen; das Objekt mit passender RRV-ID entscheidet. Die Payload
+  kann länger sein als die Werte (68 ungenutzte Bytes nach dem Verschlüsseln
+  kleiner Notes); dann gelten die Flags, wenn sie den Record aufklären. Der Parser leitet die Inline-Summe aus dem Record bzw.
   der Objektgröße ab und löst eine minimale Flag-Abweichung per Subset-Sum.
 - Beobachtete Abweichungen: unflag-bare Inline-Werte (`Form` mit Flags 0,
   `$UpdatedBy` mit 0x40), ein geflaggtes versiegeltes `Body`-Item im Non-Summary-
@@ -119,6 +122,8 @@ empirisch (aus der Sherlock-Baseline übernommen):
   Nur wenn die Längen die Wertlänge exakt ausfüllen, wird der Wert als Liste
   akzeptiert. Numerische Werte sind little-endian IEEE-754 `f64`; TIMEDATE ist
   zwei `u32` (Centisekunden seit Mitternacht UTC; untere 24 Bit JDN + TZ/DST-Bits).
+- Lange HTML-Werte (`0x0015`) stehen in mehreren gleichnamigen Items; das erste
+  beginnt mit 76 Nullbytes, das letzte endet mit einem.
 
 ## Rich-Text / CD-Stream
 
@@ -175,6 +180,27 @@ höchstwertiges Bit zuerst:
 
 Nach jeder Distanz folgt die Länge: 4 Bits `k`. 0–7 bedeutet `k + 2`; bei 8–11
 folgen 4 Bits zu `10 + 16·(k−8)`, bei 12–15 folgen 8 Bits zu `74 + 256·(k−12)`.
+
+## MIME und Mail-Kopffelder
+
+- `TYPE_MIME_PART` ist `0x0019`; `0x0018` ist `TYPE_CALENDAR_FORMAT` (Sherlock und
+  libnsfdb geben `0x0018` an).
+- `MIME_PART` (20 Byte): `u16 version=2`, `u32 flags` +2 (1 Boundary, 2 Header,
+  4 Inhalt im Objekt, 8 gemeinsames Objekt), `u8 type` +6 (1 Prolog, 2 Body,
+  3 Epilog, 4 Abrufinfo, 5 Nachricht), `u16` Datenlänge +8, Boundary-Länge +10,
+  Headerlänge +12. Es folgen Boundary-Zeile, Header und Daten.
+- Gleichnamige Items bilden die Nachricht in ihrer Reihenfolge: Prolog je
+  Multipart, Body je Blatt, Epilog zum Schließen. Einer eingebetteten Nachricht
+  (Typ 5) folgen ihre Teile ohne eigenes Ende.
+- Mit Flag 4 bestehen die Daten nur aus einem Dateinamen; der Inhalt ist das
+  `$FILE` dieses Namens (bei Dubletten z. B. `x.002.bin`) und bereits decodiert.
+  Lange Texte legt Notes als `mime.txt`, `mime.htm` oder `mime.dat` ab.
+- `TYPE_RFC822_TEXT` (`0x0502`), 14 Byte Kopf: `u16 14`, `u32 flags` (Maske 7:
+  0 Adresse, 1 Datum, 2 Text; 0x10 Liste), `u16` Länge des Notes-Werts +6, des
+  Namens +8, des Trenners +10 und des Originaltexts +12. Es folgen Notes-Wert
+  (LMBCS, TIMEDATE oder Textliste), Name, Trenner und Original.
+- Beim Verschlüsseln ersetzt Notes jedes MIME-Item durch ein `$SealData`-Item; die
+  Kopffelder bleiben lesbar.
 
 ## Verschlüsselung / Opaque-Container
 

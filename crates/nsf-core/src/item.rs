@@ -1,12 +1,11 @@
 //! Note item descriptors and summary values.
 
 use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
-use crate::reader::u16_at;
+use crate::reader::{u16_at, u32_at};
 use crate::time::Timedate;
 
 pub const ITEM_DESCRIPTOR_LEN: usize = 8;
 pub const ITEM_SUMMARY: u16 = 0x0004;
-/// The value is sealed/encrypted (on `$FILE`: the referenced object is sealed).
 /// The item is to be sealed when its note is encrypted. Says nothing about
 /// whether it is encrypted; see [`ITEM_SEALED`].
 pub const ITEM_SEAL: u16 = 0x0002;
@@ -65,13 +64,14 @@ impl FieldKind {
             0x0004 => Self::NoteRefList,
             0x0007 => Self::NoteLinkList,
             0x0015 => Self::Html,
-            0x0018 => Self::MimePart,
+            0x0019 => Self::MimePart,
             0x0300 => Self::Number,
             0x0301 => Self::NumberRange,
             0x0400 => Self::Time,
             0x0401 => Self::TimeRange,
             0x0500 => Self::Text,
             0x0501 => Self::TextList,
+            0x0502 => Self::Rfc822Text,
             0x0600 | 0x0601 => Self::Formula,
             _ => return None,
         })
@@ -101,11 +101,19 @@ pub fn field_kind(item_class: u8, item_type: u8) -> FieldKind {
             0x04 => FieldKind::NoteRefList,
             0x07 => FieldKind::NoteLinkList,
             0x15 => FieldKind::Html,
-            0x18 => FieldKind::MimePart,
+            0x19 => FieldKind::MimePart,
             _ => FieldKind::Unknown,
         },
         _ => FieldKind::Unknown,
     }
+}
+
+/// The Notes form of a mail header kept in an RFC 822 text item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Rfc822Value {
+    Text(String),
+    List(Vec<String>),
+    Time(Timedate),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -228,6 +236,35 @@ impl<'a> NoteItem<'a> {
         text.chars()
             .all(|c| !c.is_control() || matches!(c, '\t' | '\r' | '\n'))
             .then_some(text)
+    }
+
+    /// Decode an RFC 822 text item: a 14-byte `RFC822ITEMDESC`, the value in
+    /// Notes form, then the original header line, which is not returned.
+    pub fn as_rfc822(&self) -> Option<Rfc822Value> {
+        const DESCRIPTOR_LEN: usize = 14;
+        const FORMAT_MASK: u32 = 0x07;
+        const FORMAT_DATE: u32 = 0x01;
+        const TEXT_LIST: u32 = 0x10;
+        let v = self.data();
+        if v.len() < DESCRIPTOR_LEN || usize::from(u16_at(v, 0)) != DESCRIPTOR_LEN {
+            return None;
+        }
+        let lengths = [6, 8, 10, 12].map(|at| usize::from(u16_at(v, at)));
+        if DESCRIPTOR_LEN + lengths.iter().sum::<usize>() != v.len() {
+            return None;
+        }
+        let native = Self {
+            value: &v[DESCRIPTOR_LEN..DESCRIPTOR_LEN + lengths[0]],
+            ..self.bare()
+        };
+        let flags = u32_at(v, 2);
+        if flags & FORMAT_MASK == FORMAT_DATE {
+            native.as_timestamp().map(Rfc822Value::Time)
+        } else if flags & TEXT_LIST != 0 {
+            native.as_text_list().map(Rfc822Value::List)
+        } else {
+            Some(Rfc822Value::Text(native.as_text()))
+        }
     }
 
     pub fn is_printable_text(&self) -> bool {
@@ -354,12 +391,17 @@ impl<'a> NoteItem<'a> {
             {
                 self.as_strict_text().unwrap_or_default()
             }
+            FieldKind::Rfc822Text if self.as_rfc822().is_some() => match self.as_rfc822() {
+                Some(Rfc822Value::Text(text)) => text,
+                Some(Rfc822Value::List(entries)) => entries.join("; "),
+                Some(Rfc822Value::Time(t)) => t.as_clock().map(|c| c.iso8601()).unwrap_or_default(),
+                None => String::new(),
+            },
             FieldKind::Text
             | FieldKind::TextList
             | FieldKind::Rfc822Text
             | FieldKind::Formula
-            | FieldKind::Html
-            | FieldKind::MimePart => {
+            | FieldKind::Html => {
                 if self.is_printable_text() {
                     self.as_text()
                 } else if let Some(t) = self.as_multiline_text() {
@@ -396,6 +438,7 @@ impl<'a> NoteItem<'a> {
                 }
                 hex_summary(self.value)
             }
+            FieldKind::MimePart => "(MIME part)".to_string(),
             FieldKind::RichText => "(rich text)".to_string(),
             FieldKind::Object => "(attachment / object)".to_string(),
             FieldKind::NoteRefList | FieldKind::NoteLinkList => hex_summary(self.value),
@@ -434,6 +477,9 @@ fn fmt_time_bytes(bytes: &[u8]) -> String {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ItemWalkStop {
     Complete,
+    /// Every value was read, but the layout neither accounts for the whole note
+    /// nor gives plausible values: they may belong to other items.
+    LayoutNotConfirmed,
     TableDoesNotFit {
         needed: usize,
         record_len: usize,

@@ -298,8 +298,8 @@ Reihenfolge ab hier – Lesen vor Schreiben:
    `docs/validation.md`, Abschnitt 17. Die als `not_a_note_record` gemeldeten
    RRV-Einträge sind Objekte (Signatur `0x001B`).
 2. **Non-Summary-Buckets** (Slot-Adresse `0x81……`), Testfall `alog4.ntf`.
-3. **Rich-Text- und MIME-Werte** gegen COM vergleichen, einschließlich Dateien,
-   die in MIME-Teilen stecken.
+3. **Rich-Text-Werte** gegen COM vergleichen. ~~MIME~~ ist erledigt, siehe
+   `docs/validation.md`, Abschnitt 18.
 4. **Schreiben:** LMBCS-Encoder, danach W2 weiter. Die Suche nach der
    Allocation-Bitmap ist ergebnislos geblieben; vor weiterem Aufwand klären, ob
    Notes eine Datei auch mit neu aufzubauender Bitmap akzeptiert.

@@ -971,7 +971,7 @@ Der erste Lauf zeigte bei App-A drei und bei App-B sechs zusätzliche Dateien vo
 Notes. Sie sind **nicht als Anhang gespeichert**: Notes wandelt MIME-Items beim
 Öffnen um und gibt Teile mit unbekanntem Typ (hier serialisierte Java-Objekte und
 MessagePack) als `$FILE` aus. Mit `OPEN_RAW_MIME` entfallen sie. Dateien, die nur
-in MIME-Teilen stecken, liest `attachments` deshalb nicht.
+in MIME-Teilen stecken, liest `attachments` seit Abschnitt 18.
 
 50 Notes (48 in App-B, je eine in `bookmark.nsf` und `log.ntf`) öffnet Notes nicht
 (Status `0x0225`, gelöscht); der Leser meldet dort keine Anhänge.
@@ -991,6 +991,68 @@ die Decoder: 0 Panics.
 
 ### 17.5 Offen
 
-- Dateien in MIME-Teilen.
+- ~~Dateien in MIME-Teilen.~~ Erledigt, siehe Abschnitt 18.
 - Objektsignatur `0x0007` älterer Datenbanken: kein Testfall vorhanden.
 - Über DAOS ausgelagerte Anhänge: kein Testfall vorhanden.
+
+## 18. MIME (2026-12-22)
+
+### 18.1 Testdatei mit bekanntem Inhalt
+
+`scripts/create-mime-seed.py` erzeugt 16 Mails: drei Zeichensätze, HTML,
+Alternativen, verschachtelte Teile, Dateien bis 3 MB (auch leer und mit Umlauten),
+lange Texte, eine weitergeleitete Mail, gleiche Dateinamen, viele Kopffelder.
+`scripts/create-mime-seed.ps1` importiert sie mit Notes und legt fünf weitere
+Dokumente über COM an.
+
+| Prüfung | Ergebnis |
+|---|---|
+| Teile gegen die Originalmails (Typ, Name, Inhalt) | 32/32 |
+| Texte gegen die Originalmails (UTF-8, ISO-8859-1, Windows-1252) | 20/20 |
+| Betreffzeilen gegen die Originalmails | 16/16 |
+
+Bei Textteilen zählt der Vergleich Zeilenenden nicht.
+
+### 18.2 Vergleich mit Notes
+
+`scripts/mime-oracle.ps1` lässt Notes die MIME-Teile durchlaufen und decodieren.
+Verglichen werden NoteID, Item, Typ, Größe und SHA-256.
+
+| Datenbank | Notes | Leser | gleich |
+|---|---:|---:|---:|
+| Testdatei | 50 | 50 | 50 |
+| App-A | 3 | 3 | 3 |
+| App-B | 6 | 6 | 6 |
+
+Die neun Teile in App-A und App-B sind Programmdaten (serialisierte Java-Objekte,
+MessagePack), keine Dateien. Die übrigen Fixtures enthalten keine MIME-Items.
+
+Mail-Kopffelder wie Absender, Betreff und Datum gab der Leser vorher als Bytemüll
+aus. Jetzt stimmen in der Testdatei 190/190 Werte und 16/16 Zeiten mit Notes
+überein. App-A (568/568), App-B (333/333) und die Anhänge (208/208) sind
+unverändert.
+
+### 18.3 Verschlüsselte Mails und ein Fehler bei der Itemzuordnung
+
+Nach `Encrypt()` auf einer Kopie werden alle 62 verschlüsselten MIME-Items als
+solche gemeldet. Der Lauf deckte zwei ältere Fehler auf, durch die
+**Werte falschen Items zugeordnet** und die Notes trotzdem als vollständig gelesen
+gemeldet wurden:
+
+- Das Non-Summary-Objekt kann in ungenutzten Bytes enden. Der Leser nahm an, dass
+  es genau so lang ist wie die Werte.
+- Eine kleine Seitenzahl wurde in einer langen Note für eine Position gehalten.
+
+Danach stimmen auch hier 190/190 Werte und 37/37 Zeiten. Lässt sich ein Layout
+nicht bestätigen, meldet der Leser jetzt `layout_not_confirmed`. In den 8.625 Notes
+des Korpus kommt das nicht vor, und kein Wert hat sich dort geändert.
+
+### 18.4 Robustheit
+
+Der Smoke-Test liest jetzt auch MIME: 684 Fälle im Korpus und 76 mit den beiden
+MIME-Dateien, dazu 20.000 beschädigte MIME-Items: 0 Panics.
+
+### 18.5 Offen
+
+- Gemeinsam genutzte Objekte (Flag 8) und Teile vom Typ 4: kein Testfall vorhanden.
+- HTML-Items mit 76 führenden Nullbytes gibt `export` als Rohwert aus.

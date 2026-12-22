@@ -1,10 +1,13 @@
-//! `nsf-lens attachments`: list the files attached to notes, or write them out.
+//! `nsf-lens attachments` and `nsf-lens mime`: list files and MIME parts of
+//! notes, or write them out.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use nsf_core::{Database, FileCompression, FileObject};
+use nsf_core::{
+    Database, FileCompression, FileObject, MimeEntity, MimeKind, MimeSource, ResolvedNote,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -13,10 +16,51 @@ pub struct Outcome {
     pub failed: usize,
 }
 
-/// Read every attached file of the selected notes. With `target` the files are
-/// written to `target/<note id>/<name>`; existing files are never replaced.
+impl Outcome {
+    /// Finish one row: record the hash and the written file, or the failure.
+    fn add(
+        &mut self,
+        mut row: Value,
+        note: &ResolvedNote,
+        name: &str,
+        data: Result<Vec<u8>, String>,
+        target: Option<&Path>,
+    ) -> Result<(), String> {
+        row["note_id"] = json!(format!("{:08X}", note.rrv_identifier));
+        row["unid"] = json!(note.header.unid_hex());
+        match data {
+            Ok(data) => {
+                row["size"] = json!(data.len());
+                row["sha256"] = json!(format!("{:x}", Sha256::digest(&data)));
+                if let Some(dir) = target {
+                    let dir = dir.join(format!("{:08X}", note.rrv_identifier));
+                    let path = write_new(&dir, &safe_name(name), &data)?;
+                    row["written_to"] = json!(path.display().to_string());
+                }
+            }
+            Err(e) => {
+                self.failed += 1;
+                row["error"] = json!(e);
+            }
+        }
+        self.rows.push(row);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    /// `$FILE` objects, and files kept inside MIME parts.
+    Files,
+    /// Every MIME part.
+    MimeParts,
+}
+
+/// Read the selected content of the selected notes. With `target` it is written
+/// to `target/<note id>/<name>`; existing files are never replaced.
 pub fn run(
     db: &Database,
+    selection: Selection,
     note: Option<u32>,
     documents_only: bool,
     target: Option<&Path>,
@@ -44,33 +88,109 @@ pub fn run(
         {
             continue;
         }
-        for file in db.file_objects(n) {
-            let mut row = describe(&file);
-            row["note_id"] = json!(format!("{:08X}", n.rrv_identifier));
-            row["unid"] = json!(n.header.unid_hex());
-            match db.read_file_object(&file) {
-                Ok(data) => {
-                    row["sha256"] = json!(format!("{:x}", Sha256::digest(&data)));
-                    if let Some(dir) = target {
-                        let dir = dir.join(format!("{:08X}", n.rrv_identifier));
-                        let path = write_new(&dir, &safe_name(&file.name), &data)?;
-                        row["written_to"] = json!(path.display().to_string());
-                    }
-                }
-                Err(e) => {
-                    out.failed += 1;
-                    row["error"] = json!(e.to_string());
-                }
+        if selection == Selection::Files {
+            for file in db.file_objects(n) {
+                let data = db.read_file_object(&file).map_err(|e| e.to_string());
+                out.add(describe(&file), n, &file.name, data, target)?;
             }
-            out.rows.push(row);
+        }
+        let mime = db.mime_content(n);
+        for (number, entity) in mime.entities.iter().enumerate() {
+            let name = part_name(entity, number + 1);
+            let mut row = describe_mime(entity);
+            row["name"] = json!(name);
+            if entity.kind != MimeKind::Body {
+                if selection == Selection::MimeParts {
+                    row["note_id"] = json!(format!("{:08X}", n.rrv_identifier));
+                    row["unid"] = json!(n.header.unid_hex());
+                    out.rows.push(row);
+                }
+                continue;
+            }
+            // Files in objects were listed above.
+            let inline = matches!(entity.source, MimeSource::Inline(_));
+            if selection == Selection::Files && !(inline && entity.is_attachment()) {
+                continue;
+            }
+            let data = db.read_mime_entity(entity).map_err(|e| e.to_string());
+            out.add(row, n, &name, data, target)?;
+        }
+        for (item, error) in &mime.unreadable {
+            let name = format!("(MIME part in {item})");
+            let row = json!({ "name": name, "source": "mime_part", "item": item });
+            out.add(row, n, &name, Err(error.to_string()), None)?;
         }
     }
     Ok(out)
 }
 
+/// The file name of a part, or one made from its position and type.
+fn part_name(entity: &MimeEntity, number: usize) -> String {
+    entity.file_name.clone().unwrap_or_else(|| {
+        let extension = match entity.content_type.as_str() {
+            "text/plain" => "txt",
+            "text/html" => "html",
+            _ => "bin",
+        };
+        format!("part{number}.{extension}")
+    })
+}
+
+/// A MIME part without its content.
+pub fn describe_mime(entity: &MimeEntity) -> Value {
+    let mut row = json!(entity);
+    row["source"] = json!(match entity.source {
+        MimeSource::Inline(_) => "mime_part",
+        MimeSource::File(_) | MimeSource::MissingFile(_) => "file_object",
+    });
+    row["headers"] = json!(entity.headers);
+    row
+}
+
+/// The MIME parts of a note with the text of its `text/*` parts.
+pub fn mime_json(db: &Database, note: &ResolvedNote) -> Value {
+    let mime = db.mime_content(note);
+    let parts: Vec<Value> = mime
+        .entities
+        .iter()
+        .map(|entity| {
+            let mut row = describe_mime(entity);
+            if entity.content_type.starts_with("text/") && entity.kind == MimeKind::Body {
+                match db.read_mime_entity(entity) {
+                    Ok(data) => row["text"] = json!(entity.text(&data)),
+                    Err(e) => row["error"] = json!(e.to_string()),
+                }
+            }
+            row
+        })
+        .collect();
+    json!({ "parts": parts, "unreadable": mime.unreadable })
+}
+
+/// The message text of a MIME note: its first readable plain text part, else its
+/// first HTML part, as `(content type, text)`.
+pub fn message_text(db: &Database, entities: &[MimeEntity]) -> Option<(String, String)> {
+    ["text/plain", "text/html"].iter().find_map(|wanted| {
+        entities
+            .iter()
+            .filter(|e| {
+                e.kind == MimeKind::Body
+                    && e.content_type == *wanted
+                    && e.disposition.as_deref() != Some("attachment")
+            })
+            .find_map(|e| {
+                Some((
+                    e.content_type.clone(),
+                    e.text(&db.read_mime_entity(e).ok()?)?,
+                ))
+            })
+    })
+}
+
 /// The descriptor of an attached file, without reading the file.
 pub fn describe(file: &FileObject) -> Value {
     json!({
+        "source": "file_object",
         "name": file.name,
         "size": file.size,
         "object_id": format!("{:08X}", file.object_identifier),

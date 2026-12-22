@@ -12,13 +12,15 @@ use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
     ItemWalkStop, ITEM_SEALED,
 };
+use crate::lmbcs::try_decode_lmbcs;
+use crate::mime::{decode_transfer, Collector, MimeContent, MimeEntity, MimeError, MimePart};
 use crate::note::NoteHeader;
 use crate::reader::{slice, u16_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
     select_freshest, SummaryBucketDescriptor, Superblock, SuperblockCopy, SUPERBLOCK_HEADER_LEN,
 };
-use crate::{Error, NoteContent, Result};
+use crate::{Error, FieldKind, MimeKind, MimeSource, NoteContent, Result};
 
 /// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
 /// timestamp-shaped time + two free-byte counters. Only the first u32 is used.
@@ -857,7 +859,7 @@ impl Database {
         let nsid = note.header.non_summary_data_identifier as usize;
         let nssize = note.header.non_summary_data_size as usize;
         if nsid != 0 && nssize != 0 {
-            if nsid >= table_end && nsid.checked_add(nssize).is_some_and(|e| e <= record.len()) {
+            if self.non_summary_in_record(note, table_end, record.len()) {
                 // Non-summary values stored at a relative offset at the end of
                 // the note's own record (common for inline msgpack values).
                 return (Some(nsid - table_end), record.get(nsid..nsid + nssize));
@@ -866,6 +868,22 @@ impl Database {
                 if obj.len() >= 0x44 {
                     let payload = &obj[0x44..];
                     if let Some(total) = declared_item_bytes(record, n, header_len) {
+                        // The object may end in unused bytes; Notes leaves 68 of
+                        // them after sealing a small note. The flags decide when
+                        // they account for the whole record.
+                        let external = non_summary_total(record, n, header_len).unwrap_or(total);
+                        let inline = total - external;
+                        if external < payload.len()
+                            && Self::item_table_covers_note(
+                                note,
+                                n,
+                                header_len,
+                                Some(inline),
+                                false,
+                            )
+                        {
+                            return (Some(inline), payload.get(..external));
+                        }
                         if total >= payload.len() {
                             return (Some(total - payload.len()), Some(payload));
                         }
@@ -889,19 +907,27 @@ impl Database {
         };
         let mut invalid = 0usize;
         for item in &walk.items {
-            if item.value.is_empty() {
+            if item.data().is_empty() {
                 continue;
             }
             let declared = bdb.field_kind(item.name_id);
             let ok = match item.effective_kind(declared) {
+                // The first piece of a long HTML value starts with 76 zero bytes.
+                crate::FieldKind::Html if item.data()[0] == 0 => {
+                    let data = item.data();
+                    let text = data.iter().position(|&b| b != 0).unwrap_or(data.len());
+                    try_decode_lmbcs(&data[text..]).is_some()
+                }
                 crate::FieldKind::Text | crate::FieldKind::Html => {
                     item.as_strict_text().is_some() || item.as_multiline_text().is_some()
                 }
-                crate::FieldKind::Rfc822Text | crate::FieldKind::MimePart => {
-                    item.is_printable_text() || item.as_multiline_text().is_some()
+                crate::FieldKind::Rfc822Text => item.as_rfc822().is_some(),
+                crate::FieldKind::MimePart => {
+                    item.type_flags & ITEM_SEALED != 0 || MimePart::parse(item.data()).is_ok()
                 }
                 crate::FieldKind::TextList => {
-                    item.as_text_list().is_some()
+                    item.data() == [0, 0] // an empty list
+                        || item.as_text_list().is_some()
                         || item.as_strict_text().is_some()
                         || item.as_multiline_text().is_some()
                 }
@@ -926,6 +952,18 @@ impl Database {
         Self::walk_is_structurally_complete(walk) && self.invalid_typed_values(walk) == 0
     }
 
+    /// Is the non-summary identifier an offset into the note's own record?
+    ///
+    /// It is a page number otherwise, and a small page number can look like an
+    /// offset into a long record. An object that names this note settles it.
+    fn non_summary_in_record(&self, note: &ResolvedNote, table_end: usize, len: usize) -> bool {
+        let id = note.header.non_summary_data_identifier as usize;
+        let size = note.header.non_summary_data_size as usize;
+        id >= table_end
+            && id.checked_add(size).is_some_and(|e| e <= len)
+            && self.non_summary_object(note).is_none()
+    }
+
     /// Does an item table of `n` entries account for the whole note record?
     ///
     /// Header, table and inline values are followed only by an optional
@@ -937,13 +975,12 @@ impl Database {
         n: u16,
         header_len: usize,
         inline_sum: Option<usize>,
+        in_record: bool,
     ) -> bool {
         const MAX_TRAILING_BYTES: usize = 11;
         let table_end = header_len + usize::from(n) * 8;
-        let id = note.header.non_summary_data_identifier as usize;
         let ns = note.header.non_summary_data_size as usize;
         let size = note.header.size as usize;
-        let in_record = id >= table_end && id.checked_add(ns).is_some_and(|e| e <= size);
         inline_sum
             .and_then(|v| v.checked_add(table_end))
             .and_then(|v| v.checked_add(if in_record { ns } else { 0 }))
@@ -986,7 +1023,11 @@ impl Database {
             let mut fallback: Option<ItemWalk<'_>> = None;
             for n in (1..=upper).rev() {
                 let (inline_sum, payload) = self.modern_layout_for(note, record, n, header_len);
-                let covers = Self::item_table_covers_note(note, n, header_len, inline_sum);
+                let table_end = header_len + usize::from(n) * 8;
+                let size = note.header.size as usize;
+                let in_record = self.non_summary_in_record(note, table_end, size);
+                let covers =
+                    Self::item_table_covers_note(note, n, header_len, inline_sum, in_record);
                 if n != declared && !covers && fallback.is_some() {
                     continue;
                 }
@@ -1012,6 +1053,11 @@ impl Database {
                     walk.claimed = declared;
                     walk.header_count_adjusted = n != declared;
                     fallback = Some(walk);
+                }
+            }
+            if let Some(walk) = &mut fallback {
+                if walk.stop == ItemWalkStop::Complete && walk.unreached.is_empty() {
+                    walk.stop = ItemWalkStop::LayoutNotConfirmed;
                 }
             }
             fallback.unwrap_or_else(|| {
@@ -1097,6 +1143,58 @@ impl Database {
             .and_then(|&offset| self.bytes.get(usize::try_from(offset).ok()?..))
             .ok_or(AttachmentError::ObjectNotFound { identifier })?;
         decode_payload(file, object_payload(record)?)
+    }
+
+    /// The MIME parts of a note, from every item that holds native MIME.
+    pub fn mime_content(&self, note: &ResolvedNote) -> MimeContent {
+        let Ok(Some(bdb)) = self.bucket_descriptor_block() else {
+            return MimeContent::default();
+        };
+        let files = self.file_objects(note);
+        let mut parts = Collector::new(&files);
+        let items = self.note_items_walk(note).items;
+        let is_message = items.iter().any(|item| {
+            bdb.name(item.name_id)
+                .is_some_and(|name| name.eq_ignore_ascii_case("MIME_Version"))
+        });
+        for item in items {
+            let name = bdb.name(item.name_id).unwrap_or_default();
+            // Encrypting a note replaces its MIME items by `$SealData` items.
+            if is_message && name.eq_ignore_ascii_case("$SealData") {
+                parts.unreadable(name, MimeError::Sealed);
+                continue;
+            }
+            if item.effective_kind(bdb.field_kind(item.name_id)) != FieldKind::MimePart {
+                continue;
+            }
+            if item.type_flags & ITEM_SEALED != 0 {
+                parts.unreadable(name, MimeError::Sealed);
+            } else {
+                parts.add(name, item.data());
+            }
+        }
+        parts.content
+    }
+
+    /// The content of a MIME body with its transfer encoding undone.
+    pub fn read_mime_entity(&self, entity: &MimeEntity) -> std::result::Result<Vec<u8>, MimeError> {
+        if entity.kind != MimeKind::Body {
+            return Err(MimeError::NoBody);
+        }
+        let stored;
+        let data = match &entity.source {
+            MimeSource::Inline(data) => data,
+            MimeSource::File(file) => {
+                stored = self
+                    .read_file_object(file)
+                    .map_err(|error| MimeError::File { error })?;
+                &stored
+            }
+            MimeSource::MissingFile(name) => {
+                return Err(MimeError::MissingFile { name: name.clone() })
+            }
+        };
+        decode_transfer(entity.transfer_encoding.as_deref(), data)
     }
 
     fn file_positions(&self) -> &BTreeMap<u32, u64> {
@@ -1265,7 +1363,7 @@ mod tests {
         // 100-byte header, three items with 50 value bytes, eight-byte trailer
         // and two bytes of padding.
         let n = note(100 + 24 + 50 + 10, 0, 0);
-        let covers = |count, sum| Database::item_table_covers_note(&n, count, 100, sum);
+        let covers = |count, sum| Database::item_table_covers_note(&n, count, 100, sum, false);
         assert!(covers(3, Some(50)));
         // A valid-looking prefix of the table leaves values unexplained.
         assert!(!covers(1, Some(20)));
@@ -1278,9 +1376,14 @@ mod tests {
     #[test]
     fn in_record_non_summary_values_count_towards_the_note() {
         let n = note(100 + 16 + 30 + 40 + 2, 100 + 16 + 30, 40);
-        assert!(Database::item_table_covers_note(&n, 2, 100, Some(30)));
+        assert!(Database::item_table_covers_note(&n, 2, 100, Some(30), true));
         // The same size stored in an external object does not.
-        let n = note(100 + 16 + 30 + 40 + 2, 0x1000, 40);
-        assert!(!Database::item_table_covers_note(&n, 2, 100, Some(30)));
+        assert!(!Database::item_table_covers_note(
+            &n,
+            2,
+            100,
+            Some(30),
+            false
+        ));
     }
 }

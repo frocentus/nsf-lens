@@ -6,6 +6,8 @@ use nsf_core::{
 };
 use serde_json::json;
 
+use attachments::Selection;
+
 mod attachments;
 mod export;
 
@@ -87,6 +89,24 @@ enum Command {
         #[arg(long)]
         documents_only: bool,
         /// Write the files to DIR/<note id>/<name>. DIR must be new or empty.
+        #[arg(long, value_name = "DIR")]
+        extract: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the MIME parts of notes, or extract them.
+    ///
+    /// Text parts are written in their original character set; `export` and
+    /// `show` convert them to UTF-8.
+    Mime {
+        path: PathBuf,
+        /// Only this note: RRV identifier, decimal or 0x-prefixed hex.
+        #[arg(long)]
+        note: Option<String>,
+        /// Only notes whose class has the DOCUMENT bit (0x0001).
+        #[arg(long)]
+        documents_only: bool,
+        /// Write the parts to DIR/<note id>/<name>. DIR must be new or empty.
         #[arg(long, value_name = "DIR")]
         extract: Option<PathBuf>,
         #[arg(long)]
@@ -275,6 +295,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let walk = db.note_fields_walk(found);
             let content = db.note_content(found);
             let files = db.file_objects(found);
+            let mime = db.mime_content(found);
             if json {
                 let items: Vec<_> = walk
                     .items
@@ -307,6 +328,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     "unreached": walk.unreached,
                     "non_summary_object_resolved": db.non_summary_object(found).is_some(),
                     "content": content,
+                    "mime": attachments::mime_json(&db, found),
                     "attached_files": files.iter().map(attachments::describe).collect::<Vec<_>>(),
                 }))
             } else {
@@ -405,6 +427,25 @@ fn run(cli: Cli) -> Result<(), String> {
                         );
                     }
                 }
+                if !mime.entities.is_empty() || !mime.unreadable.is_empty() {
+                    println!("\nMIME parts:");
+                    for e in &mime.entities {
+                        println!(
+                            "  {:indent$}{} {}",
+                            "",
+                            attachments::printable(&e.content_type),
+                            attachments::printable(e.file_name.as_deref().unwrap_or("")),
+                            indent = e.depth * 2
+                        );
+                    }
+                    for (item, error) in &mime.unreadable {
+                        println!("  {item}: NOT READ: {error}");
+                    }
+                    if let Some((kind, text)) = attachments::message_text(&db, &mime.entities) {
+                        let limit = if full_body { 0 } else { max_chars };
+                        println!("Message text ({kind}):\n{}", clip(&text, limit));
+                    }
+                }
                 if let Some(content) = content {
                     println!(
                         "CD records: {} | attachments referenced: {}",
@@ -473,6 +514,59 @@ fn run(cli: Cli) -> Result<(), String> {
                 print_json(&export)
             }
         }
+        Command::Mime {
+            path,
+            note,
+            documents_only,
+            extract,
+            json,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let note = note.as_deref().map(parse_id).transpose()?;
+            let found = attachments::run(
+                &db,
+                Selection::MimeParts,
+                note,
+                documents_only,
+                extract.as_deref(),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+            let total = found.rows.len();
+            if json {
+                print_json(&json!({
+                    "path": path.display().to_string(),
+                    "parts": found.rows,
+                    "failed": found.failed,
+                }))?;
+            } else {
+                for row in &found.rows {
+                    let text = |key: &str| attachments::printable(row[key].as_str().unwrap_or(""));
+                    let depth = row["depth"].as_u64().unwrap_or(0) as usize;
+                    let detail = match (row["error"].as_str(), row["size"].as_u64()) {
+                        (Some(e), _) => format!("  {}  NOT READ: {e}", text("name")),
+                        (None, Some(size)) => format!("  {}  {size} bytes", text("name")),
+                        (None, None) => String::new(),
+                    };
+                    println!(
+                        "0x{}  {}  {:indent$}{}{detail}",
+                        text("note_id"),
+                        text("item_name"),
+                        "",
+                        text("content_type"),
+                        indent = depth * 2
+                    );
+                }
+                println!("{total} MIME part(s), {} not read", found.failed);
+            }
+            if found.failed > 0 {
+                return Err(format!(
+                    "{} of {total} MIME part(s) could not be read",
+                    found.failed
+                ));
+            }
+            Ok(())
+        }
         Command::Attachments {
             path,
             note,
@@ -483,8 +577,14 @@ fn run(cli: Cli) -> Result<(), String> {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             let note = note.as_deref().map(parse_id).transpose()?;
-            let found = attachments::run(&db, note, documents_only, extract.as_deref())
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let found = attachments::run(
+                &db,
+                Selection::Files,
+                note,
+                documents_only,
+                extract.as_deref(),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
             let total = found.rows.len();
             if json {
                 print_json(&json!({

@@ -55,6 +55,7 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 .\target\release\nsf-lens.exe notes corpus\fixtures\help145_client.nsf --documents-only --limit 10
 .\target\release\nsf-lens.exe show corpus\fixtures\help145_client.nsf 0x8FA
 .\target\release\nsf-lens.exe attachments corpus\fixtures\mail145.ntf --extract out\anhaenge
+.\target\release\nsf-lens.exe mime mail.nsf --extract out\mime
 ```
 
 `show --json` liefert strukturierte Feldinformationen; `--max-chars 0` hebt die
@@ -65,6 +66,9 @@ die Ausgabe gekürzt, damit lange Felder die Konsole nicht überfluten.
 werden sie nach `DIR\<NoteID>\<Name>` geschrieben. `DIR` muss neu oder leer sein,
 vorhandene Dateien werden nie überschrieben. `--note` und `--documents-only`
 schränken die Auswahl ein. Ist ein Anhang nicht lesbar, endet der Befehl mit Fehler.
+`mime` listet mit denselben Optionen alle Teile von MIME-Mails (Texte, HTML,
+Dateien). Textteile werden im ursprünglichen Zeichensatz geschrieben; `show` und
+`export` wandeln sie nach UTF-8 um.
 
 **Wichtig:** Das sind lokale Testdaten. `corpus/`, `out/` und `references/` sind
 gitignoriert; die Dokumentation enthält nur Zähler und technische IDs, keine
@@ -247,14 +251,14 @@ Varianten lief ohne Panic.
   überwiegend aus der UNK-Tabelle und Item-Flags abgeleitet; das ist für die
   gezeigten Felder validiert, aber keine vollständige Notes-Formula-Engine.
 - **Text:** LMBCS wird nach UTF-8 decodiert (Abschnitt 16.2 im Messprotokoll).
-  MIME-, RFC822- und Formelwerte werden weiterhin nur als Rohtext bzw. Kennung
-  ausgegeben. Der Writer kann noch kein LMBCS erzeugen.
+  Formelwerte werden weiterhin nur als Kennung ausgegeben. Der Writer kann noch kein LMBCS erzeugen.
 - **Non-Summary-Buckets:** Werte mit Slot-Adresse (`0x81……`, bisher nur in
   `alog4.ntf`, ODS 43) werden als `value_in_non_summary` gemeldet, nicht gelesen.
 - **Anhänge:** Verschlüsselte Dateien werden als solche gemeldet, nicht gelesen.
-  Dateien in MIME-Teilen und das ältere Objektformat (Signatur `0x0007`, vor ODS
-  43) werden nicht extrahiert. Eingebettete Bilder werden gesammelt, ihre Bytes
+  Das ältere Objektformat (Signatur `0x0007`, vor ODS 43) wird nicht extrahiert. Eingebettete Bilder werden gesammelt, ihre Bytes
   sind noch nicht gegen Notes geprüft.
+- **MIME:** Verschlüsselte Teile (`$SealData`) werden gemeldet, nicht gelesen.
+  Gemeinsam genutzte Objekte (Flag 8) werden als nicht unterstützt gemeldet.
 - **Kein Fuzzing abgeschlossen.** Truncation-/Einheitentests sind vorhanden; ein
   breiter Mutationslauf über den Korpus ist der nächste Härtungsschritt.
 

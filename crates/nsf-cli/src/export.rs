@@ -1,27 +1,30 @@
 use std::path::Path;
 
-use nsf_core::{Database, FieldKind, NoteItem};
+use nsf_core::{Database, FieldKind, NoteItem, Rfc822Value, Timedate};
 use serde_json::{json, Value};
+
+fn time_value(t: Timedate) -> Value {
+    json!({
+        "iso": t.as_clock().map(|c| c.iso8601()),
+        "raw_hex": t.hex_id(),
+    })
+}
 
 fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
     match item.effective_kind(declared_kind) {
-        FieldKind::Text | FieldKind::Rfc822Text | FieldKind::Html | FieldKind::MimePart => {
-            json!(item.render(declared_kind))
-        }
+        FieldKind::Rfc822Text => match item.as_rfc822() {
+            Some(Rfc822Value::Text(text)) => json!(text),
+            Some(Rfc822Value::List(entries)) => json!(entries),
+            Some(Rfc822Value::Time(t)) => time_value(t),
+            None => Value::Null,
+        },
+        FieldKind::Text | FieldKind::Html => json!(item.render(declared_kind)),
         FieldKind::TextList => item
             .as_text_list()
             .map(|entries| json!(entries))
             .unwrap_or(Value::Null),
         FieldKind::Number => item.as_number().map(|n| json!(n)).unwrap_or(Value::Null),
-        FieldKind::Time => item
-            .as_timestamp()
-            .map(|t| {
-                json!({
-                    "iso": t.as_clock().map(|c| c.iso8601()),
-                    "raw_hex": t.hex_id(),
-                })
-            })
-            .unwrap_or(Value::Null),
+        FieldKind::Time => item.as_timestamp().map(time_value).unwrap_or(Value::Null),
         // Formula/binary types, rich text, object references and range values
         // are kept as a marker in the field list but not losslessly exported yet.
         _ => Value::Null,
@@ -79,6 +82,7 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
             "note_class": note.header.note_class,
             "form": form,
             "fields": fields,
+            "mime": crate::attachments::mime_json(db, note),
             "attached_files": db
                 .file_objects(note)
                 .iter()
