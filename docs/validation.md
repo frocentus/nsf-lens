@@ -843,3 +843,7 @@ Das SDK-Header nsfdb.h enthaelt u.a. DBCLASS_BY_EXTENSION=0, DBCLASS_NOTEFILE=0x
 ### 15.4 DBCREATE_*-Flags
 
 Mit NSFDbCreateExtended wurden frische DBs fuer DBCREATE_LOCALSECURITY, OBJSTORE_NEVER, MAX_SPECIFIED, NORESPONSE_INFO, NOUNREAD, NO_FREE_OVERWRITE, FORM_BUCKET_OPT, DISABLE_TXN_LOGGING, MAINTAIN_LAST_ACCESSED, IS_MAILBOX und LARGE_UNKTABLE getestet. Ergebnis: alle erfolgreichen Varianten lieferten 327680-Byte-ODS55-Dateien mit database_class 0xFF01 und database_flags 0x4240 wie die Basis; DBCREATE_LOCALSECURITY schlug mit Fehler 6402 fehl. Die Flags veraendern die geparsten Header-Flags also nicht unmittelbar; moegliche Ablage in weiteren DBINFO-Feldern oder Wirkung erst nach Notes-Flush bleibt offen.
+
+### 15.5 DBCREATE-Flags nach Notes-Flush
+
+Die mit NSFDbCreateExtended erzeugten Leerdatenbanken (11 erfolgreiche Flags) wurden anschliessend von frischem Notes geoeffnet/geflusht. Alle wurden 458752 Byte gross, body 31152, database_flags 0x4240, BDB write_count4, summary_buckets1, non_summary_buckets0, docs0. Nach Entfernung der Zeitstempel-/DBID-Rauschen treten zwischen opt_none und jeder Flag-Variante nur 6 geaenderte Bytes in 3 kleinen Bereichen (0x4,0xe,0xe4) auf. Kein Flag hinterlaesst also bei leerer DB eine sichtbare Layout-/Body-Aenderung; Wirkung (falls vorhanden) muesste erst bei Note-/Template-Operationen geprueft werden.
