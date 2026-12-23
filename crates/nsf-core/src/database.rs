@@ -20,7 +20,8 @@ use crate::reader::{slice, u16_at, u32_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
     select_freshest, swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock,
-    SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN,
+    SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN, TRASH_ENTRY_LEN,
+    TRASH_HEADER_LEN,
 };
 use crate::{Error, FieldKind, MimeKind, MimeSource, Result, RichText};
 
@@ -62,6 +63,10 @@ pub struct ResolvedNote {
     /// for direct file-position records. Used only as a hard bound when the
     /// note's declared `size` ends inside the last item value.
     pub slot_len: Option<u32>,
+    /// Is the note in the trash (soft deletion)? It is complete, but Notes shows
+    /// it only there and removes it after some time. The list in the superblock
+    /// decides, because Notes can lose the flag of the note when it compacts.
+    pub in_trash: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -171,6 +176,7 @@ impl EnumerationSummary {
         let mut class_histogram = BTreeMap::new();
         let mut document_notes = 0usize;
         let mut likely_deletion_stubs = 0usize;
+        let mut live_document_notes = 0usize;
         let mut design_notes = 0usize;
         for note in &en.notes {
             if note.header.note_class.is_document() {
@@ -178,6 +184,8 @@ impl EnumerationSummary {
             }
             if note.header.is_likely_deletion_stub() {
                 likely_deletion_stubs += 1;
+            } else if note.header.note_class.is_document() && !note.in_trash {
+                live_document_notes += 1;
             }
             if note.header.note_class.is_design() {
                 design_notes += 1;
@@ -203,7 +211,7 @@ impl EnumerationSummary {
             unresolved: en.unresolved,
             document_notes,
             likely_deletion_stubs,
-            live_document_notes: document_notes.saturating_sub(likely_deletion_stubs),
+            live_document_notes,
             design_notes,
             class_histogram,
             withheld_by_reason,
@@ -587,6 +595,20 @@ impl Database {
         Ok(Some((rrv_size, offsets)))
     }
 
+    /// IDs of the notes in the trash, from the list in the superblock.
+    fn notes_in_trash(&self) -> Option<Vec<u32>> {
+        const NOTE: usize = 8;
+        let copy = self.freshest_superblock().ok()??;
+        if copy.header.soft_deleted_entries == 0 {
+            return None;
+        }
+        let body = self.superblock_body(&copy).ok()?;
+        let layout = SuperblockLayout::new(&copy.header, body.len()).ok()?;
+        let entries = body.get(layout.trash)?.get(TRASH_HEADER_LEN..)?;
+        let ids = entries.chunks_exact(TRASH_ENTRY_LEN);
+        Some(ids.map(|e| u32_at(e, NOTE)).collect())
+    }
+
     /// The newest data RRV bucket as the superblock holds it, with the file
     /// offset it belongs to. Notes writes the bucket in the file only later, so
     /// there it can still consist of deletion marks.
@@ -650,6 +672,7 @@ impl Database {
             Ok(header) if header.rrv_identifier == expected => Ok(ResolvedNote {
                 rrv_identifier: expected,
                 file_offset,
+                in_trash: header.has_trash_flag(),
                 header,
                 slot_len,
             }),
@@ -678,6 +701,7 @@ impl Database {
             Ok(header) if header.rrv_identifier == expected => Ok(ResolvedNote {
                 rrv_identifier: expected,
                 file_offset,
+                in_trash: header.has_trash_flag(),
                 header,
                 slot_len,
             }),
@@ -856,6 +880,10 @@ impl Database {
                     resolved,
                 );
             }
+        }
+        let trash = self.notes_in_trash().unwrap_or_default();
+        for note in &mut out.notes {
+            note.in_trash |= trash.contains(&note.rrv_identifier);
         }
         Ok(out)
     }
@@ -1525,6 +1553,7 @@ mod tests {
             file_offset: 0,
             header: NoteHeader::parse_modern(&b).unwrap(),
             slot_len: Some(size),
+            in_trash: false,
         }
     }
 

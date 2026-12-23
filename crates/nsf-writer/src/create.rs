@@ -99,6 +99,9 @@ fn read_parent(db: &Database, id: u32) -> Result<(ResolvedNote, Record)> {
     if record.is_deleted() || note.header.is_likely_deletion_stub() {
         return Err(refuse("is deleted"));
     }
+    if record.is_in_trash() {
+        return Err(refuse("is in the trash"));
+    }
     let listed = read_id_table(&Image::new(db, None)?)?
         .into_iter()
         .any(|(more, first)| (first..=first + 4 * u32::from(more)).contains(&id));

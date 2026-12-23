@@ -27,7 +27,6 @@ This page lists what is not known about the format, what was not checked, and wh
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
 | Objects of views and folders (`$Collection`, `$ViewContainer`, `$FolderObject`, `$FolderIDTable`) | their types; where the pages of a view's index are | their contents | not copied; Notes creates them |
-| Notes in the trash (soft deletion) | 36 bytes for each at the end of the superblock body | what the bytes mean | the writer refuses such databases |
 
 ## Seen but not explained
 
@@ -61,6 +60,7 @@ Writing:
 - **Signed documents:** whether Notes still accepts the signature after a file was attached.
 - **Full-text index** and **unread marks** after changes.
 - **Databases with a raised limit for summary data** (16 MB according to HCL). The writer keeps to the lower limits.
+- **Expired notes in the trash:** when and how Notes removes them.
 - **Damaged superblocks:** how Notes falls back to an older copy.
 - **Dialog of the access control list** in the client. The list was checked through the Notes interface only.
 - **All single rights of the access control list.** Checked are creating, deleting, copying or replicating, and the kinds of
@@ -75,6 +75,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Evaluate formulas, text styles, links and sections when reading.
 - Write images, tables, links and colors in rich text; write MIME contents.
 - Compress attachments; remove single attachments.
+- Move notes to the trash, restore them, delete design elements in the trash.
 - Create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.
 - Maintain `$UpdatedBy` and `$Revisions`.

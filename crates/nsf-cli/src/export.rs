@@ -54,8 +54,9 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
 
     let mut documents = Vec::new();
     for note in &en.notes {
-        let live_document =
-            note.header.note_class.is_document() && !note.header.is_likely_deletion_stub();
+        let live_document = note.header.note_class.is_document()
+            && !note.header.is_likely_deletion_stub()
+            && !note.in_trash;
         if !all_notes && !live_document {
             continue;
         }

@@ -176,6 +176,11 @@ pub fn design_elements(db: &Database) -> Result<Vec<DesignElement>> {
     Ok(elements.collect())
 }
 
+/// Is the note deleted, or in the trash?
+fn is_deleted(note: &ResolvedNote) -> bool {
+    note.in_trash || note.header.status_flags & FLAG_DELETED != 0
+}
+
 fn element(db: &Database, bdb: &Bdb, note: &ResolvedNote) -> Option<DesignElement> {
     let class = note.header.note_class;
     let base = class.0 & !CLASS_DEFAULT;
@@ -185,7 +190,7 @@ fn element(db: &Database, bdb: &Bdb, note: &ResolvedNote) -> Option<DesignElemen
         NoteClass::FIELD,
         NoteClass::FILTER,
     ];
-    if note.header.status_flags & FLAG_DELETED != 0 || !known.contains(&base) {
+    if is_deleted(note) || !known.contains(&base) {
         return None;
     }
     let items = db.note_items(note);
@@ -484,8 +489,7 @@ fn transfer<'t>(
         if index.contains(&image.bytes, &originator[..16])? {
             let exists = |n: &ResolvedNote| {
                 let record = db.note_record(n).unwrap_or_default();
-                n.header.status_flags & FLAG_DELETED == 0
-                    && record.get(ORIGINATOR..ORIGINATOR + 16) == Some(&originator[..16])
+                !is_deleted(n) && record.get(ORIGINATOR..ORIGINATOR + 16) == Some(&originator[..16])
             };
             if replica && here.notes.values().any(exists) {
                 return Err(refuse(&copy.title, "the database has this design element"));
@@ -500,8 +504,7 @@ fn transfer<'t>(
             let place = HEADER_DEFAULTS + 4 * place;
             // Notes leaves the ID of a deleted element there.
             let current = u32_of(&image.bytes, place);
-            let deleted = |n: &ResolvedNote| n.header.status_flags & FLAG_DELETED != 0;
-            if current == 0 || here.notes.get(&current).is_some_and(deleted) {
+            if current == 0 || here.notes.get(&current).is_some_and(is_deleted) {
                 put_u32(&mut image.bytes, place, id);
             } else {
                 class &= !CLASS_DEFAULT;

@@ -60,6 +60,8 @@ const STUB: usize = 64;
 /// Note flags of a deleted note, and of one whose responses are still listed.
 const FLAGS_DELETED: usize = 0x0003;
 const FLAG_DELETED: usize = 0x0001;
+/// The note is complete, but in the trash.
+const FLAG_IN_TRASH: usize = 0x8000;
 const FLAG_HAS_RESPONSES: usize = 0x0040;
 /// Kinds of objects that belong to a note: attached files, the documents that an
 /// agent has done, and what is known of its last run.
@@ -281,6 +283,10 @@ impl Record {
                 && object.starts_with(&non_summary)
         };
         record.spare = record.spare / 4 * 4;
+        if note.in_trash {
+            let flags = u16_of(&record.header, NOTE_FLAGS) | FLAG_DELETED | FLAG_IN_TRASH;
+            put_u16(&mut record.header, NOTE_FLAGS, flags, "flags")?;
+        }
         same.then_some(record).ok_or_else(unknown)
     }
 
@@ -367,7 +373,21 @@ impl Record {
     }
 
     pub(crate) fn is_deleted(&self) -> bool {
-        self.items.is_empty() && u16_of(&self.header, NOTE_FLAGS) & FLAG_DELETED != 0
+        let flags = u16_of(&self.header, NOTE_FLAGS);
+        self.items.is_empty() && flags & FLAG_DELETED != 0 && !self.is_in_trash()
+    }
+
+    pub(crate) fn is_in_trash(&self) -> bool {
+        let flags = FLAG_DELETED | FLAG_IN_TRASH;
+        u16_of(&self.header, NOTE_FLAGS) & flags == flags
+    }
+
+    /// Notes does not save documents in the trash either.
+    pub(crate) fn check_not_in_trash(&self, field: &str) -> Result<()> {
+        if self.is_in_trash() {
+            return Err(refuse(field, "the note is in the trash"));
+        }
+        Ok(())
     }
 
     /// Make this a response of another note, and give it responses.
@@ -415,6 +435,16 @@ impl Record {
 
     pub(crate) fn has_responses(&self) -> bool {
         !self.responses.is_empty()
+    }
+
+    /// Notes counts a change of the list of responses without a new sequence
+    /// number, but not in the trash.
+    pub(crate) fn count_change(&mut self) -> Result<()> {
+        if self.header.len() != NOTE_HEADER || self.is_in_trash() {
+            return Ok(());
+        }
+        let version = u16_of(&self.header, VERSION).wrapping_add(1) & 0xFFFF;
+        put_u16(&mut self.header, VERSION, version, "version")
     }
 
     /// Remove a note from the list of responses, and return whether it was there.

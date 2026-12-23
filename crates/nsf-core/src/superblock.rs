@@ -110,6 +110,8 @@ const SUMMARY_PAGE_ENTRY_LEN: usize = 14;
 const SUMMARY_PAGE_LEN: usize = 8192;
 const NON_SUMMARY_MAP_LEN: usize = 8198;
 const BITMAP_DESCRIPTOR_LEN: usize = 20;
+pub const TRASH_HEADER_LEN: usize = 12;
+pub const TRASH_ENTRY_LEN: usize = 24;
 
 /// Length of a page of the summary bucket map in the file.
 pub const SUMMARY_MAP_PAGE_LEN: usize = SUMMARY_PAGE_LEN;
@@ -149,6 +151,8 @@ pub struct SuperblockLayout {
     pub modified_note_log: std::ops::Range<usize>,
     /// List of the folders; empty if the database never had one.
     pub folder_directory: std::ops::Range<usize>,
+    /// Header and one entry for each note in the trash; empty if there is none.
+    pub trash: std::ops::Range<usize>,
 }
 
 impl SuperblockLayout {
@@ -165,7 +169,14 @@ impl SuperblockLayout {
         let bitmap = rrv.saturating_add(header.bitmap_size as usize);
         let log = bitmap.saturating_add(header.data_note_identifier_table_size as usize);
         let log_end = log.saturating_add(header.modified_note_log_size as usize);
-        let end = log_end.saturating_add(header.folder_directory_object_size as usize);
+        let folders_end = log_end.saturating_add(header.folder_directory_object_size as usize);
+        let trash = match header.soft_deleted_entries as usize {
+            0 => 0,
+            n => n
+                .saturating_mul(TRASH_ENTRY_LEN)
+                .saturating_add(TRASH_HEADER_LEN),
+        };
+        let end = folders_end.saturating_add(trash);
         if end != body_len {
             return Err(Error::BadField {
                 structure: "superblock body",
@@ -179,7 +190,8 @@ impl SuperblockLayout {
             rrv_bucket: descriptors..rrv,
             bitmap: rrv..bitmap,
             modified_note_log: log..log_end,
-            folder_directory: log_end..end,
+            folder_directory: log_end..folders_end,
+            trash: folders_end..end,
         })
     }
 
@@ -308,6 +320,12 @@ mod tests {
         body[8206] = 7;
         assert_eq!(layout.bitmap_offsets(&body), [0x700]);
         assert!(SuperblockLayout::new(&header, 16_437).is_err());
+        header.soft_deleted_entries = 2;
+        let layout = SuperblockLayout::new(&header, 16_496).unwrap();
+        assert_eq!(layout.trash, 16_436..16_496);
+        header.soft_deleted_entries = u32::MAX;
+        assert!(SuperblockLayout::new(&header, 16_436).is_err());
+        header.soft_deleted_entries = 0;
         header.number_of_bitmaps = u32::MAX;
         header.bitmap_size = u32::MAX;
         assert!(SuperblockLayout::new(&header, 16_436).is_err());

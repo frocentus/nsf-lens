@@ -5,11 +5,14 @@
 //! and deletes the document there as well. Notes removes stubs when they are
 //! older than the cutoff interval of the database.
 
-use nsf_core::{Bdb, Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate};
+use nsf_core::{
+    Bdb, Database, Error, FieldKind, NoteClass, ResolvedNote, Result, SuperblockLayout, Timedate,
+    TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
+};
 
 use crate::create::remove_from_id_table;
 use crate::edit::{
-    advance_time, check_version, damaged, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
+    advance_time, check_version, damaged, put_u32, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::{view_pages, IdIndex};
 use crate::pages::PAGE;
@@ -20,6 +23,9 @@ const FREED_ENTRY: (u32, u32) = (0x7FFF_FFFF, 0);
 const OBJECT_SIGNATURE: [u8; 2] = [0x1B, 0x00];
 pub(crate) const LOG_DELETED: u8 = 0x01;
 const LOG_HAS_RESPONSES: u8 = 0x08;
+const LOG_FROM_TRASH: u8 = 0x80;
+/// Place of the note ID in an entry of the trash, after the time of deletion.
+const TRASH_NOTE: usize = 8;
 
 fn refuse(id: u32, detail: &str) -> Error {
     Error::Unsupported {
@@ -33,6 +39,9 @@ fn refuse(id: u32, detail: &str) -> Error {
 /// Long values and attached files are removed with it, and their space can be
 /// used again. Responses stay, as in Notes: the stub keeps the list of them
 /// until the last one is deleted as well.
+///
+/// The document never goes to the trash (soft deletion), and one that is there
+/// is deleted for good.
 ///
 /// The contents are not erased everywhere: older copies of the record may stay
 /// in unused parts of the file until Notes compacts it.
@@ -61,6 +70,12 @@ pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result
         ));
     }
 
+    let from_trash = if record.is_in_trash() {
+        remove_from_trash(&mut image, note_id)?;
+        LOG_FROM_TRASH
+    } else {
+        0
+    };
     let files = record.files()?;
     if !files.is_empty() && shares_files(db, &notes, note_id, &files)? {
         return Err(refuse(note_id, "shares an attached file with another note"));
@@ -71,6 +86,7 @@ pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result
     record.delete(&mut image, deleted)?;
     let mut parent = record.parent().filter(|_| !record.has_responses());
     let kind = LOG_DELETED
+        | from_trash
         | if record.has_responses() {
             LOG_HAS_RESPONSES
         } else {
@@ -96,12 +112,43 @@ pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result
         let bytes = if record.is_deleted() {
             record.stub()?
         } else {
+            record.count_change()?;
             record.write(&mut image)?
         };
         image.store_record(id, &bytes)?;
         child = id;
     }
     image.finish()
+}
+
+/// Take a note off the list of notes in the trash.
+fn remove_from_trash(image: &mut Image<'_>, id: u32) -> Result<()> {
+    let list = image.layout.trash.clone();
+    let count = image.superblock.header.soft_deleted_entries;
+    let unknown = || {
+        refuse(
+            id,
+            "is in the trash, and the list of these notes is unknown",
+        )
+    };
+    let trash = &image.body[list.clone()];
+    if count == 0 || [0, 4, 8].map(|at| u32_of(trash, at)) != [1, count, 0] {
+        return Err(unknown());
+    }
+    let mut entries = trash[TRASH_HEADER_LEN..].chunks_exact(TRASH_ENTRY_LEN);
+    let at = entries.position(|e| u32_of(e, TRASH_NOTE) == id);
+    let at = list.start + TRASH_HEADER_LEN + at.ok_or_else(unknown)? * TRASH_ENTRY_LEN;
+    put_u32(&mut image.body, list.start + 4, count - 1);
+    image.body.drain(at..at + TRASH_ENTRY_LEN);
+    if count == 1 {
+        image.body.truncate(list.start);
+    }
+    let header = &mut image.superblock.header;
+    header.soft_deleted_entries -= 1;
+    header.uncompressed_size = image.body.len() as u32;
+    image.layout = SuperblockLayout::new(header, image.body.len())?;
+    image.body_changed = true;
+    Ok(())
 }
 
 fn shares_files(db: &Database, notes: &[ResolvedNote], owner: u32, files: &[u32]) -> Result<bool> {
@@ -276,6 +323,7 @@ mod tests {
         let image = relate(&image, middle, top, &[leaf]);
         let image = relate(&image, leaf, middle, &[]);
         let image = relate(&image, other, top, &[]);
+        let live = image.clone();
         let responses = |image: &[u8], id| {
             let record = record(&open(image), id);
             assert!(note(&open(image), id).header.is_likely_deletion_stub());
@@ -296,6 +344,10 @@ mod tests {
         for id in ids {
             assert_eq!(responses(&all, id), []);
         }
+        // The change is counted in a parent that is not deleted.
+        let after = delete_document(&open(&live), leaf, TIME).unwrap();
+        let version = |image: &[u8]| record(&open(image), middle)[84];
+        assert_eq!(version(&after), version(&live) + 1);
         // A parent that does not list its response is not understood.
         let (image, ids) = seed(2);
         let image = relate(&image, ids[1], ids[0], &[]);
@@ -380,6 +432,109 @@ mod tests {
             if let Ok(db) = Database::open(&raw) {
                 let _ = delete_document(&db, ids[0], TIME);
             }
+        }
+    }
+
+    /// Move a document to the trash, as Notes does.
+    fn to_trash(image: &[u8], id: u32) -> Vec<u8> {
+        let db = open(image);
+        let mut copy = Image::new(&db, None).unwrap();
+        let mut bytes = record(&db, id);
+        bytes[38] |= 0x01;
+        bytes[39] |= 0x80;
+        copy.store_record(id, &bytes).unwrap();
+        let start = copy.layout.trash.start;
+        let header = &mut copy.superblock.header;
+        header.soft_deleted_entries += 1;
+        if header.soft_deleted_entries == 1 {
+            copy.body.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        put_u32(&mut copy.body, start + 4, header.soft_deleted_entries);
+        copy.body.extend(&bytes[42..50]);
+        copy.body.extend(id.to_le_bytes());
+        copy.body.extend(&bytes[30..38]);
+        copy.body.extend(&bytes[26..30]);
+        header.uncompressed_size = copy.body.len() as u32;
+        copy.layout = SuperblockLayout::new(header, copy.body.len()).unwrap();
+        copy.body_changed = true;
+        copy.finish().unwrap()
+    }
+
+    /// The IDs in the trash.
+    fn trash(image: &[u8]) -> Vec<u32> {
+        let db = open(image);
+        let image = Image::new(&db, None).unwrap();
+        let list = &image.body[image.layout.trash.clone()];
+        if list.is_empty() {
+            return Vec::new();
+        }
+        let entries = list[TRASH_HEADER_LEN..].chunks_exact(TRASH_ENTRY_LEN);
+        assert_eq!(u32_of(list, 4) as usize, entries.len());
+        entries.map(|e| u32_of(e, 8)).collect()
+    }
+
+    #[test]
+    fn documents_in_the_trash_can_only_be_deleted_for_good() {
+        let (image, ids) = seed(4);
+        let image = ids[..3].iter().fold(image, |i, &id| to_trash(&i, id));
+        assert_eq!(trash(&image), ids[..3]);
+        let db = open(&image);
+        assert!(note(&db, ids[0]).in_trash && !note(&db, ids[3]).in_trash);
+        // Notes can lose the flag when it compacts. The list still counts.
+        let mut copy = Image::new(&db, None).unwrap();
+        let mut bytes = record(&db, ids[0]);
+        bytes[38] &= !0x01;
+        bytes[39] &= !0x80;
+        copy.store_record(ids[0], &bytes).unwrap();
+        let image = copy.finish().unwrap();
+        let db = open(&image);
+        assert!(note(&db, ids[0]).in_trash);
+
+        // Other documents can be changed and added.
+        let value = FieldValue::Text("neu");
+        let changed = set_field(&db, ids[3], "Form", value, Some(TIME)).unwrap();
+        assert_eq!(trash(&changed), ids[..3]);
+        let new = create_document(&db, &[("Form", value)], TIME).unwrap();
+        assert_eq!(trash(&new.image), ids[..3]);
+        assert_eq!(record(&open(&new.image), ids[1]), record(&db, ids[1]));
+
+        let file = crate::NewFile {
+            name: "a.txt",
+            data: b"a",
+            created: TIME,
+            modified: TIME,
+        };
+        assert!(set_field(&db, ids[0], "Form", value, Some(TIME)).is_err());
+        assert!(add_field(&db, ids[0], "Neu", value, Some(TIME)).is_err());
+        assert!(crate::attach_file(&db, ids[0], file, None, Some(TIME)).is_err());
+        assert!(crate::create_response(&db, ids[0], &[("Form", value)], TIME).is_err());
+
+        // Middle, last and only one.
+        let mut image = image;
+        for (id, left) in [(1, vec![0, 2]), (2, vec![0]), (0, vec![])] {
+            image = delete_document(&open(&image), ids[id], TIME).unwrap();
+            let left: Vec<u32> = left.into_iter().map(|i: usize| ids[i]).collect();
+            assert_eq!(trash(&image), left);
+            let stub = note(&open(&image), ids[id]);
+            assert!(stub.header.is_likely_deletion_stub() && !stub.in_trash);
+            assert!(!listed(&image, ids[id]));
+            assert!(delete_document(&open(&image), ids[id], TIME).is_err());
+        }
+        let db = open(&image);
+        assert!(Image::new(&db, None).unwrap().layout.trash.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_list_of_the_trash_is_refused() {
+        let (image, ids) = seed(2);
+        let image = to_trash(&image, ids[0]);
+        let db = open(&image);
+        for (at, value) in [(0, 2), (4, 0), (8, 1), (TRASH_HEADER_LEN + 8, ids[1])] {
+            let mut copy = Image::new(&db, None).unwrap();
+            let start = copy.layout.trash.start;
+            remove_from_trash(&mut copy, ids[1]).unwrap_err();
+            put_u32(&mut copy.body, start + at, value);
+            remove_from_trash(&mut copy, ids[0]).unwrap_err();
         }
     }
 

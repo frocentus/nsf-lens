@@ -53,5 +53,6 @@ pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, R
 pub use superblock::{
     swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,
     SuperblockFooter, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_SIGNATURE,
+    TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};

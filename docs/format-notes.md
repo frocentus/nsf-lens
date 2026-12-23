@@ -61,8 +61,7 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 - Layout of the superblock body: summary map (14 bytes per map page, then 8192 bytes for the
   last page), non-summary map (8198, if present), one descriptor per bitmap (20), current copy
   of the data RRV bucket, last bitmap, `data_note_identifier_table`, log of changed notes,
-  folder directory, 36 bytes per note in the trash. The sizes are in the superblock header, the number of notes in the
-  trash at +78.
+  folder directory, [list of the trash](#trash). The sizes are in the superblock header.
 - Folder directory: `F1 F1 01 00`, `u32` count, then 26 bytes per folder: universal ID (16), a TIMEDATE that is zero until
   the folder is used, and `u16` flags (0 or 2). It has room for a multiple of 39 entries (8 + 1014 × n bytes). It is
   missing as long as the database had no folder, and is empty after `nfixup` and `ncompact`; Notes enters folders
@@ -438,6 +437,25 @@ Deleted design elements leave the same stub of 64 bytes:
   the [universal ID index](#universal-id-index). The size of each page is at +4 of the page: 8 KB or 32 KB.
 - A folder is taken off the folder directory; the entries after it move up.
 - The index of names loses the names of the element.
+
+### Trash
+
+With the database option for soft deletion (49), bit `0x02` at `0x2CA` in the file header, Notes moves deleted notes to the
+trash first.
+
+- The note keeps all its contents. Sequence number and times change as with every deletion, and the flags (+38) get
+  `0x8001`. It stays in `data_note_identifier_table` and in the list of its parent document. In the universal ID index, its
+  note ID gets the bit `0x80000000`.
+- The log of changed notes gets an entry of kind `01` for documents or `11` for design elements, with `01` in the byte after
+  the kind.
+- The list of the trash is at the end of the superblock body, and is missing if the trash is empty: `u32` 1, `u32` count,
+  `u32` 0, then 24 bytes per note: modification time (8), note ID, sequence time (8), sequence number. The count is also at
+  +78 of the superblock header.
+- **The list decides, not the flag:** after `ncompact`, a document with responses had lost the flags `0x8001`. Notes still
+  treated it as deleted.
+- Restored notes (`@UndeleteDocument`) leave the list and lose the flags. The sequence number goes up by 1.
+- Notes that are deleted for good leave the list and become a [stub](#deletion-stubs). The kind in the log has the bit
+  `0x80` in addition. This happens to all of them when the option is switched off.
 
 ## Compressed values
 

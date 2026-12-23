@@ -100,6 +100,12 @@ Further checks:
   of ten files are byte-identical with those that Notes stores for the same files.
 - **Deleting:** in 16 cases the deletion stubs, lists, IDs, free pages and counters are the same as after deleting in
   Notes.
+- **Trash:** in six cases, documents in the trash were deleted for good by Notes and by the writer, with and without
+  responses. Stubs, log, free pages and the list of the trash are the same except for the times. One difference: if the
+  parent document is in the trash too, Notes leaves the deleted response in its list, and the writer removes it.
+- **Changes in databases with a filled trash:** the trash stays as it was after 300 new and 100 deleted documents, a changed
+  field, an attached file and a design refresh. Notes then restores documents from it, deletes others for good and adds new
+  ones. `nfixup` and `ncompact` report nothing. A deletion from the trash arrives in another replica.
 - **Responses:** the record of the parent document is the same as in Notes, except for unused bytes at its end.
 - **Working on in Notes:** creating, changing, responding to and deleting documents, adding and removing files.
 - **Replication:** changes, deletions, files and responses arrive in the other replica.
@@ -217,7 +223,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 150 tests pass, `clippy` has no warnings.
+- 152 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

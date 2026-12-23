@@ -260,6 +260,7 @@ pub fn set_field(
     let modified = modified.map(|t| with_zone(db, t));
     let note = find_note(db, rrv_identifier, field)?;
     let mut record = Record::read(db, &note, field)?;
+    record.check_not_in_trash(field)?;
     record.touch(modified);
     record.set_value(field, value)?;
     store(Image::new(db, modified)?, &note, record)
@@ -285,6 +286,7 @@ pub fn add_field(
     let modified = modified.map(|t| with_zone(db, t));
     let note = find_note(db, rrv_identifier, field)?;
     let mut record = Record::read(db, &note, field)?;
+    record.check_not_in_trash(field)?;
     if record.has(|name| fold(name) == fold(field)) {
         return Err(refuse(field, "is already in this note"));
     }

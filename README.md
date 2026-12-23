@@ -104,7 +104,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Print the note ID and universal ID of all documents
     for note in db.enumerate_notes()?.notes {
-        if note.header.note_class.is_document() && !note.header.is_likely_deletion_stub() {
+        let deleted = note.in_trash || note.header.is_likely_deletion_stub();
+        if note.header.note_class.is_document() && !deleted {
             println!("{:X} {}", note.rrv_identifier, note.header.unid_hex());
         }
     }

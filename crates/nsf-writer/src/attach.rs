@@ -70,6 +70,7 @@ pub fn attach_file(
         return Err(refuse(FILE, format!("note {note_id:X} is not a document")));
     }
     let mut record = Record::read(db, &note, FILE)?;
+    record.check_not_in_trash(FILE)?;
     if record.has(|name| name == "$Seal") {
         return Err(refuse(FILE, "the document is encrypted"));
     }

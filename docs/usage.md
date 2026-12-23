@@ -46,7 +46,8 @@ nsf-lens show database.nsf 0x8FA --full-body --max-chars 0
 nsf-lens export database.nsf --output documents.json
 ```
 
-This exports all documents that are not deleted. `--all-notes` adds design elements and deletion stubs.
+This exports all documents that are not deleted and not in the trash. `--all-notes` adds these, design elements and
+deletion stubs. `nsf-lens notes` marks what is in the trash with `TRASH`.
 Rich text is listed per field under the key `rich_text`.
 
 ### Save attachments, images and MIME parts
@@ -250,6 +251,8 @@ cargo run --release -p nsf-writer --example delete_document -- source.nsf new.ns
 Documents are deleted for good, including their attachments. What remains is a deletion stub, with which
 replication deletes the document in other replicas as well. Responses to the document stay, as in Notes.
 
+A document never goes to the trash of the database (soft deletion). One that is already there is deleted for good.
+
 ## Limits when reading
 
 - **Encryption:** encrypted attachments and MIME parts are reported as such but not read. For an encrypted database,
@@ -290,8 +293,8 @@ The writer refuses with an error message what it cannot handle safely.
 - **Responses:** an existing document cannot be turned into a response later. Fields of the parent document
   are not copied.
 - **Design elements** cannot get responses. **Profile documents** can neither be deleted nor get responses.
-- **Trash:** databases with documents or design elements in the trash (soft deletion) are refused. Deleted notes never go
-  to the trash, even if the database has one.
+- **Trash:** documents in the trash (soft deletion) can only be deleted for good, design elements not even that. Restoring
+  and moving to the trash are not implemented.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
 - **New databases** have no forms, views, agents or access control list. Design elements can only be copied from another
   database. A title can have at most 96 bytes.

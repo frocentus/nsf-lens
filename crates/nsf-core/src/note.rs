@@ -94,6 +94,7 @@ pub struct NoteHeader {
 
 /// Flag of a deleted note.
 const NOTE_DELETED: u16 = 0x0001;
+const NOTE_IN_TRASH: u16 = 0x8000;
 
 impl NoteHeader {
     pub fn parse_modern(bytes: &[u8]) -> Result<Self> {
@@ -177,6 +178,12 @@ impl NoteHeader {
         )
     }
 
+    /// See [`crate::ResolvedNote::in_trash`].
+    pub(crate) fn has_trash_flag(&self) -> bool {
+        let flags = NOTE_DELETED | NOTE_IN_TRASH;
+        self.status_flags & flags == flags
+    }
+
     /// A 64-byte DOCUMENT-class header with no items and no non-summary data
     /// is the shape Notes uses for a deletion stub. The stub of a document with
     /// responses keeps the full header and their list; there a flag tells that
@@ -185,6 +192,7 @@ impl NoteHeader {
     /// document.
     pub fn is_likely_deletion_stub(&self) -> bool {
         self.note_class.is_document()
+            && !self.has_trash_flag()
             && (self.header_len == NOTE_HEADER_SHORT_LEN as u16
                 || self.status_flags & NOTE_DELETED != 0)
             && self.number_of_note_items == 0
@@ -234,6 +242,12 @@ mod tests {
         assert!(!NoteHeader::parse_modern(&buf)
             .unwrap()
             .is_likely_deletion_stub());
+        for (flags, trash) in [(0xA027u16, true), (0x0043, false), (0x8026, false)] {
+            buf[38..40].copy_from_slice(&flags.to_le_bytes());
+            let header = NoteHeader::parse_modern(&buf).unwrap();
+            assert_eq!(header.has_trash_flag(), trash);
+            assert_eq!(header.is_likely_deletion_stub(), flags == 0x0043);
+        }
     }
 
     #[test]

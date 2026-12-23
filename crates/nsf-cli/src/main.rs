@@ -234,6 +234,7 @@ fn run(cli: Cli) -> Result<(), String> {
                             "items_read": walk.items.len(),
                             "header_count_adjusted": walk.header_count_adjusted,
                             "likely_deletion_stub": n.header.is_likely_deletion_stub(),
+                            "in_trash": n.in_trash,
                             "modified": time_json(n.header.modification_time),
                             "created": n.header.creation_time.and_then(time_json),
                             "form": field_value(&db, bdb.as_ref(), n, "Form"),
@@ -276,6 +277,8 @@ fn run(cli: Cli) -> Result<(), String> {
                         n.file_offset,
                         if n.header.is_likely_deletion_stub() {
                             "DOCUMENT*"
+                        } else if n.in_trash {
+                            "TRASH"
                         } else {
                             n.header.note_class.name()
                         },
