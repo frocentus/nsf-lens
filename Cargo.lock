@@ -183,6 +183,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "nsf-core",
+ "nsf-writer",
  "serde",
  "serde_json",
  "sha2",

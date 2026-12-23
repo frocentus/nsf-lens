@@ -52,6 +52,8 @@ The databases are not part of the repository. This page only contains counts.
 - Five pictures in three mails, made by Notes, are in the page byte by byte and at the right place: by content ID, by address
   (`Content-Location`), as a background, without a reference, and one of 330 KB. In the browser, a script in a mail did not
   run, and a picture from the internet was not loaded.
+- With `html --attachments`, 93 files from four databases are the same (name and SHA-256) as with `attachments`. All 150
+  links to them, 57 of these in rich text, lead to the right place. 18 encrypted files are reported on the pages.
 - All 3,248 links between the pages of the client help lead to a page that exists.
 - Another 513 images are in items that the DXL comparison does not cover. Their records are byte-identical with Notes.
 - Known contents: 51 attached files from 0 bytes to 3 MB, 32 MIME parts, 20 mail texts in three character sets and ten rich
@@ -250,7 +252,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 185 tests pass, `clippy` has no warnings.
+- 187 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

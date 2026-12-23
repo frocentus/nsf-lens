@@ -74,6 +74,14 @@ pub const RICH_TEXT_CSS: &str = "\
 .rt .missing{color:#808080;font-style:italic}\
 .rt [hidden]{display:none}";
 
+/// Something in a rich text that can lead to an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reference<'a> {
+    Link(&'a LinkTarget),
+    /// An attached file, by the name of its [`crate::FileObject`].
+    File(&'a str),
+}
+
 /// One rich text field as HTML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RichTextHtml {
@@ -166,8 +174,8 @@ pub(crate) fn font_names(value: &[u8]) -> HashMap<u8, String> {
 pub(crate) struct Context<'a> {
     pub targets: &'a [LinkTarget],
     pub fonts: &'a HashMap<u8, String>,
-    /// The address for a link inside of the output, if there is one.
-    pub resolve: &'a dyn Fn(&LinkTarget) -> Option<String>,
+    /// The address to use instead of the usual one, if there is one.
+    pub resolve: &'a dyn Fn(Reference<'_>) -> Option<String>,
 }
 
 /// The items of one field as HTML, and the number of unread bytes.
@@ -388,8 +396,9 @@ struct Wrap {
 enum Hotspot {
     /// Has an element in `wraps`.
     Wrapped,
-    /// A link to a file; its graphics are only an icon.
-    File,
+    /// A file; its graphics are only an icon. `true` if it has an element in
+    /// `wraps`.
+    File(bool),
     /// `true` as soon as its title was found.
     Section(bool),
     Other,
@@ -733,7 +742,7 @@ impl Renderer<'_> {
     }
 
     fn link_element(&self, target: &LinkTarget) -> String {
-        let address = (self.context.resolve)(target).or_else(|| match target {
+        let address = (self.context.resolve)(Reference::Link(target)).or_else(|| match target {
             LinkTarget::Url { url } => safe_url(url),
             LinkTarget::Notes {
                 database,
@@ -781,8 +790,14 @@ impl Renderer<'_> {
                 Hotspot::Other
             }
             4 => {
+                let name = decode_lmbcs(until_nul(data.unwrap_or_default()));
+                let address = (self.context.resolve)(Reference::File(&name));
+                if let Some(address) = &address {
+                    let begin = format!("<a href=\"{}\">", escape_html(address));
+                    self.begin_wrap(begin, "</a>");
+                }
                 self.inline("\u{1F4CE} ");
-                Hotspot::File
+                Hotspot::File(address.is_some())
             }
             7 | 12 | 13 => Hotspot::Section(false),
             _ => Hotspot::Other,
@@ -792,7 +807,7 @@ impl Renderer<'_> {
 
     fn end_hotspot(&mut self) {
         match self.hotspots.pop() {
-            Some(Hotspot::Wrapped) => {
+            Some(Hotspot::Wrapped | Hotspot::File(true)) => {
                 if let (Some(wrap), Some(paragraph)) = (self.wraps.pop(), &mut self.paragraph) {
                     paragraph.html.push_str(wrap.end);
                 }
@@ -855,7 +870,7 @@ impl Renderer<'_> {
             }
             next += 1;
         }
-        let is_icon = self.hotspots.contains(&Hotspot::File);
+        let is_icon = self.hotspots.iter().any(|h| matches!(h, Hotspot::File(_)));
         let Some(header) = record(next).filter(|r| r.signature == IMAGE_HEADER) else {
             // A graphic without a picture is only a frame.
             let old = record(next).is_some_and(|r| r.signature == BITMAP);
@@ -1233,10 +1248,11 @@ mod tests {
         let context = Context {
             targets,
             fonts: &fonts,
-            resolve: &|target| match target {
-                LinkTarget::Notes { document, .. } => {
+            resolve: &|reference| match reference {
+                Reference::Link(LinkTarget::Notes { document, .. }) => {
                     document.as_ref().map(|d| format!("{d}.html"))
                 }
+                Reference::File(name) => (name == "a\"b.txt").then(|| format!("files/{name}")),
                 _ => None,
             },
         };
@@ -1450,6 +1466,27 @@ mod tests {
             html(&records),
             "<div><span class=\"popup\" title=\"more &quot;text&quot;\">word</span></div>"
         );
+    }
+
+    #[test]
+    fn a_file_is_a_link_if_it_has_an_address() {
+        let file = |name: &[u8]| {
+            let mut data = vec![4, 0, 9, 0, 0, 0, name.len() as u8, 0];
+            data.extend(name);
+            let records = [
+                paragraph(),
+                word(OLD_HOTSPOT, &data),
+                plain("text"),
+                byte(0xAA, &[]),
+                plain("after"),
+            ];
+            html(&records)
+        };
+        assert_eq!(
+            file(b"a\"b.txt\0shown\0"),
+            "<div><a href=\"files/a&quot;b.txt\">\u{1F4CE} text</a>after</div>"
+        );
+        assert_eq!(file(b"other\0"), "<div>\u{1F4CE} textafter</div>");
     }
 
     #[test]

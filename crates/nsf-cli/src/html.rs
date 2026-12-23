@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use nsf_core::{
-    escape_html, Database, FieldKind, FileObject, ItemWalkStop, LinkTarget, MimeSource,
+    escape_html, Database, FieldKind, FileObject, ItemWalkStop, LinkTarget, MimeSource, Reference,
     ResolvedNote, UnreachedReason, ITEM_SEALED, RICH_TEXT_CSS,
 };
 
@@ -32,10 +32,17 @@ pub struct Summary {
     pub pages: usize,
     /// Pages of documents that could not be read completely.
     pub incomplete: usize,
+    pub files: usize,
 }
 
 /// Write the documents, or only the note `only`, to a new or empty directory.
-pub fn write_pages(db: &Database, only: Option<u32>, dir: &Path) -> Result<Summary, String> {
+/// With `save_files` the attached files are saved in directories below `files`.
+pub fn write_pages(
+    db: &Database,
+    only: Option<u32>,
+    save_files: bool,
+    dir: &Path,
+) -> Result<Summary, String> {
     let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
     let chosen = |n: &&ResolvedNote| match only {
         Some(id) => n.rrv_identifier == id,
@@ -54,7 +61,7 @@ pub fn write_pages(db: &Database, only: Option<u32>, dir: &Path) -> Result<Summa
         .iter()
         .map(|n| (n.header.unid_hex(), file_name(n)))
         .collect();
-    let resolve = |target: &LinkTarget| match target {
+    let page_of = |target: &LinkTarget| match target {
         LinkTarget::Notes {
             database: found,
             document: Some(document),
@@ -65,10 +72,11 @@ pub fn write_pages(db: &Database, only: Option<u32>, dir: &Path) -> Result<Summa
     let mut summary = Summary::default();
     let mut rows = String::new();
     for note in notes {
-        let page = Page::read(db, note, &resolve)?;
+        let page = Page::read(db, note, &page_of, save_files.then_some(dir))?;
         write(&dir.join(file_name(note)), &page.html)?;
         summary.pages += 1;
         summary.incomplete += usize::from(page.incomplete);
+        summary.files += page.saved;
         let _ = writeln!(
             rows,
             "<tr><td><a href=\"{}\">{}</a></td><td>{}</td><td class=\"date\">{}</td></tr>",
@@ -126,13 +134,91 @@ struct Page {
     modified: String,
     html: String,
     incomplete: bool,
+    /// Number of files that were saved.
+    saved: usize,
+}
+
+/// An attached file, as it is listed on the page.
+struct Attached {
+    name: String,
+    size: Option<usize>,
+    /// Address of the saved file, or why there is none.
+    saved: Option<Result<String, String>>,
+}
+
+impl Attached {
+    /// Save the file for a note below `dir`, if there is one.
+    fn new(
+        note: &ResolvedNote,
+        dir: Option<&Path>,
+        name: String,
+        size: Option<usize>,
+        read: impl FnOnce() -> Result<Vec<u8>, String>,
+    ) -> Result<Self, String> {
+        let mut out = Self {
+            name,
+            size,
+            saved: None,
+        };
+        if let Some(dir) = dir {
+            let folder = format!("{:X}", note.rrv_identifier);
+            out.saved = Some(match read() {
+                Ok(data) => {
+                    let dir = dir.join("files").join(&folder);
+                    let name = attachments::save(&dir, &out.name, &data)?;
+                    out.size = Some(data.len());
+                    Ok(format!("files/{folder}/{}", percent_encoded(&name)))
+                }
+                Err(error) => Err(error),
+            });
+        }
+        Ok(out)
+    }
+
+    fn address(&self) -> Option<&String> {
+        self.saved.as_ref()?.as_ref().ok()
+    }
+
+    fn html(&self) -> String {
+        let name = escape_html(&self.name);
+        let size = self
+            .size
+            .map_or("not readable".into(), |n| format!("{n} bytes"));
+        match &self.saved {
+            None => format!("<li>{name} ({size})</li>"),
+            Some(Ok(address)) => {
+                format!(
+                    "<li><a href=\"{}\">{name}</a> ({size})</li>",
+                    escape_html(address)
+                )
+            }
+            Some(Err(error)) => {
+                let error = escape_html(error);
+                format!("<li>{name} <span class=\"warning\">not saved: {error}</span></li>")
+            }
+        }
+    }
+}
+
+/// A file name as a part of an address.
+fn percent_encoded(name: &str) -> String {
+    let mut out = String::new();
+    for &byte in name.as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte.into());
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 impl Page {
     fn read(
         db: &Database,
         note: &ResolvedNote,
-        resolve: &dyn Fn(&LinkTarget) -> Option<String>,
+        page_of: &dyn Fn(&LinkTarget) -> Option<String>,
+        save_to: Option<&Path>,
     ) -> Result<Self, String> {
         let names = db.bucket_descriptor_block().map_err(|e| e.to_string())?;
         let names = names.ok_or("database has no readable BDB")?;
@@ -194,7 +280,25 @@ impl Page {
             let names = escape_html(&names);
             let _ = writeln!(body, "<p class=\"warning\">Encrypted fields: {names}</p>");
         }
-        let rich = db.rich_text_html(note, resolve);
+        let mime = db.mime_content(note);
+        // Large parts of a mail are stored as files, under a name of their own.
+        let is_part = |file: &FileObject| {
+            let mut sources = mime.entities.iter().map(|e| &e.source);
+            sources.any(|s| matches!(s, MimeSource::File(f) if f == file))
+        };
+        let mut files = Vec::new();
+        for file in db.file_objects(note).iter().filter(|f| !is_part(f)) {
+            let (name, size) = (file.name.clone(), Some(file.size as usize));
+            let read = || db.read_file_object(file).map_err(|e| e.to_string());
+            files.push(Attached::new(note, save_to, name, size, read)?);
+        }
+        let rich = db.rich_text_html(note, &|reference| match reference {
+            Reference::Link(target) => page_of(target),
+            Reference::File(name) => {
+                let file = files.iter().find(|f| f.name == name)?;
+                file.address().cloned()
+            }
+        });
         let shown = rich.iter().filter(|f| !f.item_name.starts_with('$'));
         for field in shown {
             let _ = writeln!(body, "<h2>{}</h2>", escape_html(&field.item_name));
@@ -216,7 +320,6 @@ impl Page {
                 closed_frame(source)
             );
         }
-        let mime = db.mime_content(note);
         let message = mail::render(&mime.entities, &|part| {
             db.read_mime_entity(part).map_err(|e| e.to_string())
         });
@@ -229,23 +332,17 @@ impl Page {
             incomplete = true;
             body.push_str("<p class=\"warning\">A part of the message could not be read.</p>\n");
         }
-        // Large parts of a mail are stored as files, under a name of their own.
-        let is_part = |file: &FileObject| {
-            let mut sources = mime.entities.iter().map(|e| &e.source);
-            sources.any(|s| matches!(s, MimeSource::File(f) if f == file))
-        };
-        let files = db.file_objects(note).into_iter().filter(|f| !is_part(f));
-        let mut files: Vec<_> = files.map(|f| (f.name, Some(f.size as usize))).collect();
-        files.extend(message.files.iter().map(|&(at, size)| {
-            let name = attachments::part_name(&mime.entities[at], at + 1);
-            (name, size)
-        }));
+        for &(at, size) in &message.files {
+            let part = &mime.entities[at];
+            let name = attachments::part_name(part, at + 1);
+            let read = || db.read_mime_entity(part).map_err(|e| e.to_string());
+            files.push(Attached::new(note, save_to, name, size, read)?);
+        }
         if !files.is_empty() {
             body.push_str("<h2>Attached files</h2>\n<ul>\n");
-            for (name, size) in files {
-                let name = escape_html(&name);
-                let size = size.map_or("not readable".into(), |n| format!("{n} bytes"));
-                let _ = writeln!(body, "<li>{name} ({size})</li>");
+            for file in &files {
+                incomplete |= matches!(file.saved, Some(Err(_)));
+                let _ = writeln!(body, "{}", file.html());
             }
             body.push_str("</ul>\n");
         }
@@ -261,6 +358,7 @@ impl Page {
             form,
             modified: minute(&note.header.modification_time.iso8601().unwrap_or_default()),
             incomplete,
+            saved: files.iter().filter(|f| f.address().is_some()).count(),
         })
     }
 }
@@ -285,5 +383,56 @@ mod tests {
         assert!(page.contains("<title>&lt;/title&gt;&lt;script&gt;</title>"));
         assert!(page.contains("content=\"default-src 'none';"));
         assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn saved_files_are_linked() -> Result<(), Box<dyn std::error::Error>> {
+        use nsf_writer::{attach_file, create_database, create_document, FieldValue, NewFile};
+
+        let now = nsf_writer::edit::now()?;
+        let image = create_database("Test", now)?;
+        let fields = [("Subject", FieldValue::Text("Files"))];
+        let created = create_document(&Database::open(&image)?, &fields, now)?;
+        let mut image = created.image;
+        for (name, data, field) in [
+            ("a #1 \u{e4}.txt", "one", Some("Body")),
+            ("index.html", "two", None),
+        ] {
+            let file = NewFile {
+                name,
+                data: data.as_bytes(),
+                created: now,
+                modified: now,
+            };
+            let db = Database::open(&image)?;
+            image = attach_file(&db, created.note_id, file, field, None)?;
+        }
+        let db = Database::open(&image)?;
+
+        // Next to the test program: security software may keep it out of %TEMP%.
+        let exe = std::env::current_exe()?;
+        let dir = exe.with_file_name(format!("nsf-lens-pages-{}", std::process::id()));
+        let summary = write_pages(&db, None, true, &dir)?;
+        assert_eq!(
+            (summary.pages, summary.files, summary.incomplete),
+            (1, 2, 0)
+        );
+        let folder = format!("{:X}", created.note_id);
+        let page = std::fs::read_to_string(dir.join(format!("{folder}.html")))?;
+        let address = format!("files/{folder}/a%20%231%20%C3%A4.txt");
+        assert_eq!(page.matches(&format!("<a href=\"{address}\">")).count(), 2);
+        assert!(page.contains(&format!(
+            "files/{folder}/index.html\">index.html</a> (3 bytes)"
+        )));
+        let saved = dir.join("files").join(folder);
+        assert_eq!(std::fs::read(saved.join("a #1 \u{e4}.txt"))?, b"one");
+        assert_eq!(std::fs::read(saved.join("index.html"))?, b"two");
+        std::fs::remove_dir_all(&dir)?;
+
+        let summary = write_pages(&db, None, false, &dir)?;
+        assert_eq!((summary.pages, summary.files), (1, 0));
+        assert!(!dir.join("files").exists());
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }

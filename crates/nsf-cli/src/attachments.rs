@@ -288,6 +288,13 @@ fn safe_name(name: &str) -> String {
     out
 }
 
+/// Save the contents of `name` in a directory; returns the name of the file.
+pub fn save(dir: &Path, name: &str, data: &[u8]) -> Result<String, String> {
+    let path = write_new(dir, &safe_name(name), data)?;
+    let name = path.file_name().unwrap_or_default();
+    Ok(name.to_string_lossy().into_owned())
+}
+
 /// Create a new file; a note can hold several files of the same name.
 fn write_new(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let error = |path: &Path, e| format!("cannot write {}: {e}", path.display());

@@ -23,7 +23,8 @@ use crate::superblock::{
     SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN,
 };
 use crate::{
-    html, Error, FieldKind, LinkTarget, MimeKind, MimeSource, Result, RichText, RichTextHtml,
+    html, Error, FieldKind, LinkTarget, MimeKind, MimeSource, Reference, Result, RichText,
+    RichTextHtml,
 };
 
 /// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
@@ -1318,13 +1319,14 @@ impl Database {
     /// The rich text fields of a note as HTML, to be shown with
     /// [`crate::RICH_TEXT_CSS`] inside of an element of the class `rt`.
     ///
-    /// `resolve` can give the address to use for a link. Without one, links to
-    /// notes get an address that opens them in the Notes client. Formulas are
+    /// `resolve` can give the address to use for a link or an attached file.
+    /// Without one, links to notes get an address that opens them in the Notes
+    /// client, and files are only named. Formulas are
     /// not evaluated, and the font table `$Fonts` is not returned as a field.
     pub fn rich_text_html(
         &self,
         note: &ResolvedNote,
-        resolve: &dyn Fn(&LinkTarget) -> Option<String>,
+        resolve: &dyn Fn(Reference<'_>) -> Option<String>,
     ) -> Vec<RichTextHtml> {
         self.with_rich_text(note, |parts| {
             let is_fonts = |f: &&RichTextParts<'_>| f.name.eq_ignore_ascii_case("$Fonts");

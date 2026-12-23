@@ -76,10 +76,10 @@ nsf-lens export database.nsf --output documents.json
 nsf-lens attachments database.nsf --extract attachments
 ```
 
-Write all documents as pages for the browser, then open `pages\index.html`:
+Write all documents with their attached files as pages for the browser, then open `pages\index.html`:
 
 ```powershell
-nsf-lens html database.nsf pages
+nsf-lens html database.nsf pages --attachments
 ```
 
 Create an empty database, and a document in it. The result is in `new.nsf`, the source stays unchanged:

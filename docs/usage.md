@@ -62,6 +62,7 @@ Rich text is listed per field under the key `rich_text`. Its `links` have the `t
 
 ```powershell
 nsf-lens html database.nsf pages
+nsf-lens html database.nsf pages --attachments
 nsf-lens html database.nsf page --note 0x8FA
 ```
 
@@ -71,13 +72,17 @@ This writes a page `<note-id>.html` for each document that is not deleted and no
 - A page shows the rich text with its fonts, colors, lists, tables, sections, pictures and links, the text of a mail
   with its pictures, the names of the attached files, and below that the other fields. Fields whose name starts with `$`
   are left out.
+- With `--attachments`, the attached files are saved as `files\<note-id>\<name>`, and the page has links to them: in the list
+  of the files, and where the rich text shows the file. The files are saved unchanged. Open them with the same caution
+  as attachments of a mail; also an HTML file, which can run scripts then.
 - Links between the documents of the database lead to their pages. Links to other documents open the Notes client.
 - The pages need no other files. They run no scripts and load nothing from the internet. HTML that comes from the
   database, for example a mail, is shown in a closed frame. Links in it do not work.
 - Of a mail with several versions of its text, the HTML is shown. Pictures that are part of the mail are at their place in
   the text, or below it if the text does not refer to them. Pictures that the mail would load from the internet are missing.
 - Paragraphs that Notes hides when reading are in the page but not visible. Paragraphs that a formula hides are shown.
-- If something cannot be read, the page says so, and the command ends with an error. Encrypted fields are named in the page.
+- If something cannot be read or saved, the page says so, and the command ends with an error. Encrypted fields are named
+  in the page.
 
 In the library, the function is `Database::rich_text_html`.
 

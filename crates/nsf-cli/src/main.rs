@@ -81,7 +81,7 @@ enum Command {
     /// Write documents as HTML pages, with an overview in index.html.
     ///
     /// Contains rich text with its pictures, links and tables, and the message
-    /// text of mails. Attached files are only listed.
+    /// text of mails. Attached files are only listed without `--attachments`.
     Html {
         path: PathBuf,
         /// Directory for the pages. It must be new or empty.
@@ -89,6 +89,9 @@ enum Command {
         /// Only this note: RRV identifier, decimal or 0x-prefixed hex.
         #[arg(long)]
         note: Option<String>,
+        /// Save the attached files too, in the folder `files`, and link them.
+        #[arg(long)]
+        attachments: bool,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -558,13 +561,21 @@ fn run(cli: Cli) -> Result<(), String> {
                 print_json(&export)
             }
         }
-        Command::Html { path, output, note } => {
+        Command::Html {
+            path,
+            output,
+            note,
+            attachments,
+        } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             let note = note.as_deref().map(parse_id).transpose()?;
-            let summary = html::write_pages(&db, note, &output)
+            let summary = html::write_pages(&db, note, attachments, &output)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             println!("wrote {} page(s) to {}", summary.pages, output.display());
+            if attachments {
+                println!("saved {} attached file(s)", summary.files);
+            }
             if summary.incomplete > 0 {
                 return Err(format!(
                     "{} of them could not be read completely",
