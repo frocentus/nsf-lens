@@ -72,7 +72,7 @@ These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
 - Decrypt contents; change encrypted documents and signed fields.
-- Evaluate formulas, text styles, links and sections when reading.
+- Evaluate formulas, text styles and sections when reading.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.

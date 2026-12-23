@@ -492,6 +492,9 @@ fn run(cli: Cli) -> Result<(), String> {
                             AttachmentKind::File => println!("  file: {name}"),
                         }
                     }
+                    for link in &field.links {
+                        println!("  link: {}", describe_link(link));
+                    }
                     if !field.text.trim().is_empty() {
                         let limit = if full_body { 0 } else { max_chars };
                         println!("{}", clip(field.text.trim_matches('\n'), limit));
@@ -616,6 +619,40 @@ fn run(cli: Cli) -> Result<(), String> {
             json,
         ),
     }
+}
+
+/// Text and target of a link in one line.
+fn describe_link(link: &nsf_core::Link) -> String {
+    let target = match &link.target {
+        nsf_core::LinkTarget::Url { url } => url.clone(),
+        nsf_core::LinkTarget::Notes {
+            database,
+            view,
+            document,
+        } => {
+            let ids = [
+                ("document", document),
+                ("view", view),
+                ("database", database),
+            ];
+            let ids = ids
+                .iter()
+                .filter_map(|(kind, id)| Some((kind, id.as_ref()?)));
+            let ids: Vec<_> = ids.map(|(kind, id)| format!("{kind} {id}")).collect();
+            ids.join(", ")
+        }
+        nsf_core::LinkTarget::Unknown => "unknown target".to_owned(),
+    };
+    let text = match link.text.trim() {
+        "" => link.description.trim(),
+        text => text,
+    };
+    // Both come from the database and must stay in this line.
+    let line = match text {
+        "" => target,
+        text => format!("{} -> {target}", text.replace('\n', " ")),
+    };
+    attachments::printable(&line)
 }
 
 /// The `attachments` and `images` commands.

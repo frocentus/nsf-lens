@@ -39,6 +39,7 @@ nsf-lens show database.nsf 0x8FA --full-body --max-chars 0
 - `show` shortens long values to 240 characters; `--max-chars 0` turns that off. `--full-body` prints
   the whole rich text instead of a preview.
 - In rich text, a tab separates the cells of a table and a line break its rows.
+- For each link, `show` prints a line with its text and its target: an address, or the IDs of document, view and database.
 
 ### Export as JSON
 
@@ -48,7 +49,13 @@ nsf-lens export database.nsf --output documents.json
 
 This exports all documents that are not deleted and not in the trash. `--all-notes` adds these, design elements and
 deletion stubs. `nsf-lens notes` marks what is in the trash with `TRASH`.
-Rich text is listed per field under the key `rich_text`.
+Rich text is listed per field under the key `rich_text`. Its `links` have the `text`, a `description` and a `kind`:
+
+| `kind` | Further keys |
+|---|---|
+| `url` | `url` |
+| `notes` | `database` (replica ID), `view` and `document` (universal IDs); missing ones are `null` |
+| `unknown` | none; the target is computed or not in the note |
 
 ### Save attachments, images and MIME parts
 
@@ -304,8 +311,9 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Encryption:** encrypted attachments and MIME parts are reported as such but not read. For an encrypted database,
   `inspect` and `check` show `OPAQUE_OR_ENCRYPTED`, and the commands that read notes end with an error. A badly damaged
   database looks the same. `fields` works for encrypted databases too.
-- **Rich text:** text, images and links to files are returned. Text styles, links, sections and old Notes
-  bitmaps are not evaluated.
+- **Rich text:** text, images, links and links to files are returned. Text styles, sections, buttons and old Notes
+  bitmaps are not evaluated. Links in MIME contents and the
+  entries of bookmark databases are not listed.
 - **Formulas** only appear as a marker, not as source text.
 - **Notes logic:** forms, views, access rights and signatures are not evaluated. Whoever can read the file
   therefore also sees documents with reader fields.

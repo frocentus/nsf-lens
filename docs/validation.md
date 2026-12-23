@@ -36,6 +36,7 @@ The databases are not part of the repository. This page only contains counts.
 | mail header fields and other values of the MIME test file | 190 of 190 |
 | rich text items, all records byte by byte | 10,376 of 10,376 |
 | images (compared with DXL) | 2,823 of 2,823 |
+| links, target and text (compared with DXL) | 2,437 of 2,437 |
 
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
 - The text of 913 rich text items differs from Notes in spaces and line breaks only. They belong to fields with tables,
@@ -237,7 +238,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 165 tests pass, `clippy` has no warnings.
+- 167 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

@@ -11,7 +11,7 @@ written in Rust and consists of a command line program and two libraries. One of
 **Reading** (ODS 20, 43, 52 and 55)
 
 - List documents and design elements, show fields
-- Print rich text and MIME mails as text
+- Print rich text and MIME mails as text, with the targets of links
 - Save attachments, images and MIME parts
 - Export documents as JSON
 

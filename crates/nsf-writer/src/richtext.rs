@@ -947,6 +947,42 @@ mod tests {
     }
 
     #[test]
+    fn links_are_read_with_their_targets() {
+        let view = "C18ED60055F676B1EAF3700D6F684B00";
+        let link = |target, text| RichTextPart::Link(Link { target, text });
+        let document = |view| LinkTarget::Document {
+            database: DATABASE,
+            view,
+            document: DOCUMENT,
+        };
+        let cell = [link(document(None), "ohne Ansicht")];
+        let parts = [
+            "vor ".into(),
+            link(LinkTarget::Url("https://example.com/ü"), "Größe"),
+            link(document(Some(view)), "Dokument"),
+            RichTextPart::Table(Table {
+                widths: &[],
+                rows: &[&[&cell[..]]],
+            }),
+        ];
+        let items = encode_rich_text("Body", &parts).unwrap();
+        let read = parse_rich_text("Body", &[&items[0]]).links;
+        let notes = |view: Option<&str>| nsf_core::LinkTarget::Notes {
+            database: Some(DATABASE.to_owned()),
+            view: view.map(str::to_owned),
+            document: Some(DOCUMENT.to_owned()),
+        };
+        let url = "https://example.com/ü".to_owned();
+        let expected = [
+            ("Größe", nsf_core::LinkTarget::Url { url }),
+            ("Dokument", notes(Some(view))),
+            ("ohne Ansicht", notes(None)),
+        ];
+        let read = read.iter().map(|l| (l.text.as_str(), l.target.clone()));
+        assert_eq!(read.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
     fn invalid_links_are_refused() {
         let long = "x".repeat(MAX_ADDRESS + 1);
         let url = LinkTarget::Url;

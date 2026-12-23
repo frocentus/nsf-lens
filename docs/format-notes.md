@@ -519,6 +519,10 @@ record `92 FF` contains the replica ID of the database (8 bytes), the universal 
 each, zero if there is none) and a comment with a zero byte. The DXL import writes `91 FF` instead, with a `u16` number and a
 comment; the number selects an entry of the same 40 bytes in the field `$Links` (`u16` count, then the entries).
 
+Links to documents can have a record `F6 FF` in front, too: `u32` 0, `u16` 2, `u16` 1, 4 zeros, `u16` length of the
+comment @12, 8 zeros, comment, `u16` number in `$Links`. If the target in `F6 FF` differs from the one in the link itself,
+Notes uses the one in `F6 FF`, for addresses as well.
+
 ### Pictures
 
 An empty text, `99 00`, `7D 00`, the segments `7C 00` and another empty text.

@@ -1,5 +1,5 @@
-//! Composite Data (CD): the records of a rich text item, their text, images and
-//! file references.
+//! Composite Data (CD): the records of a rich text item, their text, images,
+//! links and file references.
 //!
 //! A record starts with a signature byte followed by `0xFF` and a `u16` length,
 //! by `0x00` and a `u32` length, or by a `u8` length. The length includes this
@@ -8,6 +8,7 @@
 
 use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
+use crate::Timedate;
 
 const SIG_PARAGRAPH: u8 = 0x81;
 const SIG_TEXT: u8 = 0x85;
@@ -17,6 +18,24 @@ const SIG_HOTSPOT_BEGIN: u8 = 0xA9;
 const SIG_TABLE_BEGIN: u8 = 0xA3;
 const SIG_TABLE_CELL: u8 = 0xA4;
 const HOTSPOT_TYPE_FILE: u16 = 4;
+/// Hotspots of all kinds but files and pop-ups, and their end.
+const SIG_V4_HOTSPOT_BEGIN: u8 = 0xAD;
+const SIG_V4_HOTSPOT_END: u8 = 0xAE;
+const HOTSPOT_TYPE_LINK: u16 = 11;
+/// The data is an address, unless it is a formula that computes one.
+const HOTSPOT_ADDRESS: u32 = 0x1000;
+const HOTSPOT_FORMULA: u32 = 0x0004_0010;
+/// Link to a note by its number in the field `$Links`, or with its IDs.
+const SIG_LINK_NUMBER: u16 = 0xFF91;
+const SIG_LINK_IDS: u16 = 0xFF92;
+/// In front of a hotspot: its target once more. Notes prefers this one if they
+/// differ. Other records can be between the two.
+const SIG_HREF: u16 = 0xFFF6;
+const SIG_TARGET: u16 = 0xFFF2;
+const SIG_V5_HOTSPOT_BEGIN: u16 = 0xFF7E;
+const HREF_HEADER_LEN: usize = 22;
+/// Replica ID and the universal IDs of view and document.
+const LINK_IDS_LEN: usize = 40;
 
 /// One record of a rich text item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +76,67 @@ pub struct Attachment {
     pub data: Vec<u8>,
 }
 
+/// What a link leads to. IDs are written as Notes shows them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinkTarget {
+    Url {
+        url: String,
+    },
+    /// A document, or a view or database if the IDs behind are missing.
+    Notes {
+        /// Replica ID, 16 digits.
+        database: Option<String>,
+        /// Universal ID, 32 digits.
+        view: Option<String>,
+        /// Universal ID, 32 digits.
+        document: Option<String>,
+    },
+    /// The target is computed, or missing in the note.
+    Unknown,
+}
+
+impl LinkTarget {
+    fn from_ids(ids: &[u8]) -> Self {
+        let id = |range: std::ops::Range<usize>| {
+            let bytes = ids.get(range)?;
+            let halves = bytes.chunks_exact(8).map(Timedate::from_bytes);
+            let id = halves.map(|t| t.ok().map(|t| t.notes_hex_id()));
+            id.collect::<Option<String>>()
+                .filter(|_| bytes.iter().any(|&b| b != 0))
+        };
+        match (id(0..8), id(8..24), id(24..40)) {
+            (None, None, None) => Self::Unknown,
+            (database, view, document) => Self::Notes {
+                database,
+                view,
+                document,
+            },
+        }
+    }
+}
+
+/// A link in rich text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Link {
+    /// The text to click on; empty if the link is an icon or a picture.
+    pub text: String,
+    /// What Notes shows about a link to a note, often the title of the database.
+    pub description: String,
+    #[serde(flatten)]
+    pub target: LinkTarget,
+}
+
+/// The targets in the value of a `$Links` item, without type word.
+pub fn parse_link_list(value: &[u8]) -> Vec<LinkTarget> {
+    if value.len() < 2 {
+        return Vec::new();
+    }
+    let entries = value[2..].chunks_exact(LINK_IDS_LEN);
+    let count = usize::from(u16_at(value, 0));
+    entries.take(count).map(LinkTarget::from_ids).collect()
+}
+
 /// One rich text field: all items of one name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RichText {
@@ -64,6 +144,8 @@ pub struct RichText {
     pub text: String,
     pub record_count: usize,
     pub attachments: Vec<Attachment>,
+    /// The links in the order of their ends.
+    pub links: Vec<Link>,
     /// Bytes that are not valid records; the field is incomplete if not 0.
     pub unread_bytes: usize,
 }
@@ -99,7 +181,19 @@ pub fn walk_cd(value: &[u8]) -> CdWalk<'_> {
 }
 
 /// Read the items of one rich text field, given in order without type words.
+///
+/// Links that refer to the field `$Links` have an unknown target here;
+/// [`crate::Database::rich_text`] looks them up.
 pub fn parse_rich_text(item_name: &str, values: &[&[u8]]) -> RichText {
+    parse_with_links(item_name, values, &[])
+}
+
+/// Like [`parse_rich_text`], with the targets from [`parse_link_list`].
+pub(crate) fn parse_with_links(
+    item_name: &str,
+    values: &[&[u8]],
+    targets: &[LinkTarget],
+) -> RichText {
     let mut out = RichText {
         item_name: item_name.into(),
         ..Default::default()
@@ -108,6 +202,8 @@ pub fn parse_rich_text(item_name: &str, values: &[&[u8]]) -> RichText {
     // What the next paragraph is separated by; none before the first text.
     let mut separator = "\n";
     let mut table_begins = false;
+    let mut open: Vec<Hotspot> = Vec::new();
+    let mut href: Option<LinkTarget> = None;
     for value in values {
         let walk = walk_cd(value);
         out.unread_bytes += walk.unread;
@@ -163,9 +259,35 @@ pub fn parse_rich_text(item_name: &str, values: &[&[u8]]) -> RichText {
                         });
                     }
                 }
-                _ => {}
+                SIG_V4_HOTSPOT_BEGIN => open.push(Hotspot {
+                    start: out.text.len(),
+                    link: begin_link(r.body, href.take()),
+                    has_note_link: false,
+                }),
+                SIG_V4_HOTSPOT_END => {
+                    if let Some(hotspot) = open.pop() {
+                        hotspot.finish(&mut out);
+                    }
+                }
+                _ => {
+                    if let Some(found) = note_link(r, targets) {
+                        match open.last_mut() {
+                            Some(hotspot) => out.links.extend(hotspot.add(found)),
+                            None => out.links.push(found),
+                        }
+                    }
+                }
+            }
+            match r.signature {
+                SIG_HREF => href = href_target(r.body, targets),
+                SIG_TARGET | SIG_V5_HOTSPOT_BEGIN => {}
+                _ => href = None,
             }
         }
+    }
+    // Damaged: these have no end.
+    while let Some(hotspot) = open.pop() {
+        hotspot.finish(&mut out);
     }
     finish_image(&mut out, image);
     out
@@ -197,6 +319,109 @@ fn finish_image(out: &mut RichText, image: Option<ImageRun>) {
         complete,
         data,
     });
+}
+
+/// A hotspot that has begun.
+struct Hotspot {
+    /// Where its text starts.
+    start: usize,
+    /// Still without text; `None` for other kinds of hotspots.
+    link: Option<Link>,
+    /// Was a link to a note taken over from inside?
+    has_note_link: bool,
+}
+
+impl Hotspot {
+    /// Take over a link to a note, unless it is one of its own.
+    fn add(&mut self, found: Link) -> Option<Link> {
+        match &mut self.link {
+            Some(link) if !self.has_note_link && !matches!(link.target, LinkTarget::Url { .. }) => {
+                if link.target == LinkTarget::Unknown {
+                    link.target = found.target;
+                }
+                link.description = found.description;
+                self.has_note_link = true;
+                None
+            }
+            _ => Some(found),
+        }
+    }
+
+    fn finish(self, out: &mut RichText) {
+        if let Some(mut link) = self.link {
+            link.text = out.text[self.start..].to_owned();
+            out.links.push(link);
+        }
+    }
+}
+
+/// The target in the record in front of a hotspot.
+fn href_target(body: &[u8], targets: &[LinkTarget]) -> Option<LinkTarget> {
+    // Formulas and embedded IDs have flags.
+    if body.len() < HREF_HEADER_LEN || u16_at(body, 0) != 0 {
+        return None;
+    }
+    let data = &body[HREF_HEADER_LEN..];
+    match u16_at(body, 4) {
+        1 => {
+            let url = until_nul(data.get(..usize::from(u16_at(body, 8)))?);
+            (!url.is_empty()).then_some(LinkTarget::Url { url })
+        }
+        // A description, then the number in `$Links`.
+        2 => {
+            let number = data.get(usize::from(u16_at(body, 12))..)?;
+            let number = (number.len() == 2).then(|| u16_at(number, 0))?;
+            targets.get(usize::from(number)).cloned()
+        }
+        _ => None,
+    }
+}
+
+/// The link that starts with this hotspot, still without text.
+fn begin_link(body: &[u8], href: Option<LinkTarget>) -> Option<Link> {
+    if body.len() < 8 || u16_at(body, 0) != HOTSPOT_TYPE_LINK {
+        return None;
+    }
+    let (flags, len) = (u32_at(body, 2), usize::from(u16_at(body, 6)));
+    let address = flags & HOTSPOT_ADDRESS != 0 && flags & HOTSPOT_FORMULA == 0;
+    let data = body.get(8..8 + len).filter(|d| address && !d.is_empty());
+    Some(Link {
+        text: String::new(),
+        description: String::new(),
+        target: match (href, data) {
+            (Some(href), _) => href,
+            (None, Some(data)) => LinkTarget::Url {
+                url: until_nul(data),
+            },
+            (None, None) => LinkTarget::Unknown,
+        },
+    })
+}
+
+/// A record that links to a note, a view or a database.
+fn note_link(record: &CdRecord<'_>, targets: &[LinkTarget]) -> Option<Link> {
+    let (target, rest) = match record.signature {
+        SIG_LINK_NUMBER if record.body.len() >= 2 => {
+            let target = targets.get(usize::from(u16_at(record.body, 0)));
+            (target.cloned(), &record.body[2..])
+        }
+        SIG_LINK_IDS if record.body.len() >= LINK_IDS_LEN => {
+            let (ids, rest) = record.body.split_at(LINK_IDS_LEN);
+            (Some(LinkTarget::from_ids(ids)), rest)
+        }
+        SIG_LINK_NUMBER | SIG_LINK_IDS => (None, &[][..]),
+        _ => return None,
+    };
+    Some(Link {
+        text: String::new(),
+        description: until_nul(rest),
+        target: target.unwrap_or(LinkTarget::Unknown),
+    })
+}
+
+/// LMBCS text up to its zero byte.
+fn until_nul(data: &[u8]) -> String {
+    decode_lmbcs(data.split(|&b| b == 0).next().unwrap_or_default())
 }
 
 fn hotspot_file_name(body: &[u8]) -> Option<String> {
@@ -319,6 +544,134 @@ mod tests {
         assert_eq!(check(0, 0, &[]), None);
     }
 
+    fn hotspot(kind: u16, flags: u32, data: &[u8]) -> Vec<u8> {
+        let mut body = kind.to_le_bytes().to_vec();
+        body.extend(flags.to_le_bytes());
+        body.extend((data.len() as u16).to_le_bytes());
+        body.extend(data);
+        word(SIG_V4_HOTSPOT_BEGIN, &body)
+    }
+
+    const LINK_END: [u8; 2] = [SIG_V4_HOTSPOT_END, 2];
+
+    /// The IDs of a link and how they are shown.
+    fn ids(view: bool, document: bool) -> (Vec<u8>, LinkTarget) {
+        let mut bytes: Vec<u8> = (1..=8).collect();
+        for (used, first) in [(view, 0x11), (document, 0x31)] {
+            bytes.extend((first..first + 16).map(|b| if used { b } else { 0 }));
+        }
+        let shown = |used: bool, id: &str| used.then(|| id.to_owned());
+        let target = LinkTarget::Notes {
+            database: shown(true, "0807060504030201"),
+            view: shown(view, "1817161514131211201F1E1D1C1B1A19"),
+            document: shown(document, "3837363534333231403F3E3D3C3B3A39"),
+        };
+        (bytes, target)
+    }
+
+    #[test]
+    fn links_have_their_text_and_target() {
+        let ((full, document), (partial, view)) = (ids(true, true), ids(true, false));
+        let list = parse_link_list(&[&[2, 0], &full[..], &partial].concat());
+        assert_eq!(list, [document.clone(), view.clone()]);
+        // More entries announced than there are, and none at all.
+        assert_eq!(parse_link_list(&[&[9, 0], &full[..]].concat()).len(), 1);
+        assert!(parse_link_list(&[]).is_empty());
+
+        let url = |url: &str| LinkTarget::Url { url: url.into() };
+        let expect = |parts: &[Vec<u8>], expected: &[(&str, &str, LinkTarget)]| {
+            // The items may be split anywhere between two records.
+            for at in 0..=parts.len() {
+                let (first, second) = (parts[..at].concat(), parts[at..].concat());
+                let read = parse_with_links("Body", &[&first, &second], &list);
+                let links = read.links.iter();
+                let links = links.map(|l| (&l.text[..], &l.description[..], l.target.clone()));
+                assert_eq!(links.collect::<Vec<_>>(), expected);
+            }
+        };
+        let number = |n: u8, text: &[u8]| word(0x91, &[&[n, 0], text, &[0, 0, 0]].concat());
+        let end = LINK_END.to_vec();
+        expect(
+            &[
+                text(b"vor "),
+                hotspot(11, 0x1008, b"https://example.com/"),
+                text(b"Bei"),
+                text(b"spiel"),
+                end.clone(),
+                text(b" nach"),
+            ],
+            &[("Beispiel", "", url("https://example.com/"))],
+        );
+        // The number of a target, an icon without text, and an unknown number.
+        expect(
+            &[
+                hotspot(11, 8, b""),
+                number(0, b"DB"),
+                text(b"Dokument"),
+                end.clone(),
+                number(1, b"Ansicht"),
+                number(7, b""),
+            ],
+            &[
+                ("Dokument", "DB", document.clone()),
+                ("", "Ansicht", view),
+                ("", "", LinkTarget::Unknown),
+            ],
+        );
+        // The record in front of a link counts, but only for the next one.
+        let href = |kind: u8, at: usize, len: u8, data: &[u8]| {
+            let mut body = vec![0; HREF_HEADER_LEN];
+            (body[4], body[at]) = (kind, len);
+            body.extend(data);
+            word(0xF6, &body)
+        };
+        expect(
+            &[
+                href(1, 8, 10, b"https://b\0"),
+                word(0xF2, &[0; 8]),
+                hotspot(11, 0x1008, b"https://a"),
+                text(b"a"),
+                end.clone(),
+                hotspot(11, 0x1008, b"https://a"),
+                text(b"b"),
+                end.clone(),
+                href(2, 12, 2, b"DB\0\0"),
+                hotspot(11, 8, b""),
+                number(1, b"DB"),
+                number(1, b"weitere"),
+                text(b"c"),
+                end.clone(),
+                href(2, 12, 2, b"DB\x09\0"),
+                hotspot(11, 8, b""),
+                number(1, b""),
+                text(b"d"),
+                end.clone(),
+            ],
+            &[
+                ("a", "", url("https://b")),
+                ("b", "", url("https://a")),
+                ("", "weitere", ids(true, false).1),
+                ("c", "DB", document.clone()),
+                ("d", "", ids(true, false).1),
+            ],
+        );
+        // The IDs themselves, inside of a button with a link after it.
+        expect(
+            &[
+                hotspot(2, 0x1C, b"x"),
+                hotspot(11, 1, b""),
+                word(0x92, &[&full[..], b"DB\0"].concat()),
+                text(b"a"),
+                end.clone(),
+                text(b"b"),
+                end.clone(),
+                hotspot(11, 0x1018, b"formula"),
+                text(b"c"),
+            ],
+            &[("a", "DB", document), ("c", "", LinkTarget::Unknown)],
+        );
+    }
+
     #[test]
     fn damaged_streams_are_reported() {
         let mut v = text(b"ok");
@@ -328,6 +681,15 @@ mod tests {
         let mut state = 1u32;
         for _ in 0..20_000 {
             let mut v = [text(b"abc"), image(6, 2, &[b"GIF", b"89a"]), cell(0, 1)].concat();
+            v.extend(hotspot(11, 0x1008, b"https://a"));
+            v.extend(
+                [
+                    word(0x92, &ids(true, true).0),
+                    text(b"\x81"),
+                    LINK_END.to_vec(),
+                ]
+                .concat(),
+            );
             for _ in 0..3 {
                 state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 let at = (state >> 8) as usize % v.len();

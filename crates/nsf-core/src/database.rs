@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use crate::attachment::{decode_payload, object_payload, AttachmentError, FileObject};
 use crate::bdb::Bdb;
 use crate::bucket::Bucket;
-use crate::cd::{parse_rich_text, walk_cd};
+use crate::cd::{parse_link_list, parse_with_links, walk_cd};
 use crate::header::{BdbSlot, DbHeader, Info2};
 use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
@@ -1292,10 +1292,26 @@ impl Database {
                 None => fields.push((item.name_id, vec![item.data()])),
             }
         }
+        let targets = |list: &str| {
+            let named = |item: &&crate::NoteItem<'_>| {
+                let name = bdb.name(item.name_id);
+                item.effective_kind(bdb.field_kind(item.name_id)) == FieldKind::NoteLinkList
+                    && item.type_flags & (ITEM_SEALED | ITEM_PLACEHOLDER) == 0
+                    && name.is_some_and(|name| name.eq_ignore_ascii_case(list))
+            };
+            let item = items.iter().find(named);
+            item.map_or_else(Vec::new, |item| parse_link_list(item.data()))
+        };
         fields
             .iter()
             .map(|(id, values)| {
-                let mut field = parse_rich_text(bdb.name(*id).unwrap_or_default(), values);
+                let name = bdb.name(*id).unwrap_or_default();
+                // The contents of forms and pages have a list of their own.
+                let list = match name.eq_ignore_ascii_case("$Body") {
+                    true => "$FormLinks",
+                    false => "$Links",
+                };
+                let mut field = parse_with_links(name, values, &targets(list));
                 let damaged = items.iter().filter(|i| i.name_id == *id && i.is_damaged());
                 field.unread_bytes += damaged.map(|i| i.value.len()).sum::<usize>();
                 field

@@ -30,7 +30,10 @@ mod time;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
-pub use cd::{parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, RichText};
+pub use cd::{
+    parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, Link,
+    LinkTarget, RichText,
+};
 pub use cx::{
     compress_cx, compress_cx_chain, compress_cx_chain_literals, compress_cx_literals,
     decompress_cx, decompress_cx_chain,
