@@ -19,7 +19,8 @@ use nsf_core::{
 use crate::attach::{put_object, store_object, OBJECT_CLASS};
 use crate::create::{new_universal_id, take_data_id};
 use crate::edit::{
-    advance_time, check_version, put_u16, put_u32, refuse, u16_of, u32_of, with_zone, Image,
+    advance_time, check_version, put_time, put_u16, put_u32, refuse, u16_of, u32_of, with_zone,
+    Image,
 };
 use crate::index::IdIndex;
 use crate::names::type_word;
@@ -237,6 +238,42 @@ pub fn copy_design(
         }
     }
     image.finish()
+}
+
+/// Add a design note that is made here. The items have a name, a type, flags
+/// and a value.
+pub(crate) fn insert_own_note(
+    image: &mut Image<'_>,
+    class: u16,
+    items: &[(&str, u16, u16, Vec<u8>)],
+    created: Timedate,
+) -> Result<u32> {
+    let mut index = IdIndex::locate(image)?;
+    let mut originator = [0; ORIGINATOR_LEN];
+    originator[..16].copy_from_slice(&new_universal_id(image, &index, created)?);
+    put_u32(&mut originator, 16, 1);
+    put_time(&mut originator, 20, created);
+    let fields: Vec<_> = items.iter().map(|i| (i.0, i.1)).collect();
+    // The table of names stays as it is if there are no new ones.
+    let numbers = if fields.is_empty() {
+        Vec::new()
+    } else {
+        image.typed_name_numbers(&fields)?
+    };
+    let id = take_data_id(image)?;
+    let mut record = Record::copy(id, &originator, class, 0, created)?;
+    for ((name, word, flags, data), (number, same_type)) in items.iter().zip(numbers) {
+        let (value, flag) = if same_type {
+            (data.clone(), ITEM_NO_TYPE_WORD)
+        } else {
+            ([&word.to_le_bytes()[..], data].concat(), 0)
+        };
+        record
+            .add_raw(number, flags | flag, 0, 1, value)
+            .ok_or_else(|| refuse(name, "is too long"))?;
+    }
+    insert(image, &mut index, id, &originator, record)?;
+    Ok(id)
 }
 
 fn insert(

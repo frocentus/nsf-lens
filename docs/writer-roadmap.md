@@ -33,7 +33,8 @@ Operations on existing databases (W3):
 | `create_response` | create response documents | 29 |
 
 `create_database` creates an empty database without Notes (W2, section 30). `copy_design` copies forms, views, folders
-and what belongs to them from another database (section 32).
+and what belongs to them from another database (section 32). `set_access_control_list` and `set_icon` complete a
+database that has no access control list or no icon (section 33).
 
 Views, `nfixup`, `ncompact` and replication accept the results.
 
@@ -46,7 +47,7 @@ The planned steps are done. These points are open, in no particular order:
 - Write images, tables, links and colors in rich text.
 - Documents that Notes stores differently because of their size, for example with more than about 15,800
   responses.
-- Create the access control list and the database icon in a new database.
+- Change an existing access control list or icon; write the larger icon of newer versions.
 - Copy agents; replace design elements that exist already; create forms and views without a source.
 - `$UpdatedBy` and `$Revisions` are not maintained.
 
@@ -55,7 +56,7 @@ All limits for users are listed on the [usage page](usage.md#limits-when-writing
 Not verified:
 
 - the full-text index,
-- how a Domino server treats a database without an access control list,
+- how a Domino server treats a database without an access control list, or one whose list has no signature,
 - why the Notes interface does not find a copied folder by its short name before it was opened once (section 32.4),
 - whether Notes still accepts the signature of a signed document after a file was attached,
 - how Notes falls back to an older superblock copy if the newest one is damaged.

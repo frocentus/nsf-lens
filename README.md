@@ -17,7 +17,7 @@ written in Rust and consists of a command line program and two libraries. One of
 
 **Writing** (ODS 55 only, always to a new file)
 
-- Create empty databases, and copy forms and views from another one
+- Create empty databases, set their access control list and icon, and copy forms and views from another one
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text
 - Attach files
@@ -124,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Forms, views, access rights and signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
-- New databases have no access control list. Forms and views can only be copied from another database.
+- Forms and views can only be copied from another database. An existing access control list or icon cannot be changed.
 
 The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and
 [writing](docs/usage.md#limits-when-writing).

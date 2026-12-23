@@ -20,9 +20,9 @@ use crate::pages::{bitmap_summary, xor_words, PAGE};
 const FILE_LEN: usize = 0x5_0000;
 const ODS: u32 = 55;
 /// Title, categories and template names share this area of the file header.
-const HEADER_TITLE: usize = 0xC8;
+pub(crate) const HEADER_TITLE: usize = 0xC8;
 /// Longest title Notes accepts, in bytes.
-const MAX_TITLE: usize = 96;
+pub(crate) const MAX_TITLE: usize = 96;
 const CENTISECONDS_PER_DAY: u32 = 8_640_000;
 
 /// Places of the parts, all of them in 256-byte pages.

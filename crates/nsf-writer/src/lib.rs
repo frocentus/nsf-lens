@@ -7,12 +7,14 @@
 
 use nsf_core::{Database, Error, FieldKind, Result};
 
+pub mod acl;
 pub mod attach;
 pub mod container;
 pub mod create;
 pub mod delete;
 pub mod design;
 pub mod edit;
+pub mod icon;
 mod index;
 mod map;
 mod names;
@@ -21,11 +23,13 @@ mod pages;
 mod record;
 mod richtext;
 pub mod template;
+pub use acl::{set_access_control_list, AccessControlList, AccessLevel, AclEntry, EntryKind};
 pub use attach::{attach_file, NewFile};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{copy_design, design_elements, DesignElement};
 pub use edit::{add_field, set_field, FieldValue};
+pub use icon::{set_icon, Icon, ICON_COLORS};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};
 pub use richtext::{TextRun, TextStyle};

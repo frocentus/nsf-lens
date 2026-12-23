@@ -89,7 +89,8 @@ cargo run --release -p nsf-writer --example create_database -- new.nsf "My datab
 ```
 
 The title is optional. The database is empty: it has no forms, no views and no access control list. Documents can be
-added with `create_document`, views and forms with `copy_design` from another database. As long as there is no view, the
+added with `create_document`, views and forms with `copy_design` from another database, and the access control list
+with `set_access`. As long as there is no view, the
 Notes client reports "Database is not fully initialized yet" and does not show the documents. In the library, the
 function is `create_database`.
 
@@ -107,6 +108,31 @@ The result is `source.nsf` with the design of `template.ntf`, which can have an 
 pages, images and script libraries are copied too. Elements that others need have to be named as well if names are given.
 Notes builds the index of a view when it is opened, also for documents that were there before. In the library, the
 functions are `design_elements` and `copy_design`.
+
+### Set the access control list and the icon
+
+Both only work for a database that does not have them yet, such as a new one.
+
+```powershell
+cargo run --release -p nsf-writer --example set_access -- source.nsf new.nsf reader "CN=Jane Doe/O=Acme:manager:person" "Editors:editor:persons"
+```
+
+The first level is the one of everyone without an entry (`-Default-`). The entries follow as `name:level` or
+`name:level:kind`. Levels are `none`, `depositor`, `reader`, `author`, `editor`, `designer` and `manager`; kinds are
+`person`, `server`, `mixed`, `persons` and `servers` for groups. Hierarchical names need the form `CN=.../O=...`, and
+there has to be at least one manager. The library function `set_access_control_list` can also set roles, take single
+rights away, and enforce the list for local databases (`uniform`).
+
+**The list does not protect the file.** Notes ignores it for local databases unless `uniform` is set, and other
+programs, including this one, can always read a database that is not encrypted. Be careful with `uniform`: whoever is
+not in the list can lock themselves out.
+
+```powershell
+cargo run --release -p nsf-writer --example set_icon -- source.nsf new.nsf icon.bmp
+```
+
+The picture is an uncompressed BMP file with 32 × 32 pixels and 24 bits per pixel. Magenta (255, 0, 255) becomes
+transparent, every other color the nearest of the 16 colors of the format. The library function is `set_icon`.
 
 ### Change or add a field
 
@@ -213,8 +239,11 @@ The writer refuses with an error message what it cannot handle safely.
   are not copied.
 - **Design elements and profile documents** can neither be deleted nor get responses.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
-- **New databases** have no forms, views or access control list. The writer cannot add an access control list, and
-  forms and views only as copies from another database. A title can have at most 96 bytes.
+- **New databases** have no forms, views or access control list. Forms and views can only be copied from another
+  database. A title can have at most 96 bytes.
+- **Access control list and icon** can only be added to a database without them, not changed. The list has no
+  signature, no administration server and no history. It can have 32,767 bytes, which is room for about 750 to 950
+  names, and 75 roles of up to 15 characters.
 - **Copies of forms and views:** an element is refused if the database already has one of the same kind and title; it
   cannot be updated. Agents, the access control list, the database icon and the help documents are not copied. A
   default form or view of the database stays the default.
@@ -223,4 +252,4 @@ The writer refuses with an error message what it cannot handle safely.
   the whole title including the alias, or running `nfixup` helps.
 
 The evidence and measurements are in the [measurement log](validation.md), sections 16 to 20 for reading and
-21 to 32 for writing.
+21 to 33 for writing.

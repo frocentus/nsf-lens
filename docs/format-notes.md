@@ -306,6 +306,52 @@ When Notes copies a design element, version, signature and values stay the same.
 compressed values are unpacked. In a replica the universal ID stays; elsewhere its first 8 bytes become the database ID
 (`0x0A`), also in values of type 4.
 
+### Access control list and icon
+
+The file header has the ID of the list object at `0x188` and the ID of its note at `0x160`. The note has the class
+`0x8040`. Its items `$ACLDigest` (type `0x000E`, 16 bytes) and `$Signature` are not needed; how the digest is computed
+is not known. If the list is enforced on all replicas, bit `0x20` of the byte at `0x2C4` is set too. Without it, Notes does
+not enforce the list for local databases.
+
+The object has the class `0x0040`; byte 10 of its header is `0x01`. The list after the 115 bytes of the header:
+
+| Offset | Contents |
+|---|---|
+| 0 | `43 41 02 00` |
+| 4 | `u16` length of the list |
+| 6 | `u16` number of entries |
+| 8 | `u16` lowest level of all entries |
+| 12 | `u16` number of privileges (5) and roles |
+| 14 | `u16` offset of their names, 16 bytes each with zeros at the end |
+| 16 | `u16` number of buckets (16) |
+| 18 | `u16` offset of the table of buckets |
+| 20 | `u16` offset of the first entry |
+| 26, 34 | `u16` offset of the history (40) |
+| 28 | `u16` flags: 4 always, 1 for a list enforced on all replicas |
+| 32 | `04`, then the highest level for access from the web with a password |
+| 36 | `u16` length of the history, `u16` number of its lines |
+| 40 | history: lines of text, each ending with a zero byte |
+
+An entry begins at an even offset:
+
+| Offset | Contents |
+|---|---|
+| 0 | `u16` offset of the next entry in the same bucket, or 0 |
+| 2 | `45 41` |
+| 4 | `u16` level, 0 none to 6 manager |
+| 6 | 10 bytes with one bit for each privilege and role; the first role is bit 5 |
+| 16 | `u16` flags: `0x01` no creating, `0x02` server, `0x04` no deleting, `0x20` person, `0x40` group, `0x1000` no replicating |
+| 18 | `u16` length of the name, then the name in LMBCS and a zero byte |
+
+`-Default-` is always the first entry and not in the table. The bucket of a name is the sum of its first eight bytes
+modulo 16. The table has the last entry of each bucket, which leads to the earlier ones.
+
+The icon is the item `IconBitmap` (type `0x0006`, 646 bytes) in a note of the class `0x8010`, whose `$TITLE` repeats the
+title from the file header. After `02 20 20 01 00 00` (the last three bytes differ between databases) come 128 bytes with one bit
+per pixel, 1 for transparent, and 512 bytes with four bits per pixel. The rows go from bottom to top.
+The colors are numbered as in the Notes interface, not as in Windows: 0 black, 1 white, 2 red, 3 green, 4 blue, 5 magenta,
+6 yellow, 7 cyan, 8 to 13 the dark versions of 2, 3, 4, 5, 6 and 7, 14 gray, 15 light gray.
+
 ### Response documents
 
 - The response has the item `$REF` (type `0x0004`, summary): `u16` count 1 and the 16 bytes of the parent

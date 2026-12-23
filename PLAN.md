@@ -259,6 +259,7 @@ What was done since, with the sections of `docs/validation.md`:
 | Delete documents, attach files, create responses | 27, 28, 29 |
 | Create empty databases from scratch | 30 |
 | Copy forms and views from another database | 32 |
+| Set the access control list and the icon | 33 |
 
 Everything planned is done. The open points for writing are in [`docs/writer-roadmap.md`](docs/writer-roadmap.md#known-gaps), the limits for users in
 [`docs/usage.md`](docs/usage.md#limits-when-reading).

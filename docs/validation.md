@@ -6,7 +6,7 @@ written. For the current state see the [usage page](usage.md), the
 [format notes](format-notes.md) and [writer-roadmap.md](writer-roadmap.md).
 
 - Sections 1 to 15 were written on 2026-12-21, sections 16 to 29 on 2026-12-22,
-  sections 30 to 32 on 2026-12-23.
+  sections 30 to 33 on 2026-12-23.
 - Local content (field values, names, body texts) stays in `corpus/` and `out/` and is not
   part of the repository. This document contains only counts, structural findings and
   example IDs. Two private databases are called App-A and App-B.
@@ -2110,3 +2110,58 @@ A database made only by the writer, with two forms, a view and a folder from ano
 documents, a response and an attached file, was opened in the client. The user checked the view, the
 documents, the file and the folder and found no error. The view shows all four documents with
 special characters and numbers. The folder in this test has no alias.
+
+## 33. Access control list and icon (2026-12-23)
+
+`set_access_control_list` and `set_icon` add what a new database lacks.
+
+### 33.1 Structure
+
+Notes wrote eleven copies of one database, each with a different list: levels, kinds, single rights, roles, enforced list,
+web access, administration server, umlauts, and many names of different lengths. From these and one more database:
+
+- The place in the table of names follows from the first eight bytes only. The sum of all bytes was wrong for 19 of 85
+  different names; with the first eight bytes, all 86 places in the 12 lists are right.
+- Notes creates a missing list as soon as a program asks for it, with `-Default-` as manager.
+- `$ACLDigest` is none of the usual digests (MD5, SHA-1, SHA-256) of the list or of its parts.
+
+### 33.2 Checks with Notes
+
+| Check | Result |
+|---|---|
+| list with 748 entries and 75 roles: level, kind, roles, rights and `QueryAccess` of 747 names | no difference |
+| Notes adds an entry and a role, changes a level, saves and opens the list again | correct |
+| enforced list without the user | Notes refuses to open the database |
+| enforced list with the default "reader" | access as reader |
+| replication with a replica that has no list and no icon | both arrive, documents 1/1 become 2/2 |
+| copy and replica by Notes, change of the title | icon unchanged |
+| `nfixup`, `ncompact`, `nfixup` for five databases | no messages |
+
+The first version did not pass the third check: Notes opened the database with full access. With a list that Notes had
+written itself, it refused. The difference was a bit in the file header (`0x2C4`). With the
+note of the list cut off, Notes still refused, so digest and signature play no role here.
+
+`CreateReplica` with a full path reports "None of the selected databases has a replica on the server". It does so for
+databases of Notes as well.
+
+### 33.3 Colors of the icon in the Notes client
+
+The first version numbered the colors in the order of Windows with red and blue exchanged, a guess from pictures of known
+templates. The client showed the position, shape and transparent parts of a test icon correctly, but all four colors
+wrong:
+
+| Number stored | Meant | Shown |
+|---|---|---|
+| 2 | 0, 128, 0 | 255, 0, 0 |
+| 9 | 0, 0, 255 | 0, 128, 0 |
+| 12 | 255, 0, 0 | 128, 128, 0 |
+| 14 | 255, 255, 0 | 128, 128, 128 |
+
+This is the order of the color numbers in the Notes interface. With it, the icons of three templates have plausible colors
+too. A second test icon with a field for each number then showed all 16 colors correctly in the client.
+
+### 33.4 Open
+
+A Domino server was not available.
+
+Tests: 61 for `nsf-core`, 2 for the command line, 72 for `nsf-writer`; 135 tests pass.
