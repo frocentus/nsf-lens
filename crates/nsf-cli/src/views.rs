@@ -1,0 +1,243 @@
+//! The `views` and `view` commands: rows from the stored index of a view.
+
+use nsf_core::{Database, FieldKind, NoteClass, ResolvedNote, ViewEntry, ViewIndex, ViewValue};
+use serde_json::{json, Value};
+
+use crate::attachments::printable;
+use crate::{export, field_value, fmt_time, parse_id, time_json};
+
+/// A view or folder and what is known about its index.
+pub struct Listed {
+    note_id: u32,
+    unid: String,
+    /// Name and aliases, separated by `|`.
+    title: String,
+    is_folder: bool,
+    /// Number of rows, and is the index outdated? `None` without an index.
+    index: Result<Option<(usize, bool)>, String>,
+}
+
+/// All views and folders.
+pub fn list(db: &Database) -> Result<Vec<Listed>, String> {
+    let views = views(db)?.into_iter().map(|(note, title)| {
+        let index = db.view_index(&note).and_then(|index| {
+            let Some(index) = index else { return Ok(None) };
+            Ok(Some((index.rows(0)?.len(), index.outdated)))
+        });
+        let bdb = db.bucket_descriptor_block().ok().flatten();
+        let flags = field_value(db, bdb.as_ref(), &note, "$Flags");
+        Listed {
+            note_id: note.rrv_identifier,
+            unid: note.header.unid_hex(),
+            title,
+            is_folder: flags.is_some_and(|flags| flags.contains('F')),
+            index: index.map_err(|e| e.to_string()),
+        }
+    });
+    Ok(views.collect())
+}
+
+impl Listed {
+    pub fn failed(&self) -> bool {
+        self.index.is_err()
+    }
+
+    pub fn line(&self) -> String {
+        let state = match &self.index {
+            Ok(Some((rows, false))) => format!("{rows} row(s)"),
+            Ok(Some((rows, true))) => format!("{rows} row(s), may be outdated"),
+            Ok(None) => "no stored index".into(),
+            Err(e) => format!("NOT READ: {e}"),
+        };
+        let kind = if self.is_folder { "folder" } else { "view" };
+        let title = printable(&self.title);
+        format!("0x{:X}  {kind:6}  {title}  {state}", self.note_id)
+    }
+
+    pub fn json(&self) -> Value {
+        let index = self.index.as_ref().ok().copied().flatten();
+        json!({
+            "note_id": format!("{:X}", self.note_id),
+            "unid": self.unid,
+            "title": self.title,
+            "folder": self.is_folder,
+            "rows": index.map(|(rows, _)| rows),
+            "outdated": index.map(|(_, outdated)| outdated),
+            "error": self.index.as_ref().err(),
+        })
+    }
+}
+
+/// One view with its rows.
+pub struct Rows {
+    pub index: ViewIndex,
+    note_id: u32,
+    title: String,
+    sorting: u16,
+    rows: Vec<nsf_core::ViewRow>,
+}
+
+/// The rows of the view with this name, alias or note ID (`0x…`).
+pub fn read(db: &Database, wanted: &str, sorting: u16) -> Result<Rows, String> {
+    let (note, title) = find(db, wanted)?;
+    let index = db.view_index(&note).map_err(|e| e.to_string())?;
+    let index = index.ok_or_else(|| {
+        format!("view {wanted} has no stored index; Notes creates it when the view is opened")
+    })?;
+    let rows = index.rows(sorting).map_err(|e| e.to_string())?;
+    Ok(Rows {
+        index,
+        note_id: note.rrv_identifier,
+        title,
+        sorting,
+        rows,
+    })
+}
+
+impl Rows {
+    /// A line with the column titles and one per row, separated by tabs.
+    pub fn text(&self) -> String {
+        let columns = &self.index.columns;
+        let shown: Vec<usize> = (0..columns.len()).filter(|&i| !columns[i].hidden).collect();
+        let mut out = "Position\tNote".to_owned();
+        for &i in &shown {
+            let title = match columns[i].title.trim() {
+                "" => &columns[i].name,
+                title => title,
+            };
+            out += &format!("\t{}", printable(title));
+        }
+        out.push('\n');
+        for row in &self.rows {
+            out += &position(&row.position);
+            out += &match &row.entry {
+                ViewEntry::Document { note_id, .. } => format!("\t0x{note_id:X}"),
+                ViewEntry::Category => "\t".into(),
+                ViewEntry::Total => "\ttotal".into(),
+            };
+            for &i in &shown {
+                let value = row.values[i].as_ref().map(value_text).unwrap_or_default();
+                out += &format!("\t{}", printable(&value.replace('\n', " ")));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    pub fn json(&self) -> Value {
+        let rows = self.rows.iter().map(|row| {
+            let (kind, note_id, unid) = match &row.entry {
+                ViewEntry::Document { note_id, unid } => {
+                    ("document", Some(format!("{note_id:X}")), Some(unid))
+                }
+                ViewEntry::Category => ("category", None, None),
+                ViewEntry::Total => ("total", None, None),
+            };
+            let values = row.values.iter();
+            let values = values.map(|v| v.as_ref().map_or(Value::Null, value_json));
+            json!({
+                "position": position(&row.position),
+                "kind": kind,
+                "note_id": note_id,
+                "unid": unid,
+                "values": values.collect::<Vec<_>>(),
+            })
+        });
+        json!({
+            "note_id": format!("{:X}", self.note_id),
+            "title": self.title,
+            "hierarchical": self.index.hierarchical,
+            "sorting": self.sorting,
+            "sortings": self.index.sortings,
+            "updated": time_json(self.index.updated),
+            "outdated": self.index.outdated,
+            "columns": self.index.columns,
+            "rows": rows.collect::<Vec<_>>(),
+        })
+    }
+
+    /// What users should know before they rely on the rows.
+    pub fn warning(&self) -> Option<String> {
+        self.index.outdated.then(|| {
+            format!(
+                "the index is from {}, and documents or the view were changed later; \
+                 rows can be missing or outdated",
+                fmt_time(self.index.updated)
+            )
+        })
+    }
+}
+
+fn position(numbers: &[u32]) -> String {
+    let numbers: Vec<_> = numbers.iter().map(u32::to_string).collect();
+    numbers.join(".")
+}
+
+fn value_text(value: &ViewValue) -> String {
+    if value.is_error() {
+        return "(error)".into();
+    }
+    if value.is_unavailable() {
+        return String::new();
+    }
+    value.item().render(FieldKind::Unknown)
+}
+
+fn value_json(value: &ViewValue) -> Value {
+    if value.is_error() || value.is_unavailable() {
+        return Value::Null;
+    }
+    match export::export_value(&value.item(), FieldKind::Unknown) {
+        // Number lists, for example, have no form of their own yet.
+        Value::Null => json!(value_text(value)),
+        known => known,
+    }
+}
+
+fn views(db: &Database) -> Result<Vec<(ResolvedNote, String)>, String> {
+    let bdb = db.bucket_descriptor_block().map_err(|e| e.to_string())?;
+    let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
+    let is_view = |n: &ResolvedNote| {
+        n.header.note_class.0 & !DEFAULT_ELEMENT == NoteClass::VIEW
+            && !n.header.is_likely_deletion_stub()
+    };
+    let views = notes.into_iter().filter(is_view).map(|note| {
+        let title = field_value(db, bdb.as_ref(), &note, "$TITLE");
+        (note, title.unwrap_or_default())
+    });
+    Ok(views.collect())
+}
+
+/// Bit in the class of the element that Notes uses by default.
+const DEFAULT_ELEMENT: u16 = 0x8000;
+
+fn find(db: &Database, wanted: &str) -> Result<(ResolvedNote, String), String> {
+    if wanted.starts_with("0x") || wanted.starts_with("0X") {
+        // Also elements that are not views but have an index.
+        let id = parse_id(wanted)?;
+        let bdb = db.bucket_descriptor_block().map_err(|e| e.to_string())?;
+        let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
+        let note = notes.into_iter().find(|n| n.rrv_identifier == id);
+        let note = note.ok_or_else(|| format!("note 0x{id:X} not found"))?;
+        let title = field_value(db, bdb.as_ref(), &note, "$TITLE");
+        return Ok((note, title.unwrap_or_default()));
+    }
+    let wanted = wanted.trim().to_lowercase();
+    let mut found = views(db)?;
+    found.retain(|(_, title)| {
+        let title = title.to_lowercase();
+        title == wanted || title.split('|').any(|name| name.trim() == wanted)
+    });
+    let ids: Vec<_> = found
+        .iter()
+        .map(|(note, _)| format!("0x{:X}", note.rrv_identifier))
+        .collect();
+    match found.len() {
+        0 => Err("there is no view or folder with this name; `views` lists them".into()),
+        1 => Ok(found.remove(0)),
+        _ => Err(format!(
+            "several have this name, use a note ID: {}",
+            ids.join(", ")
+        )),
+    }
+}

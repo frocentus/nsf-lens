@@ -1,0 +1,1063 @@
+//! The stored index of a view: the rows that Notes showed when it last updated
+//! the view, with their column values. No formula is evaluated.
+//!
+//! An index consists of pages. One of 32 KB has values that several rows share,
+//! the others of 8 KB have B-trees: one per sorting, and below a row with
+//! categories or responses one for each group. See `docs/format-notes.md`.
+
+use std::collections::BTreeSet;
+
+use crate::reader::{slice, u16_at, u32_at};
+use crate::{decode_lmbcs, Database, Error, NoteItem, ResolvedNote, Result, Timedate};
+
+/// In the table of pages (object of `$ViewContainer`).
+const TABLE_COUNT: usize = 0x10B;
+const TABLE_ENTRIES: usize = 0x113;
+const TABLE_ENTRY: usize = 12;
+const FILE_PAGE: u64 = 256;
+
+const PAGE_HEADER: usize = 0x20;
+const SECTOR: usize = 512;
+/// Page with the shared values, and where the values start in it.
+const VALUE_PAGE: usize = 1;
+const VALUES: usize = 0x58;
+const VALUE_PAGE_SIGNATURE: [u8; 2] = [0xAA, 0xAD];
+
+/// In the object of `$Collection`.
+const COLLECTION_MARK: usize = 0x73;
+const COLLECTION_VERSION: u16 = 0x0372;
+const COLLECTION_SORTINGS: usize = 0x7B;
+const COLLECTION_UPDATED: usize = 0x9F;
+const COLLECTION_VIEW_CHANGED: usize = 0x11B;
+const COLLECTION_FORMULA: usize = 0x153;
+/// The part of the formula that lists the names of the columns.
+const FORMULA_NAMES: u16 = 5;
+
+/// In the file header: time of the newest document.
+const NEWEST_DOCUMENT: u64 = 0x88;
+
+const ROOT_SIGNATURE: [u8; 2] = [0xEB, 0xBB];
+const ROOT_LEN: usize = 0x2C;
+const NODE_HEADER: usize = 0x10;
+const NODE_ENTRY: usize = 28;
+const NOWHERE: u32 = u32::MAX;
+const CATEGORY: u32 = 0x8000_0000;
+/// Columns with a bit in the mask of a record. Later ones always have a size.
+const MASKED_COLUMNS: usize = 24;
+
+/// Notes allows 32 levels of rows.
+const MAX_LEVELS: usize = 32;
+const MAX_HEIGHT: u8 = 16;
+/// Rows of damaged files could refer to the same data again and again.
+const MAX_ROW_BYTES: usize = 256 << 20;
+const MAX_PARTS: usize = 256;
+
+const VIEW_FORMAT_HEADER: usize = 10;
+const COLUMN_FORMAT: usize = 32;
+const COLUMN_SIGNATURE: u16 = 0x4356;
+const FLAG_FLAT_INDEX: u16 = 0x0002;
+const COLUMN_HIDDEN: u16 = 0x0008;
+
+/// How the total of a column is calculated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewTotal {
+    Sum,
+    AveragePerChild,
+    PercentOfAll,
+    PercentOfParent,
+    AveragePerDocument,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ViewColumn {
+    /// Field name, or a name such as `$3` for a formula.
+    pub name: String,
+    pub title: String,
+    pub hidden: bool,
+    pub total: Option<ViewTotal>,
+    /// The value of a column that is the same for all documents.
+    #[serde(skip)]
+    pub constant: Option<ViewValue>,
+    /// Position in the records of the index.
+    #[serde(skip)]
+    position: Option<usize>,
+}
+
+/// The value of a column as it is stored, with its type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewValue(Vec<u8>);
+
+impl ViewValue {
+    pub fn item(&self) -> NoteItem<'_> {
+        NoteItem::new(0, 0, &self.0)
+    }
+
+    /// Did the formula of the column fail for this document?
+    pub fn is_error(&self) -> bool {
+        self.type_class() == Some(1)
+    }
+
+    /// Notes calculates such a value only when it shows the view.
+    pub fn is_unavailable(&self) -> bool {
+        self.type_class() == Some(2)
+    }
+
+    fn type_class(&self) -> Option<u16> {
+        (self.0.len() >= 2).then(|| u16_at(&self.0, 0) >> 8)
+    }
+
+    fn number(value: f64) -> Self {
+        let mut bytes = 0x0300u16.to_le_bytes().to_vec();
+        bytes.extend(value.to_le_bytes());
+        Self(bytes)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewEntry {
+    Document {
+        note_id: u32,
+        unid: String,
+    },
+    Category,
+    /// The last row of a view with totals.
+    Total,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewRow {
+    /// Position as Notes counts it, for example 2.1 as `[2, 1]`.
+    pub position: Vec<u32>,
+    pub entry: ViewEntry,
+    /// One per column of the view.
+    pub values: Vec<Option<ViewValue>>,
+}
+
+/// The stored index of a view or folder.
+#[derive(Debug, Clone)]
+pub struct ViewIndex {
+    pub columns: Vec<ViewColumn>,
+    /// Are responses below the document they belong to? This is the property
+    /// "Show response documents in a hierarchy".
+    pub hierarchical: bool,
+    /// The first sorting is the one of the design, the others are those that
+    /// users can choose by clicking a column title.
+    pub sortings: u16,
+    pub updated: Timedate,
+    /// Was a document or the view itself changed after the last update?
+    pub outdated: bool,
+    /// Number of columns in the records, with those that Notes adds.
+    stored_columns: usize,
+    pages: Vec<Vec<u8>>,
+}
+
+fn bad(field: &'static str, detail: String) -> Error {
+    Error::BadField {
+        structure: "view index",
+        offset: 0,
+        field,
+        detail,
+    }
+}
+
+fn part(bytes: &[u8], at: usize, len: usize) -> Result<&[u8]> {
+    slice(bytes, at as u64, len, "view index")
+}
+
+fn u16_of(bytes: &[u8], at: usize) -> Result<u16> {
+    part(bytes, at, 2).map(|b| u16_at(b, 0))
+}
+
+fn u32_of(bytes: &[u8], at: usize) -> Result<u32> {
+    part(bytes, at, 4).map(|b| u32_at(b, 0))
+}
+
+impl Database {
+    /// The stored index of a view or folder. `None` if there is none, for
+    /// example because the view was never opened.
+    pub fn view_index(&self, note: &ResolvedNote) -> Result<Option<ViewIndex>> {
+        let Some(bdb) = self.bucket_descriptor_block()? else {
+            return Ok(None);
+        };
+        let items = self.note_items(note);
+        let item = |name: &str| {
+            let mut items = items.iter();
+            items.find(|i| {
+                bdb.name(i.name_id)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+        };
+        let (Some(collection), Some(container)) = (item("$Collection"), item("$ViewContainer"))
+        else {
+            return Ok(None);
+        };
+        // Type of the object and its ID; 0 if the index was removed.
+        let object = |item: &NoteItem<'_>| -> Result<Option<&[u8]>> {
+            let id = u32_of(item.data(), 2)?;
+            if id == 0 {
+                return Ok(None);
+            }
+            let record = self.object_record(id);
+            record
+                .map(Some)
+                .ok_or_else(|| bad("object", format!("0x{id:X} cannot be read")))
+        };
+        let (Some(collection), Some(table)) = (object(collection)?, object(container)?) else {
+            return Ok(None);
+        };
+
+        let version = u16_of(collection, COLLECTION_MARK + 2)?;
+        if u16_of(collection, COLLECTION_MARK)? != 0xCCCC || version != COLLECTION_VERSION {
+            return Err(Error::Unsupported {
+                what: "view index",
+                detail: format!("format version 0x{version:04X}"),
+            });
+        }
+        let names = column_names(collection)?;
+        let format = item("$ViewFormat").map(|i| i.data().to_vec());
+        let design = format.map(|f| view_format(&f)).transpose()?;
+        let (mut columns, hierarchical) = match design {
+            Some((columns, flags)) => (columns, flags & FLAG_FLAT_INDEX == 0),
+            None => (Vec::new(), names.iter().any(|n| n == "$REF")),
+        };
+        // Without a design of its own, the columns are those of the index.
+        if columns.is_empty() {
+            let added = |n: &&String| matches!(n.as_str(), "$Conflict" | "$REF" | "$C1$");
+            let names = names.iter().filter(|n| !added(n));
+            columns.extend(names.map(|name| ViewColumn {
+                name: name.clone(),
+                title: String::new(),
+                hidden: false,
+                total: None,
+                constant: None,
+                position: None,
+            }));
+        }
+        // Same order, but columns with a constant are not stored.
+        let mut next = 0;
+        for column in &mut columns {
+            let found = names[next..].iter().position(|n| *n == column.name);
+            column.position = found.map(|at| next + at);
+            next = column.position.map_or(next, |at| at + 1);
+        }
+
+        let updated = Timedate::from_bytes(part(collection, COLLECTION_UPDATED, 8)?)?;
+        let newest = slice(self.bytes(), NEWEST_DOCUMENT, 8, "file header")?;
+        let newest = Timedate::from_bytes(newest)?;
+        let view = Timedate::from_bytes(part(collection, COLLECTION_VIEW_CHANGED, 8)?)?;
+        let view_changed = view.sort_key() != note.header.modification_time.sort_key();
+        Ok(Some(ViewIndex {
+            columns,
+            hierarchical,
+            sortings: u16_of(collection, COLLECTION_SORTINGS)?,
+            updated,
+            outdated: view_changed || updated.sort_key() < newest.sort_key(),
+            stored_columns: names.len(),
+            pages: read_pages(self.bytes(), table)?,
+        }))
+    }
+}
+
+/// The names of the stored columns, from the formula that selects documents and
+/// calculates the columns: parts with type and size.
+fn column_names(collection: &[u8]) -> Result<Vec<String>> {
+    let mut at = COLLECTION_FORMULA + 2;
+    loop {
+        let size = usize::from(u16_of(collection, at + 2)?);
+        if u16_of(collection, at)? == FORMULA_NAMES {
+            break;
+        }
+        if size < 4 {
+            return Err(bad("formula", format!("part of {size} bytes")));
+        }
+        at += size;
+    }
+    let count = usize::from(u16_of(collection, at + 6)?);
+    let mut name_at = at + 8 + 2 * count;
+    (0..count)
+        .map(|i| {
+            let size = usize::from(u16_of(collection, at + 8 + 2 * i)?);
+            let name = decode_lmbcs(part(collection, name_at, size)?);
+            name_at += size;
+            Ok(name)
+        })
+        .collect()
+}
+
+/// Columns and flags from `$ViewFormat` (`VIEW_TABLE_FORMAT` in the C API).
+fn view_format(format: &[u8]) -> Result<(Vec<ViewColumn>, u16)> {
+    let count = usize::from(u16_of(format, 2)?);
+    let flags = u16_of(format, 6)?;
+    let mut text_at = VIEW_FORMAT_HEADER + count * COLUMN_FORMAT;
+    let mut columns = Vec::new();
+    for i in 0..count {
+        let column = part(
+            format,
+            VIEW_FORMAT_HEADER + i * COLUMN_FORMAT,
+            COLUMN_FORMAT,
+        )?;
+        if u16_at(column, 0) != COLUMN_SIGNATURE {
+            return Err(bad("column", format!("number {} has no signature", i + 1)));
+        }
+        // Name, title, formula and constant.
+        let mut texts = [&[][..]; 4];
+        for (k, text) in texts.iter_mut().enumerate() {
+            let size = usize::from(u16_at(column, 4 + 2 * k));
+            *text = part(format, text_at, size)?;
+            text_at += size;
+        }
+        let total = match (u16_at(column, 18) >> 2) & 0xF {
+            0 => None,
+            1 => Some(ViewTotal::Sum),
+            2 => Some(ViewTotal::AveragePerChild),
+            3 => Some(ViewTotal::PercentOfAll),
+            4 => Some(ViewTotal::PercentOfParent),
+            5 => Some(ViewTotal::AveragePerDocument),
+            other => {
+                return Err(Error::Unsupported {
+                    what: "total of a view",
+                    detail: format!("kind {other}"),
+                })
+            }
+        };
+        columns.push(ViewColumn {
+            name: decode_lmbcs(texts[0]),
+            title: decode_lmbcs(texts[1]),
+            hidden: u16_at(column, 2) & COLUMN_HIDDEN != 0,
+            total,
+            constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
+            position: None,
+        });
+    }
+    Ok((columns, flags))
+}
+
+fn read_pages(file: &[u8], table: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let count = u32_of(table, TABLE_COUNT)? as usize;
+    let mut pages = Vec::new();
+    for number in 0..count {
+        let position = u32_of(table, TABLE_ENTRIES + number * TABLE_ENTRY)?;
+        if position == 0 {
+            pages.push(Vec::new());
+            continue;
+        }
+        let at = u64::from(position) * FILE_PAGE;
+        let header = slice(file, at, PAGE_HEADER, "page of a view index")?;
+        let size = usize::from(u16_at(header, 4));
+        let known = u32_at(header, 0) as usize == 0xFF00_0000 | number;
+        if !known || !size.is_power_of_two() || size < 8 * SECTOR {
+            return Err(bad("page", format!("{number} is not at 0x{at:X}")));
+        }
+        let mut page = slice(file, at, size, "page of a view index")?.to_vec();
+        restore_sectors(&mut page, number)?;
+        pages.push(page);
+    }
+    Ok(pages)
+}
+
+/// The low half of the first byte of each sector is replaced by a counter, to
+/// notice incomplete writes. Counter and original halves are in the header.
+fn restore_sectors(page: &mut [u8], number: usize) -> Result<()> {
+    let half = |page: &[u8], i: usize| match i % 2 {
+        0 => page[0x18 + i / 2] >> 4,
+        _ => page[0x18 + i / 2] & 0xF,
+    };
+    let counter = half(page, 0);
+    for sector in 1..page.len() / SECTOR {
+        let first = page[sector * SECTOR];
+        if first & 0xF != counter {
+            let detail = format!("{number} was not written completely");
+            return Err(bad("page", detail));
+        }
+        page[sector * SECTOR] = first & 0xF0 | half(page, sector);
+    }
+    Ok(())
+}
+
+/// The totals of a tree, in the order of the columns that have one.
+#[derive(Clone)]
+struct Totals {
+    children: f64,
+    sums: Vec<f64>,
+}
+
+struct Walk {
+    seen: BTreeSet<u32>,
+    row_bytes: usize,
+    all: Totals,
+    rows: Vec<ViewRow>,
+}
+
+impl Walk {
+    fn count(&mut self, bytes: usize) -> Result<()> {
+        self.row_bytes += bytes;
+        (self.row_bytes <= MAX_ROW_BYTES)
+            .then_some(())
+            .ok_or_else(|| bad("row", "all rows together are too large".into()))
+    }
+}
+
+struct Leaf {
+    below: u32,
+    key: Vec<u8>,
+    data: Vec<u8>,
+}
+
+impl ViewIndex {
+    /// All rows in the order of the view. `sorting` counts from 0.
+    pub fn rows(&self, sorting: u16) -> Result<Vec<ViewRow>> {
+        if sorting >= self.sortings {
+            return Err(Error::Unsupported {
+                what: "sorting",
+                detail: format!("the view has {}, counted from 0", self.sortings),
+            });
+        }
+        let slot = u32::from(sorting) * 2;
+        if slot > 0xFF {
+            return Err(bad("sorting", format!("{sorting}")));
+        }
+        let root = slot << 24;
+        let all = self.totals(self.object(root)?)?;
+        let mut walk = Walk {
+            seen: BTreeSet::new(),
+            row_bytes: 0,
+            all: all.clone(),
+            rows: Vec::new(),
+        };
+        self.tree(root, &[], &mut walk)?;
+        if !all.sums.is_empty() {
+            let mut values = vec![None; self.columns.len()];
+            self.show_totals(&all, &all, &all, &mut values);
+            walk.rows.push(ViewRow {
+                position: vec![all.children as u32 + 1],
+                entry: ViewEntry::Total,
+                values,
+            });
+        }
+        Ok(walk.rows)
+    }
+
+    /// A reference has the page in its lower 24 bits and the slot in the upper 8.
+    fn object(&self, reference: u32) -> Result<&[u8]> {
+        let (number, slot) = (reference & 0xFF_FFFF, (reference >> 24) as usize);
+        let page = self.pages.get(number as usize).filter(|p| !p.is_empty());
+        let page = page.ok_or_else(|| bad("reference", format!("0x{reference:X}")))?;
+        let slots = usize::from(u16_at(page, 0x0C));
+        // Without slots, the page is one large node.
+        if slots == 0 {
+            return Ok(&page[PAGE_HEADER..]);
+        }
+        let entry = (slot < slots).then(|| page.len() - 4 * (slot + 1));
+        let entry = entry.ok_or_else(|| bad("reference", format!("0x{reference:X}")))?;
+        let (at, size) = (u16_of(page, entry)?, u16_of(page, entry + 2)?);
+        if at == 0 {
+            return Err(bad("reference", format!("0x{reference:X} is not in use")));
+        }
+        part(page, at.into(), size.into())
+    }
+
+    fn totals(&self, root: &[u8]) -> Result<Totals> {
+        if part(root, 0, ROOT_LEN)?[..2] != ROOT_SIGNATURE {
+            return Err(bad("tree", "no signature".into()));
+        }
+        let kinds = self.columns.iter().filter_map(|c| c.total);
+        // The number of documents is stored for the average, too.
+        let expected: usize = kinds
+            .map(|kind| match kind {
+                ViewTotal::AveragePerDocument => 2,
+                _ => 1,
+            })
+            .sum();
+        let size = usize::from(u16_at(root, 0x16));
+        if size != expected * 8 {
+            return Err(bad(
+                "totals",
+                format!("{size} bytes for {expected} numbers"),
+            ));
+        }
+        let numbers = part(root, ROOT_LEN, size)?.chunks_exact(8);
+        Ok(Totals {
+            children: u32_at(root, 0x1C).into(),
+            sums: numbers
+                .map(|n| f64::from_le_bytes(n.try_into().expect("8 bytes")))
+                .collect(),
+        })
+    }
+
+    /// Add the totals of a group to the values of its row.
+    fn show_totals(
+        &self,
+        own: &Totals,
+        parent: &Totals,
+        all: &Totals,
+        values: &mut [Option<ViewValue>],
+    ) {
+        let mut at = 0;
+        for (column, value) in self.columns.iter().zip(values) {
+            let Some(kind) = column.total else { continue };
+            let sum = own.sums[at];
+            // Notes shows 0 where the calculation would divide by 0.
+            let part_of = |whole: f64| if whole == 0.0 { 0.0 } else { sum / whole };
+            let total = match kind {
+                ViewTotal::Sum => sum,
+                ViewTotal::AveragePerChild => part_of(own.children),
+                ViewTotal::PercentOfAll => part_of(all.sums[at]),
+                ViewTotal::PercentOfParent => part_of(parent.sums[at]),
+                ViewTotal::AveragePerDocument => {
+                    at += 1;
+                    part_of(own.sums[at])
+                }
+            };
+            at += 1;
+            *value = Some(ViewValue::number(total));
+        }
+    }
+
+    fn tree(&self, root: u32, above: &[u32], walk: &mut Walk) -> Result<()> {
+        if above.len() >= MAX_LEVELS {
+            return Err(bad("tree", format!("more than {MAX_LEVELS} levels")));
+        }
+        let record = self.object(root)?;
+        let own = self.totals(record)?;
+        let mut leaves = Vec::new();
+        self.leaves(u32_at(record, 8), None, walk, &mut leaves)?;
+        if leaves.len() as f64 != own.children {
+            let detail = format!("{} rows instead of {}", leaves.len(), own.children);
+            return Err(bad("tree", detail));
+        }
+        for (number, leaf) in (1u32..).zip(leaves) {
+            let mut position = above.to_vec();
+            position.push(number);
+            let row = self.row(&leaf, position.clone())?;
+            let at = walk.rows.len();
+            let is_category = row.entry == ViewEntry::Category;
+            walk.rows.push(row);
+            if leaf.below == NOWHERE {
+                continue;
+            }
+            if is_category && !own.sums.is_empty() {
+                let below = self.totals(self.object(leaf.below)?)?;
+                let all = walk.all.clone();
+                self.show_totals(&below, &own, &all, &mut walk.rows[at].values);
+            }
+            self.tree(leaf.below, &position, walk)?;
+        }
+        Ok(())
+    }
+
+    fn leaves(
+        &self,
+        reference: u32,
+        expected_height: Option<u8>,
+        walk: &mut Walk,
+        out: &mut Vec<Leaf>,
+    ) -> Result<()> {
+        // In a tree, each node is there once. This also ends circles.
+        if !walk.seen.insert(reference) {
+            return Err(bad("node", format!("0x{reference:X} is there twice")));
+        }
+        let node = self.object(reference)?;
+        let header = part(node, 0, NODE_HEADER)?;
+        // Leaves have the height 0, the nodes above them 1 and so on.
+        let (height, kind) = (header[0], header[1]);
+        let fits = expected_height.map_or(height <= MAX_HEIGHT, |h| h == height);
+        if !fits || kind != 1 {
+            let detail = format!("0x{reference:X} has height {height} and type {kind}");
+            return Err(bad("node", detail));
+        }
+        for i in 0..usize::from(u16_at(header, 4)) {
+            // The last entry of a leaf is only an end mark and shorter.
+            let entry = part(node, NODE_HEADER + i * NODE_ENTRY, 18)?;
+            let (below, last) = (u32_at(entry, 4), u32_at(entry, 8) & 1 != 0);
+            if height > 0 {
+                self.leaves(below, Some(height - 1), walk, out)?;
+            } else if !last {
+                let [at, key, size] = [12, 14, 16].map(|o| usize::from(u16_at(entry, o)));
+                let record = part(node, at, size)?;
+                walk.count(size)?;
+                if key > size {
+                    return Err(bad("row", format!("key of {key} in {size} bytes")));
+                }
+                let separate = u32_of(node, NODE_HEADER + i * NODE_ENTRY + 18)?;
+                let mut leaf = Leaf {
+                    below,
+                    key: record[..key].to_vec(),
+                    data: record[key..].to_vec(),
+                };
+                if separate != NOWHERE {
+                    let mut parts = self.separate(separate, walk)?.into_iter();
+                    if key == 0 {
+                        leaf.key = parts.next().unwrap_or_default();
+                    }
+                    leaf.data = parts.flatten().collect();
+                }
+                out.push(leaf);
+            }
+            if last {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Data that is not in the node, because it is large or belongs to a document
+    /// that is in several categories.
+    fn separate(&self, mut reference: u32, walk: &mut Walk) -> Result<Vec<Vec<u8>>> {
+        let mut parts = Vec::new();
+        while reference != NOWHERE {
+            let head = self.object(reference)?;
+            // Older indexes do not store the total size.
+            let at = head.len().saturating_sub(6);
+            if u16_of(head, 0)? != 1 || !matches!(at, 12 | 16) {
+                return Err(bad("separate data", format!("0x{reference:X}")));
+            }
+            let size = usize::from(u16_at(head, at + 4));
+            let data = part(self.object(u32_at(head, at))?, 0, size)?;
+            walk.count(size)?;
+            parts.push(data.to_vec());
+            if parts.len() > MAX_PARTS {
+                return Err(bad("separate data", "too many parts".into()));
+            }
+            reference = u32_at(head, 4);
+        }
+        Ok(parts)
+    }
+
+    fn row(&self, leaf: &Leaf, position: Vec<u32>) -> Result<ViewRow> {
+        let note_id = u32_of(&leaf.key, 0)?;
+        let mut stored = vec![None; self.stored_columns];
+        let data_size = self.record(&leaf.data, &mut stored)?;
+        self.record(&leaf.key[4..], &mut stored)?;
+        let id = part(&leaf.data, data_size, 16)?;
+        let is_document = note_id & CATEGORY == 0;
+        let half = |at| Timedate::from_bytes(&id[at..at + 8]).map(|t| t.notes_hex_id());
+        let entry = match is_document {
+            true => ViewEntry::Document {
+                note_id,
+                unid: half(0)? + &half(8)?,
+            },
+            false => ViewEntry::Category,
+        };
+        let value = |column: &ViewColumn| match column.position {
+            Some(at) => stored[at].clone(),
+            None => column.constant.clone().filter(|_| is_document),
+        };
+        Ok(ViewRow {
+            position,
+            entry,
+            values: self.columns.iter().map(value).collect(),
+        })
+    }
+
+    /// Values of some columns: size, number of columns, a mask of those that are
+    /// there and their sizes, then the values. Returns the size.
+    fn record(&self, record: &[u8], out: &mut [Option<ViewValue>]) -> Result<usize> {
+        let size = usize::from(u16_of(record, 0)?);
+        let columns = usize::from(u16_of(record, 2)?);
+        let record = part(record, 0, size)?;
+        if size <= 4 {
+            return Ok(size);
+        }
+        // The key of a category has only the columns up to its own.
+        if columns > out.len() {
+            let detail = format!("{columns} columns instead of {}", out.len());
+            return Err(bad("row", detail));
+        }
+        let mask = u32_of(record, 4)?;
+        let masked = (0..columns.min(MASKED_COLUMNS)).filter(|i| mask >> i & 1 != 0);
+        let present: Vec<usize> = masked.chain(MASKED_COLUMNS..columns).collect();
+        let mut value_at = 8 + 2 * present.len();
+        for (i, column) in present.into_iter().enumerate() {
+            let stored = u16_of(record, 8 + 2 * i)?;
+            let value = if stored & 0x8000 != 0 {
+                self.shared_value(usize::from(stored & 0x7FFF))?
+            } else {
+                let value = part(record, value_at, stored.into())?;
+                value_at += value.len();
+                value
+            };
+            if !value.is_empty() {
+                out[column] = Some(ViewValue(value.to_vec()));
+            }
+        }
+        Ok(size)
+    }
+
+    fn shared_value(&self, at: usize) -> Result<&[u8]> {
+        let page = self.pages.get(VALUE_PAGE).map_or(&[][..], |p| p);
+        let at = VALUES + at;
+        if part(page, VALUES, 2)? != VALUE_PAGE_SIGNATURE {
+            return Err(bad("page", "with the values has no signature".into()));
+        }
+        let size = part(page, at, 1)?[0];
+        part(page, at + 1, size.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &[u8] = &[0x00, 0x05];
+
+    fn text(value: &str) -> Vec<u8> {
+        [TEXT, value.as_bytes()].concat()
+    }
+
+    fn number(value: f64) -> Vec<u8> {
+        ViewValue::number(value).0
+    }
+
+    /// A page with slots, as in the file after its sectors are restored.
+    fn page(objects: &[Vec<u8>]) -> Vec<u8> {
+        let mut page = vec![0u8; 8192];
+        page[0x0C..0x0E].copy_from_slice(&(objects.len() as u16).to_le_bytes());
+        let mut at = PAGE_HEADER;
+        for (slot, object) in objects.iter().enumerate() {
+            let entry = page.len() - 4 * (slot + 1);
+            page[at..at + object.len()].copy_from_slice(object);
+            page[entry..entry + 2].copy_from_slice(&(at as u16).to_le_bytes());
+            page[entry + 2..entry + 4].copy_from_slice(&(object.len() as u16).to_le_bytes());
+            at += object.len();
+        }
+        page
+    }
+
+    fn value_page(values: &[u8]) -> Vec<u8> {
+        let mut page = vec![0u8; 32768];
+        page[VALUES..VALUES + 2].copy_from_slice(&VALUE_PAGE_SIGNATURE);
+        page[VALUES + 0x17] = values.len() as u8;
+        page[VALUES + 0x18..][..values.len()].copy_from_slice(values);
+        page
+    }
+
+    fn root(node: u32, children: u32, sums: &[f64]) -> Vec<u8> {
+        let mut root = vec![0u8; ROOT_LEN];
+        root[..2].copy_from_slice(&ROOT_SIGNATURE);
+        root[8..12].copy_from_slice(&node.to_le_bytes());
+        root[0x16..0x18].copy_from_slice(&(sums.len() as u16 * 8).to_le_bytes());
+        root[0x1C..0x20].copy_from_slice(&children.to_le_bytes());
+        root.extend(sums.iter().flat_map(|s| s.to_le_bytes()));
+        root
+    }
+
+    /// Entries: what is below, key, data, reference to separate data.
+    fn leaf(entries: &[(u32, Vec<u8>, Vec<u8>, u32)]) -> Vec<u8> {
+        let mut node = vec![0, 1, 0, 0];
+        node.extend((entries.len() as u32 + 1).to_le_bytes());
+        node.resize(NODE_HEADER, 0);
+        let mut at = NODE_HEADER + entries.len() * NODE_ENTRY + 20;
+        let mut heap = Vec::new();
+        for (below, key, data, separate) in entries {
+            let size = key.len() + data.len();
+            node.extend([0; 4]);
+            node.extend(below.to_le_bytes());
+            node.extend([0; 4]);
+            for n in [at, key.len(), size] {
+                node.extend((n as u16).to_le_bytes());
+            }
+            node.extend(separate.to_le_bytes());
+            node.extend([0; 6]);
+            heap.extend([&key[..], data].concat());
+            at += size;
+        }
+        node.extend([0; 4]);
+        node.extend(NOWHERE.to_le_bytes());
+        node.extend(1u32.to_le_bytes());
+        node.extend([0; 8]);
+        node.extend(heap);
+        node
+    }
+
+    fn inner(height: u8, children: &[u32]) -> Vec<u8> {
+        let mut node = vec![height, 1, 0, 0];
+        node.extend((children.len() as u32).to_le_bytes());
+        node.resize(NODE_HEADER, 0);
+        for (i, child) in children.iter().enumerate() {
+            node.extend([0; 4]);
+            node.extend(child.to_le_bytes());
+            node.extend(u32::from(i + 1 == children.len()).to_le_bytes());
+            node.extend([0; 16]);
+        }
+        node
+    }
+
+    /// Values by column; `Err` refers to the page with the shared values.
+    fn record(columns: usize, values: &[(usize, std::result::Result<Vec<u8>, u16>)]) -> Vec<u8> {
+        let mask = values.iter().map(|(column, _)| 1u32 << column).sum::<u32>();
+        let mut head = (mask | (values.len() as u32) << 24).to_le_bytes().to_vec();
+        let mut data: Vec<u8> = Vec::new();
+        for (_, value) in values {
+            match value {
+                Ok(value) => {
+                    head.extend((value.len() as u16).to_le_bytes());
+                    data.extend(value);
+                }
+                Err(at) => head.extend((0x8000 | at).to_le_bytes()),
+            }
+        }
+        head.extend(data);
+        if head.len() % 2 != 0 {
+            head.push(0);
+        }
+        let size = head.len() as u16 + 4;
+        [
+            &size.to_le_bytes()[..],
+            &(columns as u16).to_le_bytes(),
+            &head,
+        ]
+        .concat()
+    }
+
+    fn key(note_id: u32, record: Vec<u8>) -> Vec<u8> {
+        [&note_id.to_le_bytes()[..], &record].concat()
+    }
+
+    fn data(record: Vec<u8>, id: u8) -> Vec<u8> {
+        [&record[..], &[id; 16], &1u32.to_le_bytes()].concat()
+    }
+
+    fn column(name: &str, position: usize, total: Option<ViewTotal>) -> ViewColumn {
+        ViewColumn {
+            name: name.into(),
+            title: String::new(),
+            hidden: false,
+            total,
+            constant: None,
+            position: Some(position),
+        }
+    }
+
+    fn index(columns: Vec<ViewColumn>, objects: &[Vec<u8>], shared: &[u8]) -> ViewIndex {
+        ViewIndex {
+            stored_columns: columns.len(),
+            columns,
+            hierarchical: true,
+            sortings: 1,
+            updated: Timedate::default(),
+            outdated: false,
+            pages: vec![page(objects), value_page(shared)],
+        }
+    }
+
+    fn slot(number: u32) -> u32 {
+        number << 24
+    }
+
+    fn lines(index: &ViewIndex) -> Vec<String> {
+        let line = |row: ViewRow| {
+            let position: Vec<_> = row.position.iter().map(u32::to_string).collect();
+            let entry = match row.entry {
+                ViewEntry::Document { note_id, unid } => format!("{note_id:X} {}", &unid[..2]),
+                ViewEntry::Category => "category".into(),
+                ViewEntry::Total => "total".into(),
+            };
+            let value = |v: &Option<ViewValue>| {
+                let value = v.as_ref();
+                value.map_or("-".into(), |v| v.item().render(crate::FieldKind::Unknown))
+            };
+            let values: Vec<_> = row.values.iter().map(value).collect();
+            format!("{} {entry} {}", position.join("."), values.join("|"))
+        };
+        index.rows(0).unwrap().into_iter().map(line).collect()
+    }
+
+    #[test]
+    fn categories_responses_and_totals_are_read() {
+        let row = |id: u32, name: &str, amount: f64| {
+            (
+                key(id, record(3, &[(1, Ok(text(name)))])),
+                data(
+                    record(3, &[(0, Err(0x17)), (2, Ok(number(amount)))]),
+                    id as u8,
+                ),
+            )
+        };
+        let (first, first_data) = row(0x11, "a", 1.5);
+        let (second, second_data) = row(0x12, "b", 3.0);
+        let (answer, answer_data) = row(0x13, "c", 0.0);
+        let category = |id: u32, value| {
+            (
+                key(CATEGORY | id, record(1, &[(0, Ok(text(value)))])),
+                data(record(1, &[]), 0),
+            )
+        };
+        let (north, north_data) = category(4, "North");
+        let (south, south_data) = category(8, "South");
+        let objects = [
+            root(slot(1), 2, &[4.5]),
+            leaf(&[
+                (slot(2), north, north_data, NOWHERE),
+                (slot(6), south, south_data, NOWHERE),
+            ]),
+            root(slot(3), 2, &[4.5]),
+            // A large tree has inner nodes.
+            inner(2, &[slot(10), slot(11)]),
+            leaf(&[(slot(8), first, first_data, NOWHERE)]),
+            leaf(&[(NOWHERE, second, second_data, NOWHERE)]),
+            root(slot(7), 0, &[0.0]),
+            leaf(&[]),
+            root(slot(9), 1, &[0.0]),
+            leaf(&[(NOWHERE, answer, answer_data, NOWHERE)]),
+            inner(1, &[slot(4)]),
+            inner(1, &[slot(5)]),
+        ];
+        let columns = vec![
+            column("Region", 0, None),
+            column("Name", 1, None),
+            column("Amount", 2, Some(ViewTotal::Sum)),
+        ];
+        let mut index = index(columns, &objects, &text("North"));
+        assert_eq!(
+            lines(&index),
+            [
+                "1 category North|-|4.5",
+                "1.1 11 11 North|a|1.5",
+                "1.1.1 13 13 North|c|0",
+                "1.2 12 12 North|b|3",
+                "2 category South|-|0",
+                "3 total -|-|4.5",
+            ]
+        );
+        index.columns[2].total = Some(ViewTotal::AveragePerChild);
+        assert_eq!(lines(&index)[0], "1 category North|-|2.25");
+        assert_eq!(lines(&index)[4], "2 category South|-|0");
+        index.columns[2].total = Some(ViewTotal::PercentOfAll);
+        assert_eq!(lines(&index)[0], "1 category North|-|1");
+        index.columns[2].total = Some(ViewTotal::PercentOfParent);
+        assert_eq!(lines(&index)[0], "1 category North|-|1");
+        // This one needs two numbers, but one is stored.
+        index.columns[2].total = Some(ViewTotal::AveragePerDocument);
+        assert_eq!(index.rows(0).unwrap_err().code(), "bad_field");
+        assert_eq!(index.rows(1).unwrap_err().code(), "unsupported");
+    }
+
+    #[test]
+    fn separate_data_and_many_columns_are_read() {
+        let part = |total: Option<u32>, next: u32, at: u32, size: usize| {
+            let mut part = vec![1, 0, 0, 0];
+            part.extend(next.to_le_bytes());
+            part.extend(1u32.to_le_bytes());
+            part.extend(total.iter().flat_map(|t| t.to_le_bytes()));
+            part.extend(at.to_le_bytes());
+            part.extend((size as u16).to_le_bytes());
+            part
+        };
+        // From column 25 on, there is always a size.
+        let mut wide = record(26, &[(0, Ok(text("x")))]);
+        wide.truncate(10);
+        wide.extend(0u16.to_le_bytes());
+        wide.extend(3u16.to_le_bytes());
+        wide.extend(text("x"));
+        wide.extend(text("y"));
+        wide[0] = wide.len() as u8;
+        let data = data(wide, 0x22);
+        let (start, end) = data.split_at(9);
+        let own = key(0x11, record(2, &[(1, Ok(text("k")))]));
+        let objects = [
+            root(slot(1), 2, &[]),
+            leaf(&[
+                (NOWHERE, own.clone(), Vec::new(), slot(2)),
+                // The key is separate, too.
+                (NOWHERE, Vec::new(), Vec::new(), slot(6)),
+            ]),
+            part(None, slot(3), slot(4), start.len()),
+            part(None, NOWHERE, slot(5), end.len()),
+            start.to_vec(),
+            end.to_vec(),
+            part(Some(9), slot(7), slot(8), own.len()),
+            part(Some(9), NOWHERE, slot(9), data.len()),
+            own,
+            data.clone(),
+        ];
+        let columns = vec![
+            column("A", 0, None),
+            column("B", 1, None),
+            column("Z", 25, None),
+        ];
+        let mut index = index(columns, &objects, &[]);
+        index.stored_columns = 26;
+        assert_eq!(lines(&index), ["1 11 22 x|k|y", "2 11 22 x|k|y"]);
+    }
+
+    #[test]
+    fn damaged_trees_end_with_an_error() {
+        let columns = || vec![column("A", 0, None)];
+        let code = |objects: &[Vec<u8>]| {
+            let rows = index(columns(), objects, &[]).rows(0);
+            rows.unwrap_err().code()
+        };
+        // A node below itself, one that is there twice, a tree below its own row, a
+        // wrong number of rows.
+        let twice = [root(slot(1), 0, &[]), inner(1, &[slot(2); 2]), leaf(&[])];
+        assert_eq!(code(&twice), "bad_field");
+        assert_eq!(
+            code(&[root(slot(1), 1, &[]), inner(1, &[slot(1)])]),
+            "bad_field"
+        );
+        let own = key(CATEGORY | 4, record(1, &[(0, Ok(text("x")))]));
+        let row = leaf(&[(0, own, data(record(1, &[]), 0), NOWHERE)]);
+        assert_eq!(code(&[root(slot(1), 1, &[]), row.clone()]), "bad_field");
+        assert_eq!(code(&[root(slot(1), 2, &[]), leaf(&[])]), "bad_field");
+        assert_eq!(code(&[root(slot(7), 1, &[]), row]), "bad_field");
+        assert_eq!(code(&[vec![0; ROOT_LEN]]), "bad_field");
+        assert_eq!(
+            code(&[root(slot(1), 1, &[]), vec![0, 1, 0, 0]]),
+            "out_of_bounds"
+        );
+    }
+
+    #[test]
+    fn sectors_are_restored_and_checked() {
+        let mut page = vec![0u8; 8192];
+        page[0x18] = 0x3A;
+        page[0x19] = 0xB0;
+        for sector in 1..16 {
+            page[sector * SECTOR] = 0x53;
+        }
+        let mut restored = page.clone();
+        restore_sectors(&mut restored, 0).unwrap();
+        assert_eq!(restored[SECTOR], 0x5A);
+        assert_eq!(restored[2 * SECTOR], 0x5B);
+        assert_eq!(restored[3 * SECTOR], 0x50);
+        page[4 * SECTOR] = 0x54;
+        assert!(restore_sectors(&mut page, 0).is_err());
+    }
+
+    #[test]
+    fn columns_come_from_the_formula_and_the_design() {
+        let mut collection = vec![0u8; COLLECTION_FORMULA + 2];
+        // Another part comes first.
+        collection.extend([2, 0, 6, 0, 0xFF, 0xFF]);
+        collection.extend([5, 0, 20, 0, 0, 0, 2, 0, 3, 0, 4, 0]);
+        collection.extend(b"Cat$REF");
+        assert_eq!(column_names(&collection).unwrap(), ["Cat", "$REF"]);
+        collection.truncate(collection.len() - 1);
+        assert!(column_names(&collection).is_err());
+
+        let mut format = vec![1, 0, 2, 0, 0, 0, 0x0A, 0x02, 0, 0];
+        let constant = number(7.0);
+        for (flags, sizes, total) in [
+            (COLUMN_HIDDEN, [3, 5, 0, 0], 1u16),
+            (0, [2, 0, 4, constant.len() as u16], 0),
+        ] {
+            let mut column = [COLUMN_SIGNATURE, flags].map(u16::to_le_bytes).concat();
+            column.extend(sizes.map(u16::to_le_bytes).concat());
+            column.resize(18, 0);
+            column.extend((total << 2).to_le_bytes());
+            column.resize(COLUMN_FORMAT, 0);
+            format.extend(column);
+        }
+        format.extend(b"CatTitle$2form");
+        format.extend(&constant);
+        let (columns, flags) = view_format(&format).unwrap();
+        assert_eq!(flags & FLAG_FLAT_INDEX, FLAG_FLAT_INDEX);
+        assert_eq!((&*columns[0].name, &*columns[0].title), ("Cat", "Title"));
+        assert!(columns[0].hidden && columns[0].constant.is_none());
+        assert_eq!(columns[0].total, Some(ViewTotal::Sum));
+        assert_eq!((&*columns[1].name, columns[1].hidden), ("$2", false));
+        assert_eq!(columns[1].constant, Some(ViewValue(constant)));
+        assert!(view_format(&format[..format.len() - 1]).is_err());
+    }
+}

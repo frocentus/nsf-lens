@@ -15,6 +15,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Write documents as HTML pages, with fonts, colors, lists, tables, pictures and links
 - Save attachments, images and MIME parts
 - Export documents as JSON
+- Show the rows of views and folders as Notes last stored them
 
 **Writing** (ODS 55 only, always to a new file)
 
@@ -76,6 +77,16 @@ nsf-lens export database.nsf --output documents.json
 nsf-lens attachments database.nsf --extract attachments
 ```
 
+List the views and show the rows of one of them:
+
+```powershell
+nsf-lens views database.nsf
+```
+
+```powershell
+nsf-lens view database.nsf "Customers"
+```
+
 Write all documents with their attached files as pages for the browser, then open `pages\index.html`:
 
 ```powershell
@@ -132,7 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Limitations
 
 - Encrypted databases and contents are detected but not decrypted.
-- Forms, views, access rights and signatures are not evaluated.
+- Formulas, forms, access rights and signatures are not evaluated. Views are shown as Notes last stored them.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
 - Forms, views and agents can only be taken from another database. An existing access control list or icon cannot be changed.

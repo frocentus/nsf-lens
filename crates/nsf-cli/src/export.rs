@@ -10,7 +10,7 @@ fn time_value(t: Timedate) -> Value {
     })
 }
 
-fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
+pub fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
     match item.effective_kind(declared_kind) {
         FieldKind::Rfc822Text => match item.as_rfc822() {
             Some(Rfc822Value::Text(text)) => json!(text),

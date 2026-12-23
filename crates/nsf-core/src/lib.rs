@@ -27,6 +27,7 @@ mod reader;
 mod rrv;
 mod superblock;
 mod time;
+mod view;
 
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
@@ -61,3 +62,4 @@ pub use superblock::{
     TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
+pub use view::{ViewColumn, ViewEntry, ViewIndex, ViewRow, ViewTotal, ViewValue};

@@ -40,6 +40,9 @@ The databases are not part of the repository. This page only contains counts.
 | images (compared with DXL) | 2,823 of 2,823 |
 | links, target and text (compared with DXL) | 2,437 of 2,437 |
 | documents as HTML, text and font of each character | 1,126 of 1,126 |
+| rows of 114 views and folders in 15 databases: position, note ID, universal ID | 45,345 of 45,345 |
+| column values in these rows, byte by byte | 117,271 of 117,271 |
+| totals in these views, of all five kinds | 97 of 97 |
 
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
 - The text of 913 rich text items differs from Notes in spaces and line breaks only. They belong to fields with tables,
@@ -58,6 +61,12 @@ The databases are not part of the repository. This page only contains counts.
   links to them, 57 of these in rich text, lead to the right place. 18 encrypted files are reported on the pages.
 - In the overview of these 9 databases, 3,307 responses are below the same document as in Notes. All 636 lists in it are in
   the order of the creation.
+- 47 of the 114 views show responses in a hierarchy, 67 do not. The largest one has 12,000 rows. Included are views with
+  several sortings, documents in several categories and no documents at all. The rows of Notes were read with
+  `NIFReadEntries` in copies. The columns that Notes adds itself were not compared, nor
+  those with a constant, for which Notes returns no value.
+- After a document was added, changed or deleted, exactly those views are marked as outdated that Notes had not updated
+  since. Notes updates a folder immediately when a document is put in or taken out.
 - All 3,248 links between the pages of the client help lead to a page that exists.
 - Another 513 images are in items that the DXL comparison does not cover. Their records are byte-identical with Notes.
 - Known contents: 51 attached files from 0 bytes to 3 MB, 32 MIME parts, 20 mail texts in three character sets and ten rich
@@ -256,9 +265,10 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 192 tests pass, `clippy` has no warnings.
+- 197 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
+- 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
 - Copying design from randomly damaged sources, 400 rounds: no crash.
 - Deleting all design elements in randomly damaged databases, 600 rounds: no crash.
 

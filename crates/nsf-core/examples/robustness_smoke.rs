@@ -15,6 +15,11 @@ fn exercise(db: &nsf_core::Database) {
         }
         let _ = db.rich_text(&note);
         let _ = db.rich_text_html(&note, &|_| None);
+        if let Ok(Some(index)) = db.view_index(&note) {
+            for sorting in 0..index.sortings {
+                let _ = index.rows(sorting);
+            }
+        }
         for entity in db.mime_content(&note).entities {
             if let Ok(data) = db.read_mime_entity(&entity) {
                 let _ = entity.text(&data);

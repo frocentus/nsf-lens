@@ -17,6 +17,8 @@ the [README](../README.md).
 | `notes <file>` | list notes |
 | `show <file> <note-id>` | show the fields and rich text of a note |
 | `fields <file>` | all field names of the database |
+| `views <file>` | list views and folders |
+| `view <file> <name>` | show the rows of a view or folder |
 | `export <file>` | write documents as JSON |
 | `html <file> <folder>` | write documents as pages for the browser |
 | `attachments <file>` | list or save attached files |
@@ -41,6 +43,26 @@ nsf-lens show database.nsf 0x8FA --full-body --max-chars 0
   the whole rich text instead of a preview.
 - In rich text, a tab separates the cells of a table and a line break its rows.
 - For each link, `show` prints a line with its text and its target: an address, or the IDs of document, view and database.
+
+### Views and folders
+
+```powershell
+nsf-lens views database.nsf
+nsf-lens view database.nsf Customers
+nsf-lens view database.nsf 0x14A --sorting 1 --json
+```
+
+Notes stores the rows of a view when it is opened. `view` shows these rows with their column values; it does not
+calculate any formula itself. The view is given by its name, an alias or its note ID.
+
+- `views` shows for each view the number of rows, or `no stored index` if Notes has not opened it in this file.
+- If documents or the view were changed after the last update, `views` shows `may be outdated`, and `view` prints a
+  warning. Rows can then be missing or outdated.
+- The output has a line for each row, with tabs between the columns: position, note ID and values. Categories have no note
+  ID, the last row of a view with totals is marked `total`. Responses have positions below their document, such as `2.1`.
+- `--sorting` chooses one of the sortings that users get by clicking a column title; 0 is the normal one.
+- Hidden columns are only in the output of `--json`. It also has the universal IDs, the time of the last update and, for each
+  column, name, title and kind of total. Percentages are parts of 1. Values that the formula could not calculate are `null`.
 
 ### Export as JSON
 
@@ -349,7 +371,9 @@ change. Notes removes documents from the trash for good after the time that is s
   Notes bitmaps. The tabs of a table are placed below each other. Tab stops and gradients are left out.
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** only appear as a marker, not as source text.
-- **Notes logic:** forms, views, access rights and signatures are not evaluated. Whoever can read the file
+- **Views** can only be shown if Notes has stored their rows, and not in the older format `0x0072` that some old databases
+  have. The program cannot update them.
+- **Notes logic:** formulas, forms, access rights and signatures are not evaluated. Whoever can read the file
   therefore also sees documents with reader fields.
 - **Very old attachments** from before ODS 43 (signature `0x0007`) cannot be saved.
 - **MIME parts** shared by several notes are reported as not supported.

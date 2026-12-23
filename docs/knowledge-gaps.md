@@ -26,7 +26,9 @@ This page lists what is not known about the format, what was not checked, and wh
 | Attachments before ODS 43 (signature `0x0007`) | that they exist | the layout; no file was available | they cannot be saved |
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
-| Objects of views and folders (`$Collection`, `$ViewContainer`, `$FolderObject`, `$FolderIDTable`) | their types; where the pages of a view's index are | their contents | not copied; Notes creates them |
+| Objects of views (`$Collection`, `$ViewContainer`) | rows, columns, sortings, totals and time of the last update | other fields; how Notes changes an index | they can be read; the writer does not copy them, Notes creates them |
+| Index of a view in version `0x0072` (seen in `AgentRunner.nsf` and `defaultdesigns.ntf`) | trees start with `EE BB`; positions in `$Collection` differ | the layout of the nodes | reported as not supported |
+| Objects of folders (`$FolderObject`, `$FolderIDTable`) | their types | their contents | not copied; Notes creates them |
 
 ## Seen but not explained
 
@@ -51,6 +53,7 @@ Reading:
 - Files written by Notes on other systems than Windows.
 - Forwarded mails inside of a mail (`message/rfc822`) as Notes stores them. The interface of Notes did not create such a
   part, so only the tests of the project contain some.
+- Views that several users see differently, such as private ones, and views with reader fields on a server.
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates.
 
 Writing:
@@ -75,6 +78,7 @@ These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
 - Decrypt contents; change encrypted documents and signed fields.
+- Update the index of a view, or show views that have none.
 - Evaluate formulas when reading, also those that hide paragraphs, compute text or titles, or belong to buttons.
 - Show old Notes bitmaps, tab stops, gradients and shadows in the HTML pages.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.

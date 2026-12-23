@@ -13,6 +13,7 @@ mod export;
 mod html;
 mod mail;
 mod overview;
+mod views;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -66,6 +67,27 @@ enum Command {
     },
     /// List the field-name table (Unique Name Keys) from the BDB.
     Fields { path: PathBuf },
+    /// List views and folders, and the state of their stored index.
+    Views {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the rows of a view or folder from its stored index.
+    ///
+    /// These are the rows and column values at the last update by Notes. A
+    /// warning says when something was changed later.
+    View {
+        path: PathBuf,
+        /// Name or alias, or the note ID as 0x-prefixed hex.
+        view: String,
+        /// 0 is the sorting of the design, higher numbers are those that users
+        /// can choose by clicking a column title.
+        #[arg(long, default_value_t = 0)]
+        sorting: u16,
+        #[arg(long)]
+        json: bool,
+    },
     /// Export live documents (or all verified notes) as versioned JSON.
     ///
     /// The default selects non-deleted, DOCUMENT-class notes. This JSON is
@@ -559,6 +581,47 @@ fn run(cli: Cli) -> Result<(), String> {
                 Ok(())
             } else {
                 print_json(&export)
+            }
+        }
+        Command::Views { path, json } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let views = views::list(&db).map_err(|e| format!("{}: {e}", path.display()))?;
+            let failed = views.iter().filter(|v| v.failed()).count();
+            if json {
+                print_json(&json!({
+                    "path": path.display().to_string(),
+                    "views": views.iter().map(views::Listed::json).collect::<Vec<_>>(),
+                }))?;
+            } else {
+                for view in &views {
+                    println!("{}", view.line());
+                }
+                println!("{} view(s), {failed} not read", views.len());
+            }
+            if failed > 0 {
+                return Err(format!("{failed} view(s) could not be read"));
+            }
+            Ok(())
+        }
+        Command::View {
+            path,
+            view,
+            sorting,
+            json,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let rows =
+                views::read(&db, &view, sorting).map_err(|e| format!("{}: {e}", path.display()))?;
+            if let Some(warning) = rows.warning() {
+                eprintln!("nsf-lens: {warning}");
+            }
+            if json {
+                print_json(&rows.json())
+            } else {
+                print!("{}", rows.text());
+                Ok(())
             }
         }
         Command::Html {
