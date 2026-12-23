@@ -11,7 +11,7 @@ use crate::cd::{parse_link_list, parse_with_links, walk_cd};
 use crate::header::{BdbSlot, DbHeader, Info2};
 use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
-    ItemWalkStop, ITEM_COMPRESSED, ITEM_PLACEHOLDER, ITEM_SEALED,
+    ItemWalkStop, NoteItem, ITEM_COMPRESSED, ITEM_PLACEHOLDER, ITEM_SEALED,
 };
 use crate::lmbcs::try_decode_lmbcs;
 use crate::mime::{decode_transfer, Collector, MimeContent, MimeEntity, MimeError, MimePart};
@@ -24,7 +24,7 @@ use crate::superblock::{
 };
 use crate::{
     html, Error, FieldKind, LinkTarget, MimeKind, MimeSource, Reference, Result, RichText,
-    RichTextHtml,
+    RichTextHtml, Timedate,
 };
 
 /// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
@@ -1401,6 +1401,44 @@ impl Database {
             }
         }
         read(&out)
+    }
+
+    /// When a note was created, also if that was in another database: the time in
+    /// the field `$Created` or else in the universal ID.
+    ///
+    /// An ID can also be chosen freely. If it contains no time, this is when the
+    /// note came into this file.
+    pub fn created(&self, note: &ResolvedNote) -> Option<Timedate> {
+        let items = self.note_items_walk(note).items;
+        let item = self.item_of_kind(&items, "$Created", FieldKind::Time);
+        let item = item.and_then(|item| item.as_timestamp());
+        note.header.created(item)
+    }
+
+    /// The first item with this name, if it has this type.
+    fn item_of_kind<'a, 'b>(
+        &self,
+        items: &'a [NoteItem<'b>],
+        name: &str,
+        kind: FieldKind,
+    ) -> Option<&'a NoteItem<'b>> {
+        let bdb = self.bucket_descriptor_block().ok()??;
+        let mut items = items.iter();
+        let item = items.find(|item| {
+            bdb.name(item.name_id)
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })?;
+        (item.effective_kind(bdb.field_kind(item.name_id)) == kind).then_some(item)
+    }
+
+    /// The universal ID of the document that a note is a response to.
+    pub fn parent_unid(&self, note: &ResolvedNote) -> Option<String> {
+        let items = self.note_items_walk(note).items;
+        let item = self.item_of_kind(&items, "$REF", FieldKind::NoteRefList)?;
+        // The number of IDs, which is 1, and the ID.
+        let id = item.data().get(2..18)?;
+        let half = |at| Timedate::from_bytes(&id[at..at + 8]).ok();
+        Some(half(0)?.notes_hex_id() + &half(8)?.notes_hex_id())
     }
 
     /// The files attached to a note, from its `$FILE` items. A `$FILE` item

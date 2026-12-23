@@ -29,6 +29,8 @@ The databases are not part of the repository. This page only contains counts.
 | raw values of all items in 9,042 notes of the 25 databases | 152,258 of 152,258 |
 | values of the documents in App-A and App-B, as text, number or list | 901 of 901 |
 | universal IDs of these documents | 61 of 61 |
+| time of creation and of the last change, and the parent document, in 9 databases | 3,982 of 3,982 |
+| time when a note came into the file (`NSFNoteGetInfo`), in 8 databases | 3,262 of 3,262 |
 | characters up to U+1FFFF, from LMBCS and to LMBCS | 129,023 of 129,023 |
 | random mixed strings, to LMBCS | 60,000 of 60,000 |
 | attached files (SHA-256), uncompressed, Huffman and LZ1 | 208 of 208 |
@@ -54,6 +56,8 @@ The databases are not part of the repository. This page only contains counts.
   run, and a picture from the internet was not loaded.
 - With `html --attachments`, 93 files from four databases are the same (name and SHA-256) as with `attachments`. All 150
   links to them, 57 of these in rich text, lead to the right place. 18 encrypted files are reported on the pages.
+- In the overview of these 9 databases, 3,307 responses are below the same document as in Notes. All 636 lists in it are in
+  the order of the creation.
 - All 3,248 links between the pages of the client help lead to a page that exists.
 - Another 513 images are in items that the DXL comparison does not cover. Their records are byte-identical with Notes.
 - Known contents: 51 attached files from 0 bytes to 3 MB, 32 MIME parts, 20 mail texts in three character sets and ten rich
@@ -252,7 +256,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 187 tests pass, `clippy` has no warnings.
+- 192 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

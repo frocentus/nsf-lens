@@ -1404,7 +1404,7 @@ mod tests {
         let (was, is) = (header(&target, old(0)), header(&db, old(0)));
         assert_eq!(is.unid_hex(), was.unid_hex());
         assert_eq!(is.sequence_number, was.sequence_number + 1);
-        assert_eq!(is.creation_time, was.creation_time);
+        assert_eq!(is.added_to_file, was.added_to_file);
         assert_eq!(
             header(&db, old(1)).sequence_number,
             header(&target, old(1)).sequence_number

@@ -84,7 +84,9 @@ pub struct NoteHeader {
     pub non_summary_data_identifier: u32,
     pub non_summary_data_size: u32,
     pub access_time: Option<Timedate>,
-    pub creation_time: Option<Timedate>,
+    /// When the note came into this file. For the creation of the document see
+    /// [`crate::Database::created`].
+    pub added_to_file: Option<Timedate>,
     pub parent_note_identifier: Option<u32>,
     pub folder_reference_count: Option<u32>,
     pub folder_note_identifier: Option<u32>,
@@ -137,7 +139,7 @@ impl NoteHeader {
             access_time: full
                 .then(|| Timedate::from_bytes(&bytes[64..72]))
                 .transpose()?,
-            creation_time: full
+            added_to_file: full
                 .then(|| Timedate::from_bytes(&bytes[72..80]))
                 .transpose()?,
             parent_note_identifier: full.then(|| u32_at(bytes, 80)),
@@ -162,7 +164,7 @@ impl NoteHeader {
         }
         let mut h = Self::parse_modern(&bytes[..LEGACY_NOTE_HEADER_LEN])?;
         h.access_time = Some(Timedate::from_bytes(&bytes[64..72])?);
-        h.creation_time = Some(Timedate::from_bytes(&bytes[72..80])?);
+        h.added_to_file = Some(Timedate::from_bytes(&bytes[72..80])?);
         h.parent_note_identifier = Some(u32_at(bytes, 80));
         h.folder_reference_count = None;
         h.folder_note_identifier = None;
@@ -176,6 +178,13 @@ impl NoteHeader {
             self.file_identifier.notes_hex_id(),
             self.note_identifier.notes_hex_id()
         )
+    }
+
+    /// See [`crate::Database::created`]. `field` is the value of `$Created`.
+    pub(crate) fn created(&self, field: Option<Timedate>) -> Option<Timedate> {
+        let times = [field, Some(self.note_identifier), self.added_to_file];
+        let mut times = times.into_iter().flatten();
+        times.find(|t| t.as_clock().is_some())
     }
 
     /// See [`crate::ResolvedNote::in_trash`].
@@ -214,7 +223,7 @@ mod tests {
         let h = NoteHeader::parse_modern(&buf).unwrap();
         assert_eq!(h.header_len, 64);
         assert!(h.is_likely_deletion_stub());
-        assert!(h.creation_time.is_none());
+        assert!(h.added_to_file.is_none());
     }
 
     #[test]
@@ -248,6 +257,26 @@ mod tests {
             assert_eq!(header.has_trash_flag(), trash);
             assert_eq!(header.is_likely_deletion_stub(), flags == 0x0043);
         }
+    }
+
+    #[test]
+    fn creation_is_in_the_field_or_in_the_id() {
+        let time = |t: &str| Timedate::from_iso8601(t);
+        let mut buf = vec![0u8; 100];
+        buf[0..2].copy_from_slice(&NOTE_SIGNATURE);
+        buf[2..6].copy_from_slice(&100u32.to_le_bytes());
+        let mut header = NoteHeader::parse_modern(&buf).unwrap();
+        assert_eq!(header.created(None), None);
+        header.added_to_file = time("2026-12-03T10:00Z");
+        assert_eq!(header.created(None), header.added_to_file);
+        header.note_identifier = time("2026-12-02T10:00Z").unwrap();
+        assert_eq!(header.created(None), Some(header.note_identifier));
+        let field = time("2001-02-03T04:05Z");
+        assert_eq!(header.created(field), field);
+        assert_eq!(
+            header.created(time("2001-02-03")),
+            Some(header.note_identifier)
+        );
     }
 
     #[test]

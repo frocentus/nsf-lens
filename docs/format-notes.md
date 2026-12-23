@@ -266,6 +266,8 @@ Extendible hashing in pages of 4096 bytes.
   `non_summary_data_identifier` +56, `non_summary_data_size` +60. Modern notes can have a compact header
   of 64 bytes (only up to +64) or the full header of 100 bytes; ODS 20 uses 84 bytes. The declared
   `size` decides which header it is, not the slot length (slots can contain padding).
+- Times in the header: last change +42, last access +64, and +72 when the note came into this file. The creation is not
+  there: Notes takes it from the field `$Created`, or else from the second half of the universal ID.
 - A descriptor (8 bytes): `name_id: u16`, `type_flags: u16`, `value_size: u16`, then the two bytes
   described above. The flag bits: `ITEM_SEAL=0x0002`, `ITEM_SUMMARY=0x0004`,
   `ITEM_NO_TYPE_WORD=0x0008`, `ITEM_PLACEHOLDER=0x0100`.
@@ -344,7 +346,7 @@ compressed values are unpacked. In a replica the universal ID stays; elsewhere i
 (`0x0A`), also in values of type 4. A database that Notes creates from a template has the universal IDs of the template.
 
 When Notes refreshes the design from a template, an element with the same universal ID is changed in its place: IDs,
-creation time and objects of its own such as `$Collection` stay, the sequence number goes up by 1, and the note flag
+time +72 and objects of its own such as `$Collection` stay, the sequence number goes up by 1, and the note flag
 `0x0002` is set. Elements with `P` in `$Flags` are left alone, and so are agents with the same `$AssistVersion`, even
 if other items differ. A copied or replaced agent gets the objects of its source. For elements with another universal
 ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
@@ -423,7 +425,7 @@ are dropped.
 - **Without responses:** 64 bytes, flags (+38) `0x0003`, class 1, only zeros from +50 on. Older files also have
   the flags `0x0001`.
 - **With responses:** full header of 100 bytes followed by the response IDs, flags `0x0043`. The access time
-  (+64) is the time of deletion; the creation time (+72), the ID of the parent document (+80) and the number of
+  (+64) is the time of deletion; the time +72, the ID of the parent document (+80) and the number of
   responses (+54) stay.
 - A deleted document without responses disappears from the list of its parent document. If that is deleted too
   and this was its last response, it shrinks to 64 bytes and in turn disappears from the list above it.

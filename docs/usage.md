@@ -69,6 +69,10 @@ nsf-lens html database.nsf page --note 0x8FA
 This writes a page `<note-id>.html` for each document that is not deleted and not in the trash, and an overview
 `index.html`. The folder must be new or empty. `--note` writes only the page of this note.
 
+The overview lists the documents by form, the newest first, with the date of their creation. Responses are below the
+document they belong to, the oldest first; threads with more than 20 responses are closed at first. Profile documents
+and others that Notes does not show in views are listed too.
+
 - A page shows the rich text with its fonts, colors, lists, tables, sections, pictures and links, the text of a mail
   with its pictures, the names of the attached files, and below that the other fields. Fields whose name starts with `$`
   are left out.

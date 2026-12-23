@@ -398,7 +398,7 @@ pub fn serialize_note_header(h: &NoteHeader) -> Result<Vec<u8>> {
     put_u32(&mut out, 60, h.non_summary_data_size);
     if len == 100 {
         put_time(&mut out, 64, h.access_time.unwrap_or_default());
-        put_time(&mut out, 72, h.creation_time.unwrap_or_default());
+        put_time(&mut out, 72, h.added_to_file.unwrap_or_default());
         put_u32(&mut out, 80, h.parent_note_identifier.unwrap_or(0));
         put_u32(&mut out, 86, h.folder_reference_count.unwrap_or(0));
         put_u32(&mut out, 94, h.folder_note_identifier.unwrap_or(0));

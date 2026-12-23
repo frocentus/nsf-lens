@@ -10,16 +10,17 @@ use std::path::Path;
 
 use nsf_core::{
     escape_html, Database, FieldKind, FileObject, ItemWalkStop, LinkTarget, MimeSource, Reference,
-    ResolvedNote, UnreachedReason, ITEM_SEALED, RICH_TEXT_CSS,
+    ResolvedNote, Timedate, UnreachedReason, ITEM_SEALED, RICH_TEXT_CSS,
 };
 
+use crate::overview::{self, minute, Entry};
 use crate::{attachments, mail};
 
 const CSS: &str = "\
 body{font:10pt Helvetica,Arial,sans-serif;max-width:60em;margin:2em auto;padding:0 1em}\
-h1{font-size:16pt}h2{font-size:11pt;color:#555}\
+h1{font-size:16pt}.times{color:#555}h2{font-size:11pt;color:#555}\
 .info td,.info th{text-align:left;vertical-align:top;padding:2px 12px 2px 0}\
-.info td{white-space:pre-wrap;overflow-wrap:anywhere}.info .date{white-space:nowrap}\
+.info td{white-space:pre-wrap;overflow-wrap:anywhere}\
 .warning{color:#a00000}pre{white-space:pre-wrap}\
 iframe{width:100%;height:80vh;border:1px solid #ccc}";
 
@@ -70,33 +71,27 @@ pub fn write_pages(
         _ => None,
     };
     let mut summary = Summary::default();
-    let mut rows = String::new();
+    let mut entries = Vec::new();
     for note in notes {
         let page = Page::read(db, note, &page_of, save_files.then_some(dir))?;
         write(&dir.join(file_name(note)), &page.html)?;
         summary.pages += 1;
         summary.incomplete += usize::from(page.incomplete);
         summary.files += page.saved;
-        let _ = writeln!(
-            rows,
-            "<tr><td><a href=\"{}\">{}</a></td><td>{}</td><td class=\"date\">{}</td></tr>",
-            file_name(note),
-            escape_html(&page.title),
-            escape_html(&page.form),
-            escape_html(&page.modified),
-        );
+        entries.push(Entry {
+            file: file_name(note),
+            title: page.title,
+            form: page.form,
+            created: db.created(note),
+            unid: note.header.unid_hex(),
+            parent: db.parent_unid(note),
+        });
     }
     if only.is_none() {
-        let head = "<tr><th>Document</th><th>Form</th><th>Modified</th></tr>";
-        let body = format!("<table class=\"info\">\n{head}\n{rows}</table>\n");
-        write(&dir.join("index.html"), &frame("Documents", &body))?;
+        let page = frame("Documents", &overview::render(&entries));
+        write(&dir.join("index.html"), &page)?;
     }
     Ok(summary)
-}
-
-/// Date and time without seconds and time zone.
-fn minute(iso: &str) -> String {
-    iso.chars().take(16).collect::<String>().replace('T', " ")
 }
 
 fn write(path: &Path, text: &str) -> Result<(), String> {
@@ -123,15 +118,15 @@ fn frame(title: &str, body: &str) -> String {
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{POLICY}\">\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{title}</title>\n<style>{CSS}{RICH_TEXT_CSS}</style>\n</head>\n\
-         <body>\n<h1>{title}</h1>\n{body}</body>\n</html>\n"
+         <title>{title}</title>\n<style>{CSS}{}{RICH_TEXT_CSS}</style>\n</head>\n\
+         <body>\n<h1>{title}</h1>\n{body}</body>\n</html>\n",
+        overview::CSS
     )
 }
 
 struct Page {
     title: String,
     form: String,
-    modified: String,
     html: String,
     incomplete: bool,
     /// Number of files that were saved.
@@ -272,6 +267,14 @@ impl Page {
         let form = find("Form").unwrap_or_default();
 
         let mut body = String::new();
+        let time = |t: Timedate| minute(&t.iso8601().unwrap_or_default());
+        let created = db.created(note).map(time);
+        let _ = writeln!(
+            body,
+            "<p class=\"times\">Created {}, modified {}</p>",
+            created.as_deref().unwrap_or("-"),
+            time(note.header.modification_time)
+        );
         if incomplete {
             body.push_str("<p class=\"warning\">Some fields could not be read.</p>\n");
         }
@@ -356,7 +359,6 @@ impl Page {
             html: frame(&title, &body),
             title,
             form,
-            modified: minute(&note.header.modification_time.iso8601().unwrap_or_default()),
             incomplete,
             saved: files.iter().filter(|f| f.address().is_some()).count(),
         })
@@ -433,6 +435,42 @@ mod tests {
         assert_eq!((summary.pages, summary.files), (1, 0));
         assert!(!dir.join("files").exists());
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_overview_has_responses_and_the_time_of_creation(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use nsf_writer::{create_database, create_document, create_response, FieldValue};
+
+        let time = |t: &str| Timedate::from_iso8601(t).ok_or("bad time");
+        let now = time("2026-12-02T10:00Z")?;
+        let image = create_database("Test", now)?;
+        let fields = [("Subject", FieldValue::Text("Question"))];
+        let old = time("2001-02-03T04:05Z")?;
+        let first = create_document(&Database::open(&image)?, &fields, old)?;
+        let fields = [("Subject", FieldValue::Text("Answer"))];
+        let db = Database::open(&first.image)?;
+        let second = create_response(&db, first.note_id, &fields, now)?;
+        let db = Database::open(&second.image)?;
+
+        let exe = std::env::current_exe()?;
+        let dir = exe.with_file_name(format!("nsf-lens-overview-{}", std::process::id()));
+        write_pages(&db, None, false, &dir)?;
+        let index = std::fs::read_to_string(dir.join("index.html"))?;
+        std::fs::remove_dir_all(&dir)?;
+        let line = |date: &str, id: u32, title: &str| {
+            format!("<span class=\"date\">{date}</span><a href=\"{id:X}.html\">{title}</a>")
+        };
+        let question = line("2001-02-03 04:05", first.note_id, "Question");
+        let answer = line("2026-12-02 10:00", second.note_id, "Answer");
+        assert!(
+            index.contains(&format!(
+                "<details open><summary>{question} <span class=\"more\">(1 response)</span>\
+                 </summary><ul>\n<li class=\"leaf\">{answer}</li>\n</ul></details>"
+            )),
+            "{index}"
+        );
         Ok(())
     }
 }

@@ -12,6 +12,7 @@ mod attachments;
 mod export;
 mod html;
 mod mail;
+mod overview;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -253,7 +254,8 @@ fn run(cli: Cli) -> Result<(), String> {
                             "likely_deletion_stub": n.header.is_likely_deletion_stub(),
                             "in_trash": n.in_trash,
                             "modified": time_json(n.header.modification_time),
-                            "created": n.header.creation_time.and_then(time_json),
+                            "created": db.created(n).and_then(time_json),
+                            "added_to_file": n.header.added_to_file.and_then(time_json),
                             "form": field_value(&db, bdb.as_ref(), n, "Form"),
                             "subject": field_value(&db, bdb.as_ref(), n, "Subject"),
                         })
@@ -383,14 +385,12 @@ fn run(cli: Cli) -> Result<(), String> {
                     found.header.number_of_note_items,
                     walk.items.len()
                 );
+                let absent = || "(absent)".to_string();
                 println!(
-                    "Modified: {} | Created: {}",
+                    "Modified: {} | Created: {} | Added to this file: {}",
                     fmt_time(found.header.modification_time),
-                    found
-                        .header
-                        .creation_time
-                        .map(fmt_time)
-                        .unwrap_or_else(|| "(absent)".into())
+                    db.created(found).map_or_else(absent, fmt_time),
+                    found.header.added_to_file.map_or_else(absent, fmt_time)
                 );
                 if walk.header_count_adjusted {
                     println!(
