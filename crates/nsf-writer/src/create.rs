@@ -329,6 +329,14 @@ fn add_to_id_table(image: &mut Image<'_>, id: u32) -> Result<()> {
 }
 
 /// Remove an ID and return whether it was there.
+pub(crate) fn is_in_id_table(image: &Image<'_>, id: u32) -> Result<bool> {
+    let listed = |&(more, first): &(u8, u32)| {
+        let after = id.checked_sub(first);
+        after.is_some_and(|d| d % 4 == 0 && d / 4 <= u32::from(more))
+    };
+    Ok(read_id_table(image)?.iter().any(listed))
+}
+
 pub(crate) fn remove_from_id_table(image: &mut Image<'_>, id: u32) -> Result<bool> {
     let mut runs = read_id_table(image)?;
     let place = runs.iter().enumerate().find_map(|(i, &(more, first))| {

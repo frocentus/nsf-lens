@@ -20,8 +20,7 @@ use crate::reader::{slice, u16_at, u32_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
     select_freshest, swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock,
-    SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN, TRASH_ENTRY_LEN,
-    TRASH_HEADER_LEN,
+    SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN,
 };
 use crate::{Error, FieldKind, MimeKind, MimeSource, Result, RichText};
 
@@ -597,16 +596,13 @@ impl Database {
 
     /// IDs of the notes in the trash, from the list in the superblock.
     fn notes_in_trash(&self) -> Option<Vec<u32>> {
-        const NOTE: usize = 8;
         let copy = self.freshest_superblock().ok()??;
         if copy.header.soft_deleted_entries == 0 {
             return None;
         }
         let body = self.superblock_body(&copy).ok()?;
         let layout = SuperblockLayout::new(&copy.header, body.len()).ok()?;
-        let entries = body.get(layout.trash)?.get(TRASH_HEADER_LEN..)?;
-        let ids = entries.chunks_exact(TRASH_ENTRY_LEN);
-        Some(ids.map(|e| u32_at(e, NOTE)).collect())
+        layout.notes_in_trash(&body)
     }
 
     /// The newest data RRV bucket as the superblock holds it, with the file

@@ -388,6 +388,18 @@ impl Record {
         u16_of(&self.header, NOTE_FLAGS) & flags == flags
     }
 
+    /// Move the note to the trash or restore it, which counts as a change.
+    pub(crate) fn set_in_trash(&mut self, in_trash: bool, time: Timedate) -> Result<()> {
+        self.touch(Some(time));
+        if self.header.len() >= ACCESSED + 8 {
+            put_time(&mut self.header, ACCESSED, time);
+        }
+        let trash = FLAG_DELETED | FLAG_IN_TRASH;
+        let others = u16_of(&self.header, NOTE_FLAGS) & !trash;
+        let flags = others | if in_trash { trash } else { 0 };
+        put_u16(&mut self.header, NOTE_FLAGS, flags, "flags")
+    }
+
     /// Notes does not save documents in the trash either.
     pub(crate) fn check_not_in_trash(&self, field: &str) -> Result<()> {
         if self.is_in_trash() {

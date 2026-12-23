@@ -129,6 +129,38 @@ pub fn serialize_superblock_header(s: &Superblock) -> [u8; 100] {
     h
 }
 
+/// The most bytes that one compressed segment of a superblock may stand for.
+/// Notes wrote 62,862 and read 64,062, but not 65,262.
+const MAX_SEGMENT: usize = 64_000;
+
+/// Divide the body of a superblock into segments as Notes does: a block of the
+/// trash that does not fit into the current one begins another.
+fn segments<'a>(header: &Superblock, body: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    if body.len() <= MAX_SEGMENT {
+        return Ok(vec![body]);
+    }
+    let too_long = || Error::Unsupported {
+        what: "superblock",
+        detail: format!("{} bytes are more than Notes reads", body.len()),
+    };
+    let layout = nsf_core::SuperblockLayout::new(header, body.len())?;
+    let blocks = layout.trash_blocks(body).ok_or_else(too_long)?;
+    let ends = blocks.iter().map(|b| b.start).chain([body.len()]);
+    let (mut out, mut start, mut end) = (Vec::new(), 0, 0);
+    for next in ends {
+        if next - start > MAX_SEGMENT && end > start {
+            out.push(&body[start..end]);
+            start = end;
+        }
+        end = next;
+    }
+    out.push(&body[start..]);
+    if out.iter().any(|s| s.len() > MAX_SEGMENT) {
+        return Err(too_long());
+    }
+    Ok(out)
+}
+
 /// Build one complete superblock block (header + run-compressed CX body +
 /// footer with XOR-32 checksum) from an uncompressed body.
 ///
@@ -144,11 +176,22 @@ pub fn serialize_superblock(header: &Superblock, body: &[u8]) -> Result<Vec<u8>>
         detail: "exceeds u32".into(),
     })?;
     h.compression_type = 1;
-    // One segment that fills the space up to the footer. Notes rejects the
+    // The segments fill the space up to the footer. Notes rejects the
     // superblock as corrupt if an end mark or padding follows.
-    let stream = nsf_core::compress_cx(body);
-    let mut compressed = (stream.len() as u32).to_le_bytes().to_vec();
-    compressed.extend_from_slice(&stream);
+    let mut compressed = Vec::new();
+    let mut checksum = 0u32;
+    for segment in segments(&h, body)? {
+        let stream = nsf_core::compress_cx(segment);
+        compressed.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+        compressed.extend_from_slice(&stream);
+        checksum ^= stream.len() as u32;
+        for chunk in stream.chunks(4) {
+            // The last word of every segment counts as if filled with zeros.
+            let mut word = [0u8; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            checksum ^= u32::from_le_bytes(word);
+        }
+    }
     let declared = 100usize
         .checked_add(compressed.len())
         .and_then(|v| v.checked_add(12))
@@ -169,12 +212,6 @@ pub fn serialize_superblock(header: &Superblock, body: &[u8]) -> Result<Vec<u8>>
     out[100..100 + compressed.len()].copy_from_slice(&compressed);
     let footer = declared - 12;
     put_time(&mut out, footer, h.modification_time);
-    let mut checksum = 0u32;
-    for chunk in compressed.chunks(4) {
-        let mut word = [0u8; 4]; // a partial last word counts as if zero-filled
-        word[..chunk.len()].copy_from_slice(chunk);
-        checksum ^= u32::from_le_bytes(word);
-    }
     put_u32(&mut out, footer + 8, checksum);
     Ok(out)
 }

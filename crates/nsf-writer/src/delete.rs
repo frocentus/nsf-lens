@@ -5,27 +5,23 @@
 //! and deletes the document there as well. Notes removes stubs when they are
 //! older than the cutoff interval of the database.
 
-use nsf_core::{
-    Bdb, Database, Error, FieldKind, NoteClass, ResolvedNote, Result, SuperblockLayout, Timedate,
-    TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
-};
+use nsf_core::{Bdb, Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate};
 
 use crate::create::remove_from_id_table;
 use crate::edit::{
-    advance_time, check_version, damaged, put_u32, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
+    advance_time, check_version, damaged, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::{view_pages, IdIndex};
 use crate::pages::PAGE;
 use crate::record::Record;
+use crate::trash::remove_from_trash;
 
 /// Unused RRV entry whose ID was in use before.
 const FREED_ENTRY: (u32, u32) = (0x7FFF_FFFF, 0);
 const OBJECT_SIGNATURE: [u8; 2] = [0x1B, 0x00];
-pub(crate) const LOG_DELETED: u8 = 0x01;
-const LOG_HAS_RESPONSES: u8 = 0x08;
-const LOG_FROM_TRASH: u8 = 0x80;
-/// Place of the note ID in an entry of the trash, after the time of deletion.
-const TRASH_NOTE: usize = 8;
+pub(crate) const LOG_DELETED: u16 = 0x01;
+const LOG_HAS_RESPONSES: u16 = 0x08;
+const LOG_FROM_TRASH: u16 = 0x80;
 
 fn refuse(id: u32, detail: &str) -> Error {
     Error::Unsupported {
@@ -40,8 +36,8 @@ fn refuse(id: u32, detail: &str) -> Error {
 /// used again. Responses stay, as in Notes: the stub keeps the list of them
 /// until the last one is deleted as well.
 ///
-/// The document never goes to the trash (soft deletion), and one that is there
-/// is deleted for good.
+/// The document does not go to the trash, for which there is
+/// [`crate::move_to_trash`]. One that is there is deleted for good.
 ///
 /// The contents are not erased everywhere: older copies of the record may stay
 /// in unused parts of the file until Notes compacts it.
@@ -121,36 +117,6 @@ pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result
     image.finish()
 }
 
-/// Take a note off the list of notes in the trash.
-fn remove_from_trash(image: &mut Image<'_>, id: u32) -> Result<()> {
-    let list = image.layout.trash.clone();
-    let count = image.superblock.header.soft_deleted_entries;
-    let unknown = || {
-        refuse(
-            id,
-            "is in the trash, and the list of these notes is unknown",
-        )
-    };
-    let trash = &image.body[list.clone()];
-    if count == 0 || [0, 4, 8].map(|at| u32_of(trash, at)) != [1, count, 0] {
-        return Err(unknown());
-    }
-    let mut entries = trash[TRASH_HEADER_LEN..].chunks_exact(TRASH_ENTRY_LEN);
-    let at = entries.position(|e| u32_of(e, TRASH_NOTE) == id);
-    let at = list.start + TRASH_HEADER_LEN + at.ok_or_else(unknown)? * TRASH_ENTRY_LEN;
-    put_u32(&mut image.body, list.start + 4, count - 1);
-    image.body.drain(at..at + TRASH_ENTRY_LEN);
-    if count == 1 {
-        image.body.truncate(list.start);
-    }
-    let header = &mut image.superblock.header;
-    header.soft_deleted_entries -= 1;
-    header.uncompressed_size = image.body.len() as u32;
-    image.layout = SuperblockLayout::new(header, image.body.len())?;
-    image.body_changed = true;
-    Ok(())
-}
-
 pub(crate) fn shares_files(
     db: &Database,
     notes: &[ResolvedNote],
@@ -217,6 +183,7 @@ mod tests {
     use crate::edit::{put_u16, put_u32, u16_of, Encoded};
     use crate::template::embedded_seed_bytes;
     use crate::{add_field, create_document, set_field, FieldValue};
+    use nsf_core::{TRASH_ENTRY_LEN, TRASH_HEADER_LEN};
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -442,27 +409,9 @@ mod tests {
 
     /// Move a document to the trash, as Notes does.
     fn to_trash(image: &[u8], id: u32) -> Vec<u8> {
-        let db = open(image);
-        let mut copy = Image::new(&db, None).unwrap();
-        let mut bytes = record(&db, id);
-        bytes[38] |= 0x01;
-        bytes[39] |= 0x80;
-        copy.store_record(id, &bytes).unwrap();
-        let start = copy.layout.trash.start;
-        let header = &mut copy.superblock.header;
-        header.soft_deleted_entries += 1;
-        if header.soft_deleted_entries == 1 {
-            copy.body.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        }
-        put_u32(&mut copy.body, start + 4, header.soft_deleted_entries);
-        copy.body.extend(&bytes[42..50]);
-        copy.body.extend(id.to_le_bytes());
-        copy.body.extend(&bytes[30..38]);
-        copy.body.extend(&bytes[26..30]);
-        header.uncompressed_size = copy.body.len() as u32;
-        copy.layout = SuperblockLayout::new(header, copy.body.len()).unwrap();
-        copy.body_changed = true;
-        copy.finish().unwrap()
+        let mut image = image.to_vec();
+        image[0x2CA] |= 0x02; // allow soft deletion
+        crate::move_to_trash(&open(&image), id, TIME).unwrap()
     }
 
     /// The IDs in the trash.

@@ -264,7 +264,20 @@ cargo run --release -p nsf-writer --example delete_document -- source.nsf new.ns
 Documents are deleted for good, including their attachments. What remains is a deletion stub, with which
 replication deletes the document in other replicas as well. Responses to the document stay, as in Notes.
 
-A document never goes to the trash of the database (soft deletion). One that is already there is deleted for good.
+Documents do not go to the trash of the database this way, and one that is already there is deleted for good.
+
+### Move documents to the trash and restore them
+
+```powershell
+cargo run --release -p nsf-writer --example trash -- move source.nsf new.nsf 8F6 8FA
+cargo run --release -p nsf-writer --example trash -- restore source.nsf new.nsf 8F6
+```
+
+A document in the trash keeps all its contents, but Notes no longer shows it in views, and it counts as deleted in other
+replicas. Restoring it brings it back there as well. Responses to the document stay where they are.
+
+The database must allow soft deletions. This is an option in the database properties of Notes, which the writer does not
+change. Notes removes documents from the trash for good after the time that is set there.
 
 ## Limits when reading
 
@@ -305,8 +318,8 @@ The writer refuses with an error message what it cannot handle safely.
 - **Responses:** an existing document cannot be turned into a response later. Fields of the parent document
   are not copied.
 - **Design elements** cannot get responses. **Profile documents** can neither be deleted nor get responses.
-- **Trash:** documents in the trash (soft deletion) can only be deleted for good, design elements not even that. Restoring
-  and moving to the trash are not implemented.
+- **Trash:** it can hold 1,700 documents. If Notes put more into it, none of them can be restored or deleted for good, but
+  other documents can be changed. Design elements can neither be moved to the trash nor restored or deleted from there.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
 - **New databases** have no forms, views, agents or access control list. Design elements can only be copied from another
   database. A title can have at most 96 bytes.

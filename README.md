@@ -24,6 +24,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Change and add fields: text, lists, numbers, dates, rich text
 - Attach files and remove them
 - Delete documents, including the deletion stubs for replication
+- Move documents to the trash and restore them
 
 ODS is the version of the file format; `nsf-lens inspect` shows it.
 

@@ -55,6 +55,9 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 - Superblock block: 100-byte header, `u32` stream length, stream, 12-byte footer, without end
   mark or padding. Checksum: XOR over all `u32` of length and stream, the last word padded with
   zeros.
+- A body that is too long has several segments of length and stream. Notes writes 62,862 bytes as one segment and 65,262 as
+  two; it refuses the latter as one. The second begins with the entries of a block of the [trash](#trash). In the
+  checksum, the last word of every segment is padded with zeros.
 - Information2 names four superblock slots; uninitialized slots are empty or filled with `AA`.
   The copy with the highest `write_count` counts. Its TIMEDATE is no help: in a new database, the
   older copy can have a time that is some hundredths of a second later.
@@ -448,12 +451,16 @@ trash first.
   note ID gets the bit `0x80000000`.
 - The log of changed notes gets an entry of kind `01` for documents or `11` for design elements, with `01` in the byte after
   the kind.
-- The list of the trash is at the end of the superblock body, and is missing if the trash is empty: `u32` 1, `u32` count,
-  `u32` 0, then 24 bytes per note: modification time (8), note ID, sequence time (8), sequence number. The count is also at
-  +78 of the superblock header.
+- The access time (+64) is the sequence time. The change counter (+84) and the record of the parent document stay the same.
+- The list of the trash is at the end of the superblock body, and is missing if the trash is empty: `u32` number of blocks,
+  then for each block `u32` count, `u32` 0 and 24 bytes per note: modification time (8), note ID, sequence time (8),
+  sequence number. New notes are appended. The count of all is also at +78 of the superblock header.
+- A block has at most 1,700 notes. With note 1,701 it is divided into 850 and 851, and the `0` in the header of each block
+  becomes the ID of its first note.
 - **The list decides, not the flag:** after `ncompact`, a document with responses had lost the flags `0x8001`. Notes still
   treated it as deleted.
-- Restored notes (`@UndeleteDocument`) leave the list and lose the flags. The sequence number goes up by 1.
+- Restored notes (`@UndeleteDocument`) leave the list and lose the flags. The sequence number goes up by 1, the times are
+  those of the restoration, the bit in the universal ID index goes, and the log gets an entry of kind `82`.
 - Notes that are deleted for good leave the list and become a [stub](#deletion-stubs). The kind in the log has the bit
   `0x80` in addition. This happens to all of them when the option is switched off.
 

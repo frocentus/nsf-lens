@@ -53,7 +53,7 @@ const CLASS_DEFAULT: u16 = 0x8000;
 const KEPT_FLAGS: u16 = 0x4204;
 
 const FLAG_DELETED: u16 = 0x0001;
-const LOG_DESIGN: u8 = 0x10;
+const LOG_DESIGN: u16 = 0x10;
 
 /// The list of folders in the superblock: signature, number of entries, and
 /// from offset 8 on the entries, each beginning with a universal ID.

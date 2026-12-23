@@ -471,6 +471,15 @@ impl IdIndex {
 
     /// Like [`IdIndex::update`], for a note that is deleted now. Profile notes
     /// have the mark all the time.
+    /// The note was in the trash.
+    pub(crate) fn mark_restored(
+        &self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+    ) -> Result<()> {
+        self.store(image, originator_id, |n| n & !DELETED == note, note)
+    }
     pub(crate) fn mark_deleted(
         &self,
         image: &mut Image<'_>,

@@ -107,6 +107,12 @@ Further checks:
 - **Trash:** in six cases, documents in the trash were deleted for good by Notes and by the writer, with and without
   responses. Stubs, log, free pages and the list of the trash are the same except for the times. One difference: if the
   parent document is in the trash too, Notes leaves the deleted response in its list, and the writer removes it.
+- **Moving to the trash and restoring:** in six cases, with and without responses and files, records, log, list of the trash
+  and counters are the same as in Notes, except for the times and unused bytes at the end of records. Notes shows and hides
+  the documents in views accordingly, restores, changes and deletes them. Both changes arrive in another replica.
+- **Large trash:** Notes opens databases in which the writer moved 1,100, 1,500 and 1,700 documents to the trash, and
+  restores documents from it. The reader finds all 1,800 and 2,010 documents that Notes put there. After changes to other
+  documents in such a database, `nfixup` reports nothing.
 - **Changes in databases with a filled trash:** the trash stays as it was after 300 new and 100 deleted documents, a changed
   field, an attached file and a design refresh. Notes then restores documents from it, deletes others for good and adds new
   ones. `nfixup` and `ncompact` report nothing. A deletion from the trash arrives in another replica.
@@ -227,7 +233,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 154 tests pass, `clippy` has no warnings.
+- 159 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

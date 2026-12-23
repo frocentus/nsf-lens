@@ -75,7 +75,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Evaluate formulas, text styles, links and sections when reading.
 - Write images, tables, links and colors in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.
-- Move notes to the trash, restore them, delete design elements in the trash.
+- Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.
 - Maintain `$UpdatedBy` and `$Revisions`.

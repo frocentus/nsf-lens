@@ -110,8 +110,13 @@ const SUMMARY_PAGE_ENTRY_LEN: usize = 14;
 const SUMMARY_PAGE_LEN: usize = 8192;
 const NON_SUMMARY_MAP_LEN: usize = 8198;
 const BITMAP_DESCRIPTOR_LEN: usize = 20;
-pub const TRASH_HEADER_LEN: usize = 12;
+/// Number of blocks, and the header of the first one.
+pub const TRASH_HEADER_LEN: usize = 4 + TRASH_BLOCK_HEADER_LEN;
 pub const TRASH_ENTRY_LEN: usize = 24;
+/// Number of entries, and with several blocks a note ID.
+const TRASH_BLOCK_HEADER_LEN: usize = 8;
+/// Place of the note ID in an entry.
+const TRASH_NOTE: usize = 8;
 
 /// Length of a page of the summary bucket map in the file.
 pub const SUMMARY_MAP_PAGE_LEN: usize = SUMMARY_PAGE_LEN;
@@ -172,9 +177,15 @@ impl SuperblockLayout {
         let folders_end = log_end.saturating_add(header.folder_directory_object_size as usize);
         let trash = match header.soft_deleted_entries as usize {
             0 => 0,
-            n => n
-                .saturating_mul(TRASH_ENTRY_LEN)
-                .saturating_add(TRASH_HEADER_LEN),
+            n => {
+                let entries = n
+                    .saturating_mul(TRASH_ENTRY_LEN)
+                    .saturating_add(TRASH_HEADER_LEN);
+                // A long list has several blocks, whose number is in the body.
+                let more = body_len.saturating_sub(folders_end).saturating_sub(entries);
+                let blocks = (more / TRASH_BLOCK_HEADER_LEN).min(n - 1);
+                entries.saturating_add(blocks * TRASH_BLOCK_HEADER_LEN)
+            }
         };
         let end = folders_end.saturating_add(trash);
         if end != body_len {
@@ -193,6 +204,32 @@ impl SuperblockLayout {
             folder_directory: log_end..folders_end,
             trash: folders_end..end,
         })
+    }
+
+    /// Where the entries of each block of the trash are in the body; `None` if
+    /// the list is damaged.
+    pub fn trash_blocks(&self, body: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+        let list = body.get(..self.trash.end)?;
+        let mut blocks = Vec::new();
+        if self.trash.is_empty() {
+            return Some(blocks);
+        }
+        let mut at = self.trash.start + 4;
+        for _ in 0..u32_at(list, self.trash.start) {
+            let start = at + TRASH_BLOCK_HEADER_LEN;
+            let count = u32_at(list.get(at..start)?, 0) as usize;
+            at = start.checked_add(count.checked_mul(TRASH_ENTRY_LEN)?)?;
+            list.get(start..at)?;
+            blocks.push(start..at);
+        }
+        (at == list.len()).then_some(blocks)
+    }
+
+    /// IDs of the notes in the trash; `None` if the list is damaged.
+    pub fn notes_in_trash(&self, body: &[u8]) -> Option<Vec<u32>> {
+        let blocks = self.trash_blocks(body)?.into_iter();
+        let entries = blocks.flat_map(|b| body[b].chunks_exact(TRASH_ENTRY_LEN));
+        Some(entries.map(|e| u32_at(e, TRASH_NOTE)).collect())
     }
 
     /// File offsets of the allocation bitmaps. The last one has a current copy
@@ -323,6 +360,24 @@ mod tests {
         header.soft_deleted_entries = 2;
         let layout = SuperblockLayout::new(&header, 16_496).unwrap();
         assert_eq!(layout.trash, 16_436..16_496);
+        // Three notes in two blocks.
+        header.soft_deleted_entries = 3;
+        assert!(SuperblockLayout::new(&header, 16_519).is_err());
+        let layout = SuperblockLayout::new(&header, 16_528).unwrap();
+        let mut body = vec![0u8; 16_528];
+        for (at, value) in [(0, 2u32), (4, 2), (20, 5), (44, 9), (60, 1), (76, 13)] {
+            body[16_436 + at..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(layout.notes_in_trash(&body), Some(vec![5, 9, 13]));
+        assert_eq!(
+            layout.trash_blocks(&body).unwrap(),
+            [16_448..16_496, 16_504..16_528]
+        );
+        for (at, value) in [(0, 1u8), (0, 3), (4, 4), (60, 0), (63, 0xFF)] {
+            let mut damaged = body.clone();
+            damaged[16_436 + at] = value;
+            assert_eq!(layout.notes_in_trash(&damaged), None);
+        }
         header.soft_deleted_entries = u32::MAX;
         assert!(SuperblockLayout::new(&header, 16_436).is_err());
         header.soft_deleted_entries = 0;

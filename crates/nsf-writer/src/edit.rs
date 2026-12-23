@@ -655,7 +655,12 @@ impl<'a> Image<'a> {
         self.log(record, kind, parent)
     }
 
-    pub(crate) fn log(&mut self, record: &[u8], kind: u8, parent: Option<&[u8; 16]>) -> Result<()> {
+    pub(crate) fn log(
+        &mut self,
+        record: &[u8],
+        kind: u16,
+        parent: Option<&[u8; 16]>,
+    ) -> Result<()> {
         const HEADER: usize = 12;
         const SHORT_ENTRY: usize = 14;
         const LONG_ENTRY: usize = 94;
@@ -684,7 +689,7 @@ impl<'a> Image<'a> {
         entry.fill(0);
         entry[..8].copy_from_slice(&record[42..50]); // modification time
         entry[8..12].copy_from_slice(&record[6..10]); // note ID
-        entry[12] = kind;
+        entry[12..14].copy_from_slice(&kind.to_le_bytes());
         if len == LONG_ENTRY {
             if let Some(parent) = parent {
                 entry[46..62].copy_from_slice(parent);
