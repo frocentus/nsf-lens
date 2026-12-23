@@ -201,8 +201,9 @@ replication deletes the document in other replicas as well. Responses to the doc
 
 ## Limits when reading
 
-- **Encryption:** encrypted attachments and MIME parts are reported as such but not read. Encrypted databases cannot be
-  read either, but are [not reported as such](knowledge-gaps.md#known-errors): the commands show no documents.
+- **Encryption:** encrypted attachments and MIME parts are reported as such but not read. For an encrypted database,
+  `inspect` and `check` show `OPAQUE_OR_ENCRYPTED`, and the commands that read notes end with an error. A badly damaged
+  database looks the same. `fields` works for encrypted databases too.
 - **Rich text:** text, images and links to files are returned. Text styles, links, sections and old Notes
   bitmaps are not evaluated.
 - **Formulas** only appear as a marker, not as source text.

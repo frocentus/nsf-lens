@@ -3,24 +3,16 @@
 This page lists what is not known about the format, what was not checked, and what is missing. The
 [format notes](format-notes.md) only contain what was measured, the [verification](validation.md) shows how.
 
-- [Known errors](#known-errors)
 - [Unknown parts of the format](#unknown-parts-of-the-format)
 - [Seen but not explained](#seen-but-not-explained)
 - [Not checked](#not-checked)
 - [Not implemented](#not-implemented)
 
-## Known errors
-
-**Encrypted databases are not reported as such.** For the two encrypted databases that were available, `inspect` says
-"Readable" and `check` says `READABLE`, but no note can be read. `export` writes a file with 0 documents and ends without an
-error. They can be recognized in the output of `inspect`: 0 verified notes, no valid RRV bucket, and an Info2 trailer that
-is not 0. The writer refuses such databases.
-
 ## Unknown parts of the format
 
 | Structure | What is known | What is missing | Consequence |
 |---|---|---|---|
-| Last `u32` of Information2 (`trailer`) | 0 in all readable databases, `0x81010000` in two encrypted ones, once `0x81030000` after encryption was switched off and before the database was compacted | its meaning | no reliable sign of encryption |
+| Last `u32` of Information2 (`trailer`) | 0 in all readable databases, `0x81010000` in two encrypted ones, once `0x81030000` after encryption was switched off and before the database was compacted | its meaning | an encrypted database cannot be told from a badly damaged one |
 | Encryption of databases, documents and fields | which items and files are encrypted | method and keys | contents cannot be read |
 | Constants in the file header and in the index tables | the same in all databases examined | their meaning | `create_database` writes them as they are |
 | Counter at `0x3D4` in the file header | increases when Notes opens and writes to a file again | its meaning | the writer leaves it as it is; Notes accepts that |

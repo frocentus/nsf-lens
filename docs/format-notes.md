@@ -504,7 +504,7 @@ The length follows every distance: 4 bits `k`. 0–7 means `k + 2`; for 8–11, 
 
 In the two encrypted databases that were examined, the Info2 `trailer` is `0x81010000`, the RRV buckets do not begin with
 `06 20`, and the contents of the buckets are not readable. File header, superblock, bucket map and field names can still be
-read.
+read. The reader takes a database for encrypted if no note can be read and one of the first two signs is there.
 
 After encryption was switched off in Notes, the list of documents in the file was only complete after `ncompact -c` or
 `db.Compact()`.

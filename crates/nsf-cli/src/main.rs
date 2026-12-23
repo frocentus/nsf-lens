@@ -209,7 +209,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             let en = db
                 .enumerate_notes()
-                .map_err(|e| format!("{}: enumeration: {e}", path.display()))?;
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             let bdb = db.bucket_descriptor_block().ok().flatten();
             let selected: Vec<&ResolvedNote> = en
                 .notes
@@ -299,7 +299,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             let en = db
                 .enumerate_notes()
-                .map_err(|e| format!("{}: enumeration: {e}", path.display()))?;
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             let want = parse_id(&note)?;
             let found = en
                 .notes
@@ -738,7 +738,7 @@ fn print_inspection(path: &Path, i: &Inspection) {
         i.valid_rrv_buckets,
         i.invalid_rrv_buckets
     );
-    println!("Status: {:?}", i.status);
+    println!("Status: {}", status_name(i.status));
     if let Some(en) = &i.enumeration {
         println!(
             "Enumeration: {} entries = {} bucket-slot + {} file-position; verified {}; unresolved {}; DOCUMENT-class {} (likely deletion stubs {}, live-like {}); design {}",

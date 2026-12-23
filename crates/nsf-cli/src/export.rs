@@ -50,9 +50,7 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
         .bucket_descriptor_block()
         .map_err(|e| format!("BDB: {e}"))?
         .ok_or_else(|| "database has no readable BDB".to_string())?;
-    let en = db
-        .enumerate_notes()
-        .map_err(|e| format!("enumeration: {e}"))?;
+    let en = db.enumerate_notes().map_err(|e| e.to_string())?;
 
     let mut documents = Vec::new();
     for note in &en.notes {

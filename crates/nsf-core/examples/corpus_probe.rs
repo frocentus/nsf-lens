@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bytes = std::fs::read(&path)?;
         let db = Database::open(&bytes)?;
         let inspect = db.inspect();
-        let en = db.enumerate_notes()?;
+        let en = db.enumerate_notes().unwrap_or_default();
         let bdb = db.bucket_descriptor_block().ok().flatten();
         let mut items_ok = 0usize;
         let mut items_stop = 0usize;

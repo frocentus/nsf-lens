@@ -44,6 +44,8 @@ The databases are not part of the repository. This page only contains counts.
 - Known contents: 51 attached files from 0 bytes to 3 MB, 32 MIME parts, 20 mail texts in three character sets and ten rich
   text documents, also with compressed items, are read exactly as they were put in.
 - After encrypting documents in Notes, all 51 files and 62 MIME items are reported as encrypted.
+- The two private applications in their original, encrypted state, and one of them between switching encryption off and
+  compacting, are reported as encrypted or damaged. The other databases of the test data are not.
 - Notes does not open 51 of the notes, because they are deleted.
 
 ## Structures
@@ -174,7 +176,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 135 tests pass, `clippy` has no warnings.
+- 136 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

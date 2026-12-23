@@ -131,6 +131,51 @@ mod tests {
         assert_eq!(db.enumerate_notes().unwrap().notes.len(), 1);
     }
 
+    /// Encrypted databases that Notes made have a trailer of 0x81010000, and
+    /// RRV and summary buckets of random bytes.
+    #[test]
+    fn unreadable_notes_are_an_error_and_not_an_empty_database() {
+        use nsf_core::ContainerStatus::{OpaqueOrEncrypted, Readable};
+        const TRAILER: usize = 520 + 120;
+        let seed = embedded_seed_bytes().unwrap();
+        let db = Database::open(&seed).unwrap();
+        let rrv_buckets = db.inspect().rrv_buckets;
+        let summary_buckets = db.nibble_bucket_offsets().unwrap();
+        assert!(!rrv_buckets.is_empty() && !summary_buckets.is_empty());
+        let status = |file: &[u8]| {
+            let db = Database::open(file).unwrap();
+            let status = db.inspect().status;
+            assert_eq!(db.enumerate_notes().is_err(), status == OpaqueOrEncrypted);
+            status
+        };
+        let garble = |file: &mut [u8], offsets: &[u64]| {
+            for &at in offsets {
+                for (i, byte) in file[at as usize..][..4096].iter_mut().enumerate() {
+                    *byte ^= (i * 31 + 0x5A) as u8 | 1;
+                }
+            }
+        };
+
+        // The trailer alone says nothing as long as notes can be read.
+        let mut file = seed.clone();
+        file[TRAILER..TRAILER + 4].copy_from_slice(&0x8101_0000u32.to_le_bytes());
+        assert_eq!(status(&file), Readable);
+        garble(&mut file, &rrv_buckets);
+        garble(&mut file, &summary_buckets);
+        assert_eq!(status(&file), OpaqueOrEncrypted);
+        let db = Database::open(&file).unwrap();
+        let fields = [("Form", crate::FieldValue::Text("X"))];
+        assert!(crate::create_document(&db, &fields, crate::edit::now().unwrap()).is_err());
+
+        // Without the trailer, the buckets show it.
+        file[TRAILER..TRAILER + 4].fill(0);
+        assert_eq!(status(&file), OpaqueOrEncrypted);
+
+        // A new database has no notes either, but nothing is wrong with it.
+        let empty = crate::create_database("", crate::edit::now().unwrap()).unwrap();
+        assert_eq!(status(&empty), Readable);
+    }
+
     #[test]
     fn synthetic_minimal_database_is_deterministic() {
         let a = synthetic_minimal_database().unwrap();

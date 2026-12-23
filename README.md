@@ -120,8 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Limitations
 
-- Encrypted contents are not decrypted. Encrypted databases are
-  [not reported as such](docs/knowledge-gaps.md#known-errors).
+- Encrypted databases and contents are detected but not decrypted.
 - Forms, views, access rights and signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.

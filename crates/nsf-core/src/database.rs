@@ -717,7 +717,41 @@ impl Database {
         self.note_at_modern(expected, at, u32::try_from(len).ok())
     }
 
+    /// All notes of the database. A database whose notes are unreadable as a
+    /// whole, as in an encrypted one, is an error and not an empty list.
     pub fn enumerate_notes(&self) -> Result<Enumeration> {
+        let notes = self.walk_notes()?;
+        if self.is_opaque(&notes) {
+            return Err(Error::Unsupported {
+                what: "database",
+                detail: "no note can be read, it is encrypted or damaged".into(),
+            });
+        }
+        Ok(notes)
+    }
+
+    /// Signs of an encrypted database: there is no readable note, and either no
+    /// RRV bucket begins with its signature or the Info2 trailer is not 0. The
+    /// file header, superblock and field names stay readable in such a file.
+    fn is_opaque(&self, notes: &Enumeration) -> bool {
+        // ODS 20 has another RRV bucket header and no Information2.
+        if !notes.notes.is_empty() || self.header.uses_byte_positions() {
+            return false;
+        }
+        let buckets = match self.modern_rrv_layout() {
+            Ok(Some((_, offsets))) => offsets,
+            _ => BTreeSet::new(),
+        };
+        self.info2().is_ok_and(|i| i.trailer != 0)
+            || (!buckets.is_empty() && !buckets.iter().any(|&at| self.has_rrv_header(at)))
+    }
+
+    fn has_rrv_header(&self, offset: u64) -> bool {
+        slice(&self.bytes, offset, 32, "RRV bucket")
+            .is_ok_and(|b| RrvBucketHeader::parse(b, offset).is_ok())
+    }
+
+    fn walk_notes(&self) -> Result<Enumeration> {
         if self.header.uses_byte_positions() {
             return Ok(self.enumerate_legacy());
         }
@@ -1426,11 +1460,7 @@ impl Database {
         let mut valid_rrv_buckets = 0usize;
         let mut invalid_rrv_buckets = 0usize;
         for &off in &rrv_buckets {
-            let valid = slice(&self.bytes, off, 32, "RRV bucket")
-                .ok()
-                .and_then(|b| RrvBucketHeader::parse(b, off).ok())
-                .is_some();
-            if valid {
+            if self.has_rrv_header(off) {
                 valid_rrv_buckets += 1;
             } else {
                 invalid_rrv_buckets += 1;
@@ -1441,15 +1471,14 @@ impl Database {
                 "{invalid_rrv_buckets} RRV bucket pointer(s) do not start with 06 20 (valid: {valid_rrv_buckets})"
             ));
         }
-        let (status, enumeration) = match self.enumerate_notes() {
+        let (status, enumeration) = match self.walk_notes() {
             Ok(en) => {
                 let summary = EnumerationSummary::from_enumeration(&en);
-                let status = if en.total_entries() == 0 {
-                    if info2.map(|i| i.trailer != 0).unwrap_or(false) || invalid_rrv_buckets > 0 {
-                        ContainerStatus::OpaqueOrEncrypted
-                    } else {
-                        ContainerStatus::Empty
-                    }
+                let status = if self.is_opaque(&en) {
+                    diagnostics.push("no note can be read: encrypted or damaged".into());
+                    ContainerStatus::OpaqueOrEncrypted
+                } else if en.total_entries() == 0 {
+                    ContainerStatus::Empty
                 } else {
                     ContainerStatus::Readable
                 };

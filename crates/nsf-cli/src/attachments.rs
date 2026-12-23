@@ -68,9 +68,7 @@ pub fn run(
     documents_only: bool,
     target: Option<&Path>,
 ) -> Result<Outcome, String> {
-    let en = db
-        .enumerate_notes()
-        .map_err(|e| format!("enumeration: {e}"))?;
+    let en = db.enumerate_notes().map_err(|e| e.to_string())?;
     if let Some(id) = note {
         if !en.notes.iter().any(|n| n.rrv_identifier == id) {
             return Err(format!(
