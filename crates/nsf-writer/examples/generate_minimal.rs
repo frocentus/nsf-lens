@@ -1,5 +1,5 @@
-//! W2b seed-based generator: no source NSF argument. Expands the embedded
-//! Notes-created minimal template, applies synthetic W1 edits in memory and
+//! Seed-based generator: no source NSF argument. Expands the embedded
+//! Notes-created minimal template, applies synthetic edits in memory and
 //! writes only a new output path.
 
 use std::fs;

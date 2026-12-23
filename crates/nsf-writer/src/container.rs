@@ -386,8 +386,8 @@ mod tests {
         // A byte-for-byte comparison with the seed still differs in 53 bytes:
         // Notes persists additional DBINFO extension fields beyond the 128
         // core bytes parsed by nsf-core. This serializer deliberately models
-        // the parser-known fields first; the unmodelled bytes are an open W2
-        // gap and must not be silently copied from the template.
+        // the parser-known fields first; the unmodelled bytes are not
+        // written here and must not be silently copied from the template.
         let raw = &seed[..serialized.len()];
         let unmodelled = raw.iter().zip(&serialized).filter(|(a, b)| a != b).count();
         assert_eq!(unmodelled, 53);

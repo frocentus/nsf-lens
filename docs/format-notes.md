@@ -1,9 +1,8 @@
 # Format notes
 
-These notes describe the NSF structures that `nsf-core` reads and `nsf-writer` writes. They
-come from public documentation and from measurements, and replace neither the libnsfdb
-documentation nor the Notes C API. How each finding was checked is described in the
-[measurement log](validation.md).
+These notes describe the NSF structures that `nsf-core` reads and `nsf-writer` writes. They come from public
+documentation and from measurements on files of Notes. [Verification](validation.md) shows how they were checked;
+what is not known is listed under [knowledge gaps](knowledge-gaps.md).
 
 All values are little-endian. `+N` is an offset within the structure being described.
 
@@ -20,9 +19,8 @@ All values are little-endian. `+N` is an offset within the structure being descr
   Information2.
 - In the modern files examined (including those with a 2048-byte header), Information2 is at
   file offset 520 and 124 bytes long. It holds four superblock slots and two BDB slots
-  (`position` in units of 256 bytes, `size` in bytes). The exact meaning of the last u32 is
-  unknown; the code calls it `trailer`.
-
+  (`position` in units of 256 bytes, `size` in bytes). The last
+  `u32` (`trailer`) is 0 in all readable databases examined.
 - Further fields (file offsets): `0x0A` database ID, which is the creation time; `0x90` that time plus 30 days in new
   databases; `0xB4` replica ID, `0xBE` (`u16`) cutoff interval of the replication in days (90); `0xC8` title as LMBCS, in
   an area of 128 bytes; `0x1AC` and `0x1B8` the RRV IDs of the tables of the two indexes; `0x208` time of the last check
@@ -46,24 +44,18 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 | `0x3F0`, `0x400` | places for the two copies of the BDB; only the first is in use |
 | `0x410`, `0x450` | four pages each: universal ID index and index of user names |
 
-## Superblock, BDB and RRV
+## Superblock
 
 - Superblock header: 100 bytes, signature `0E 00`, `declared_size` at +64,
   `uncompressed_size` +10, `compression_type` +68, `summary_descriptor_pages` +70,
   `number_of_summary_buckets` +14, `write_count` +60. Footer: 12 bytes. The payload is a
   sequence of length-prefixed CX segments.
-- Information2 names four superblock slots; uninitialized slots are empty or filled with `AA`.
-  The newest copy is chosen by the (Julian day, centiseconds) of its TIMEDATE. Notes often
-  writes both copies with the same time; then the one with the higher `write_count` counts.
-- CX is a bit-oriented LZ77 variant (LSB first, 3-bit mode, literal and back-reference tokens,
-  `run`-coded lengths and offsets, end marker length ≥ `0x102`). The superblock body can
-  consist of several CX segments; each is preceded by its length as a `u32`.
-- For the superblock, Notes only reads streams that follow three rules: back-references are at
-  most 256 bytes long, they do not overlap their target (distance ≥ length), and a literal
-  precedes the end marker.
 - Superblock block: 100-byte header, `u32` stream length, stream, 12-byte footer, without end
   mark or padding. Checksum: XOR over all `u32` of length and stream, the last word padded with
   zeros.
+- Information2 names four superblock slots; uninitialized slots are empty or filled with `AA`.
+  The newest copy is chosen by the (Julian day, centiseconds) of its TIMEDATE. Notes often
+  writes both copies with the same time; then the one with the higher `write_count` counts.
 - Layout of the superblock body: summary map (14 bytes per map page, then 8192 bytes for the
   last page), non-summary map (8198, if present), one descriptor per bitmap (20), current copy
   of the data RRV bucket, last bitmap, `data_note_identifier_table`, log of changed notes,
@@ -72,25 +64,58 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
   the folder is used, and `u16` flags (0 or 2). It has room for a multiple of 39 entries (8 + 1014 × n bytes). It is
   missing as long as the database had no folder, and is empty after `nfixup` and `ncompact`; Notes enters folders
   again when they are used.
-- Data RRV bucket: the copy in the body is authoritative. The bucket in the file at
-  `data_rrv_position` can be outdated and then hold only `FFFFFFFF`. The checksum (+18, XOR of
-  the entries) is only valid in the file; in the body it is 0.
-- Allocation bitmap: one bit per 256-byte page, 0 = used, 1 = free. One bitmap (4096 bytes)
-  covers 8 MB. Descriptor (20 bytes): page of the bitmap in the file, longest free run at +6,
-  free run at the start +8, at the end +10 (`u16` each), XOR-32 of the bitmap +12. Only the last
-  bitmap is in the body, earlier ones are in the file.
-- When an 8 MB boundary is crossed, Notes allocates 16 pages for the next bitmap, still in the
-  old range if there is room, otherwise at the start of the new one.
-- New data RRV bucket: only created when the next document needs an ID and none is free. It
-  starts with the first ID above all RRV buckets (documents and design notes share the range),
-  names its predecessor at +2 and is stored in the body. The old one moves into the file with a
-  checksum; the BDB gets another RRV descriptor.
+
+### Lists of documents and changes
+
+- `data_note_identifier_table`: list of the documents that are not deleted. 18-byte header with
+  the `u16` count (+4), the `u16` number of runs (+6) and `41` at +8. Then 5 bytes per run: length
+  − 1 (at most `FE`) and first note ID; the IDs in a run increase by 4. Deleted documents are
+  missing, which splits a run. Profile documents are never listed.
 - Log of changed notes: `u32` capacity, `u32` next entry, `u32` highest entry used, then a ring
   buffer. Entry: TIMEDATE, note ID, `u16` kind (`02` existing document, `12` existing design
   note, without bit `02` new, `01` deleted, `09` deleted with responses remaining). In ODS 55 it
   is 94 bytes long, with `FFFF` at +62 and the originator ID at +66, in ODS 43 only 14 bytes.
   For responses, also when they are changed later, +46 holds the universal ID of the parent
   document; for deletions it does not.
+
+### Allocation bitmap
+
+- Allocation bitmap: one bit per 256-byte page, 0 = used, 1 = free. One bitmap (4096 bytes)
+  covers 8 MB. Descriptor (20 bytes): page of the bitmap in the file, longest free run at +6,
+  free run at the start +8, at the end +10 (`u16` each), XOR-32 of the bitmap +12. Only the last
+  bitmap is in the body, earlier ones are in the file.
+- When an 8 MB boundary is crossed, Notes allocates 16 pages for the next bitmap, still in the
+  old range if there is room, otherwise at the start of the new one.
+
+## CX compression
+
+- CX is a bit-oriented LZ77 variant (LSB first, 3-bit mode, literal and back-reference tokens,
+  `run`-coded lengths and offsets, end marker length ≥ `0x102`). The superblock body can
+  consist of several CX segments; each is preceded by its length as a `u32`.
+- For the superblock, Notes only reads streams that follow three rules: back-references are at
+  most 256 bytes long, they do not overlap their target (distance ≥ length), and a literal
+  precedes the end marker.
+- A CX segment holds at most 64,918 bytes. If bit 31 of the length is set, the data follows
+  uncompressed. The segments follow each other without padding, but the checksum in the footer
+  counts each one, with its length, in whole words: XOR over the segments, the last word of each
+  padded with zeros.
+
+## RRV buckets
+
+- RRV bucket: signature `06`, header size `0x20`, initial ID at +6, then 8-byte entries. Bit 31
+  clear: direct file position in pages (empty: 0 or `0x7FFFFFFF`). Bit 31 set: bucket index in the
+  low 24 bits, slot in the low 11 bits of the second word; the non-summary bits are split up. Empty
+  bucket indexes: 0 or `0xFFFFFF`. The ID of an entry is `initial_id + index*4` (wrapping).
+- Data RRV bucket: the copy in the body is authoritative. The bucket in the file at
+  `data_rrv_position` can be outdated and then hold only `FFFFFFFF`. The checksum (+18, XOR of
+  the entries) is only valid in the file; in the body it is 0.
+- New data RRV bucket: only created when the next document needs an ID and none is free. It
+  starts with the first ID above all RRV buckets (documents and design notes share the range),
+  names its predecessor at +2 and is stored in the body. The old one moves into the file with a
+  checksum; the BDB gets another RRV descriptor.
+
+## Times and counters in the file header
+
 - Times in the file header: file offset 34 is the newest modification time of all buckets,
   offset `0x88` that of the newest document. Views only refresh if both are kept up to date.
 - Counters in the file header (file offsets): `0x46` next note ID for documents, `0x4A` (`u16`)
@@ -104,10 +129,9 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
   the data RRV bucket and its position. The first document creates the bucket as above, with
   predecessor 0; from then on `0x42` names the first note ID. Without any design, the summary map
   and all names in the BDB are missing as well, including the length in front of the UNK text.
-- `data_note_identifier_table`: list of the documents that are not deleted. 18-byte header with
-  the `u16` count (+4), the `u16` number of runs (+6) and `41` at +8. Then 5 bytes per run: length
-  − 1 (at most `FE`) and first note ID; the IDs in a run increase by 4. Deleted documents are
-  missing, which splits a run. Profile documents are never listed.
+
+## Field names (BDB)
+
 - BDB (modern): 66-byte header, signature `01 00`, version 2, compression 1 (CX),
   `uncompressed_size` +6, `write_count` +10, `stored_size` +14, UNK count +26, UNK text size +34,
   RRV descriptor count +38; 12-byte footer. The decompressed body starts with the RRV descriptors
@@ -115,10 +139,14 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
   text.
 - There are two copies of the BDB; a new version replaces the older one. The time is at +18, the
   XOR of all `u32` of the header at +54 (the field itself counted as zero). The footer holds the
-  time and the XOR of the stored body. If the header checksum does not match, Notes ignores the
-  copy.
+  time and the XOR of the stored body. If one of the two does not match, Notes ignores
+  the copy.
+- Sizes and positions of both copies are in the file header from `0x270` on. If there is not
+  enough room, both move; `0x64` counts the moves.
 - UNK entry (modern): 10 bytes, text offset `u32`, length `u16`, type and class bytes at +6/+7.
   Field name and `FieldKind` are derived from them.
+- The UNK text is preceded by a `u32` with the same length as in the header (+34). Both count
+  **only the bytes of the names**, not the four prefix bytes.
 - New names are appended. A difference in case or in the value type does not create a new entry;
   the type and class bytes are the type word of the first value.
 - From 21 names on, a hash table follows the text, `u16` per slot, its size in the header at +42:
@@ -128,14 +156,9 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 - Names beyond about 64 KB: the text is divided into blocks, their number in the header at +30.
   Their lengths are stored together in front of the text; the text offsets count across all
   blocks.
-- A CX segment holds at most 64,918 bytes. If bit 31 of the length is set, the data follows
-  uncompressed. The segments follow each other without padding, but the checksum in the footer
-  counts each one, with its length, in whole words: XOR over the segments, the last word of each
-  padded with zeros. If it does not match, Notes ignores the copy.
-- Sizes and positions of both copies are in the file header from `0x270` on. If there is not
-  enough room, both move; `0x64` counts the moves.
-- The UNK text is preceded by a `u32` with the same length as in the header (+34). Both count
-  **only the bytes of the names**, not the four prefix bytes.
+
+## Text (LMBCS)
+
 - Text is LMBCS with optimization group 1: bytes from `0x80` without a prefix are CP850.
   Prefixes: `01` CP850 supplement, `02` Greek, `03` CP1255, `04` CP1256, `05` CP1251, `06` CP852,
   `08` CP1254, `0B` Thai, `0F` control characters (+`0x20`), `10`/`11`/`12`/`13`
@@ -145,13 +168,9 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
   then `01` to `06`, `08`, `0B`, `10` to `13`, otherwise `14`. Some symbols skip `02`, some
   characters are always in `14`. For Greek, Hebrew, Cyrillic, CP852 and the two-byte groups, the
   group of the previous character can also stay in effect. The exact rules are in `encode_lmbcs`.
-- Modern note record: header, item table, summary values, 4 bytes per response document,
-  non-summary values if any, and at most 11 unused bytes. If non-summary values are in the record,
-  68 more zero bytes follow, and `non_summary_data_identifier` is an offset within the record.
-- RRV bucket: signature `06`, header size `0x20`, initial ID at +6, then 8-byte entries. Bit 31
-  clear: direct file position in pages (empty: 0 or `0x7FFFFFFF`). Bit 31 set: bucket index in the
-  low 24 bits, slot in the low 11 bits of the second word; the non-summary bits are split up. Empty
-  bucket indexes: 0 or `0xFFFFFF`. The ID of an entry is `initial_id + index*4` (wrapping).
+
+## ODS 20
+
 - ODS 20: BDB at the byte offset given in DBINFO, 32-byte header; RRV buckets have a 10-byte header
   with `previous_bucket_position` (byte offset), entries are direct byte offsets of notes. The
   buckets form lists linked backwards.
@@ -193,12 +212,10 @@ ODS 43 files often do not store non-summary objects on pages of their own but in
 - Layout, slot table and nibble layer are as in summary buckets; only buckets of 32 KB were observed.
 - The slot holds the same object as a page of its own would (`10 00`, size, RRV ID, 68-byte header)
   and is padded to four bytes.
-- Maps with several pages are unconfirmed and not read.
 
 ## Universal ID index
 
-Extendible hashing in pages of 4096 bytes. Layout and hash function are derived from files; all 9,010
-entries checked match.
+Extendible hashing in pages of 4096 bytes.
 
 - Page header: `u32` page number with `FF` in the top byte, `u32` 4096. In sectors 1 to 7 (512 bytes
   each) a write counter replaces the low nibble of the first byte. Counter and original nibble are
@@ -222,10 +239,13 @@ entries checked match.
   (head +4).
 - Profile documents are not in the index.
 - A second index of this kind (`AF 2F`, head `04 EE`) has user names as keys. Notes adds the name of the user who opens
-  the database, so **even an empty database contains a name**. The layout of its entries has not been examined.
+  the database, so **every database opened in Notes contains a name**, even an empty one.
 
 ## Note header and items
 
+- Modern note record: header, item table, summary values, 4 bytes per response document,
+  non-summary values if any, and at most 11 unused bytes. If non-summary values are in the record,
+  68 more zero bytes follow, and `non_summary_data_identifier` is an offset within the record.
 - Last byte of an item descriptor: sequence number of the note when the item was last changed. The byte
   before it numbers items of the same name.
 - Summary items whose type is that of the name table have no type word (flag `0008`); with a different
@@ -239,7 +259,7 @@ entries checked match.
 - A descriptor (8 bytes): `name_id: u16`, `type_flags: u16`, `value_size: u16`, then the two bytes
   described above. The flag bits: `ITEM_SEAL=0x0002`, `ITEM_SUMMARY=0x0004`,
   `ITEM_NO_TYPE_WORD=0x0008`, `ITEM_PLACEHOLDER=0x0100`.
-- **Important:** `ITEM_SUMMARY` is a heuristic, not a guarantee. The actual inline area ends at
+- **Important:** `ITEM_SUMMARY` alone does not say where a value is. The actual inline area ends at
   `non_summary_data_identifier` if that is a **relative position within the record**; the non-summary
   bytes then follow there. If the identifier is a **page number** instead and points to an object
   (`10 00`, size, matching RRV ID, 68-byte header), the bytes come from its payload from +68 on. A small
@@ -247,7 +267,7 @@ entries checked match.
   payload can be longer than the values (68 unused bytes after small notes were encrypted); then the
   flags count if they explain the record. The parser derives the inline total from the record or the
   object size and finds the assignment with the fewest flag conflicts by subset sum.
-- Deviations observed: inline values without the flag (`Form` with flags 0, `$UpdatedBy` with 0x40), a
+- Such deviations occur: inline values without the flag (`Form` with flags 0, `$UpdatedBy` with 0x40), a
   flagged sealed `Body` item in the non-summary object, and an outdated item count in the header (26
   instead of 21 descriptors). The usable number of descriptors is therefore determined by layout fit and
   plausible types; after an outdated count, value bytes can follow directly.
@@ -257,10 +277,8 @@ entries checked match.
   the byte at offset `0x42` is altered: its low four bits are the key nibble of the whole bucket, its high
   four bits keep the original value. The original low nibbles are packed two per byte, in reverse block
   order, at the end of the bucket (last `ceil(blocks/2)` bytes, covered by `footer_size`).
-  `descramble_bucket_nibbles` restores them in the private `Vec<u8>` copy held by `Database`. Without
-  decoding one reads, for example, `TERM?1` instead of `TERM01` or `Safhbearbeiter` instead of
-  `Sachbearbeiter`; a wrong key nibble makes Notes report "Bucket is corrupt". See the
-  [measurement log](validation.md), section 10.
+  `descramble_bucket_nibbles` restores them in the private `Vec<u8>` copy held by `Database`. A
+  wrong key nibble makes Notes report "Bucket is corrupt".
 - Text lists: `u16 count`, `count × u16` lengths, then the entries without separators. A value is only
   accepted as a list if the lengths fill it exactly. Numbers are little-endian IEEE 754 `f64`; a TIMEDATE
   is two `u32` (centiseconds since midnight UTC; the low 24 bits are the Julian day number, the rest time
@@ -309,9 +327,8 @@ compressed values are unpacked. In a replica the universal ID stays; elsewhere i
 ### Access control list and icon
 
 The file header has the ID of the list object at `0x188` and the ID of its note at `0x160`. The note has the class
-`0x8040`. Its items `$ACLDigest` (type `0x000E`, 16 bytes) and `$Signature` are not needed; how the digest is computed
-is not known. If the list is enforced on all replicas, bit `0x20` of the byte at `0x2C4` is set too. Without it, Notes does
-not enforce the list for local databases.
+`0x8040`. Its items `$ACLDigest` (type `0x000E`, 16 bytes) and `$Signature` are not needed. If the list is enforced on
+all replicas, bit `0x20` of the byte at `0x2C4` is set too. Without it, Notes does not enforce the list for local databases.
 
 The object has the class `0x0040`; byte 10 of its header is `0x01`. The list after the 115 bytes of the header:
 
@@ -327,7 +344,7 @@ The object has the class `0x0040`; byte 10 of its header is `0x01`. The list aft
 | 18 | `u16` offset of the table of buckets |
 | 20 | `u16` offset of the first entry |
 | 26, 34 | `u16` offset of the history (40) |
-| 28 | `u16` flags: 4 always, 1 for a list enforced on all replicas |
+| 28 | `u16` flags: 4 in all lists examined, 1 for a list enforced on all replicas |
 | 32 | `04`, then the highest level for access from the web with a password |
 | 36 | `u16` length of the history, `u16` number of its lines |
 | 40 | history: lines of text, each ending with a zero byte |
@@ -340,17 +357,20 @@ An entry begins at an even offset:
 | 2 | `45 41` |
 | 4 | `u16` level, 0 none to 6 manager |
 | 6 | 10 bytes with one bit for each privilege and role; the first role is bit 5 |
-| 16 | `u16` flags: `0x01` no creating, `0x02` server, `0x04` no deleting, `0x20` person, `0x40` group, `0x1000` no replicating |
+| 16 | `u16` flags, see below |
 | 18 | `u16` length of the name, then the name in LMBCS and a zero byte |
+
+Flags of an entry: `0x0001` no creating, `0x0002` server, `0x0004` no deleting, `0x0008` personal agents, `0x0010` personal
+folders, `0x0020` person, `0x0040` group, `0x0080` shared folders, `0x0100` LotusScript agents, `0x1000` no replicating or
+copying, `0x8000` administration server. `0x0060` is a group of persons, `0x0042` a group of servers.
 
 `-Default-` is always the first entry and not in the table. The bucket of a name is the sum of its first eight bytes
 modulo 16. The table has the last entry of each bucket, which leads to the earlier ones.
 
 The icon is the item `IconBitmap` (type `0x0006`, 646 bytes) in a note of the class `0x8010`, whose `$TITLE` repeats the
-title from the file header. After `02 20 20 01 00 00` (the last three bytes differ between databases) come 128 bytes with one bit
-per pixel, 1 for transparent, and 512 bytes with four bits per pixel. The rows go from bottom to top.
-The colors are numbered as in the Notes interface, not as in Windows: 0 black, 1 white, 2 red, 3 green, 4 blue, 5 magenta,
-6 yellow, 7 cyan, 8 to 13 the dark versions of 2, 3, 4, 5, 6 and 7, 14 gray, 15 light gray.
+title from the file header. After `02 20 20` and three more bytes (`01 00 00` in new databases) come 128 bytes with one
+bit per pixel, 1 for transparent, and 512 bytes with four bits per pixel. The rows go from bottom to top. Colors: 0 black,
+1 white, 2 red, 3 green, 4 blue, 5 magenta, 6 yellow, 7 cyan, 8 to 13 the dark versions of 2 to 7, 14 gray, 15 light gray.
 
 ### Response documents
 
@@ -363,7 +383,7 @@ The colors are numbered as in the Notes interface, not as in Windows: 0 black, 1
   and it gets no entry in the log.
 - When the record no longer fits into any bucket, the list moves to an object of its own: flag `0x0080` at
   +38, and the record holds the page of the object instead of the IDs. For a small document this happened
-  with response 15,794. The layout of the object has not been examined.
+  with response 15,794.
 - The database option "Don't support specialized response hierarchy" (38, `LARGE_UNKTABLE` in the message
   from Notes) sets bit `0x80` at `0x2C8` in the file header, and bit `0x40` at the next compact. Only then
   does Notes stop keeping lists: +54 and +80 stay 0, and `$REF` alone connects the documents.
@@ -408,12 +428,11 @@ If the size does not match after unpacking, the value counts as damaged.
   Default in Notes: `01 00 00 0A`.
 - Notes writes records of at most 16,128 bytes and items of up to about 30,300 bytes. The items have the flags
   `000B` and are numbered in the last but one byte of the descriptor.
-- `CDPARAGRAPH` (`0x81`) starts a paragraph. Contrary to an earlier assumption, `0x6D` is not a paragraph but
-  `CDDECSFIELD`.
+- `CDPARAGRAPH` (`0x81`) starts a paragraph.
 - Tables: `0xA3` begin, `0xA4` cell (`u8` row, `u8` column), `0xA5` end.
 - Images: header `0x7D` (`u16` type, width, height; `u32` size, number of segments), segments `0x7C` (`u16`
   data size, `u16` segment size, data). Size and number of segments can both be zero although segments follow.
-  Headers with size zero and no segments are common (1,199 in the corpus) and contain no image.
+  Headers with size zero and no segments are common and contain no image.
 - File hotspots `0xA9` with type 4 only give a name; the bytes are in the `$FILE` object.
 - Notes does not list empty placeholder items (flag `0x0100`) as rich text.
 
@@ -426,14 +445,13 @@ A `$FILE` item describes the file; its bytes are in an object of their own.
 2 LZ1), file attribute @14, flags @16, original size `u32` @18, created and modified (TIMEDATE) @22 and @30,
 name (LMBCS) @38. A `$FILE` item with a different type word does not describe a file.
 
-**Encryption:** item flag `0x0010` means "encrypted". It is not in the SDK; the evidence is the same documents
-before and after `Encrypt()`. The known `ITEM_SEAL` (`0x0002`) only means "seal along when encrypting" and is
-also set for every unencrypted attachment.
+**Encryption:** item flag `0x0010`, which is not in the SDK, means "encrypted". `ITEM_SEAL` (`0x0002`)
+only means "seal along when encrypting" and is also set for every unencrypted attachment.
 
 **Object record** (reached through the RRV entry as a file position): signature `0x001B` @0, total size `u32`
 @2, SHA-1 as 40 hexadecimal digits @24, length as 8 hexadecimal digits @64, data from @115. SHA-1 and length
 apply to the **stored**, that is possibly compressed, data. For empty files the field is zero. The other header
-fields have not been interpreted, but are fixed for uncompressed files: the note class @6 (`u16`); `0x80` @10, with data `0x81`; 1
+fields of uncompressed files: the note class @6 (`u16`); `0x80` @10, with data `0x81`; 1
 @22 if the record is longer than a page; 8 @97 if there is data; `FF FF` @99; otherwise zero. Unlike summary
 buckets, these records have no nibble layer.
 
@@ -454,9 +472,8 @@ without a picture. Without a link, Notes shows the file below the document.
 code bits, most significant bit first. Node `n` has the entries `2n` (bit 1) and `2n+1` (bit 0); `-m` leads to
 node `m`, 0–255 is a byte, 256 ends the block. The next block starts at the byte boundary.
 
-**LZ1** (documented nowhere, derived from pairs of known files and the objects written by Notes): sequence of
-chunks of a `u32` stored size, `u32` original size, `u16` flags (1 compressed, 2 unchanged, 4 last chunk) and
-data. Chunks are independent, observed up to 16,385 original bytes. Codes, most significant bit first:
+**LZ1:** sequence of chunks of a `u32` stored size, `u32` original size, `u16` flags (1 compressed, 2 unchanged,
+4 last chunk) and data. Chunks are independent, observed up to 16,385 original bytes. Codes, most significant bit first:
 
 | Bits | Meaning |
 |---|---|
@@ -470,7 +487,7 @@ The length follows every distance: 4 bits `k`. 0–7 means `k + 2`; for 8–11, 
 
 ## MIME and mail header fields
 
-- `TYPE_MIME_PART` is `0x0019`; `0x0018` is `TYPE_CALENDAR_FORMAT` (Sherlock and libnsfdb say `0x0018`).
+- `TYPE_MIME_PART` is `0x0019`; `0x0018` is `TYPE_CALENDAR_FORMAT`.
 - `MIME_PART` (20 bytes): `u16 version=2`, `u32 flags` +2 (1 boundary, 2 headers, 4 contents in the object, 8
   shared object), `u8 type` +6 (1 prolog, 2 body, 3 epilog, 4 retrieve info, 5 message), `u16` data length +8,
   boundary length +10, headers length +12. Boundary line, headers and data follow.
@@ -483,14 +500,11 @@ The length follows every distance: 4 bits `k`. 0–7 means `k + 2`; for 8–11, 
   Notes value (LMBCS, TIMEDATE or text list), name, delimiter and original follow.
 - When encrypting, Notes replaces every MIME item with a `$SealData` item; the header fields stay readable.
 
-## Encryption / opaque containers
+## Encrypted databases
 
-Without the key it cannot always be proven whether a database is encrypted or empty. Observed:
+In the two encrypted databases that were examined, the Info2 `trailer` is `0x81010000`, the RRV buckets do not begin with
+`06 20`, and the contents of the buckets are not readable. File header, superblock, bucket map and field names can still be
+read.
 
-- Original state: Info2 trailer `0x81010000`, RRV header not `06 20`, and bucket contents of high entropy. After
-  encryption was switched off, App-B first showed `0x81030000` and `database_flags=0xC240`.
-- After switching it off, the file can have a valid header with an empty data RRV bucket while Notes already
-  lists documents from memory. Only `db.Compact()` through COM filled the RRV.
-
-The reader classifies by structure only (`OpaqueOrEncrypted` if the trailer is not 0 and/or there are no valid
-RRV headers) and does not claim to be able to decrypt.
+After encryption was switched off in Notes, the list of documents in the file was only complete after `ncompact -c` or
+`db.Compact()`.

@@ -120,7 +120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Limitations
 
-- Encrypted databases and contents are detected but not decrypted.
+- Encrypted contents are not decrypted. Encrypted databases are
+  [not reported as such](docs/knowledge-gaps.md#known-errors).
 - Forms, views, access rights and signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
@@ -136,9 +137,8 @@ The usage page lists all limitations and size limits for [reading](docs/usage.md
 | [Usage](docs/usage.md) | all commands, field types and limits |
 | [Development](docs/development.md) | layout, tests, comparison with Notes |
 | [Format notes](docs/format-notes.md) | how NSF files are structured |
-| [Measurement log](docs/validation.md) | what was checked how, with results |
-| [Writing: state and open points](docs/writer-roadmap.md) | what works, decisions, known gaps |
-| [Plan](PLAN.md) | the original plan and what became of its assumptions |
+| [Verification](docs/validation.md) | what was checked how, with results |
+| [Knowledge gaps](docs/knowledge-gaps.md) | what is unknown, not checked or not implemented |
 
 ## License
 

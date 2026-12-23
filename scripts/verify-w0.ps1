@@ -6,7 +6,7 @@ param(
     [int]$MaxExamples = 30
 )
 
-# Verifies the W0 Notes-API roundtrip independently of the raw parser:
+# Verifies the Notes-API roundtrip independently of the raw parser:
 # - expected values come from the source export (what the importer was given);
 # - actual values come from a fresh Notes COM oracle on the target database;
 # - documents are matched through the source->target NoteID map written by the

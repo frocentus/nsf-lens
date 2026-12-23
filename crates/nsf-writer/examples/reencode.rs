@@ -1,4 +1,4 @@
-//! W1 nibble roundtrip helper: read an NSF, re-encode its decoded bucket
+//! Nibble roundtrip helper: read an NSF, re-encode its decoded bucket
 //! nibbles, optionally compare with the raw input or write a fresh copy.
 
 use std::fs;

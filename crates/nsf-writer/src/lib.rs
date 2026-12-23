@@ -1,6 +1,6 @@
-//! Experimental copy-only NSF writer work (W1/W2).
+//! Experimental copy-only NSF writer.
 //!
-//! Nothing in this crate touches an existing NSF in place. W1 starts with a
+//! Nothing in this crate touches an existing NSF in place. The basis is a
 //! byte-exact roundtrip of the decoded in-memory image: the reader owns a
 //! decoded copy; this crate re-encodes the bucket nibble layer into a fresh
 //! buffer and verifies that it is identical to the original raw input.
@@ -57,7 +57,7 @@ pub fn reencode_nibble_layer(db: &Database, forced_key: Option<u8>) -> Result<Ve
     Ok(out)
 }
 
-/// W1 proof for a size-preserving change: edit one unique text field in the
+/// Size-preserving change: edit one unique text field in the
 /// reader's decoded private copy and re-encode the bucket nibble layer.
 ///
 /// Only complete ASCII text at the stored item data bytes is replaced; item
@@ -73,7 +73,7 @@ pub fn edit_text_field_same_length(
     let bdb = db
         .bucket_descriptor_block()?
         .ok_or_else(|| Error::BadField {
-            structure: "W1 text edit",
+            structure: "text edit",
             offset: 0,
             field: "BDB",
             detail: "missing bucket descriptor block".into(),
@@ -84,7 +84,7 @@ pub fn edit_text_field_same_length(
         .iter()
         .find(|n| n.rrv_identifier == rrv_identifier)
         .ok_or_else(|| Error::BadField {
-            structure: "W1 text edit",
+            structure: "text edit",
             offset: u64::from(rrv_identifier),
             field: "note",
             detail: "RRV identifier not found".into(),
@@ -106,7 +106,7 @@ pub fn edit_text_field_same_length(
         let offset = (data.as_ptr() as usize)
             .checked_sub(base)
             .ok_or_else(|| Error::BadField {
-                structure: "W1 text edit",
+                structure: "text edit",
                 offset: u64::from(rrv_identifier),
                 field: "field",
                 detail: "item data is outside the decoded image".into(),
@@ -115,25 +115,25 @@ pub fn edit_text_field_same_length(
     }
     if match_count != 1 {
         return Err(Error::BadField {
-            structure: "W1 text edit",
+            structure: "text edit",
             offset: u64::from(rrv_identifier),
             field: "field",
             detail: format!("field '{field}': expected one text item, found {match_count}"),
         });
     }
     let (offset, len) = target.ok_or_else(|| Error::BadField {
-        structure: "W1 text edit",
+        structure: "text edit",
         offset: u64::from(rrv_identifier),
         field: "field",
         detail: format!("unique text field '{field}' not found"),
     })?;
     if !new_value.is_ascii() || new_value.len() != len {
         return Err(Error::BadField {
-            structure: "W1 text edit",
+            structure: "text edit",
             offset: offset as u64,
             field: "field",
             detail: format!(
-                "field '{field}': W1 only replaces same-length ASCII text: old {len} bytes, new {} bytes",
+                "field '{field}': only replaces same-length ASCII text: old {len} bytes, new {} bytes",
                 new_value.len()
             ),
         });
@@ -145,7 +145,7 @@ pub fn edit_text_field_same_length(
     Ok(out)
 }
 
-/// W2a seed-based proof: replace one unique number item in the decoded copy.
+/// Replace one unique number item in the decoded copy.
 /// The value is stored as eight little-endian IEEE-754 bytes; lengths and
 /// descriptors stay unchanged before the bucket nibble layer is re-encoded.
 pub fn edit_number_field(
@@ -156,7 +156,7 @@ pub fn edit_number_field(
 ) -> Result<Vec<u8>> {
     if !new_value.is_finite() {
         return Err(Error::BadField {
-            structure: "W2 number edit",
+            structure: "number edit",
             offset: 0,
             field: "value",
             detail: "number must be finite".into(),
@@ -165,7 +165,7 @@ pub fn edit_number_field(
     let bdb = db
         .bucket_descriptor_block()?
         .ok_or_else(|| Error::BadField {
-            structure: "W2 number edit",
+            structure: "number edit",
             offset: 0,
             field: "BDB",
             detail: "missing bucket descriptor block".into(),
@@ -176,7 +176,7 @@ pub fn edit_number_field(
         .iter()
         .find(|n| n.rrv_identifier == rrv_identifier)
         .ok_or_else(|| Error::BadField {
-            structure: "W2 number edit",
+            structure: "number edit",
             offset: u64::from(rrv_identifier),
             field: "note",
             detail: "RRV identifier not found".into(),
@@ -196,7 +196,7 @@ pub fn edit_number_field(
         match_count += 1;
         if item.as_number().is_none() {
             return Err(Error::BadField {
-                structure: "W2 number edit",
+                structure: "number edit",
                 offset: u64::from(rrv_identifier),
                 field: "field",
                 detail: format!("field '{field}' is not a valid number"),
@@ -205,7 +205,7 @@ pub fn edit_number_field(
         let data = item.data();
         if data.len() != 8 {
             return Err(Error::BadField {
-                structure: "W2 number edit",
+                structure: "number edit",
                 offset: u64::from(rrv_identifier),
                 field: "field",
                 detail: format!("field '{field}' has {} data bytes, expected 8", data.len()),
@@ -214,7 +214,7 @@ pub fn edit_number_field(
         let offset = (data.as_ptr() as usize)
             .checked_sub(base)
             .ok_or_else(|| Error::BadField {
-                structure: "W2 number edit",
+                structure: "number edit",
                 offset: u64::from(rrv_identifier),
                 field: "field",
                 detail: "item data is outside the decoded image".into(),
@@ -223,14 +223,14 @@ pub fn edit_number_field(
     }
     if match_count != 1 {
         return Err(Error::BadField {
-            structure: "W2 number edit",
+            structure: "number edit",
             offset: u64::from(rrv_identifier),
             field: "field",
             detail: format!("field '{field}': expected one number item, found {match_count}"),
         });
     }
     let (offset, len) = target.ok_or_else(|| Error::BadField {
-        structure: "W2 number edit",
+        structure: "number edit",
         offset: u64::from(rrv_identifier),
         field: "field",
         detail: format!("number field '{field}' not found"),

@@ -1,6 +1,6 @@
 param([Parameter(Mandatory = $true)][string]$TargetNsf)
 
-# Creates a small Notes-owned seed for the W1/W2 writer experiments. This is
+# Creates a small Notes-owned seed for the writer tests. This is
 # deliberately a Notes COM operation, not an NSF writer: the seed contains one
 # document with text, number and text-list items. The writer examples then
 # decode/re-encode and modify the seed via raw bytes on a copy.

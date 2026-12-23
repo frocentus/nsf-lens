@@ -8,12 +8,12 @@ crates/nsf-cli/     command line program nsf-lens
 crates/nsf-writer/  library for writing (experimental)
 scripts/            create test data, compare with Notes
 docs/               documentation
-PLAN.md             original project plan and what became of it
 ```
 
 `nsf-core` gets the contents of the file as `&[u8]` and never writes to a file. All lengths and addresses are
 checked before they are used; damaged files lead to an `Error`, not to a crash. `nsf-writer` returns the contents
-of a new file and does not change the source.
+of a new file and does not change the source. It only writes ODS 55; Notes converts older databases
+([how](usage.md#writing-with-nsf-writer)).
 
 Besides the programs from the [usage page](usage.md), `crates/*/examples` contains small helpers for diagnosis and
 tests. The first lines of each say what it is for.
@@ -74,12 +74,18 @@ $db.AllDocuments.Count
 - Run Notes programs one after another, not at the same time.
 - `nfixup.exe` and `ncompact.exe` need complete paths. They look for relative ones in the Notes data directory.
 
-After changes to the writer, run `nfixup -F -V` on a copy of the result, compare with `check-edits.ps1`, and do both again
-after `ncompact -c`.
+## Rules for the writer
+
+1. Never change a database in place and never overwrite an existing file. Originals in the Notes data directory are only
+   copied, not opened.
+2. Notes must have closed the file while the writer reads it. Use a new Notes process to check the result.
+3. Check every new operation with Notes itself: run `nfixup -F -V` on a copy of the result, compare with `check-edits.ps1`,
+   and do both again after `ncompact -c`. The project's own reader is not enough.
+4. Open everything that is visible in the Notes client as well: it checks more than the programming interface.
+5. Refuse what is not understood instead of guessing.
 
 ## Further documents
 
 - [format-notes.md](format-notes.md): structure of NSF files
-- [validation.md](validation.md): measurement log with all experiments, numbers and bugs found
-- [writer-roadmap.md](writer-roadmap.md): state of writing, decisions and open points
-- [PLAN.md](../PLAN.md): the original plan and what became of its assumptions
+- [validation.md](validation.md): what was checked how, with results
+- [knowledge-gaps.md](knowledge-gaps.md): what is unknown, not checked or not implemented

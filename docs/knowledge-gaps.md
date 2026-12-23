@@ -1,0 +1,87 @@
+# Knowledge gaps
+
+This page lists what is not known about the format, what was not checked, and what is missing. The
+[format notes](format-notes.md) only contain what was measured, the [verification](validation.md) shows how.
+
+- [Known errors](#known-errors)
+- [Unknown parts of the format](#unknown-parts-of-the-format)
+- [Seen but not explained](#seen-but-not-explained)
+- [Not checked](#not-checked)
+- [Not implemented](#not-implemented)
+
+## Known errors
+
+**Encrypted databases are not reported as such.** For the two encrypted databases that were available, `inspect` says
+"Readable" and `check` says `READABLE`, but no note can be read. `export` writes a file with 0 documents and ends without an
+error. They can be recognized in the output of `inspect`: 0 verified notes, no valid RRV bucket, and an Info2 trailer that
+is not 0. The writer refuses such databases.
+
+## Unknown parts of the format
+
+| Structure | What is known | What is missing | Consequence |
+|---|---|---|---|
+| Last `u32` of Information2 (`trailer`) | 0 in all readable databases, `0x81010000` in two encrypted ones, once `0x81030000` after encryption was switched off and before the database was compacted | its meaning | no reliable sign of encryption |
+| Encryption of databases, documents and fields | which items and files are encrypted | method and keys | contents cannot be read |
+| Constants in the file header and in the index tables | the same in all databases examined | their meaning | `create_database` writes them as they are |
+| Counter at `0x3D4` in the file header | increases when Notes opens and writes to a file again | its meaning | the writer leaves it as it is; Notes accepts that |
+| Index of user names | position, structure of its pages | layout of its entries | the writer creates it empty; Notes adds the user |
+| Non-summary bucket map with several pages (very large ODS 43 files) | maps with one page | the layout; no file was available | such values are reported as unread |
+| List of responses in an object of its own (from response 15,794 on) | when Notes creates it | its layout | the writer refuses such documents |
+| Field names with characters outside CP850 | they can be read | how Notes converts them to lower case for its hash table | the writer refuses them as new names |
+| `$ACLDigest` | 16 bytes, not MD5, SHA-1 or SHA-256 of the list or its parts | how it is computed | the writer leaves it out; Notes accepts that |
+| Bytes 3 to 5 of `IconBitmap` | differ between databases | their meaning | the writer always uses `01 00 00` |
+| Header of an attachment object | the values for uncompressed files | the meaning of most fields | files are stored without compression |
+| Attachments before ODS 43 (signature `0x0007`) | that they exist | the layout; no file was available | they cannot be saved |
+| Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
+| Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
+| Objects of views and folders (`$Collection`, `$ViewContainer`, `$FolderObject`, `$FolderIDTable`) | their types | their contents | not copied; Notes creates them |
+
+## Seen but not explained
+
+- **Copied folders with an alias**, such as `(Sent)|IMAPSent`: until such a folder was opened once, programs that use the
+  Notes interface may not find it by its short name ("A folder or view with this name already exists"). The whole title
+  including the alias works at once. After `nfixup` every name works, although it changes none of the notes.
+- **One item of type `0x0100`** has a different value in Notes and in the reader. It is in a converted database, which
+  was not edited before.
+- **One field name** in `bookmark.nsf` and `bookmark.ntf` (number 707) is empty. Whether Notes shows a name there was not
+  examined.
+- **838 date fields** of the test databases have no value in the export. Almost all of them consist of zero bytes; what
+  Notes means by that is not known.
+
+## Not checked
+
+Reading:
+
+- Versions other than ODS 20, 43, 52 and 55. For ODS 20 only two small templates were available.
+- Attachments moved out to DAOS.
+- Files written by Notes on other systems than Windows.
+
+Writing:
+
+- **Other versions of Notes:** all checks were made with Notes 14.5 on Windows.
+- **Domino servers:** none was available. This includes the replication with a server, and what a server does with a
+  database without an access control list or with a list that has no signature.
+- **Very large databases:** the largest one had 12,210 documents. The writer supports 512 directory entries in the index
+  of universal IDs; how many documents fit into them was not measured.
+- **Signed documents:** whether Notes still accepts the signature after a file was attached.
+- **Full-text index** and **unread marks** after changes.
+- **Databases with a raised limit for summary data** (16 MB according to HCL). The writer keeps to the lower limits.
+- **Damaged superblocks:** how Notes falls back to an older copy.
+- **Dialog of the access control list** in the client. The list was checked through the Notes interface only.
+- **All single rights of the access control list.** Checked are creating, deleting, copying or replicating, and the kinds of
+  entries.
+
+## Not implemented
+
+These functions are missing. What the existing ones refuse is listed under
+[limits when writing](usage.md#limits-when-writing).
+
+- Decrypt contents; change encrypted documents and signed fields.
+- Evaluate formulas, text styles, links and sections when reading.
+- Write images, tables, links and colors in rich text; write MIME contents.
+- Compress attachments; remove single attachments.
+- Replace design elements that exist already; copy agents; create forms and views without a source.
+- Change an existing access control list or icon; write the larger icon of newer versions.
+- Maintain `$UpdatedBy` and `$Revisions`.
+- Write formats other than ODS 55. This is a decision: Notes converts older databases
+  ([how](usage.md#writing-with-nsf-writer)).

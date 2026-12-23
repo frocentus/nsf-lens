@@ -5,7 +5,7 @@ param(
     [string]$ReportJson
 )
 
-# W0 prototype: re-create exported documents through the Notes COM API in a new
+# Re-creates exported documents through the Notes COM API in a new
 # empty copy of the source database. No NSF bytes are written directly.
 #
 # v0 field scope: unique business fields (name must not start with "$") whose
@@ -127,7 +127,7 @@ foreach ($edoc in @($export.documents)) {
 # Notes keeps the newly created documents visible in its in-memory database
 # view, but an independent on-disk reader (and a fresh process) sees the
 # document RRV only after Notes has committed a compacted/rewritten state.
-# Compact() therefore is part of the W0 commit, not a cosmetic cleanup step.
+# Compact() therefore is part of the import, not a cosmetic cleanup step.
 try {
     $stats.compact_delta = [int]$target.Compact()
 }

@@ -20,7 +20,7 @@ The following was read as an additional format reference:
   <https://github.com/libyal/libnsfdb>, LGPL-3.0-or-later.
   No source code of this project was used; its documentation served as a description of the NSF format.
 
-The differences from and additions to the Sherlock baseline are described in `docs/validation.md`,
-`docs/format-notes.md` and `PLAN.md`. They include the detection of opaque containers, record windows based on slots,
+The differences from and additions to the Sherlock baseline are described in `docs/validation.md` and
+`docs/format-notes.md`. They include the detection of opaque containers, record windows based on slots,
 the matching of non-summary and inline layouts, the recovery of item counts, the nibble layer, LMBCS, LZ1, MIME, the
 command line program, the comparison tools and the writer.

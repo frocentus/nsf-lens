@@ -1,8 +1,8 @@
-//! Self-contained minimal seed template for the W2 seed-based generator.
+//! Self-contained minimal seed template for the seed-based generator.
 //!
 //! The template is a Notes-created one-document ODS-55 seed, compressed with a
 //! tiny RLE format and stored as hex in `templates/minimal1.rle.hex`. It is not
-//! a from-zero container serializer: its purpose is to make the seed-based W2
+//! a from-zero container serializer: its purpose is to make the seed-based
 //! path reproducible from the crate alone, without an external notes.ini or
 //! Notes COM at build/run time.
 
@@ -101,7 +101,7 @@ fn expand(hex: &str) -> Result<Vec<u8>> {
 
 /// Produce a fresh, in-memory synthetic one-document NSF from the embedded
 /// Notes-created seed. No external seed file and no Notes COM call is needed at
-/// generation time. The returned bytes are a W2a seed-based artifact, not a
+/// generation time. The returned bytes are a seed-based artifact, not a
 /// from-zero container.
 pub fn synthetic_minimal_database() -> Result<Vec<u8>> {
     let mut image = embedded_seed_bytes()?;

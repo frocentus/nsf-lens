@@ -1,4 +1,4 @@
-//! W1 same-length in-memory text edit on a decoded image, re-encoded into a
+//! Same-length in-memory text edit on a decoded image, re-encoded into a
 //! new bytes buffer. Writes only a caller-supplied new output path.
 
 use std::fs;

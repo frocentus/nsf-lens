@@ -64,7 +64,7 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// Minimal bit writer used by the W2 writer work. Bits are emitted LSB-first
+/// Minimal bit writer. Bits are emitted LSB-first
 /// into bytes, matching [`BitReader`] and the CX stream format.
 struct BitWriter {
     data: Vec<u8>,

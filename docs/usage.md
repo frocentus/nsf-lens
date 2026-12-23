@@ -90,9 +90,8 @@ cargo run --release -p nsf-writer --example create_database -- new.nsf "My datab
 
 The title is optional. The database is empty: it has no forms, no views and no access control list. Documents can be
 added with `create_document`, views and forms with `copy_design` from another database, and the access control list
-with `set_access`. As long as there is no view, the
-Notes client reports "Database is not fully initialized yet" and does not show the documents. In the library, the
-function is `create_database`.
+with `set_access`. As long as there is no view, the Notes client reports "Database is not fully initialized yet" and does
+not show the documents. In the library, the function is `create_database`.
 
 ### Copy forms and views
 
@@ -202,7 +201,8 @@ replication deletes the document in other replicas as well. Responses to the doc
 
 ## Limits when reading
 
-- **Encryption:** encrypted databases, attachments and MIME parts are reported as such but not read.
+- **Encryption:** encrypted attachments and MIME parts are reported as such but not read. Encrypted databases cannot be
+  read either, but are [not reported as such](knowledge-gaps.md#known-errors): the commands show no documents.
 - **Rich text:** text, images and links to files are returned. Text styles, links, sections and old Notes
   bitmaps are not evaluated.
 - **Formulas** only appear as a marker, not as source text.
@@ -224,7 +224,7 @@ The writer refuses with an error message what it cannot handle safely.
 | Rich text field | about 7 MB |
 | Files per document | 256, each below 2 GB (tested up to 20 MB) |
 | Responses to a document | about 15,800, fewer for large documents |
-| Documents per database | an estimated 36,000 to 50,000 |
+| Documents per database | tested up to 12,210 |
 
 - **Signed and encrypted contents** cannot be changed.
 - **Rich text** is always replaced as a whole, including images and links. Images, tables, links and colors
@@ -242,8 +242,8 @@ The writer refuses with an error message what it cannot handle safely.
 - **New databases** have no forms, views or access control list. Forms and views can only be copied from another
   database. A title can have at most 96 bytes.
 - **Access control list and icon** can only be added to a database without them, not changed. The list has no
-  signature, no administration server and no history. It can have 32,767 bytes, which is room for about 750 to 950
-  names, and 75 roles of up to 15 characters.
+  signature, no administration server and no history. It can have 32,767 bytes (tested with
+  747 names) and 75 roles of up to 15 characters.
 - **Copies of forms and views:** an element is refused if the database already has one of the same kind and title; it
   cannot be updated. Agents, the access control list, the database icon and the help documents are not copied. A
   default form or view of the database stays the default.
@@ -251,5 +251,5 @@ The writer refuses with an error message what it cannot handle safely.
   interface may not find it by its short name ("A folder or view with this name already exists"). Opening it once, using
   the whole title including the alias, or running `nfixup` helps.
 
-The evidence and measurements are in the [measurement log](validation.md), sections 16 to 20 for reading and
-21 to 33 for writing.
+The page [Verification](validation.md) shows how all this was checked. What is unknown, not checked or not implemented is
+listed under [knowledge gaps](knowledge-gaps.md).

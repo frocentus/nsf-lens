@@ -43,7 +43,7 @@ fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
     }
 }
 
-/// Build the versioned export document used by the W0 reimport path and the
+/// Build the versioned export document used by the reimport through the Notes API and the
 /// field-level Notes COM comparison.
 pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Value, String> {
     let bdb = db

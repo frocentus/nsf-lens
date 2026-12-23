@@ -1,5 +1,5 @@
-//! W2a seed-based prototype: from a tiny Notes-created seed copy, produce a
-//! fresh file with synthetic text and number values by W1 edits + nibble
+//! Seed-based example: from a tiny Notes-created seed copy, produce a
+//! fresh file with synthetic text and number values by edits + nibble
 //! re-encoding. It does not create a container from zero and never overwrites.
 
 use std::fs;

@@ -66,7 +66,7 @@ enum Command {
     /// Export live documents (or all verified notes) as versioned JSON.
     ///
     /// The default selects non-deleted, DOCUMENT-class notes. This JSON is
-    /// consumed by the W0 Notes-API reimport and by the field-level oracle diff.
+    /// consumed by the reimport through the Notes API and by the field-level comparison with Notes.
     Export {
         path: PathBuf,
         /// Write the JSON to this file instead of stdout.
