@@ -108,6 +108,21 @@ pages, images and script libraries are copied too. Elements that others need hav
 Notes builds the index of a view when it is opened, also for documents that were there before. In the library, the
 functions are `design_elements` and `copy_design`.
 
+### Replace forms and views
+
+With `--replace`, elements that the database has already get the new version:
+
+```powershell
+cargo run --release -p nsf-writer --example copy_design -- --replace source.nsf new.nsf template.ntf
+```
+
+- An element is found by its universal ID, otherwise by its kind and title. If only the aliases differ, the name decides.
+- It stays the same note in the database. Documents in a folder stay there, and Notes rebuilds the index of a view.
+- Elements without a counterpart are added, equal ones stay unchanged. Elements that the template does not have are not
+  removed.
+- Elements can be protected against such changes (`P` in `$Flags`; views and folders that a program created in Notes are).
+  They are only replaced if they are named. In the library, the function is `update_design`.
+
 ### Set the access control list and the icon
 
 Both only work for a database that does not have them yet, such as a new one.
@@ -245,9 +260,11 @@ The writer refuses with an error message what it cannot handle safely.
 - **Access control list and icon** can only be added to a database without them, not changed. The list has no
   signature, no administration server and no history. It can have 32,767 bytes (tested with
   747 names) and 75 roles of up to 15 characters.
-- **Copies of forms and views:** an element is refused if the database already has one of the same kind and title; it
-  cannot be updated. Agents, the access control list, the database icon and the help documents are not copied. A
-  default form or view of the database stays the default.
+- **Copies of forms and views:** without `--replace`, an element is refused if the database already has one of the same
+  kind and title. Agents, the access control list, the database icon and the help documents are not copied. A default form
+  or view of the database stays the default.
+- **Replaced forms and views:** if several elements of one kind have the same title, they are only replaced together, and
+  only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
 - **Copied folders** are empty. If a copied folder has an alias and was never opened, programs that use the Notes
   interface may not find it by its short name ("A folder or view with this name already exists"). Opening it once, using
   the whole title including the alias, or running `nfixup` helps.

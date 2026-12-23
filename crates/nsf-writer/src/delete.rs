@@ -5,7 +5,7 @@
 //! and deletes the document there as well. Notes removes stubs when they are
 //! older than the cutoff interval of the database.
 
-use nsf_core::{Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate};
+use nsf_core::{Bdb, Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate};
 
 use crate::create::remove_from_id_table;
 use crate::edit::{
@@ -106,25 +106,27 @@ pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result
 
 fn shares_files(db: &Database, notes: &[ResolvedNote], owner: u32, files: &[u32]) -> Result<bool> {
     let names = db.bucket_descriptor_block()?;
-    let kind = |name| {
-        names
-            .as_ref()
-            .map_or(FieldKind::Unknown, |n| n.field_kind(name))
-    };
     let mut others = notes.iter().filter(|n| n.rrv_identifier != owner);
     Ok(others.any(|n| {
-        let mut items = db.note_items_walk(n).items.into_iter();
-        items.any(|i| {
-            let data = i.data();
-            i.effective_kind(kind(i.name_id)) == FieldKind::Object
-                && data.len() >= 6
-                && files.contains(&u32_of(data, 2))
-        })
+        let ids = object_ids(db, names.as_ref(), n);
+        ids.iter().any(|id| files.contains(id))
     }))
 }
 
+/// IDs of all objects that the items of a note refer to.
+pub(crate) fn object_ids(db: &Database, names: Option<&Bdb>, note: &ResolvedNote) -> Vec<u32> {
+    let kind = |name| names.map_or(FieldKind::Unknown, |n| n.field_kind(name));
+    let items = db.note_items_walk(note).items;
+    let objects = items.iter().filter_map(|i| {
+        let data = i.data();
+        let object = i.effective_kind(kind(i.name_id)) == FieldKind::Object && data.len() >= 6;
+        object.then(|| u32_of(data, 2))
+    });
+    objects.collect()
+}
+
 /// Give back the space and the ID of an attached file.
-fn release_file(image: &mut Image<'_>, id: u32) -> Result<()> {
+pub(crate) fn release_file(image: &mut Image<'_>, id: u32) -> Result<()> {
     let mut position = None;
     image.change_rrv_entry(id, |entry, low| {
         position = (entry != 0 && entry < FREED_ENTRY.0 && low == 0).then_some(entry as usize);

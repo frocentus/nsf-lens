@@ -29,9 +29,12 @@ const FLAG_INSIDE: u16 = 0x2000;
 /// The responses are listed in an object of their own. Notes moves them there
 /// when the record no longer fits into a bucket, with about 15,800 responses.
 const FLAG_RESPONSES_OUTSIDE: u16 = 0x0080;
+/// Notes sets it in elements that it replaces.
+const FLAG_CHANGED: u16 = 0x0002;
 /// The note has attached files.
 const FLAG_FILES: usize = 0x0004;
 const MODIFIED: usize = 42;
+const ACCESSED: usize = 64;
 /// ID of the document that this one responds to, or 0.
 const PARENT: usize = 80;
 pub(crate) const REFERENCE_FIELD: &str = "$REF";
@@ -80,7 +83,7 @@ enum Place {
     SharedBucket,
 }
 
-struct Item {
+pub(crate) struct Item {
     name: u16,
     flags: u16,
     /// Number among the items with this name.
@@ -121,7 +124,7 @@ impl Record {
         put_u32(&mut header, SEQUENCE, 1);
         put_u16(&mut header, 40, 1, "note class")?;
         // Sequence, modification, access and creation time.
-        for at in [SEQUENCE_TIME, MODIFIED, 64, 72] {
+        for at in [SEQUENCE_TIME, MODIFIED, ACCESSED, 72] {
             put_time(&mut header, at, created);
         }
         header[VERSION] = 2;
@@ -311,6 +314,43 @@ impl Record {
             put_time(&mut self.header, MODIFIED, time);
             self.sequence = Some(sequence as u8);
         }
+    }
+
+    /// Take the items with these names out of the record.
+    pub(crate) fn take_items(&mut self, names: &[&str]) -> Vec<Item> {
+        let known = self.names.as_ref();
+        let listed = |i: &Item| {
+            let name = known.and_then(|n| n.name(i.name));
+            name.is_some_and(|n| names.contains(&n))
+        };
+        let items = std::mem::take(&mut self.items);
+        let (taken, rest) = items.into_iter().partition(listed);
+        self.items = rest;
+        taken
+    }
+
+    /// Put items back that [`Record::take_items`] returned.
+    pub(crate) fn put_items(&mut self, items: Vec<Item>, sequence: u8) {
+        let changed = |i| Item { sequence, ..i };
+        self.items.extend(items.into_iter().map(changed));
+    }
+
+    /// Drop all items for others that follow, and return the sequence number of
+    /// this change as items have it. `flags` replace the note flags in `mask`.
+    pub(crate) fn renew(&mut self, flags: u16, mask: u16, time: Timedate) -> Result<u8> {
+        if self.header.len() != NOTE_HEADER {
+            return Err(refuse("*", "the note has a header of an older version"));
+        }
+        self.touch(Some(time));
+        put_time(&mut self.header, ACCESSED, time);
+        let version = u16_of(&self.header, VERSION).wrapping_add(1) & 0xFFFF;
+        put_u16(&mut self.header, VERSION, version, "version")?;
+        let others = u16_of(&self.header, NOTE_FLAGS) as u16 & !mask;
+        let flags = usize::from(others | flags & mask | FLAG_CHANGED);
+        put_u16(&mut self.header, NOTE_FLAGS, flags, "flags")?;
+        self.items.clear();
+        self.non_summary_changed = true;
+        Ok(u32_of(&self.header, SEQUENCE) as u8)
     }
 
     /// ID of the note that lists this one as a response.

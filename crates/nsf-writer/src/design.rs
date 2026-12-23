@@ -7,8 +7,11 @@
 //! elsewhere its first half becomes the ID of the database, also where one
 //! element refers to another. The index of a view and the documents in a folder
 //! are not part of the copy; Notes creates the index when the view is opened.
+//!
+//! An element that is replaced stays the same note: it keeps its IDs, its index
+//! and the documents in it, and gets a new version, as if it had been edited.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use nsf_core::{
@@ -18,6 +21,7 @@ use nsf_core::{
 
 use crate::attach::{put_object, store_object, OBJECT_CLASS};
 use crate::create::{new_universal_id, take_data_id};
+use crate::delete::{object_ids, release_file};
 use crate::edit::{
     advance_time, check_version, put_time, put_u16, put_u32, refuse, u16_of, u32_of, with_zone,
     Image,
@@ -37,6 +41,16 @@ const CLASS_DEFAULT: u16 = 0x8000;
 const KEPT_FLAGS: u16 = 0x4204;
 
 const FLAG_DELETED: u16 = 0x0001;
+
+/// These flags tell the kinds of elements of one class apart, such as subforms
+/// and pages. The list is `DESIGN_FLAGS_SUBCLASS` of the Notes C interface and
+/// two more: script libraries in JavaScript, and elements of a single user.
+const FLAGS_OF_KIND: &str = "UW#yi@GFXstmzk=K;g%[]{^,hV";
+/// Elements of the same kind may have the same name if they are hidden from
+/// different clients (`DESIGN_FLAGS_DISTINGUISH`), above all Notes and browsers.
+const FLAGS_HIDDEN: &str = "nw123456789";
+const FLAGS_HIDDEN_CLIENT: &str = "nw";
+const FLAG_PROTECTED: char = 'P';
 
 const TITLE: &str = "$TITLE";
 const FLAGS: &str = "$Flags";
@@ -72,6 +86,35 @@ impl DesignElement {
                 .split('|')
                 .any(|t| t.trim().to_lowercase() == name)
     }
+
+    /// Is the element marked as one that Notes leaves alone when it refreshes
+    /// the design? Views and folders that programs create have this mark too.
+    pub fn is_protected(&self) -> bool {
+        self.flags.contains(FLAG_PROTECTED)
+    }
+
+    fn flags_among(&self, of: &str) -> String {
+        of.chars().filter(|&c| self.flags.contains(c)).collect()
+    }
+}
+
+/// What [`update_design`] did with an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignAction {
+    Added,
+    Replaced,
+    /// It is the same in both databases.
+    Unchanged,
+    /// It is protected, see [`DesignElement::is_protected`].
+    Kept,
+}
+
+/// The new database and what became of each element, in the order given.
+#[derive(Debug)]
+pub struct DesignUpdate {
+    pub image: Vec<u8>,
+    /// Note ID in the new database, and what was done.
+    pub elements: Vec<(u32, DesignAction)>,
 }
 
 /// The design elements of a database that can be copied: forms, views and
@@ -135,18 +178,207 @@ pub fn copy_design(
     elements: &[u32],
     copied: Timedate,
 ) -> Result<Vec<u8>> {
-    check_version(db, "design element")?;
-    let copied = with_zone(db, copied);
-    let names = source
-        .bucket_descriptor_block()?
-        .ok_or_else(|| refuse(TITLE, "the source has no field names"))?;
     let class = |e: &DesignElement| e.class.0 & !CLASS_DEFAULT;
     let mut present = HashSet::new();
     for e in design_elements(db)? {
         present.insert((class(&e), e.flags, e.title.to_lowercase()));
     }
+    let update = transfer(db, source, elements, copied, |e| {
+        if present.contains(&(class(e), e.flags.clone(), e.title.to_lowercase())) {
+            return Err(refuse(
+                &e.title,
+                "the database has a design element of this name",
+            ));
+        }
+        Ok(None)
+    })?;
+    Ok(update.image)
+}
+
+/// Like [`copy_design`], but replace the elements that `db` has already.
+///
+/// An element is replaced by the one with the same universal ID, or else by the
+/// one of the same kind and title, or name if the aliases differ. It keeps its
+/// note ID and universal ID, and a folder keeps its documents. Notes builds the
+/// index of a replaced view again. Elements of `db` that the source does not
+/// have stay as they are.
+///
+/// With `keep_protected`, elements of `db` stay if they are marked as protected
+/// against such changes.
+///
+/// Returns an error, and never a partial result, in the same cases as
+/// [`copy_design`], and if it is not clear which element is to be replaced.
+pub fn update_design(
+    db: &Database,
+    source: &Database,
+    elements: &[u32],
+    keep_protected: bool,
+    updated: Timedate,
+) -> Result<DesignUpdate> {
+    let old = design_elements(db)?;
+    let matches = Matches::new(db, source, &old, elements)?;
+    transfer(db, source, elements, updated, |e| {
+        if matches.unclear.contains(&e.note_id) {
+            return Err(refuse(
+                &e.title,
+                "several design elements have this name and kind",
+            ));
+        }
+        let Some(&at) = matches.found.get(&e.note_id) else {
+            return Ok(None);
+        };
+        Ok(Some(Target {
+            id: old[at].note_id,
+            keep: keep_protected && old[at].is_protected(),
+            references: &matches.references,
+        }))
+    })
+}
+
+/// The element that is to be replaced.
+struct Target<'a> {
+    id: u32,
+    /// Leave it as it is after all.
+    keep: bool,
+    /// Universal IDs in the source, and in this database.
+    references: &'a HashMap<[u8; 16], [u8; 16]>,
+}
+
+/// Which elements of two databases are the same.
+struct Matches {
+    /// Note ID in the source, and index of the element here.
+    found: HashMap<u32, usize>,
+    unclear: HashSet<u32>,
+    references: HashMap<[u8; 16], [u8; 16]>,
+}
+
+impl Matches {
+    fn new(
+        db: &Database,
+        source: &Database,
+        old: &[DesignElement],
+        wanted: &[u32],
+    ) -> Result<Self> {
+        let new = design_elements(source)?;
+        let (old_ids, new_ids) = (universal_ids(db)?, universal_ids(source)?);
+        let mut matches = Self {
+            found: HashMap::new(),
+            unclear: HashSet::new(),
+            references: HashMap::new(),
+        };
+        let mut taken = HashSet::new();
+        let base = |e: &DesignElement| (e.class.0 & !CLASS_DEFAULT, e.flags_among(FLAGS_OF_KIND));
+        let title = |e: &DesignElement| e.title.trim().to_lowercase();
+        let name = |e: &DesignElement| {
+            let title = title(e);
+            title.split('|').next().unwrap_or("").trim().to_owned()
+        };
+        type Key = ((u16, String), String, String, [u8; 16]);
+        // From the surest sign to the weakest. A database that Notes creates from
+        // a template has the universal IDs of the template.
+        for step in 0..5 {
+            let key = |e: &DesignElement, unid: Option<[u8; 16]>| -> Option<Key> {
+                let hidden = e.flags_among(if step == 2 {
+                    FLAGS_HIDDEN
+                } else {
+                    FLAGS_HIDDEN_CLIENT
+                });
+                match step {
+                    0 | 1 => Some((base(e), String::new(), String::new(), unid?)),
+                    2 | 3 => Some((base(e), hidden, title(e), [0; 16])),
+                    _ => Some((base(e), hidden, name(e), [0; 16])),
+                }
+            };
+            let mut groups: HashMap<Key, (Vec<u32>, Vec<usize>)> = HashMap::new();
+            for e in &new {
+                if matches.found.contains_key(&e.note_id) || matches.unclear.contains(&e.note_id) {
+                    continue;
+                }
+                let unid = new_ids.get(&e.note_id).copied();
+                let unid = unid.map(|u| {
+                    if step == 0 {
+                        u
+                    } else {
+                        local_id(db, source, &u)
+                    }
+                });
+                if let Some(key) = key(e, unid) {
+                    groups.entry(key).or_default().0.push(e.note_id);
+                }
+            }
+            for (at, e) in old.iter().enumerate() {
+                if taken.contains(&at) {
+                    continue;
+                }
+                if let Some(key) = key(e, old_ids.get(&e.note_id).copied()) {
+                    groups.entry(key).or_default().1.push(at);
+                }
+            }
+            for (ids, places) in groups.into_values() {
+                // Several elements with one title are the same in the end, in
+                // whatever order they are replaced, but only if all of them are.
+                let all = matches!(step, 2 | 3)
+                    && ids.len() >= places.len()
+                    && ids.iter().all(|id| wanted.contains(id));
+                if places.is_empty() || ids.is_empty() {
+                    continue;
+                }
+                if ids.len() + places.len() > 2 && !all {
+                    // The first half of the ID may have been the difference.
+                    if step > 1 {
+                        matches.unclear.extend(ids);
+                    }
+                    continue;
+                }
+                for (id, at) in ids.into_iter().zip(places) {
+                    matches.found.insert(id, at);
+                    taken.insert(at);
+                    if let Some((new, old)) = new_ids.get(&id).zip(old_ids.get(&old[at].note_id)) {
+                        matches.references.insert(*new, *old);
+                    }
+                }
+            }
+        }
+        Ok(matches)
+    }
+}
+
+/// The universal IDs of all notes as they are stored.
+fn universal_ids(db: &Database) -> Result<HashMap<u32, [u8; 16]>> {
+    let notes = db.enumerate_notes()?.notes;
+    let ids = notes.iter().filter_map(|n| {
+        let record = db.note_record(n)?;
+        let unid = record.get(ORIGINATOR..ORIGINATOR + 16)?;
+        Some((n.rrv_identifier, unid.try_into().ok()?))
+    });
+    Ok(ids.collect())
+}
+
+/// The universal ID that a copy gets here.
+fn local_id(db: &Database, source: &Database, unid: &[u8; 16]) -> [u8; 16] {
+    let mut unid = *unid;
+    if db.bytes()[HEADER_REPLICA_ID] != source.bytes()[HEADER_REPLICA_ID] {
+        unid[..8].copy_from_slice(&db.bytes()[HEADER_DATABASE_ID]);
+    }
+    unid
+}
+
+fn transfer<'t>(
+    db: &Database,
+    source: &Database,
+    elements: &[u32],
+    copied: Timedate,
+    target: impl Fn(&DesignElement) -> Result<Option<Target<'t>>>,
+) -> Result<DesignUpdate> {
+    check_version(db, "design element")?;
+    let copied = with_zone(db, copied);
+    let names = source
+        .bucket_descriptor_block()?
+        .ok_or_else(|| refuse(TITLE, "the source has no field names"))?;
     let notes = source.enumerate_notes()?.notes;
+    let here = Here::new(db)?;
     let mut seen = HashSet::new();
+    let mut done = Vec::new();
     let mut copies = Vec::new();
     for &id in elements {
         let note = notes.iter().find(|n| n.rrv_identifier == id);
@@ -156,13 +388,25 @@ pub fn copy_design(
         if !seen.insert(id) {
             return Err(refuse(&e.title, "is given twice"));
         }
-        if present.contains(&(class(&e), e.flags.clone(), e.title.to_lowercase())) {
-            return Err(refuse(
-                &e.title,
-                "the database has a design element of this name",
-            ));
+        let target = target(&e)?;
+        if let Some(target) = target.as_ref().filter(|t| t.keep) {
+            done.push((target.id, DesignAction::Kept));
+            continue;
         }
-        copies.push(Copy::read(source, &names, note, e.title)?);
+        let mut copy = Copy::read(source, &names, note, e.title)?;
+        copy.localize(db, source, target.as_ref().map(|t| t.references));
+        if let Some(target) = &target {
+            if copy.is_same(source, &here, target.id) {
+                done.push((target.id, DesignAction::Unchanged));
+                continue;
+            }
+        }
+        let action = match target {
+            Some(_) => DesignAction::Replaced,
+            None => DesignAction::Added,
+        };
+        done.push((target.as_ref().map_or(0, |t| t.id), action));
+        copies.push((done.len() - 1, target, copy));
     }
 
     let mut image = Image::new(db, Some(copied))?;
@@ -170,11 +414,24 @@ pub fn copy_design(
     // All names at once, because the table of names is compressed.
     let fields: Vec<(&str, u16)> = copies
         .iter()
-        .flat_map(|c| c.items.iter().map(|i| (i.name, i.word)))
+        .flat_map(|(_, _, c)| c.items.iter().map(|i| (i.name, i.word)))
         .collect();
     let mut numbers = image.typed_name_numbers(&fields)?.into_iter();
     let replica = db.bytes()[HEADER_REPLICA_ID] == source.bytes()[HEADER_REPLICA_ID];
-    for copy in &copies {
+    for (place, target, copy) in &copies {
+        if let Some(target) = target {
+            let change = (target.id, copy);
+            replace(
+                &mut image,
+                &index,
+                source,
+                &here,
+                change,
+                copied,
+                &mut numbers,
+            )?;
+            continue;
+        }
         let mut originator = copy.originator;
         if !replica {
             originator[..8].copy_from_slice(&db.bytes()[HEADER_DATABASE_ID]);
@@ -197,47 +454,77 @@ pub fn copy_design(
             }
         }
         let mut record = Record::copy(id, &originator, class, copy.flags, copied)?;
-        for (item, (name, same_type)) in copy.items.iter().zip(&mut numbers) {
-            let mut data = item.data.clone();
-            if let Some(file) = &item.file {
-                let (object, kept) = copy_file(&mut image, source, file, copy.class)
-                    .map_err(|e| refuse(&copy.title, format!("file '{}': {e}", file.name)))?;
-                put_u32(&mut data, 2, object);
-                if !kept {
-                    let encoding = u16_of(&data, 10) & !0x000F;
-                    put_u16(&mut data, 10, encoding, "file")?;
-                }
-            }
-            if !replica && item.word == type_word(FieldKind::NoteRefList) {
-                // A number of entries and as many universal IDs.
-                for unid in data.get_mut(2..).unwrap_or_default().chunks_exact_mut(16) {
-                    unid[..8].copy_from_slice(&db.bytes()[HEADER_DATABASE_ID]);
-                }
-            }
-            // Objects always have their type in the value.
-            let (value, flag) = if same_type && item.word != type_word(FieldKind::Object) {
-                (data, ITEM_NO_TYPE_WORD)
-            } else {
-                ([&item.word.to_le_bytes()[..], &data].concat(), 0)
-            };
-            record
-                .add_raw(
-                    name,
-                    item.flags | flag,
-                    item.duplicate,
-                    item.sequence,
-                    value,
-                )
-                .ok_or_else(|| refuse(&copy.title, format!("'{}' is too long", item.name)))?;
-        }
+        copy.add_items(&mut image, source, &mut record, None, &mut numbers)?;
         insert(&mut image, &mut index, id, &originator, record)?;
+        done[*place].0 = id;
     }
     if !copies.is_empty() {
         for place in HEADER_DESIGN_TIMES {
             advance_time(&mut image.bytes, place, copied)?;
         }
     }
-    image.finish()
+    Ok(DesignUpdate {
+        image: image.finish()?,
+        elements: done,
+    })
+}
+
+/// What is needed to replace notes of the database.
+struct Here<'a> {
+    db: &'a Database,
+    names: Option<Bdb>,
+    notes: HashMap<u32, ResolvedNote>,
+    /// How many items refer to an object.
+    uses: HashMap<u32, usize>,
+}
+
+impl<'a> Here<'a> {
+    fn new(db: &'a Database) -> Result<Self> {
+        let notes = db.enumerate_notes()?.notes;
+        let names = db.bucket_descriptor_block()?;
+        let mut uses = HashMap::new();
+        for id in notes.iter().flat_map(|n| object_ids(db, names.as_ref(), n)) {
+            *uses.entry(id).or_default() += 1;
+        }
+        Ok(Self {
+            db,
+            names,
+            notes: notes.into_iter().map(|n| (n.rrv_identifier, n)).collect(),
+            uses,
+        })
+    }
+}
+
+/// Give a note the items of another one. The rest stays, like the index of a
+/// view and the list of documents in a folder.
+fn replace(
+    image: &mut Image<'_>,
+    index: &IdIndex,
+    source: &Database,
+    here: &Here<'_>,
+    (id, copy): (u32, &Copy<'_>),
+    time: Timedate,
+    numbers: &mut impl Iterator<Item = (u16, bool)>,
+) -> Result<()> {
+    let refuse = |detail: &str| refuse(&copy.title, detail);
+    let note = here.notes.get(&id);
+    let note = note.ok_or_else(|| refuse("does not exist"))?;
+    let mut record = Record::read(here.db, note, &copy.title)?;
+    let kept = record.take_items(&LOCAL_OBJECTS);
+    let files = record.files()?;
+    if files.iter().any(|id| here.uses.get(id) != Some(&1)) {
+        return Err(refuse("shares an attached file with another note"));
+    }
+    for file in files {
+        release_file(image, file)?;
+    }
+    let sequence = record.renew(copy.flags, KEPT_FLAGS, time)?;
+    copy.add_items(image, source, &mut record, Some(sequence), numbers)?;
+    record.put_items(kept, sequence);
+    let record = record.write(image)?;
+    image.store_record(id, &record)?;
+    image.log_change(&record, false, None)?;
+    index.update(image, &record[ORIGINATOR..ORIGINATOR + ORIGINATOR_LEN], id)
 }
 
 /// Add a design note that is made here. The items have a name, a type, flags
@@ -334,6 +621,105 @@ struct CopiedItem<'a> {
 }
 
 impl<'a> Copy<'a> {
+    /// Let references to other elements lead to those of this database.
+    fn localize(
+        &mut self,
+        db: &Database,
+        source: &Database,
+        known: Option<&HashMap<[u8; 16], [u8; 16]>>,
+    ) {
+        for item in &mut self.items {
+            if item.word != type_word(FieldKind::NoteRefList) {
+                continue;
+            }
+            // A number of entries and as many universal IDs.
+            for entry in item
+                .data
+                .get_mut(2..)
+                .unwrap_or_default()
+                .chunks_exact_mut(16)
+            {
+                let mut unid = [0; 16];
+                unid.copy_from_slice(entry);
+                let here = known.and_then(|k| k.get(&unid)).copied();
+                entry.copy_from_slice(&here.unwrap_or_else(|| local_id(db, source, &unid)));
+            }
+        }
+    }
+
+    /// Does the note `id` of the database have the same items?
+    fn is_same(&self, source: &Database, here: &Here<'_>, id: u32) -> bool {
+        let db = here.db;
+        let old = here.notes.get(&id).zip(here.names.as_ref());
+        let old = old.and_then(|(note, names)| Copy::read(db, names, note, String::new()).ok());
+        let Some(old) = old else {
+            return false;
+        };
+        let same = |a: &CopiedItem<'_>, b: &CopiedItem<'_>| {
+            (a.name, a.word, a.flags, a.duplicate) == (b.name, b.word, b.flags, b.duplicate)
+                && match (&a.file, &b.file) {
+                    // Where the contents are and how they are encoded may differ.
+                    (Some(x), Some(y)) => {
+                        x.name == y.name
+                            && a.data.get(12..) == b.data.get(12..)
+                            && matches!(
+                                (source.read_file_object(x), db.read_file_object(y)),
+                                (Ok(x), Ok(y)) if x == y
+                            )
+                    }
+                    (None, None) => a.data == b.data,
+                    _ => false,
+                }
+        };
+        // The order says nothing except among items of the same name.
+        fn sorted(items: &[CopiedItem<'_>]) -> Vec<usize> {
+            let mut order: Vec<usize> = (0..items.len()).collect();
+            order.sort_by_key(|&i| (items[i].name, items[i].duplicate));
+            order
+        }
+        let (mine, others) = (sorted(&self.items), sorted(&old.items));
+        mine.len() == others.len()
+            && mine
+                .iter()
+                .zip(others)
+                .all(|(&a, b)| same(&self.items[a], &old.items[b]))
+    }
+
+    /// Append the items to the record of a note. With `sequence` they all count
+    /// as changed in this version of the note.
+    fn add_items(
+        &self,
+        image: &mut Image<'_>,
+        source: &Database,
+        record: &mut Record,
+        sequence: Option<u8>,
+        numbers: &mut impl Iterator<Item = (u16, bool)>,
+    ) -> Result<()> {
+        for (item, (name, same_type)) in self.items.iter().zip(numbers) {
+            let mut data = item.data.clone();
+            if let Some(file) = &item.file {
+                let (object, kept) = copy_file(image, source, file, self.class)
+                    .map_err(|e| refuse(&self.title, format!("file '{}': {e}", file.name)))?;
+                put_u32(&mut data, 2, object);
+                if !kept {
+                    let encoding = u16_of(&data, 10) & !0x000F;
+                    put_u16(&mut data, 10, encoding, "file")?;
+                }
+            }
+            // Objects always have their type in the value.
+            let (value, flag) = if same_type && item.word != type_word(FieldKind::Object) {
+                (data, ITEM_NO_TYPE_WORD)
+            } else {
+                ([&item.word.to_le_bytes()[..], &data].concat(), 0)
+            };
+            let sequence = sequence.unwrap_or(item.sequence);
+            record
+                .add_raw(name, item.flags | flag, item.duplicate, sequence, value)
+                .ok_or_else(|| refuse(&self.title, format!("'{}' is too long", item.name)))?;
+        }
+        Ok(())
+    }
+
     fn read(db: &Database, names: &'a Bdb, note: &ResolvedNote, title: String) -> Result<Self> {
         let refuse = |detail: String| refuse(&title, detail);
         let walk = db.note_items_walk(note);
@@ -619,6 +1005,172 @@ mod tests {
         assert!(error.to_string().contains("$Neu"), "{error}");
     }
 
+    fn open(raw: &[u8]) -> Database {
+        Database::open(raw).unwrap()
+    }
+
+    fn values(db: &Database, id: u32, name: &str) -> Vec<Vec<u8>> {
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
+        let items = db.note_items(note).into_iter();
+        items
+            .filter(|i| names.name(i.name_id) == Some(name))
+            .map(|i| i.data().to_vec())
+            .collect()
+    }
+
+    fn header(db: &Database, id: u32) -> nsf_core::NoteHeader {
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id);
+        note.unwrap().header
+    }
+
+    fn actions(update: &DesignUpdate) -> Vec<DesignAction> {
+        update.elements.iter().map(|e| e.1).collect()
+    }
+
+    #[test]
+    fn an_element_is_replaced_in_its_place() {
+        use DesignAction::{Added, Replaced, Unchanged};
+        let first = source();
+        let target = open(&create_database("Ziel", LATER).unwrap());
+        let target = open(&copy_design(&target, &first, &ids(&first), LATER).unwrap());
+        let before = design_elements(&target).unwrap();
+
+        // The second version: another alias, a long value instead of the file, a
+        // folder with other settings, and a new view that the form refers to.
+        let mut form = view("Kunde|Neu", "");
+        let reference = [&[2, 0][..], &[0x5A; 8], &2u64.to_le_bytes()].concat();
+        let reference = [&reference[..], &[0x5A; 8], &5u64.to_le_bytes()].concat();
+        form.push(("$Verweis", FieldKind::NoteRefList, reference));
+        form.push(text("$Lang", &"x".repeat(9000)));
+        let second = database(&[
+            (NoteClass::FORM, form),
+            (NoteClass::VIEW | CLASS_DEFAULT, view("Alle", "Y")),
+            (NoteClass::VIEW, view("ABLAGE|Kurz", "FYT")),
+            (NoteClass::FILTER, view("Bibliothek", "s")),
+            (NoteClass::VIEW, view("Neue Ansicht", "Y")),
+        ]);
+        let free = |db: &Database| {
+            let bitmap = Image::new(db, None).unwrap().bitmap;
+            bitmap.iter().map(|b| b.count_ones()).sum::<u32>()
+        };
+        let update = update_design(&target, &second, &ids(&second), false, TIME).unwrap();
+        assert_eq!(
+            actions(&update),
+            [Replaced, Unchanged, Replaced, Unchanged, Added]
+        );
+        let db = open(&update.image);
+        let after = design_elements(&db).unwrap();
+        assert_eq!(after.len(), 5);
+        let old = |i: usize| before[i].note_id;
+        assert_eq!(update.elements[0].0, old(0));
+        assert_eq!(update.elements[2].0, old(2));
+        assert_eq!(update.elements[4].0, after[4].note_id);
+        assert_eq!(after[0].title, "Kunde|Neu");
+
+        let (was, is) = (header(&target, old(0)), header(&db, old(0)));
+        assert_eq!(is.unid_hex(), was.unid_hex());
+        assert_eq!(is.sequence_number, was.sequence_number + 1);
+        assert_eq!(is.creation_time, was.creation_time);
+        assert_eq!(
+            header(&db, old(1)).sequence_number,
+            header(&target, old(1)).sequence_number
+        );
+        assert_eq!(
+            item_names(&db, old(0)),
+            ["$TITLE", "$Flags", "$Verweis", "$Lang"]
+        );
+        assert_eq!(values(&db, old(0), "$Lang")[0].len(), 9000);
+        // Its file is gone; the long value needs more pages than that.
+        assert!(free(&db) < free(&target));
+        let known = values(&target, old(0), "$Verweis")[0][2..18].to_vec();
+        assert_eq!(values(&db, old(0), "$Verweis")[0][2..18], known);
+
+        // Back to the first version, and nothing more to do after that.
+        let update = update_design(&db, &first, &ids(&first), false, LATER).unwrap();
+        assert_eq!(actions(&update), [Replaced, Unchanged, Replaced, Unchanged]);
+        let db = open(&update.image);
+        let form = db.enumerate_notes().unwrap().notes;
+        let form = form.iter().find(|n| n.rrv_identifier == old(0)).unwrap();
+        let files = db.file_objects(form);
+        assert_eq!(db.read_file_object(&files[0]).unwrap(), b"contents");
+        let update = update_design(&db, &first, &ids(&first), false, LATER).unwrap();
+        assert_eq!(actions(&update), [Unchanged; 4]);
+    }
+
+    #[test]
+    fn index_and_documents_of_a_folder_stay() {
+        // The test database keeps these objects; `copy_design` would not.
+        let mut folder = view("Ablage", "FY");
+        for name in ["$Collection", "$FolderObject", "$FolderIDTable"] {
+            folder.push((name, FieldKind::Object, vec![9, 0, 1, 1, 0, 0]));
+        }
+        let target = database(&[(NoteClass::VIEW, folder)]);
+        let new = database(&[(NoteClass::VIEW, view("Ablage", "FYT"))]);
+        let id = ids(&target)[0];
+        let update = update_design(&target, &new, &ids(&new), false, LATER).unwrap();
+        let db = open(&update.image);
+        assert_eq!(update.elements, [(id, DesignAction::Replaced)]);
+        assert_eq!(values(&db, id, "$Flags"), [b"FYT"]);
+        for name in ["$Collection", "$FolderObject", "$FolderIDTable"] {
+            assert_eq!(values(&db, id, name), values(&target, id, name));
+        }
+    }
+
+    #[test]
+    fn protected_elements_stay_on_request() {
+        let target = database(&[(NoteClass::FORM, view("Kunde", "P"))]);
+        let new = database(&[(NoteClass::FORM, view("Kunde", "D"))]);
+        let update =
+            |keep| actions(&update_design(&target, &new, &ids(&new), keep, LATER).unwrap());
+        assert_eq!(update(true), [DesignAction::Kept]);
+        assert_eq!(update(false), [DesignAction::Replaced]);
+    }
+
+    #[test]
+    fn only_elements_of_the_same_kind_are_replaced() {
+        use DesignAction::{Added, Replaced};
+        // The databases have different IDs in common; a number says which note
+        // it is. Here every element of the new one has a number of its own.
+        let filler = || (NoteClass::FILTER, view("Agent", "f"));
+        let old = database(&[
+            (NoteClass::FORM, view("A", "")),
+            (NoteClass::FORM, view("B", "Cn")),
+            (NoteClass::FORM, view("Doppelt|x", "")),
+            (NoteClass::FORM, view("Doppelt|y", "")),
+        ]);
+        let update = |flags: &str, title: &str| {
+            let notes = [
+                filler(),
+                filler(),
+                filler(),
+                filler(),
+                (NoteClass::FORM, view(title, flags)),
+            ];
+            let new = database(&notes);
+            update_design(&old, &new, &ids(&new), false, LATER).map(|u| actions(&u))
+        };
+        assert_eq!(update("U", "a").unwrap(), [Added], "a subform");
+        assert_eq!(update("34D", "a").unwrap(), [Replaced]);
+        assert_eq!(update("Cw", "B").unwrap(), [Added], "for browsers");
+        assert_eq!(update("Dn", "B").unwrap(), [Replaced]);
+        assert_eq!(update("", "Doppelt|Y").unwrap(), [Replaced]);
+        assert!(update("", "Doppelt").is_err(), "one of two");
+
+        // Two with the same title are only replaced together.
+        let twice = |flags| (0..2).map(move |_| (NoteClass::FORM, view("Gleich", flags)));
+        let old = database(&twice("").collect::<Vec<_>>());
+        let second = [filler(), filler()].into_iter().chain(twice("D"));
+        let second = database(&second.collect::<Vec<_>>());
+        let new = ids(&second);
+        assert!(update_design(&old, &second, &new[..1], false, LATER).is_err());
+        let update = update_design(&old, &second, &new, false, LATER).unwrap();
+        assert_eq!(actions(&update), [Replaced, Replaced]);
+        assert_eq!(ids(&open(&update.image)).len(), 2);
+    }
+
     #[test]
     fn a_damaged_source_does_not_panic() {
         let source = source();
@@ -634,6 +1186,7 @@ mod tests {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (state >> 8) as usize % limit
         };
+        let all = ids(&source);
         let mut copied = 0;
         for round in 0..50 {
             let mut raw = bytes.to_vec();
@@ -647,7 +1200,9 @@ mod tests {
             let Ok(elements) = design_elements(&db) else {
                 continue;
             };
+            let _ = update_design(&db, &source, &all, false, LATER);
             for e in elements {
+                let _ = update_design(&source, &db, &[e.note_id], false, LATER);
                 if let Ok(raw) = copy_design(&target, &db, &[e.note_id], LATER) {
                     let copy = Database::open(&raw).unwrap();
                     assert_eq!(design_elements(&copy).unwrap().len(), 1);

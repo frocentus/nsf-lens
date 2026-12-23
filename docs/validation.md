@@ -148,6 +148,27 @@ by Notes and once by `copy_design`:
 - Sources with ODS 43 and ODS 20 work too.
 - Copied elements and the default view arrive in another replica.
 
+### Replaced design
+
+Notes changed two thirds of the elements in copies of the three templates and the selection of up to 25 views. Two
+databases that Notes had made from the old templates, and a copy of the third template converted by `ncompact`, got the
+new version, once by the design refresh of Notes (`DesignRefresh`) and once by `update_design`:
+
+| | `log.ntf` | `bookmark.ntf` | `mail145.ntf` |
+|---|---:|---:|---:|
+| replaced | 241 | 432 | 792 |
+| unchanged | 107 | 212 | 378 |
+
+- Note IDs, universal IDs, sequence numbers and values of these elements are the same as after the refresh by Notes, except
+  for [`$POID`](knowledge-gaps.md#seen-but-not-explained) in script libraries. The order of the fields differs in some
+  elements, and so does the sequence number of `$Collection` and `$ViewContainer`.
+- In a small database, both leave the protected view and folder as they are.
+- In databases with documents, filled folders and opened views, the folders keep their documents. Each of the 58 changed
+  views has the number of entries that the new selection gives, the 85 other views and folders have as many as before.
+  `nfixup` and `ncompact` report nothing.
+- The new version arrives in a replica that still had the old one.
+- A second run finds no differences and changes nothing.
+
 ## Access control list and icon
 
 | Check in Notes | Result |
@@ -176,7 +197,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 136 tests pass, `clippy` has no warnings.
+- 140 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

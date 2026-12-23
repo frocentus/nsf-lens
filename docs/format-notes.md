@@ -322,7 +322,12 @@ Forms, views and other design elements are notes like documents, with these diff
 
 When Notes copies a design element, version, signature and values stay the same. Only the note flags `0x4204` remain;
 compressed values are unpacked. In a replica the universal ID stays; elsewhere its first 8 bytes become the database ID
-(`0x0A`), also in values of type 4.
+(`0x0A`), also in values of type 4. A database that Notes creates from a template has the universal IDs of the template.
+
+When Notes refreshes the design from a template, an element with the same universal ID is changed in its place: IDs,
+creation time and objects of its own such as `$Collection` stay, the sequence number goes up by 1, and the note flag
+`0x0002` is set. Elements with `P` in `$Flags` are left alone. For elements with another universal ID, see the
+[knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
 
 ### Access control list and icon
 

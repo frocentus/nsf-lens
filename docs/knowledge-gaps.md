@@ -37,6 +37,11 @@ This page lists what is not known about the format, what was not checked, and wh
   was not edited before.
 - **One field name** in `bookmark.nsf` and `bookmark.ntf` (number 707) is empty. Whether Notes shows a name there was not
   examined.
+- **`$POID`** in script libraries is a time that Notes adds or sets anew when it refreshes the design. Its purpose is not
+  known; the writer takes over the value of the source.
+- **Design refresh with other universal IDs:** if the elements of a database have other universal IDs than those of the
+  template, `DesignRefresh` of Notes replaced forms by new notes, but ended with the error `0x0242` (`ERR_SPECIAL_ID`) in
+  all four databases tried. The cause is not known. The writer keeps the existing note in this case.
 - **838 date fields** of the test databases have no value in the export. Almost all of them consist of zero bytes; what
   Notes means by that is not known.
 
@@ -72,7 +77,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Evaluate formulas, text styles, links and sections when reading.
 - Write images, tables, links and colors in rich text; write MIME contents.
 - Compress attachments; remove single attachments.
-- Replace design elements that exist already; copy agents; create forms and views without a source.
+- Copy agents; remove design elements; create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.
 - Maintain `$UpdatedBy` and `$Revisions`.
 - Write formats other than ODS 55. This is a decision: Notes converts older databases
