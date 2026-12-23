@@ -252,10 +252,7 @@ fn parse_day(text: &str) -> Option<u32> {
     if year < 1753 || !(1..=12).contains(&month) {
         return None;
     }
-    let years = i64::from(year) - i64::from(month <= 2);
-    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day.checked_sub(1)?;
-    let days =
-        years * 365 + years / 4 - years / 100 + years / 400 + i64::from(day_of_year) - 719_468;
+    let days = days_from_civil(i64::from(year), month, day);
     // A day the month does not have would come back as another date.
     (civil_from_days(days) == (i64::from(year), month, day))
         .then(|| u32::try_from(days + UNIX_EPOCH_DAY).ok())?
@@ -276,8 +273,16 @@ fn parse_ticks(text: &str) -> Option<u32> {
         .then_some(((hours * 60 + minutes) * 60 + seconds) * 100 + hundredths)
 }
 
+/// Days since 1 January 1970 in the Gregorian calendar.
+pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let years = year - i64::from(month <= 2);
+    let day_of_year = i64::from((153 * ((month + 9) % 12) + 2) / 5 + day) - 1;
+    let leap_days = years.div_euclid(4) - years.div_euclid(100) + years.div_euclid(400);
+    years * 365 + leap_days + day_of_year - 719_468
+}
+
 /// Howard Hinnant's civil-from-days algorithm, proleptic Gregorian calendar.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u32;

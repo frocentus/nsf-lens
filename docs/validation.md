@@ -43,6 +43,10 @@ The databases are not part of the repository. This page only contains counts.
 | rows of 114 views and folders in 15 databases: position, note ID, universal ID | 45,345 of 45,345 |
 | column values in these rows, byte by byte | 117,271 of 117,271 |
 | totals in these views, of all five kinds | 97 of 97 |
+| compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
+| results of formulas (`NSFComputeEvaluate`) | 23,055 of 23,361 |
+| functions about a document, for 179 documents | 5,419 of 5,545 |
+| column values calculated from the formulas of views | 176,916 of 177,285 |
 
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
 - The text of 913 rich text items differs from Notes in spaces and line breaks only. They belong to fields with tables,
@@ -65,6 +69,15 @@ The databases are not part of the repository. This page only contains counts.
   several sortings, documents in several categories and no documents at all. The rows of Notes were read with
   `NIFReadEntries` in copies. The columns that Notes adds itself were not compared, nor
   those with a constant, for which Notes returns no value.
+- Of the formulas with another result, 100 contain a constant that is not read, 144 a function that is not supported, and 62
+  give another value. Of these, 35 are numbers from 10<sup>15</sup> on and most others sort equal elements. Not one of
+  the formulas with extreme numbers (68,000) led to a crash.
+- The 126 differences in functions about a document are from mails, which Notes converts when it opens them: it then has other
+  attachments and items.
+- The calculated column values are those of views that were up to date. In the 369 other cases, the column shows several
+  values as separate entries, and the stored value is one of those calculated. 668 values more need `@Version`.
+- The selection formulas of all up-to-date views choose the documents that Notes shows, except for one note
+  without any fields in the help of the client. Those with `@AllDescendants` or `@Version` were not compared.
 - After a document was added, changed or deleted, exactly those views are marked as outdated that Notes had not updated
   since. Notes updates a folder immediately when a document is put in or taken out.
 - All 3,248 links between the pages of the client help lead to a page that exists.
@@ -265,7 +278,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 197 tests pass, `clippy` has no warnings.
+- 208 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

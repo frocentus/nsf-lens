@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 
 use crate::cx::decompress_cx;
+use crate::formula::{Formula, Locale};
 use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
 use crate::reader::{u16_at, u32_at};
 use crate::time::{TimeEntry, Timedate};
@@ -361,6 +362,13 @@ impl<'a> NoteItem<'a> {
         Some(one.chain(two).collect())
     }
 
+    /// The source text of a formula, with numbers and dates in the American
+    /// form and moments in UTC.
+    pub fn as_formula(&self) -> Option<String> {
+        let formula = Formula::from_compiled(self.data()).ok()?;
+        Some(formula.source(&Locale::us()))
+    }
+
     pub fn as_multiline_text(&self) -> Option<String> {
         let v = self.data();
         let printable = v.iter().filter(|&&b| (0x20..0x7F).contains(&b)).count();
@@ -473,6 +481,9 @@ impl<'a> NoteItem<'a> {
                 Some(Rfc822Value::Time(t)) => t.iso8601().unwrap_or_default(),
                 None => String::new(),
             },
+            FieldKind::Formula if self.as_formula().is_some() => {
+                self.as_formula().unwrap_or_default()
+            }
             FieldKind::Text
             | FieldKind::TextList
             | FieldKind::Rfc822Text
@@ -922,6 +933,20 @@ mod tests {
         v.extend_from_slice(&0u16.to_le_bytes());
         v.extend_from_slice(value);
         v
+    }
+
+    #[test]
+    fn formulas_are_shown_as_source_text() {
+        // SELECT Form = "A"
+        let formula = [
+            0x26, 0x00, 0x00, 0x00, 0x16, 0x00, 0x05, 0x00, 0x04, 0x00, b'F', b'o', b'r', b'm',
+            0x01, 0x00, 0x01, 0x00, b'A', 0x00, 0x0A, 0x02, 0x03, 0x00, 0x07, 0x00, 0x0E, 0x00,
+            0x08, 0x00, b'\t', b'L', b'1', b'S', b'2', b'S', b'3', b'S',
+        ];
+        let item = NoteItem::new(1, ITEM_SUMMARY | ITEM_NO_TYPE_WORD, &formula);
+        assert_eq!(item.render(FieldKind::Formula), "SELECT Form = \"A\"");
+        let damaged = NoteItem::new(1, ITEM_SUMMARY | ITEM_NO_TYPE_WORD, &formula[..20]);
+        assert!(damaged.render(FieldKind::Formula).starts_with("26 00"));
     }
 
     #[test]

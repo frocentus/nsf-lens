@@ -44,6 +44,9 @@ This page lists what is not known about the format, what was not checked, and wh
 - **838 date fields** of the test databases have no value in the export. Almost all of them consist of zero bytes; what
   Notes means by that is not known.
 
+- **Formulas:** `@Sort` in Notes changes the order of equal elements in a way that was not found out. `@Text` with the
+  format `F` shows wrong digits for numbers from 10<sup>15</sup> on; the library shows the right ones.
+
 ## Not checked
 
 Reading:
@@ -53,6 +56,7 @@ Reading:
 - Files written by Notes on other systems than Windows.
 - Forwarded mails inside of a mail (`message/rfc822`) as Notes stores them. The interface of Notes did not create such a
   part, so only the tests of the project contain some.
+- Formulas in Notes with other regional settings than German ones, and in other languages.
 - Views that several users see differently, such as private ones, and views with reader fields on a server.
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates.
 
@@ -79,7 +83,15 @@ These functions are missing. What the existing ones refuse is listed under
 
 - Decrypt contents; change encrypted documents and signed fields.
 - Update the index of a view, or show views that have none.
-- Evaluate formulas when reading, also those that hide paragraphs, compute text or titles, or belong to buttons.
+- Calculate formulas in the command line program: those of views, and those that hide paragraphs, compute text or titles,
+  or belong to buttons.
+- Functions that need the client, the server or other documents, such as `@DbLookup`, `@Prompt`, `@Command`,
+  `@Environment` or `@UserRoles`. Programs that use the library can supply them (`FormulaDocument`).
+- Other functions without a calculation: `@Abstract`, `@Certificate`, `@DocLength`, `@GetProfileField`, `@Password`,
+  `@Version`, the ones for the hierarchy and position in a view (`@AllDescendants`, `@DocLevel`), and some parts of `@Name`
+  such as `[ToField]`. The library reports each function that it does not support.
+- Read a constant with words or without a year, such as `[Tomorrow]` or `[1.2]`, from source text. Compiled formulas contain
+  the date.
 - Show old Notes bitmaps, tab stops, gradients and shadows in the HTML pages.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.

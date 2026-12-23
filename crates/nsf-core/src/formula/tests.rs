@@ -1,0 +1,255 @@
+use super::*;
+use crate::Timedate;
+
+/// Formulas with the results of Notes 14.5.1 under a German Windows, and for
+/// some the compiled form. Many are the tests of the Java formula engine
+/// <https://github.com/frocentus/domcouch>.
+const NOTES: &str = include_str!("notes.tsv");
+
+fn locale() -> Locale {
+    Locale {
+        thousands: '\u{A0}',
+        ..Locale::german()
+    }
+}
+
+/// 23 December 2026, 22:42:31 in Central Europe.
+fn settings() -> Settings {
+    Settings {
+        locale: locale(),
+        now: Timedate {
+            inner_0: 0x0077_3FCF,
+            inner_1: 0xC125_8ED6,
+        },
+        user_name: "CN=Anna Berg/O=Acme".into(),
+    }
+}
+
+struct Fields;
+
+impl FormulaDocument for Fields {
+    fn item(&self, name: &str) -> Option<Value> {
+        let texts = |list: &[&str]| Value::Text(list.iter().map(|t| t.to_string()).collect());
+        let time = |text: &str| match &Formula::parse(text, &locale()).unwrap().statements[0].kind {
+            StatementKind::Main {
+                value: Expr::Time(time),
+                ..
+            } => Value::Time(vec![*time]),
+            other => panic!("{other:?}"),
+        };
+        Some(match name.to_lowercase().as_str() {
+            "subject" => texts(&["Hello World"]),
+            "categories" => texts(&["A", "B", "C", "D", "E"]),
+            "num" => Value::number(4.5),
+            "nums" => Value::Number(vec![1.0, 2.0, 3.0]),
+            "dt" => time("[1.2.2020 10:30]"),
+            "rng" => time("[1.2.2020 - 5.2.2020]"),
+            _ => return None,
+        })
+    }
+
+    fn function(&self, function: Function, arguments: &[Value]) -> Option<Value> {
+        (function.name() == Some("DbTitle") && arguments.is_empty()).then(|| Value::text("Books"))
+    }
+}
+
+fn show(value: &Value) -> String {
+    let join = |list: Vec<String>| list.join(" : ");
+    // Without the last digits, in which computers may differ.
+    let number = |n: &f64| match format!("{n:.11e}").parse::<f64>() {
+        Ok(rounded) => format!("{rounded}"),
+        Err(_) => n.to_string(),
+    };
+    let time = |t: &Timedate| t.iso8601().unwrap_or_else(|| t.hex_id());
+    match value {
+        Value::Text(list) => join(list.iter().map(|t| format!("{t:?}")).collect()),
+        Value::Number(list) => join(list.iter().map(number).collect()),
+        Value::Time(list) => {
+            let entry = |entry: &TimeEntry| match entry {
+                TimeEntry::One(t) => format!("[{}]", time(t)),
+                TimeEntry::Range(a, b) => format!("[{} - {}]", time(a), time(b)),
+            };
+            join(list.iter().map(entry).collect())
+        }
+        Value::Error(error) => format!("error 0x{:04X}", error.0),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+fn evaluate(source: &str) -> Result<Evaluation, EvaluationError> {
+    let formula = Formula::parse(source, &locale()).unwrap_or_else(|e| panic!("{source}: {e}"));
+    formula.evaluate(&Fields, &settings())
+}
+
+fn result(source: &str) -> String {
+    match evaluate(source) {
+        Ok(evaluation) => show(&evaluation.value),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let pair = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+    (0..hex.len()).step_by(2).map(pair).collect()
+}
+
+#[test]
+fn results_are_those_of_notes() {
+    let mut count = 0;
+    let mut wrong = Vec::new();
+    for line in NOTES.lines() {
+        let mut parts = line.split('\t');
+        let (source, expected) = (parts.next().unwrap(), parts.next().unwrap());
+        let found = result(source);
+        count += 1;
+        if found != expected {
+            wrong.push(format!("{source}\n  Notes: {expected}\n  here:  {found}"));
+        }
+    }
+    assert!(count > 1000);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn compiled_formulas_become_the_source() {
+    let mut count = 0;
+    for line in NOTES.lines() {
+        let mut parts = line.split('\t');
+        let (source, compiled) = (parts.next().unwrap(), parts.nth(1));
+        let Some(compiled) = compiled else { continue };
+        let formula = Formula::from_compiled(&bytes(compiled)).unwrap();
+        assert_eq!(formula.source(&locale()), source);
+        let parsed = Formula::parse(source, &locale()).unwrap();
+        let kinds = |f: Formula| f.statements.into_iter().map(|s| s.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(formula), kinds(parsed), "{source}");
+        count += 1;
+    }
+    assert!(count > 200);
+}
+
+/// Damaged formulas end with an error and never with a crash.
+#[test]
+fn damaged_formulas_are_refused() {
+    let compiled = NOTES.lines().filter_map(|l| l.split('\t').nth(2));
+    for compiled in compiled.step_by(7) {
+        let compiled = bytes(compiled);
+        for end in 0..compiled.len() {
+            let _ = Formula::from_compiled(&compiled[..end]);
+            for value in [0, 1, 3, 0x7F, 0xAE, 0xAF, 0xFB, 0xFF] {
+                let mut damaged = compiled.clone();
+                damaged[end] = value;
+                if let Ok(formula) = Formula::from_compiled(&damaged) {
+                    let _ = formula.source(&locale());
+                    let _ = formula.evaluate(&Fields, &settings());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn deep_and_endless_formulas_end() {
+    for part in ["(", "-", "!", "@Text(", "x:=", "{", "[", "\"", "@If(1;"] {
+        assert!(Formula::parse(&part.repeat(100_000), &locale()).is_err());
+    }
+    let chain = format!("1{}", "+1".repeat(50_000));
+    assert_eq!(result(&chain), "50001");
+    let expensive = EvaluationError::TooExpensive.to_string();
+    for source in [
+        "@While(1; 1)",
+        r#"x := "ab"; @While(1; x := x + x)"#,
+        r#"x := "ab"; @While(1; x := x : x)"#,
+        r#"@Repeat("abc"; 1000000000)"#,
+        r#"x := "@Eval(x)"; @Eval(x)"#,
+    ] {
+        assert_eq!(result(source), expensive, "{source}");
+    }
+}
+
+#[test]
+fn syntax_errors_tell_the_place() {
+    let error = |source: &str| {
+        let error = Formula::parse(source, &locale()).unwrap_err();
+        (error.position, error.code)
+    };
+    assert_eq!(error("1 + @Foo(2)"), (4, FormulaError::UNKNOWN_FUNCTION));
+    assert_eq!(error("1 2").1, FormulaError::OPERATOR_EXPECTED);
+    assert_eq!(error("x := 1").1, FormulaError::NO_MAIN_EXPRESSION);
+    for source in ["", "(1", "1 +", "@If(1;", "\"abc", "{abc", "[31.2.2020]"] {
+        assert!(Formula::parse(source, &locale()).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn numbers_and_dates_follow_the_locale() {
+    let german = Formula::parse("x := 1,5 : [1.2.2020 10:30]; x", &locale()).unwrap();
+    assert_eq!(
+        german.source(&Locale::us()),
+        "x := 1.5 : [02/01/2020 09:30:00 AM]; x"
+    );
+}
+
+#[test]
+fn fields_are_set_in_the_result_only() {
+    let source = r#"FIELD Subject := "new"; @SetField("Other"; Num + 1); FIELD Num := @DeleteField;
+        Subject + @If(@IsAvailable(Num); "yes"; "no")"#;
+    let evaluation = evaluate(source).unwrap();
+    assert_eq!(show(&evaluation.value), r#""newno""#);
+    let fields = [
+        ("Subject", Value::text("new")),
+        ("Other", Value::number(5.5)),
+        ("Num", Value::Unavailable),
+    ];
+    let expected: Vec<_> = fields.map(|(name, value)| (name.to_string(), value)).into();
+    assert_eq!(evaluation.fields, expected);
+}
+
+#[test]
+fn the_document_answers_what_formulas_cannot_know() {
+    assert_eq!(result("@DbTitle + 1"), "error 0x053C");
+    assert_eq!(result("@DbTitle"), r#""Books""#);
+    assert_eq!(result("@DbLookup(1;2;3;4;5)"), "@DbLookup is not supported");
+    assert_eq!(result("@UserName"), r#""CN=Anna Berg/O=Acme""#);
+}
+
+/// Universal IDs, rich text and objects are compared as a whole.
+#[test]
+fn values_of_other_types_can_be_compared() {
+    struct Response;
+    impl FormulaDocument for Response {
+        fn item(&self, name: &str) -> Option<Value> {
+            match name {
+                "$REF" => Value::universal_id("0123456789ABCDEF0011223344556677"),
+                "Part" => Some(Value::Other(crate::FieldKind::Unknown, Vec::new())),
+                _ => None,
+            }
+        }
+    }
+    let result = |source: &str| {
+        let formula = Formula::parse(source, &locale()).unwrap();
+        let evaluation = formula.evaluate(&Response, &settings());
+        evaluation.map_or_else(|e| e.to_string(), |e| show(&e.value))
+    };
+    for (source, expected) in [
+        ("@Text($REF)", r#""0123456789ABCDEF0011223344556677""#),
+        ("$REF = $REF", "1"),
+        ("$REF != $REF", "1"),
+        ("$REF = \"\"", "0"),
+        ("$REF != \"\"", "1"),
+        ("@IsAvailable($REF)", "1"),
+        ("@IsText($REF)", "0"),
+        ("@Elements($REF)", "0"),
+        ("@Count($REF)", "1"),
+        ("$REF : $REF", "error 0x053F"),
+        ("\"a\" : $REF", "error 0x053C"),
+        ("$REF + \"a\"", "error 0x0534"),
+        ("$REF < $REF", "error 0x0534"),
+        ("@Left($REF; 3)", "error 0x053C"),
+        ("@Subset($REF; 1)", "error 0x053F"),
+        ("@If($REF; 1; 2)", "error 0x053D"),
+        ("@IsAvailable(Part)", "1"),
+        ("Part", "the formula reads a field that is not supported"),
+    ] {
+        assert_eq!(result(source), expected, "{source}");
+    }
+}

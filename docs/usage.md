@@ -41,6 +41,7 @@ nsf-lens show database.nsf 0x8FA --full-body --max-chars 0
 - Without `--limit`, `notes` shows 30 entries. `--documents-only` leaves out design elements.
 - `show` shortens long values to 240 characters; `--max-chars 0` turns that off. `--full-body` prints
   the whole rich text instead of a preview.
+- Formulas are shown as source text.
 - In rich text, a tab separates the cells of a table and a line break its rows.
 - For each link, `show` prints a line with its text and its target: an address, or the IDs of document, view and database.
 
@@ -370,11 +371,12 @@ change. Notes removes documents from the trash for good after the time that is s
   sections are only in the output of `html`. It shows the names of buttons and a note in place of computed text and old
   Notes bitmaps. The tabs of a table are placed below each other. Tab stops and gradients are left out.
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
-- **Formulas** only appear as a marker, not as source text.
+- **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
+  American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
 - **Views** can only be shown if Notes has stored their rows, and not in the older format `0x0072` that some old databases
   have. The program cannot update them.
-- **Notes logic:** formulas, forms, access rights and signatures are not evaluated. Whoever can read the file
-  therefore also sees documents with reader fields.
+- **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only by the library. Whoever can
+  read the file therefore also sees documents with reader fields.
 - **Very old attachments** from before ODS 43 (signature `0x0007`) cannot be saved.
 - **MIME parts** shared by several notes are reported as not supported.
 - **Very large ODS 43 files** can have a non-summary bucket map of several pages. `inspect` reports this; the

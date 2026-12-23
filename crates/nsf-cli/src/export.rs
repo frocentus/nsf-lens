@@ -37,7 +37,8 @@ pub fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
                 entries.iter().map(entry).collect()
             })
             .unwrap_or(Value::Null),
-        // Formula/binary types, rich text, object references and number ranges
+        FieldKind::Formula => json!(item.as_formula()),
+        // Binary types, rich text, object references and number ranges
         // are kept as a marker in the field list but not losslessly exported yet.
         _ => Value::Null,
     }

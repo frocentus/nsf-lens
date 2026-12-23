@@ -16,6 +16,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Save attachments, images and MIME parts
 - Export documents as JSON
 - Show the rows of views and folders as Notes last stored them
+- Show the source text of formulas; the library also calculates them
 
 **Writing** (ODS 55 only, always to a new file)
 
@@ -140,10 +141,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Formulas can be calculated for a document. The result has the same type and value as in Notes:
+
+```rust
+use nsf_core::{Database, Formula, Locale, Settings, Timedate};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read("source.nsf")?;
+    let db = Database::open(&bytes)?;
+    let locale = Locale::us();
+    let formula = Formula::parse(r#"Form + " of " + @Text(@Created; "D0S0")"#, &locale)?;
+    let settings = Settings {
+        locale,
+        now: Timedate::from_iso8601("2024-05-01T10:30:00Z").ok_or("no time")?,
+        user_name: "CN=Anna Berg/O=Acme".into(),
+    };
+    for note in &db.enumerate_notes()?.notes {
+        let result = formula.evaluate(&db.formula_document(note), &settings)?;
+        println!("{:?}", result.value);
+    }
+    Ok(())
+}
+```
+
+`Formula::from_compiled` reads the formulas stored in a database, and `source` returns their text. The formula engine
+started as a port of the Java engine in [domcouch](https://github.com/frocentus/domcouch).
+
 ## Limitations
 
 - Encrypted databases and contents are detected but not decrypted.
-- Formulas, forms, access rights and signatures are not evaluated. Views are shown as Notes last stored them.
+- The command line program does not calculate formulas; views are shown as Notes last stored them. Forms, access rights and
+  signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
 - Forms, views and agents can only be taken from another database. An existing access control list or icon cannot be changed.

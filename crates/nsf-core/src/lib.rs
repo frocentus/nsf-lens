@@ -16,6 +16,7 @@ mod cd;
 mod cx;
 mod database;
 mod error;
+mod formula;
 mod header;
 mod html;
 mod item;
@@ -45,6 +46,11 @@ pub use database::{
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
 pub use error::{Error, Result};
+pub use formula::{
+    DateOrder, Evaluation, EvaluationError, Expr, Formula, FormulaDocument, FormulaError, Function,
+    Keyword, Locale, NoteDocument, Operator, Settings, Statement, StatementKind, SummerTime,
+    SyntaxError, Target, Unary, Value, Zone,
+};
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
 pub use html::{escape_html, picture_url, Reference, RichTextHtml, RICH_TEXT_CSS};
 pub use item::{

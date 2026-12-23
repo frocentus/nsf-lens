@@ -525,6 +525,64 @@ With design or document compression, items have the flag `0x8000`. The stored va
 
 If the size does not match after unpacking, the value counts as damaged.
 
+## Compiled formulas
+
+Items of type `0x0600`, the formulas of view columns in `$ViewFormat` and others have the same form: `u16` size of the whole
+formula, then statements. A statement has a `u16` type, a `u16` size that includes these 4 bytes, and its contents.
+
+| Type | Statement |
+|---:|---|
+| 0 | main expression, which gives the formula its value |
+| 1 | `x := …` |
+| 2 | `DEFAULT x := …`; as the last statement of a view column, the main expression with the name of the column |
+| 3 | `FIELD x := …` |
+| 4 | end of the columns; in `$Formula` of a view, the formulas of the columns come first |
+| 5 | names of the items a view needs: `u16` count, `u16` sizes, names |
+| 6 | `ENVIRONMENT x := …` |
+| 7 | `REM`, or the layout of the statement before |
+| 8 | other expressions |
+| 10 | the formula uses functions with the code `FB` |
+
+Types 1, 2, 3 and 6 start with the name: `u16` length, the characters, and a zero byte if the length is odd. The expression
+follows as tokens in postfix order. Each token has an even length and starts with a code and the number of arguments:
+
+| Code | Token |
+|---|---|
+| `00` | number, 8 bytes |
+| `01` | text: `u16` length, characters, padding; a zero byte is a line break |
+| `02` | time, 8 bytes; or a keyword such as `[CN]`: its number as `u32`, then `u32` 0 |
+| `03` | end of the expression |
+| `04` | parentheses |
+| `05` | variable or field, like a text; the name ends at the first zero byte |
+| `06` | range of times, 16 bytes |
+| `09`, `21` | `x := …` and `FIELD x := …` within an expression |
+| `0A` to `25` | operators |
+| `AE`, `AF` | jumps with 2 and 4 further bytes, over the branches that `@If` and others do not need |
+| `FB` | function of the second group: a further `u16` has its number |
+| others | function with this number |
+
+**Layout.** A type 7 statement whose text starts with a tab has the white space of the statement before it: the number of a
+token, counted from 0, and the characters before it as `S` (space), `T` (tab) and `R` (line break). `6RS3E` is a line
+break and three spaces before token 6. `L` stands for `SELECT`.
+
+**Priority of the operators**, from high to low: `[n]`; `:`; signs; `*` `/`; `+` `-`; comparisons; `!`; `&` `|`; `:=`. The
+permuted operators such as `*+` have the priority of the plain ones, `**` and `*/` that of `*`.
+
+**Calculation**, where the behavior of Notes is not obvious:
+
+- A missing field is an empty text. `@Unavailable` makes everything unavailable that is calculated with it.
+- `&` and `|` do not need both sides: 0 on one side of `&` is enough for 0, even if the other side is an error.
+- An impossible calculation such as `1/0` is the number `inf`. Other errors have a number, and `@Text` turns them into
+  their message.
+- Universal IDs, rich text and objects can only be compared with their own kind. `!=` is then always true.
+- Permuted comparisons (`*=`) of times do not compare each with each, but pair by pair, for the elements on the left.
+- `@Adjust` adds days, hours, minutes and seconds first, and then years and months. If the month is too short, the result is
+  its last day.
+- Days before 14 September 1752 are in the Julian calendar.
+- Differences of times come from the stored values in UTC, comparisons from the local ones.
+- The highest bit of a TIMEDATE says that its zone has summer time. Whether it applies on that day follows from the rules
+  of the computer.
+
 ## Rich text / CD stream
 
 - Every item of type `0x0001` holds a sequence of complete CD records of its own. Long fields are spread over
