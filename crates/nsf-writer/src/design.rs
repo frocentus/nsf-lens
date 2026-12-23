@@ -29,7 +29,7 @@ use nsf_core::{
 
 use crate::attach::{put_object, store_object, OBJECT_CLASS};
 use crate::create::{new_universal_id, take_data_id};
-use crate::delete::{object_ids, release_file};
+use crate::delete::{object_ids, release_container, release_file, LOG_DELETED};
 use crate::edit::{
     advance_time, check_version, put_time, put_u16, put_u32, refuse, u16_of, u32_of, with_zone,
     Image,
@@ -37,7 +37,7 @@ use crate::edit::{
 use crate::index::{invalidate_names, IdIndex};
 use crate::names::type_word;
 use crate::record::{Record, ORIGINATOR, ORIGINATOR_LEN};
-use crate::record::{ALL_OBJECTS, FILE_OBJECT};
+use crate::record::{ALL_OBJECTS, CONTAINER_OBJECT, DESIGN_OBJECTS, FILE_OBJECT};
 
 /// Newest modification of a design element, in two places.
 const HEADER_DESIGN_TIMES: [usize; 2] = [0xAC, 0x342];
@@ -53,6 +53,13 @@ const CLASS_DEFAULT: u16 = 0x8000;
 const KEPT_FLAGS: u16 = 0x4204;
 
 const FLAG_DELETED: u16 = 0x0001;
+const LOG_DESIGN: u8 = 0x10;
+
+/// The list of folders in the superblock: signature, number of entries, and
+/// from offset 8 on the entries, each beginning with a universal ID.
+const FOLDERS: [u8; 4] = [0xF1, 0xF1, 0x01, 0x00];
+const FOLDER_ENTRIES: usize = 8;
+const FOLDER_ENTRY: usize = 26;
 
 /// These flags tell the kinds of elements of one class apart, such as subforms
 /// and pages. The list is `DESIGN_FLAGS_SUBCLASS` of the Notes C interface and
@@ -63,6 +70,8 @@ const FLAGS_OF_KIND: &str = "UW#yi@GFXstmzk=K;g%[]{^,hV";
 const FLAGS_HIDDEN: &str = "nw123456789";
 const FLAGS_HIDDEN_CLIENT: &str = "nw";
 const FLAG_PROTECTED: char = 'P';
+/// A view or folder of a single user that is stored in the database.
+const FLAG_PRIVATE: char = 'V';
 /// Data that agents store for themselves, in notes of the same class.
 const FLAG_AGENT_DATA: char = 'X';
 /// A database has only one script of its own, whatever its title is.
@@ -473,9 +482,15 @@ fn transfer<'t>(
             originator[..8].copy_from_slice(&db.bytes()[HEADER_DATABASE_ID]);
         }
         if index.contains(&image.bytes, &originator[..16])? {
-            if replica {
+            let exists = |n: &ResolvedNote| {
+                let record = db.note_record(n).unwrap_or_default();
+                n.header.status_flags & FLAG_DELETED == 0
+                    && record.get(ORIGINATOR..ORIGINATOR + 16) == Some(&originator[..16])
+            };
+            if replica && here.notes.values().any(exists) {
                 return Err(refuse(&copy.title, "the database has this design element"));
             }
+            // With the ID of a deleted note, replication could delete the copy.
             originator[..16].copy_from_slice(&new_universal_id(&image, &index, copied)?);
         }
         let mut class = copy.class;
@@ -483,7 +498,10 @@ fn transfer<'t>(
         if class & CLASS_DEFAULT != 0 {
             let place = (class & !CLASS_DEFAULT).trailing_zeros() as usize - 1;
             let place = HEADER_DEFAULTS + 4 * place;
-            if u32_of(&image.bytes, place) == 0 {
+            // Notes leaves the ID of a deleted element there.
+            let current = u32_of(&image.bytes, place);
+            let deleted = |n: &ResolvedNote| n.header.status_flags & FLAG_DELETED != 0;
+            if current == 0 || here.notes.get(&current).is_some_and(deleted) {
                 put_u32(&mut image.bytes, place, id);
             } else {
                 class &= !CLASS_DEFAULT;
@@ -533,6 +551,117 @@ impl<'a> Here<'a> {
             uses,
         })
     }
+}
+
+/// The elements of `db` that Notes removes when it refreshes the design from
+/// `source`: all that `source` does not have, whether they came from there or
+/// not. Protected elements stay. Unlike Notes, this also leaves out views and
+/// folders of single users.
+///
+/// Elements are compared as in [`update_design`]. If both are wanted, delete
+/// first: then a new default view can take the place of a deleted one. Returns
+/// an error if `source` has no design at all.
+pub fn obsolete_design(db: &Database, source: &Database) -> Result<Vec<DesignElement>> {
+    let old = design_elements(db)?;
+    let new: Vec<u32> = design_elements(source)?.iter().map(|e| e.note_id).collect();
+    if new.is_empty() {
+        return Err(refuse(TITLE, "the source has no design elements"));
+    }
+    let matches = Matches::new(db, source, &old, &new)?;
+    if !matches.unclear.is_empty() {
+        return Err(refuse(
+            TITLE,
+            "several design elements have the same name and kind",
+        ));
+    }
+    let present: HashSet<usize> = matches.found.into_values().collect();
+    let stays = [FLAG_PROTECTED, FLAG_PRIVATE, FLAG_AGENT_DATA];
+    let old = old.into_iter().enumerate();
+    // Notes without a title are no elements, but settings for programs.
+    let obsolete = old
+        .filter(|(at, e)| !present.contains(at) && !e.flags.contains(stays) && !e.title.is_empty());
+    Ok(obsolete.map(|(_, e)| e).collect())
+}
+
+/// Delete design elements, given by their note IDs in [`design_elements`].
+///
+/// As with documents, a deletion stub remains for replication. The index of a
+/// view and all other objects are removed too. Documents in a folder stay in
+/// the database. Protected elements are deleted as well, as they were named.
+///
+/// It is not checked whether other elements or documents need the element.
+pub fn delete_design(db: &Database, elements: &[u32], deleted: Timedate) -> Result<Vec<u8>> {
+    check_version(db, "deletion")?;
+    if elements.is_empty() {
+        return Ok(db.bytes().to_vec());
+    }
+    let deleted = with_zone(db, deleted);
+    let here = Here::new(db)?;
+    let known = design_elements(db)?;
+    let mut image = Image::new(db, Some(deleted))?;
+    let index = IdIndex::locate(&image)?;
+    let mut seen = HashSet::new();
+    for &id in elements {
+        let found = known.iter().find(|e| e.note_id == id);
+        let (e, note) = found
+            .zip(here.notes.get(&id))
+            .ok_or_else(|| refuse(TITLE, format!("note {id:X} is no design element")))?;
+        if !seen.insert(id) {
+            return Err(refuse(&e.title, "is given twice"));
+        }
+        let mut record = Record::read(db, note, &e.title)?;
+        for (kind, object) in record.typed_objects(&DESIGN_OBJECTS)? {
+            if here.uses.get(&object) != Some(&1) {
+                return Err(refuse(
+                    &e.title,
+                    "shares an attached file or object with another note",
+                ));
+            }
+            if kind == CONTAINER_OBJECT {
+                release_container(&mut image, object)?;
+            } else {
+                release_file(&mut image, object)?;
+            }
+        }
+        record.delete(&mut image, deleted)?;
+        remove_folder(&mut image, &record.universal_id())?;
+        let stub = record.stub()?;
+        image.store_record(id, &stub)?;
+        image.log(&stub, LOG_DESIGN | LOG_DELETED, None)?;
+        index.mark_deleted(
+            &mut image,
+            &stub[ORIGINATOR..ORIGINATOR + ORIGINATOR_LEN],
+            id,
+        )?;
+    }
+    for place in HEADER_DESIGN_TIMES {
+        advance_time(&mut image.bytes, place, deleted)?;
+    }
+    invalidate_names(&mut image)?;
+    image.finish()
+}
+
+/// Take a folder off the list of folders, if it is there.
+fn remove_folder(image: &mut Image<'_>, unid: &[u8; 16]) -> Result<()> {
+    let list = &mut image.body[image.layout.folder_directory.clone()];
+    if list.is_empty() {
+        return Ok(());
+    }
+    let count = list.get(4..8).map_or(usize::MAX, |c| u32_of(c, 0) as usize);
+    let end = count
+        .checked_mul(FOLDER_ENTRY)
+        .and_then(|len| len.checked_add(FOLDER_ENTRIES))
+        .filter(|&end| list[..4] == FOLDERS && end <= list.len())
+        .ok_or_else(|| refuse(TITLE, "the list of folders has an unknown layout"))?;
+    let mut entries = list[FOLDER_ENTRIES..end].chunks_exact(FOLDER_ENTRY);
+    if let Some(at) = entries.position(|e| e[..16] == *unid) {
+        let start = FOLDER_ENTRIES + at * FOLDER_ENTRY;
+        list.copy_within(start + FOLDER_ENTRY..end, start);
+        list[end - FOLDER_ENTRY..end].fill(0);
+        put_u32(list, 4, count as u32 - 1);
+        image.body_changed = true;
+    }
+    Ok(())
 }
 
 /// Give a note the items of another one. The rest stays, like the index of a
@@ -923,6 +1052,10 @@ mod tests {
                     let object = put_object(&mut image, &header, &data).unwrap();
                     put_u32(&mut data, 2, object);
                 }
+                if data == CONTAINER {
+                    let object = view_index(&mut image);
+                    put_u32(&mut data, 2, object);
+                }
                 if data == FILE_NOTE {
                     let object = store_object(&mut image, *class, b"contents").unwrap();
                     put_u32(&mut data, 2, object);
@@ -933,6 +1066,26 @@ mod tests {
             insert(&mut image, &mut index, id, &originator, record).unwrap();
         }
         Database::open(&image.finish().unwrap()).unwrap()
+    }
+
+    /// The descriptor of the object that lists the pages of a view's index.
+    const CONTAINER: [u8; 6] = [4, 0xC0, 0, 0, 0, 0];
+
+    /// An index of two pages, 8 and 32 KB, as Notes creates it.
+    fn view_index(image: &mut Image<'_>) -> u32 {
+        let mut table = vec![0; 0x113 + 4 * 12];
+        let size = table.len() as u32;
+        table[0] = 0x1B;
+        for (at, value) in [(2, size), (0x10B, 2), (0x10F, 4)] {
+            put_u32(&mut table, at, value);
+        }
+        for (number, size) in [0x2000, 0x8000].into_iter().enumerate() {
+            let at = image.allocate(size).unwrap();
+            put_u32(&mut image.bytes, at, 0xFF00_0000 | number as u32);
+            put_u32(&mut image.bytes, at + 4, size as u32);
+            put_u32(&mut table, 0x113 + 12 * number, (at / 256) as u32);
+        }
+        put_object(image, &table, &[]).unwrap()
     }
 
     /// The descriptor of an attached file of eight bytes, "a.txt".
@@ -1292,6 +1445,163 @@ mod tests {
         for name in ["$Collection", "$FolderObject", "$FolderIDTable"] {
             assert_eq!(values(&db, id, name), values(&target, id, name));
         }
+    }
+
+    fn free_pages(db: &Database) -> u32 {
+        let map = db.allocation_map().unwrap().unwrap();
+        map.as_bytes().iter().map(|b| b.count_ones()).sum()
+    }
+
+    #[test]
+    fn deleted_elements_leave_a_stub_and_free_their_space() {
+        let mut form = view("Kunde", "");
+        form.push(("$FILE", FieldKind::Object, FILE_NOTE.to_vec()));
+        let mut indexed = view("Kunden", "Y");
+        indexed.push(("$ViewContainer", FieldKind::Object, CONTAINER.to_vec()));
+        let default = NoteClass::VIEW | CLASS_DEFAULT;
+        let db = database(&[
+            (NoteClass::FORM, form),
+            (default, indexed),
+            agent("f3S", 1),
+            (NoteClass::FORM, view("Bleibt", "P")),
+        ]);
+        let all = ids(&db);
+        // One page each for the file and the two objects of the agent, two for
+        // the list of pages with its 323 bytes; 8 and 32 KB for the index.
+        let cases = [(0, 1), (1, 2 + 32 + 128), (2, 2)];
+        for (at, pages) in cases {
+            let raw = delete_design(&db, &all[at..=at], LATER).unwrap();
+            let after = open(&raw);
+            assert_eq!(free_pages(&after), free_pages(&db) + pages, "{at}");
+            let mut left = all.clone();
+            left.remove(at);
+            assert_eq!(ids(&after), left);
+            let find = |db: &Database| {
+                let notes = db.enumerate_notes().unwrap().notes;
+                *notes.iter().find(|n| n.rrv_identifier == all[at]).unwrap()
+            };
+            let (old, new) = (find(&db).header, find(&after).header);
+            assert_eq!((new.header_len, new.status_flags), (64, 3));
+            assert_eq!(new.note_class, old.note_class);
+            assert_eq!(new.unid_hex(), old.unid_hex());
+            assert_eq!(new.sequence_number, old.sequence_number + 1);
+            for place in HEADER_DESIGN_TIMES {
+                let time = Timedate::from_bytes(&raw[place..place + 8]).unwrap();
+                assert_eq!(time.inner_0, LATER.inner_0);
+            }
+            assert!(delete_design(&after, &all[at..=at], LATER).is_err());
+        }
+        let raw = delete_design(&db, &all, LATER).unwrap();
+        assert_eq!(ids(&open(&raw)), []);
+        assert!(delete_design(&db, &[], LATER).unwrap() == db.bytes());
+        assert!(delete_design(&db, &[all[0], all[0]], LATER).is_err());
+        assert!(delete_design(&db, &[0xFFF0], LATER).is_err());
+    }
+
+    #[test]
+    fn a_damaged_view_index_is_refused() {
+        let mut indexed = view("Kunden", "Y");
+        indexed.push(("$ViewContainer", FieldKind::Object, CONTAINER.to_vec()));
+        let db = database(&[(NoteClass::VIEW, indexed)]);
+        let id = ids(&db)[0];
+        let object = u32_of(&values(&db, id, "$ViewContainer")[0], 2);
+        let table = db.object_record(object).unwrap();
+        let table = table.as_ptr() as usize - db.bytes().as_ptr() as usize;
+        let first = u32_of(db.bytes(), table + 0x113);
+        // Signature, size, number of pages, a page used twice, one outside.
+        for (at, value) in [
+            (0, 0x1C),
+            (2, 5),
+            (0x10B, 5),
+            (0x10B, u32::MAX),
+            (0x113 + 12, first),
+            (0x113, u32::MAX),
+        ] {
+            let mut raw = db.bytes().to_vec();
+            put_u32(&mut raw, table + at, value);
+            assert!(delete_design(&open(&raw), &[id], LATER).is_err(), "{at:X}");
+        }
+    }
+
+    #[test]
+    fn a_deleted_element_can_be_copied_back() {
+        let db = database(&[(NoteClass::FORM, view("Kunde", ""))]);
+        let all = ids(&db);
+        assert!(copy_design(&db, &db, &all, LATER).is_err());
+        let deleted = open(&delete_design(&db, &all, LATER).unwrap());
+        let after = open(&copy_design(&deleted, &db, &all, LATER).unwrap());
+        let elements = design_elements(&after).unwrap();
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].title, "Kunde");
+        let unid = |db: &Database| universal_ids(db).unwrap()[&ids(db)[0]];
+        assert_ne!(unid(&after), unid(&db));
+    }
+
+    #[test]
+    fn a_folder_is_taken_off_the_list_of_folders() {
+        let db = database(&[]);
+        let mut image = Image::new(&db, None).unwrap();
+        remove_folder(&mut image, &[1; 16]).unwrap();
+        let start = image.body.len();
+        image.body.extend([0xF1, 0xF1, 1, 0, 3, 0, 0, 0]);
+        for number in 1..=3 {
+            image.body.extend([number; FOLDER_ENTRY]);
+        }
+        image.body.extend([0; 10]);
+        image.layout.folder_directory = start..image.body.len();
+        image.body_changed = false;
+        remove_folder(&mut image, &[4; 16]).unwrap();
+        assert!(!image.body_changed);
+        remove_folder(&mut image, &[2; 16]).unwrap();
+        assert!(image.body_changed);
+        let list = &image.body[start..];
+        assert_eq!(list[4], 2);
+        assert_eq!(list[8..34], [1; FOLDER_ENTRY]);
+        assert_eq!(list[34..60], [3; FOLDER_ENTRY]);
+        assert!(list[60..].iter().all(|&b| b == 0));
+        for (at, value) in [(0, 0), (4, 200), (7, 0xFF)] {
+            let old = std::mem::replace(&mut image.body[start + at], value);
+            assert!(remove_folder(&mut image, &[1; 16]).is_err());
+            image.body[start + at] = old;
+        }
+    }
+
+    #[test]
+    fn a_refresh_removes_what_the_source_does_not_have() {
+        let default = NoteClass::VIEW | CLASS_DEFAULT;
+        let filler = || (NoteClass::FILTER, view("Daten", "X"));
+        let old = database(&[
+            (NoteClass::FORM, view("Kunde", "")),
+            (NoteClass::FORM, view("Alt", "")),
+            (NoteClass::FORM, view("Eigene", "P")),
+            (NoteClass::VIEW, view("Privat", "YV")),
+            (NoteClass::FORM, view("", "")),
+            (default, view("Alte Ansicht", "Y")),
+        ]);
+        // Copied, because this also enters the default view in the header.
+        let empty = open(&create_database("Ziel", TIME).unwrap());
+        let old = open(&copy_design(&empty, &old, &ids(&old), TIME).unwrap());
+        let mut notes: Vec<_> = (0..6).map(|_| filler()).collect();
+        assert!(obsolete_design(&old, &database(&notes)).is_err());
+        notes.push((NoteClass::FORM, view("kunde", "D")));
+        notes.push((default, view("Neue Ansicht", "Y")));
+        let new = database(&notes);
+        let obsolete = obsolete_design(&old, &new).unwrap();
+        let titles: Vec<_> = obsolete.iter().map(|e| &e.title[..]).collect();
+        assert_eq!(titles, ["Alt", "Alte Ansicht"]);
+        let obsolete: Vec<_> = obsolete.iter().map(|e| e.note_id).collect();
+
+        let raw = delete_design(&old, &obsolete, LATER).unwrap();
+        // As with Notes, the header still names the deleted view.
+        assert_eq!(u32_of(&raw, HEADER_DEFAULTS + 8), obsolete[1]);
+        let update = update_design(&open(&raw), &new, &ids(&new), true, LATER).unwrap();
+        let db = open(&update.image);
+        let added = update.elements[1].0;
+        assert_eq!(u32_of(&update.image, HEADER_DEFAULTS + 8), added);
+        let elements = design_elements(&db).unwrap();
+        let added = elements.iter().find(|e| e.note_id == added).unwrap();
+        assert_eq!(added.class.0, default);
+        assert!(obsolete_design(&db, &new).unwrap().is_empty());
     }
 
     #[test]

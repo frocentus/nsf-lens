@@ -26,7 +26,8 @@ This page lists what is not known about the format, what was not checked, and wh
 | Attachments before ODS 43 (signature `0x0007`) | that they exist | the layout; no file was available | they cannot be saved |
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
-| Objects of views and folders (`$Collection`, `$ViewContainer`, `$FolderObject`, `$FolderIDTable`) | their types | their contents | not copied; Notes creates them |
+| Objects of views and folders (`$Collection`, `$ViewContainer`, `$FolderObject`, `$FolderIDTable`) | their types; where the pages of a view's index are | their contents | not copied; Notes creates them |
+| Notes in the trash (soft deletion) | 36 bytes for each at the end of the superblock body | what the bytes mean | the writer refuses such databases |
 
 ## Seen but not explained
 
@@ -74,7 +75,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Evaluate formulas, text styles, links and sections when reading.
 - Write images, tables, links and colors in rich text; write MIME contents.
 - Compress attachments; remove single attachments.
-- Remove design elements; create forms and views without a source.
+- Create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.
 - Maintain `$UpdatedBy` and `$Revisions`.
 - Write formats other than ODS 55. This is a decision: Notes converts older databases

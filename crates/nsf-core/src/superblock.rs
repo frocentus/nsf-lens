@@ -147,6 +147,8 @@ pub struct SuperblockLayout {
     pub bitmap: std::ops::Range<usize>,
     /// Ring buffer of the latest changed notes, which views are updated from.
     pub modified_note_log: std::ops::Range<usize>,
+    /// List of the folders; empty if the database never had one.
+    pub folder_directory: std::ops::Range<usize>,
 }
 
 impl SuperblockLayout {
@@ -177,6 +179,7 @@ impl SuperblockLayout {
             rrv_bucket: descriptors..rrv,
             bitmap: rrv..bitmap,
             modified_note_log: log..log_end,
+            folder_directory: log_end..end,
         })
     }
 
@@ -300,6 +303,7 @@ mod tests {
         let layout = SuperblockLayout::new(&header, 16_436).unwrap();
         assert_eq!(layout.rrv_bucket, 8226..12_322);
         assert_eq!(layout.bitmap, 12_322..16_418);
+        assert_eq!(layout.folder_directory, 16_436..16_436);
         let mut body = vec![0u8; 16_436];
         body[8206] = 7;
         assert_eq!(layout.bitmap_offsets(&body), [0x700]);

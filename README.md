@@ -18,7 +18,8 @@ written in Rust and consists of a command line program and two libraries. One of
 **Writing** (ODS 55 only, always to a new file)
 
 - Create empty databases, set their access control list and icon
-- Copy forms, views and agents from another database, or replace existing ones with a newer version
+- Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
+- Bring the whole design to the state of a template
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text
 - Attach files

@@ -28,7 +28,8 @@ pub use attach::{attach_file, NewFile};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{
-    copy_design, design_elements, update_design, DesignAction, DesignElement, DesignUpdate,
+    copy_design, delete_design, design_elements, obsolete_design, update_design, DesignAction,
+    DesignElement, DesignUpdate,
 };
 pub use edit::{add_field, set_field, FieldValue};
 pub use icon::{set_icon, Icon, ICON_COLORS};

@@ -65,6 +65,10 @@ const FLAG_HAS_RESPONSES: usize = 0x0040;
 /// agent has done, and what is known of its last run.
 pub(crate) const FILE_OBJECT: usize = 0;
 pub(crate) const ALL_OBJECTS: [usize; 3] = [FILE_OBJECT, 3, 8];
+/// The pages with the index of a view.
+pub(crate) const CONTAINER_OBJECT: usize = 4;
+/// These and the objects of views and folders.
+pub(crate) const DESIGN_OBJECTS: [usize; 8] = [FILE_OBJECT, 1, 3, CONTAINER_OBJECT, 8, 9, 10, 12];
 const OBJECT_MODIFIED: usize = 38;
 /// XOR of the 32-bit words of all values. Every value begins with a new word.
 const OBJECT_CHECKSUM: usize = 58;
@@ -430,14 +434,21 @@ impl Record {
 
     /// IDs of the objects, which have to be of these kinds.
     pub(crate) fn objects(&self, kinds: &[usize]) -> Result<Vec<u32>> {
+        let objects = self.typed_objects(kinds)?;
+        Ok(objects.into_iter().map(|(_, id)| id).collect())
+    }
+
+    /// The same with the type of each object.
+    pub(crate) fn typed_objects(&self, kinds: &[usize]) -> Result<Vec<(usize, u32)>> {
         let objects = self.items.iter().filter(|i| i.kind == FieldKind::Object);
         objects
             .map(|item| {
                 let descriptor = &item.value[if item.typed { 2 } else { 0 }..];
-                if descriptor.len() < 6 || !kinds.contains(&(u16_of(descriptor, 0) & 0x1FFF)) {
+                let kind = |d: &[u8]| u16_of(d, 0) & 0x1FFF;
+                if descriptor.len() < 6 || !kinds.contains(&kind(descriptor)) {
                     return Err(refuse("$FILE", "is an object of unknown type"));
                 }
-                Ok(u32_of(descriptor, 2))
+                Ok((kind(descriptor), u32_of(descriptor, 2)))
             })
             .collect()
     }

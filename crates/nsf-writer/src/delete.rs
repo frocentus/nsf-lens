@@ -11,14 +11,14 @@ use crate::create::remove_from_id_table;
 use crate::edit::{
     advance_time, check_version, damaged, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
 };
-use crate::index::IdIndex;
+use crate::index::{view_pages, IdIndex};
 use crate::pages::PAGE;
 use crate::record::Record;
 
 /// Unused RRV entry whose ID was in use before.
 const FREED_ENTRY: (u32, u32) = (0x7FFF_FFFF, 0);
 const OBJECT_SIGNATURE: [u8; 2] = [0x1B, 0x00];
-const LOG_DELETED: u8 = 0x01;
+pub(crate) const LOG_DELETED: u8 = 0x01;
 const LOG_HAS_RESPONSES: u8 = 0x08;
 
 fn refuse(id: u32, detail: &str) -> Error {
@@ -123,6 +123,23 @@ pub(crate) fn object_ids(db: &Database, names: Option<&Bdb>, note: &ResolvedNote
         object.then(|| u32_of(data, 2))
     });
     objects.collect()
+}
+
+/// Give back the space of the index of a view, and then the object that lists
+/// its pages.
+pub(crate) fn release_container(image: &mut Image<'_>, id: u32) -> Result<()> {
+    let mut position = 0;
+    image.change_rrv_entry(id, |entry, low| {
+        position = entry as usize;
+        (entry < FREED_ENTRY.0 && low == 0).then_some((entry, low))
+    })?;
+    let table = position * PAGE;
+    let pages = view_pages(&image.bytes, table)
+        .ok_or_else(|| damaged(table, "index of a view", "unknown layout"))?;
+    for (start, size) in pages {
+        image.release(start, size)?;
+    }
+    release_file(image, id)
 }
 
 /// Give back the space and the ID of an attached file.

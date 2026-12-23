@@ -21,6 +21,7 @@ const SECTOR: usize = 512;
 const NIBBLES: usize = 0x18;
 /// Offsets inside a page are relative to this.
 const BODY: usize = 0x20;
+const PAGE_SIZE: usize = 4;
 const LEAF: [u8; 2] = [0xAF, 0x1E];
 const HEADER: [u8; 2] = [0x03, 0xEE];
 /// The same for the index of names. Databases converted by Notes can have the
@@ -173,28 +174,40 @@ fn write_page(file: &mut [u8], offset: usize, mut page: Vec<u8>) {
 
 /// The places of all pages, if there is a table of pages at `table`.
 fn page_table(file: &[u8], table: usize) -> Option<Vec<usize>> {
+    let pages = listed_pages(file, table)?;
+    let ours = |&(_, size): &(usize, usize)| size == PAGE;
+    (pages.len() > HEADER_PAGE && pages.iter().all(ours))
+        .then(|| pages.into_iter().map(|(at, _)| at).collect())
+}
+
+/// Offset and size of the pages of the index of a view. Its table is the same,
+/// but there are pages of several sizes.
+pub(crate) fn view_pages(file: &[u8], table: usize) -> Option<Vec<(usize, usize)>> {
+    listed_pages(file, table)
+}
+
+fn listed_pages(file: &[u8], table: usize) -> Option<Vec<(usize, usize)>> {
     let head = file.get(table..table.checked_add(TABLE_ENTRIES)?)?;
     let count = u32_of(head, TABLE_COUNT) as usize;
     let capacity = u32_of(head, TABLE_CAPACITY) as usize;
     let size = TABLE_ENTRIES.checked_add(capacity.checked_mul(TABLE_ENTRY)?)?;
-    if head[..2] != TABLE
-        || u32_of(head, TABLE_SIZE) as usize != size
-        || !(HEADER_PAGE + 1..=capacity).contains(&count)
-    {
+    if head[..2] != TABLE || u32_of(head, TABLE_SIZE) as usize != size || count > capacity {
         return None;
     }
     let entries = file.get(table + TABLE_ENTRIES..table.checked_add(size)?)?;
-    let pages: Vec<usize> = entries
-        .chunks_exact(TABLE_ENTRY)
-        .take(count)
-        .map(|e| u32_of(e, 0) as usize * FILE_PAGE)
-        .collect();
-    let complete = pages.iter().enumerate().all(|(number, &at)| {
-        file.get(at..at + PAGE).is_some_and(|p| {
-            u32_of(p, 0) as usize == 0xFF00_0000 | number && u32_of(p, 4) as usize == PAGE
+    let entries = entries.chunks_exact(TABLE_ENTRY).take(count).enumerate();
+    entries
+        .map(|(number, e)| {
+            let at = u32_of(e, 0) as usize * FILE_PAGE;
+            let page = file.get(at..at + BODY)?;
+            let size = u16_of(page, PAGE_SIZE);
+            let valid = u32_of(page, 0) as usize == 0xFF00_0000 | number
+                && size.is_power_of_two()
+                && size >= PAGE
+                && at + size <= file.len();
+            valid.then_some((at, size))
         })
-    });
-    complete.then_some(pages)
+        .collect()
 }
 
 /// Make Notes build the index of names anew when it opens the database next.
@@ -453,31 +466,37 @@ impl IdIndex {
         originator_id: &[u8],
         note: u32,
     ) -> Result<()> {
-        self.store(image, originator_id, note, note)
+        self.store(image, originator_id, |n| n == note, note)
     }
 
-    /// Like [`IdIndex::update`], for a note that is deleted now.
+    /// Like [`IdIndex::update`], for a note that is deleted now. Profile notes
+    /// have the mark all the time.
     pub(crate) fn mark_deleted(
         &self,
         image: &mut Image<'_>,
         originator_id: &[u8],
         note: u32,
     ) -> Result<()> {
-        self.store(image, originator_id, note, note | DELETED)
+        self.store(
+            image,
+            originator_id,
+            |n| n & !DELETED == note,
+            note | DELETED,
+        )
     }
 
     fn store(
         &self,
         image: &mut Image<'_>,
         originator_id: &[u8],
-        note: u32,
+        found: impl Fn(u32) -> bool,
         new: u32,
     ) -> Result<()> {
         let mut leaf = self.leaf(&image.bytes, &originator_id[..16])?;
         let at = leaf
             .find(&originator_id[..16])?
-            .filter(|&at| u32_of(&leaf.page, BODY + at + 34) == note)
-            .ok_or_else(|| unsupported(format!("note {note:X} is missing")))?;
+            .filter(|&at| found(u32_of(&leaf.page, BODY + at + 34)))
+            .ok_or_else(|| unsupported(format!("note {:X} is missing", new & !DELETED)))?;
         leaf.body()[at + 6..at + 6 + ORIGINATOR_ID]
             .copy_from_slice(&originator_id[..ORIGINATOR_ID]);
         put_u32(leaf.body(), at + 34, new);
@@ -541,6 +560,20 @@ mod tests {
             assert_eq!(entry[6..34], *oid);
             assert_eq!(u32_of(entry, 34), note.rrv_identifier);
         }
+    }
+
+    #[test]
+    fn a_note_that_is_marked_already_can_be_deleted_but_not_updated() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let mut image = Image::new(&db, None).unwrap();
+        let index = IdIndex::locate(&image).unwrap();
+        let note = db.enumerate_notes().unwrap().notes[0];
+        let id = note.rrv_identifier;
+        let oid = db.note_record(&note).unwrap()[10..38].to_vec();
+        index.mark_deleted(&mut image, &oid, id).unwrap();
+        assert!(index.update(&mut image, &oid, id).is_err());
+        index.mark_deleted(&mut image, &oid, id).unwrap();
+        assert!(index.mark_deleted(&mut image, &oid, id + 4).is_err());
     }
 
     #[test]

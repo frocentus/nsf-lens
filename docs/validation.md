@@ -175,6 +175,20 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - After aliases have changed, Notes finds the elements by the new ones and no longer by the old ones.
 - A second run finds no differences and changes nothing.
 
+### Deleted design
+
+- A form, a view, a folder, an agent and a note with settings were deleted in copies of the same database, once by Notes
+  and once by `delete_design`. Stubs, log, free pages, objects and the list of folders are the same, except for the times
+  and unused bytes behind the list of folders.
+- In eight databases with 1,769 design elements, all of them were deleted, and every second one in another copy. All other
+  notes are unchanged. Notes opens the 16 files and refreshes the remaining views. `nfixup` reports nothing for the eight
+  files examined, and `ncompact` leaves the same elements in all five.
+- Notes no longer finds deleted elements by their names and aliases, but still finds the others.
+- The deletions arrive in another replica, and all documents stay there.
+- After a refresh from a template without six of the elements, one of them created in the database, the same elements are
+  left as after `DesignRefresh` of Notes. A new default view of the template becomes the default view.
+- When the 349 elements deleted from `bookmark.nsf` are copied back, the database has the same elements as before.
+
 ## Access control list and icon
 
 | Check in Notes | Result |
@@ -203,10 +217,11 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 144 tests pass, `clippy` has no warnings.
+- 150 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.
+- Deleting all design elements in randomly damaged databases, 600 rounds: no crash.
 
 ## Repeating the checks
 

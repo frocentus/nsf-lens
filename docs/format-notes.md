@@ -61,7 +61,8 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 - Layout of the superblock body: summary map (14 bytes per map page, then 8192 bytes for the
   last page), non-summary map (8198, if present), one descriptor per bitmap (20), current copy
   of the data RRV bucket, last bitmap, `data_note_identifier_table`, log of changed notes,
-  folder directory. The sizes are in the superblock header.
+  folder directory, 36 bytes per note in the trash. The sizes are in the superblock header, the number of notes in the
+  trash at +78.
 - Folder directory: `F1 F1 01 00`, `u32` count, then 26 bytes per folder: universal ID (16), a TIMEDATE that is zero until
   the folder is used, and `u16` flags (0 or 2). It has room for a multiple of 39 entries (8 + 1014 × n bytes). It is
   missing as long as the database had no folder, and is empty after `nfixup` and `ncompact`; Notes enters folders
@@ -239,7 +240,8 @@ Extendible hashing in pages of 4096 bytes.
   capacity +0x10F, from +0x113 on 12 bytes per page. If it becomes too small, it moves.
 - Databases with attachments have another index of this kind with keys of 4 instead of 16 bytes
   (head +4).
-- Profile documents are not in the index.
+- Profile documents are not in the index. Notes of the class form with settings (without a title, seen in `names.nsf`) are
+  in it, but have the bit `0x80000000` like deleted notes.
 - A second index of this kind (`AF 2F`, head `04 EE`) has names as keys. Notes adds the name of the user who opens
   the database, so **every database opened in Notes contains a name**, even an empty one. It also holds names and aliases
   of forms, views, folders and agents, in lower case and for hidden elements without the brackets, each with note ID,
@@ -426,6 +428,16 @@ are dropped.
 - The value at +84 of the full header goes up by 1 with every save and with the deletion.
 - The RRV entry of the note stays. In the universal ID index its note ID gets the bit `0x80000000`.
 - The RRV entry of an attachment becomes `7FFFFFFF 00000000`, and its pages are free again.
+
+Deleted design elements leave the same stub of 64 bytes:
+
+- It keeps the class, including the bit `0x8000` of a default element. The ID of the default element in the file header
+  stays too, until another one takes its place.
+- The log of changed notes has kind `11`. The two times of the design in the file header are set.
+- All objects are released, for views also the pages of the index. `$ViewContainer` (type 4) lists them in the same way as
+  the [universal ID index](#universal-id-index). The size of each page is at +4 of the page: 8 KB or 32 KB.
+- A folder is taken off the folder directory; the entries after it move up.
+- The index of names loses the names of the element.
 
 ## Compressed values
 

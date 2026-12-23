@@ -126,10 +126,38 @@ cargo run --release -p nsf-writer --example copy_design -- --replace source.nsf 
 - It stays the same note in the database. Documents in a folder stay there, and Notes rebuilds the index of a view.
 - An agent is replaced if its version (`$AssistVersion`) differs, as in Notes. The schedule is then switched on or off as
   in the template, and the log of its last run comes from there too. With the same version it stays as it is.
-- Elements without a counterpart are added, equal ones stay unchanged. Elements that the template does not have are not
-  removed.
+- Elements without a counterpart are added, equal ones stay unchanged. Elements that the template does not have stay too;
+  `--refresh` [removes them](#refresh-the-whole-design).
 - Elements can be protected against such changes (`P` in `$Flags`; views and folders that a program created in Notes are).
   They are only replaced if they are named. In the library, the function is `update_design`.
+
+### Refresh the whole design
+
+`--refresh` does the same as `--replace` for the whole design, and also removes the elements that the template does not
+have:
+
+```powershell
+cargo run --release -p nsf-writer --example copy_design -- --refresh source.nsf new.nsf template.ntf
+```
+
+**This includes elements that were created in the database itself**, as with the design refresh of Notes. Only elements
+with the protection mentioned above stay. Unlike Notes, the writer also keeps views and folders of single users (`V` in
+`$Flags`). The program lists what it removes. In the library, `obsolete_design` finds these elements and `delete_design`
+deletes them.
+
+### Delete forms, views and agents
+
+```powershell
+cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf Customer "Old view"
+```
+
+- An element is given by its title or an alias. If several elements have the name, the program lists them with their note
+  IDs; `0x132` then stands for the one with this ID.
+- Documents in a deleted folder stay in the database. Documents that were made with a deleted form stay as well.
+- It is not checked whether other elements need the deleted one. Protected elements are deleted too.
+- A deletion stub remains, with which replication deletes the element in other replicas. If the element is copied back
+  later, it gets a new universal ID.
+- If the default view is deleted, there is none until another one is copied or chosen in Notes.
 
 ### Set the access control list and the icon
 
@@ -261,7 +289,9 @@ The writer refuses with an error message what it cannot handle safely.
   cannot be removed.
 - **Responses:** an existing document cannot be turned into a response later. Fields of the parent document
   are not copied.
-- **Design elements and profile documents** can neither be deleted nor get responses.
+- **Design elements** cannot get responses. **Profile documents** can neither be deleted nor get responses.
+- **Trash:** databases with documents or design elements in the trash (soft deletion) are refused. Deleted notes never go
+  to the trash, even if the database has one.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
 - **New databases** have no forms, views, agents or access control list. Design elements can only be copied from another
   database. A title can have at most 96 bytes.
