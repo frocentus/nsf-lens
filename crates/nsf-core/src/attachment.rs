@@ -22,7 +22,7 @@ const HOST_MASK: u16 = 0x0F00;
 /// Object record of ODS 43 and later: signature, u32 total size, and the
 /// payload behind a fixed header.
 const OBJECT_SIGNATURE: u16 = 0x001B;
-const OBJECT_HEADER_LEN: usize = 115;
+pub(crate) const OBJECT_HEADER_LEN: usize = 115;
 /// 40 hex digits SHA-1 of the stored payload, then 8 hex digits of its length.
 const DIGEST_OFFSET: usize = 24;
 const DIGEST_LEN: usize = 48;

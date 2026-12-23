@@ -17,6 +17,7 @@ written in Rust and consists of a command line program and two libraries. One of
 
 **Writing** (ODS 55 only, always to a new file)
 
+- Create empty databases, and copy forms and views from another one
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text
 - Attach files
@@ -71,7 +72,11 @@ nsf-lens export database.nsf --output documents.json
 nsf-lens attachments database.nsf --extract attachments
 ```
 
-Create a document. The result is in `new.nsf`, the source stays unchanged:
+Create an empty database, and a document in it. The result is in `new.nsf`, the source stays unchanged:
+
+```powershell
+cargo run --release -p nsf-writer --example create_database -- source.nsf "My database"
+```
 
 ```powershell
 cargo run --release -p nsf-writer --example create_document -- source.nsf new.nsf Form text Customer Name text "Miller"
@@ -119,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Forms, views, access rights and signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
-- New databases cannot be created from scratch, only from an existing one.
+- New databases have no access control list. Forms and views can only be copied from another database.
 
 The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and
 [writing](docs/usage.md#limits-when-writing).

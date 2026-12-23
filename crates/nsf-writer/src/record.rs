@@ -19,7 +19,8 @@ use crate::richtext::{ITEM, MAX_ITEMS, PARAGRAPH};
 const NOTE_HEADER: usize = 100;
 const ID: usize = 6;
 /// Universal ID, sequence number and its time, 28 bytes.
-const ORIGINATOR: usize = 10;
+pub(crate) const ORIGINATOR: usize = 10;
+pub(crate) const ORIGINATOR_LEN: usize = 28;
 const SEQUENCE: usize = 26;
 const SEQUENCE_TIME: usize = 30;
 const NOTE_FLAGS: usize = 38;
@@ -135,6 +136,49 @@ impl Record {
             non_summary_changed: false,
             sequence: Some(1),
         })
+    }
+
+    /// A copy of a note from another database, still without items.
+    pub(crate) fn copy(
+        id: u32,
+        originator: &[u8; ORIGINATOR_LEN],
+        class: u16,
+        flags: u16,
+        copied: Timedate,
+    ) -> Result<Self> {
+        let mut unid = [0; 16];
+        unid.copy_from_slice(&originator[..16]);
+        let mut record = Self::new(id, &unid, copied)?;
+        let header = &mut record.header;
+        header[ORIGINATOR..ORIGINATOR + ORIGINATOR_LEN].copy_from_slice(originator);
+        put_u16(header, NOTE_FLAGS, usize::from(flags), "flags")?;
+        put_u16(header, 40, usize::from(class), "note class")?;
+        record.non_summary_changed = true;
+        Ok(record)
+    }
+
+    /// Append an item as it is. `value` begins with its type if the flags do not
+    /// say that the name implies it. `None` if it is too long.
+    pub(crate) fn add_raw(
+        &mut self,
+        name: u16,
+        flags: u16,
+        duplicate: u8,
+        sequence: u8,
+        value: Vec<u8>,
+    ) -> Option<()> {
+        u16::try_from(value.len()).ok()?;
+        self.items.push(Item {
+            name,
+            flags,
+            duplicate,
+            sequence,
+            typed: flags & ITEM_NO_TYPE_WORD == 0,
+            kind: FieldKind::Unknown,
+            summary: flags & ITEM_SUMMARY != 0,
+            value,
+        });
+        Some(())
     }
 
     pub(crate) fn read(db: &Database, note: &ResolvedNote, field: &str) -> Result<Self> {

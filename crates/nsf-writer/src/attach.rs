@@ -24,8 +24,9 @@ const MAX_NAME: usize = 255;
 /// The object and its size have to fit into 31 bits.
 const MAX_FILE: usize = 0x7FFF_0000;
 
-const OBJECT_HEADER: usize = 115;
-const OBJECT_KIND: usize = 10;
+pub(crate) const OBJECT_HEADER: usize = 115;
+pub(crate) const OBJECT_CLASS: usize = 6;
+pub(crate) const OBJECT_KIND: usize = 10;
 const OBJECT_SEVERAL_PAGES: usize = 22;
 /// 40 hexadecimal digits SHA-1 and 8 of the length.
 const OBJECT_DIGEST: usize = 24;
@@ -79,7 +80,7 @@ pub fn attach_file(
 
     let mut image = Image::new(db, modified)?;
     record.touch(modified);
-    let object = store_object(&mut image, file.data)?;
+    let object = store_object(&mut image, NoteClass::DOCUMENT, file.data)?;
     let mut descriptor = vec![0u8; DESCRIPTOR];
     put_u32(&mut descriptor, 2, object);
     put_u16(&mut descriptor, 6, name.len(), "file name")?;
@@ -120,15 +121,11 @@ fn encode_file_name(name: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Store the bytes of a file and return the ID of the object.
-fn store_object(image: &mut Image<'_>, data: &[u8]) -> Result<u32> {
-    let id = take_data_id(image)?;
+/// Store the bytes of a file, which belongs to a note of this class, and return
+/// the ID of the object.
+pub(crate) fn store_object(image: &mut Image<'_>, class: u16, data: &[u8]) -> Result<u32> {
     let size = OBJECT_HEADER + data.len();
-    let start = image.allocate_object(size)?;
-    let object = &mut image.bytes[start..start + size];
-    object[0] = 0x1B;
-    put_u32(object, 2, size as u32);
-    object[6] = 1;
+    let mut object = object_header(class, size);
     object[OBJECT_KIND] = 0x80;
     if !data.is_empty() {
         object[OBJECT_KIND] |= 0x01;
@@ -137,8 +134,25 @@ fn store_object(image: &mut Image<'_>, data: &[u8]) -> Result<u32> {
         object[OBJECT_DIGEST..OBJECT_DIGEST + 48].copy_from_slice(digest.as_bytes());
         object[OBJECT_DIGEST_FLAG] = 0x08;
     }
-    object[99..101].fill(0xFF);
-    object[OBJECT_HEADER..].copy_from_slice(data);
+    put_object(image, &object, data)
+}
+
+pub(crate) fn object_header(class: u16, size: usize) -> [u8; OBJECT_HEADER] {
+    let mut header = [0; OBJECT_HEADER];
+    header[0] = 0x1B;
+    put_u32(&mut header, 2, size as u32);
+    header[OBJECT_CLASS..OBJECT_CLASS + 2].copy_from_slice(&class.to_le_bytes());
+    header[99..101].fill(0xFF);
+    header
+}
+
+/// Store an object whose header is complete, and return its ID.
+pub(crate) fn put_object(image: &mut Image<'_>, header: &[u8], data: &[u8]) -> Result<u32> {
+    let id = take_data_id(image)?;
+    let size = header.len() + data.len();
+    let start = image.allocate_object(size)?;
+    image.bytes[start..start + header.len()].copy_from_slice(header);
+    image.bytes[start + header.len()..start + size].copy_from_slice(data);
     let entry = ((start / PAGE) as u32, 0);
     image
         .change_rrv_entry(id, |old, _| (old == u32::MAX).then_some(entry))
@@ -295,7 +309,7 @@ mod tests {
         let mut full = Image::new(&db, None).unwrap();
         let mut objects = std::collections::BTreeSet::new();
         while objects.is_empty() || crate::edit::u16_of(&full.bytes, 0x1C) > 10 {
-            assert!(objects.insert(store_object(&mut full, b"").unwrap()));
+            assert!(objects.insert(store_object(&mut full, NoteClass::DOCUMENT, b"").unwrap()));
         }
         assert!(objects.len() > 400);
         image = full.finish().unwrap();

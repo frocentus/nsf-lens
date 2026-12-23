@@ -47,6 +47,13 @@ pub(crate) fn empty_seed_bytes() -> Result<Vec<u8>> {
     expand(include_str!("../templates/empty.rle.hex"))
 }
 
+/// A database without any contents, as created and opened by Notes. Only the
+/// entry for the user who opened it is removed.
+#[cfg(test)]
+pub(crate) fn new_seed_bytes() -> Result<Vec<u8>> {
+    expand(include_str!("../templates/new.rle.hex"))
+}
+
 fn expand(hex: &str) -> Result<Vec<u8>> {
     let packed = decode_hex(hex)?;
     let mut out = Vec::with_capacity(327_680);

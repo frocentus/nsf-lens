@@ -127,7 +127,10 @@ struct Block {
 }
 
 impl Block {
-    fn compressed(&self) -> Vec<u8> {
+    /// The compressed contents and their checksum. Notes adds up the segments one
+    /// by one, each filled with zeros to whole words, and otherwise rejects the
+    /// block.
+    fn compressed(&self) -> (Vec<u8>, u32) {
         let table: Vec<u8> = self.table.iter().flat_map(|n| n.to_le_bytes()).collect();
         let mut segments = vec![Vec::new()];
         for (part, most) in [
@@ -146,13 +149,15 @@ impl Block {
                 }
             }
         }
-        let mut out = Vec::new();
+        let (mut out, mut checksum) = (Vec::new(), 0);
         for segment in segments {
             let stream = nsf_core::compress_cx(&segment);
-            out.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+            let len = stream.len() as u32;
+            out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(&stream);
+            checksum ^= len ^ xor_words(&stream);
         }
-        out
+        (out, checksum)
     }
 
     fn len(&self) -> usize {
@@ -242,7 +247,7 @@ impl Image<'_> {
     }
 
     fn write_block(&mut self, mut block: Block) -> Result<()> {
-        let data = block.compressed();
+        let (data, data_checksum) = block.compressed();
         let stored = BLOCK_HEADER + data.len() + BLOCK_FOOTER;
         let mut places = self.block_places()?;
         // A second version of this edit replaces the first.
@@ -274,7 +279,7 @@ impl Image<'_> {
         put_u32(header, BLOCK_CHECKSUM, checksum);
         let mut footer = [0u8; BLOCK_FOOTER];
         footer[..8].copy_from_slice(&header[18..26]);
-        put_u32(&mut footer, 8, xor_words(&data));
+        put_u32(&mut footer, 8, data_checksum);
         let new = [&header[..], &data, &footer].concat();
         let at = places[target].0;
         self.bytes[at..at + stored].copy_from_slice(&new);
@@ -336,18 +341,27 @@ impl Image<'_> {
         &mut self,
         fields: &[(&str, FieldKind)],
     ) -> Result<Vec<(u16, bool)>> {
+        let fields: Vec<_> = fields.iter().map(|f| (f.0, type_word(f.1))).collect();
+        self.typed_name_numbers(&fields)
+    }
+
+    /// Like [`Image::all_name_numbers`], with the type words of the values.
+    pub(crate) fn typed_name_numbers(
+        &mut self,
+        fields: &[(&str, u16)],
+    ) -> Result<Vec<(u16, bool)>> {
         let mut block = self.read_block()?;
         let mut names = block.names();
         let old = names.len();
         let mut folded: Vec<String> = names.iter().map(|n| fold(n)).collect();
         let mut numbers = Vec::new();
-        for &(field, kind) in fields {
+        for &(field, kind_word) in fields {
             let same = names.iter().position(|n| n == field);
             let wanted = fold(field);
             if let Some(i) = same.or_else(|| folded.iter().position(|n| *n == wanted)) {
                 let word = u16_of(&block.entries, NAME_ENTRY * i + 6);
                 let number = u16::try_from(i).map_err(|_| unsupported("too many names"))?;
-                numbers.push((number, word == usize::from(type_word(kind))));
+                numbers.push((number, word == usize::from(kind_word)));
                 continue;
             }
             let name = encode_name(field)?;
@@ -374,7 +388,7 @@ impl Image<'_> {
             let mut entry = [0u8; NAME_ENTRY];
             put_u32(&mut entry, 0, block.text.len() as u32);
             entry[4..6].copy_from_slice(&(name.len() as u16).to_le_bytes());
-            entry[6..8].copy_from_slice(&type_word(kind).to_le_bytes());
+            entry[6..8].copy_from_slice(&kind_word.to_le_bytes());
             block.entries.extend_from_slice(&entry);
             block.text.extend_from_slice(&name);
             numbers.push((names.len() as u16, true));
@@ -443,6 +457,27 @@ mod tests {
             .unwrap(),
             block.table
         );
+    }
+
+    #[test]
+    fn the_checksum_counts_every_segment_in_whole_words() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let mut remainders = std::collections::BTreeSet::new();
+        for step in 0..12 {
+            let count = if step == 0 { 3000 } else { 3 };
+            let names: Vec<_> = (0..count).map(|i| format!("Feld_{step}_{i}")).collect();
+            let fields: Vec<_> = names.iter().map(|n| (&n[..], FieldKind::Number)).collect();
+            image.name_numbers(&fields).unwrap();
+
+            let (data, _) = image.read_block().unwrap().compressed();
+            let first = u32_of(&data, 0) as usize;
+            assert!(data.len() > 4 + first, "more than one segment");
+            remainders.insert(first % 4);
+            crate::pages::check_descriptor_blocks(&image.bytes);
+        }
+        // A sum over all bytes in one go differs only for uneven segments.
+        assert!(remainders.iter().any(|&r| r != 0), "{remainders:?}");
     }
 
     #[test]

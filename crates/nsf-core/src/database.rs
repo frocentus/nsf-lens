@@ -1262,6 +1262,17 @@ impl Database {
             .collect()
     }
 
+    /// The stored record of an object, header included, in the format used since
+    /// ODS 43. `None` if there is no such object or its record is incomplete.
+    pub fn object_record(&self, identifier: u32) -> Option<&[u8]> {
+        let offset = *self.file_positions().get(&identifier)?;
+        let record = self.bytes.get(usize::try_from(offset).ok()?..)?;
+        let header = record.get(..crate::attachment::OBJECT_HEADER_LEN)?;
+        let size = u32::from_le_bytes([header[2], header[3], header[4], header[5]]) as usize;
+        let known = header[..2] == [0x1B, 0x00] && size >= header.len();
+        record.get(..size).filter(|_| known)
+    }
+
     /// The bytes of an attached file, decompressed. Returned only when the
     /// size and all check values stored with the file agree.
     pub fn read_file_object(

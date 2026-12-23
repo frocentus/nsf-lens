@@ -15,7 +15,7 @@ The work was planned in stages. Section numbers refer to the [measurement log](v
 | W0 | export and re-import through the Notes API (`scripts/notes-import.ps1`, `scripts/verify-w0.ps1`) | done, section 9 |
 | W1 | byte-exact round trip of the nibble layer, text changes of equal length | done, section 11 |
 | W2 | new file from an embedded template created by Notes (`generate_minimal`) | done, sections 11.5 and 11.6 |
-| W2 | new file from scratch, without a template | only building blocks, section 12 |
+| W2 | new file from scratch, without a template | done, section 30 |
 | W3 | changes to existing databases | done for the operations below |
 
 Operations on existing databases (W3):
@@ -32,6 +32,9 @@ Operations on existing databases (W3):
 | `attach_file` | attach files | 28 |
 | `create_response` | create response documents | 29 |
 
+`create_database` creates an empty database without Notes (W2, section 30). `copy_design` copies forms, views, folders
+and what belongs to them from another database (section 32).
+
 Views, `nfixup`, `ncompact` and replication accept the results.
 
 ## Known gaps
@@ -43,7 +46,8 @@ The planned steps are done. These points are open, in no particular order:
 - Write images, tables, links and colors in rich text.
 - Documents that Notes stores differently because of their size, for example with more than about 15,800
   responses.
-- Create a database from scratch, without a template from Notes.
+- Create the access control list and the database icon in a new database.
+- Copy agents; replace design elements that exist already; create forms and views without a source.
 - `$UpdatedBy` and `$Revisions` are not maintained.
 
 All limits for users are listed on the [usage page](usage.md#limits-when-writing).
@@ -51,6 +55,8 @@ All limits for users are listed on the [usage page](usage.md#limits-when-writing
 Not verified:
 
 - the full-text index,
+- how a Domino server treats a database without an access control list,
+- why the Notes interface does not find a copied folder by its short name before it was opened once (section 32.4),
 - whether Notes still accepts the signature of a signed document after a file was attached,
 - how Notes falls back to an older superblock copy if the newest one is damaged.
 
@@ -69,7 +75,8 @@ Not verified:
    only copied, not opened.
 2. Notes must have closed the file while the writer reads it. Use a new Notes process to check the result.
 3. Check every new operation with Notes itself: number of documents, note IDs, fields, `nfixup`, and again after
-   `ncompact`. The project's own reader is not enough.
+   `ncompact`. The project's own reader is not enough. For everything that is visible, also open a document in the
+   Notes client: it checks more than the programming interface (section 31 of the [measurement log](validation.md)).
 4. Refuse what is not understood instead of guessing.
 
 For work that Notes can do itself, the way through the Notes API (W0) is often more robust. The writer is for cases

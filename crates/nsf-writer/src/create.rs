@@ -126,16 +126,7 @@ fn create(
     let mut index = IdIndex::locate(&image)?;
     let id = take_note_id(&mut image)?;
 
-    let mut unid = [0u8; 16];
-    put_time(&mut unid, 8, created);
-    loop {
-        // Different for every call, without being derived from this computer.
-        let random = RandomState::new().build_hasher().finish();
-        unid[..8].copy_from_slice(&random.to_le_bytes());
-        if random != 0 && !index.contains(&image.bytes, &unid)? {
-            break;
-        }
-    }
+    let unid = new_universal_id(&image, &index, created)?;
     let mut record = Record::new(id, &unid, created)?;
     add_fields(&mut record, &mut image, fields)?;
     if let Some(unid) = &reference {
@@ -170,6 +161,24 @@ fn create(
         image: image.finish()?,
         note_id: id,
     })
+}
+
+/// A universal ID that the database does not have yet.
+pub(crate) fn new_universal_id(
+    image: &Image<'_>,
+    index: &IdIndex,
+    created: Timedate,
+) -> Result<[u8; 16]> {
+    let mut unid = [0u8; 16];
+    put_time(&mut unid, 8, created);
+    loop {
+        // Different for every call, without being derived from this computer.
+        let random = RandomState::new().build_hasher().finish();
+        unid[..8].copy_from_slice(&random.to_le_bytes());
+        if random != 0 && !index.contains(&image.bytes, &unid)? {
+            return Ok(unid);
+        }
+    }
 }
 
 fn add_fields(

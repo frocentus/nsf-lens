@@ -5,7 +5,8 @@ sections correct earlier ones, and a section describes the state at the time it 
 written. For the current state see the [usage page](usage.md), the
 [format notes](format-notes.md) and [writer-roadmap.md](writer-roadmap.md).
 
-- Sections 1 to 15 were written on 2026-12-21, sections 16 to 29 on 2026-12-22.
+- Sections 1 to 15 were written on 2026-12-21, sections 16 to 29 on 2026-12-22,
+  sections 30 to 32 on 2026-12-23.
 - Local content (field values, names, body texts) stays in `corpus/` and `out/` and is not
   part of the repository. This document contains only counts, structural findings and
   example IDs. Two private databases are called App-A and App-B.
@@ -1871,7 +1872,8 @@ affected the earlier write functions. The export of the 18 test databases is unc
   a reference, files can be attached there too. Whether Notes still accepts the signature of
   such a document afterwards has not been checked.
 - The reference shows the file name as text, without the icon that Notes embeds. It has been
-  checked via the Notes interface, not by clicking on it in the client.
+  checked via the Notes interface, not by clicking on it in the client. (The client did
+  object to it; corrected in section 31.)
 - The files are not compressed. Notes reads them; the database just becomes larger.
 
 112 tests pass. Robustness: 2,062 cases, 0 panics.
@@ -1925,3 +1927,186 @@ same one as in 24.2). The export of the 18 test databases is unchanged.
   that.
 
 117 tests pass. Robustness: 1,086 cases, 0 panics.
+
+## 30. New databases without Notes (2026-12-23)
+
+`nsf_writer::create_database` puts an empty ODS 55 database together from its parts. No part
+comes from a file of Notes.
+
+### 30.1 What Notes writes
+
+Notes created ten databases, five through `NSFDbCreate`, four through COM, and one through COM
+without opening it.
+
+- Three databases created one after another differ in seven places. All of them are times.
+- Opened databases differ in their times as well, and in the checksums that cover a time.
+- A title changes only the file header from `0xC8` on, whether it is set through
+  `NSFDbInfoSet` or COM.
+- `NSFDbCreate` only writes the file header and the superblocks. The rest is added when the
+  database is opened. Our database is in the second state, because documents can only be
+  added there.
+- On opening, Notes puts the name of the current user into the second index. Our database
+  has no such entry; Notes adds it.
+
+The unit test compares our file with one from Notes that has the same creation time. The
+entry for the user was removed from that file. Superblock headers and contents are equal, the
+rest of the file is byte-identical. Exceptions are three times, which are a few hundredths of
+a second later in Notes, the checksum over one of them, and the compressed form of the
+superblock.
+
+Some values in the file header and in the indexes have no known meaning. They were the same
+in databases from three different days and are written as constants.
+
+### 30.2 Comparison with Notes
+
+- Notes 14.5 opens the databases, shows title, creation time and replica ID, adds documents
+  and creates a view. `nfixup -F -V` and `ncompact -c` have nothing to object to.
+- Titles with 96 bytes and with Cyrillic, Chinese and other characters arrive unchanged.
+- A text, a number, a list, a date, rich text, a file and a response, written into a new
+  database, are read correctly by Notes; a deleted document is gone.
+- Replication: two copies of a new database got two and one document from our writer. After
+  replicating, both have all three.
+- In the window of the Notes client: a new database with four documents, to which Notes had
+  added a view and two forms, opens normally. The view shows all documents with title,
+  special characters, numbers and dates.
+- The same database without view and forms: the client says "Database is not fully
+  initialized yet. (It does not contain any views.)" and does not show the documents.
+- Random changes with `edit_many`, starting from a new database with 60 documents:
+
+| | 1 | 2 | 3 |
+|---|---:|---:|---:|
+| documents created / edits | 150 / 400 | 100 / 600 | 700 / 200 |
+| new field names | 40 | 40 | 40 |
+| documents at the end | 180 | 140 | 660 |
+| values equal in Notes | 1,491 of 1,491 | 1,181 of 1,181 | 5,941 of 5,941 |
+| old view entries | 0 | 0 | 0 |
+
+After `ncompact -c` all values are equal as well. In the third database Notes removed four
+deleted responses from the lists of their parent documents, as it always does (section 29).
+Notes does not show responses to deleted documents in the view: 4, 2 and 26 documents, exactly
+those below a deleted one.
+
+### 30.3 Limits
+
+- No access control list, no icon, no forms and no views. Without a view the Notes
+  client does not show the contents. How a Domino server treats such a database has not been
+  checked.
+- The creation time is also the replica ID. Two databases must not have the same one, or
+  Notes takes them for replicas. The function avoids this within a process, not between
+  programs that run at the same time.
+- The time zone of the IDs is UTC unless the caller gives another one.
+
+## 31. Links to files in the Notes client (2026-12-23)
+
+The first test in the window of the Notes client showed an error in the links from section
+28. On opening the document, the client said "Notes has detected and repaired one or more
+corrupted attachments" and showed the file name twice. The file itself could be opened and
+had the correct content. The Notes interface, `nfixup` and `ncompact` had not reported anything.
+
+The hotspot records were the same as in Notes. What was missing was the graphic between them:
+all links written by Notes that were compared have one. One database with several forms of the
+link was then opened in the client:
+
+| Link | Message in the client |
+|---|---|
+| name only (previous form) | yes |
+| graphic record without a picture, name | no |
+| icon as GIF, without a name | no |
+| two files, each with icon as GIF and name | no |
+| no link, file below the document | no |
+
+The writer now writes an icon and the name. The icon is a GIF of 216 bytes that was drawn for
+this project. The records are identical to those tested in the client.
+
+Two databases from `edit_many` with 184 attached files, 69 of them with a link in the final
+state, were checked in Notes:
+
+| | 1 | 2 (from `create_database`) |
+|---|---:|---:|
+| attached files at the end | 82 | 102 |
+| values equal in Notes | 1,693 of 1,693 | 741 of 741 |
+| after `ncompact -c` | 1,691 of 1,693 | 741 of 741 |
+
+The two differences are deleted responses that Notes removes from the lists of their parent
+documents (section 29). `nfixup -F -V` reports nothing.
+
+Databases that were written earlier keep the old links. The client repairs them for display;
+the files are not affected.
+
+122 tests pass.
+
+## 32. Copies of forms and views (2026-12-23)
+
+`nsf_writer::copy_design` copies design elements from one database into another. The rules were
+taken from copies that Notes made of the same elements.
+
+### 32.1 Comparison with copies by Notes
+
+All forms, views, folders, shared fields and script libraries of three templates that come with
+Notes were copied into empty databases, once by Notes and once by the writer:
+
+| | `log.ntf` | `bookmark.ntf` | `mail145.ntf` |
+|---|---:|---:|---:|
+| elements | 348 | 644 | 1,170 |
+| items compared | 5,374 | 9,338 | 27,526 |
+| differences | 0 | 0 | 0 |
+
+- 9 elements of `mail145.ntf` are missing in this comparison. Their universal ID would occur
+  twice in the new database, so both programs choose one at random.
+- The writer leaves out the objects of folders, which Notes copies. They are not counted here.
+- Notes opens all copies and refreshes all 22, 23 and 98 views without an error. The 22, 127 and
+  286 forms have the same number of fields as in the copies by Notes.
+- `alog4.ntf` (ODS 43) and `dba4.ntf` (ODS 20) work as sources too: 8 and 7 elements.
+- Copied views show documents that were created before and after the copy.
+- Replication: a database with a document and three copied elements was replicated with an older
+  state of itself. The other one then has the elements, with the same default view.
+
+`nfixup -F -V`, `ncompact -c` and again `nfixup` report nothing for these files.
+
+### 32.2 An error in the table of field names
+
+In the first copies of `mail145.ntf`, `nfixup` reported "Invalid document identifier" for new
+documents, or could not open the database. Copies with 1,045, 1,055, 1,060 and 1,065 elements were
+fine, those with 1,050, 1,070 and 1,075 were not.
+
+The cause was the checksum of the descriptor block, and not the copy. Notes adds up every
+compressed segment on its own, padded to whole words. The writer added up all of them in one go.
+Both give the same result unless a segment other than the last has a length that is not a multiple
+of 4. All 12 blocks from Notes that were compared follow the rule, 4 of them with two segments of
+uneven length. The files that had failed have no error after the correction.
+
+The error has existed since section 24. It affects databases whose table of field names is larger
+than 64,918 bytes, about 2,200 names, and then three of four files. Notes ignores the block and uses
+the older copy. The test helper contained the same error; a new test uses uneven segments and
+fails with the old rule.
+
+### 32.3 Folders
+
+The first version left the folder objects out, and Notes could not put documents into most
+folders through its interface: "A folder or view with this name already exists". Variants with
+the folder objects, with an entry in the folder directory, and with both behaved the same. They
+were removed again.
+
+### 32.4 Open: folders with an alias
+
+- Only folders with an alias are affected, for example `(Sent)|IMAPSent`, and only until they are
+  opened for the first time. All 15 folders of `mail145.ntf` worked from the second run on.
+- For copied folders the whole title including the alias works at once, and so does every name after `nfixup`,
+  although `nfixup` does not change any of the notes.
+- A folder with an alias that Notes creates in a database from `create_database` works at once, also
+  with documents from the writer. In one database with several documents and responses it did not.
+- The cause is not known. Single fields of the file header, the table of field names and the log of
+  changed notes were ruled out.
+
+### 32.5 Tests
+
+Five new tests build their own design notes and cover copies with a file and a reference, replicas,
+default views, refused elements and randomly damaged sources (400 rounds once, 50 in the
+test suite). 128 tests pass.
+
+### 32.6 In the window of the Notes client
+
+A database made only by the writer, with two forms, a view and a folder from another database, three
+documents, a response and an attached file, was opened in the client. The user checked the view, the
+documents, the file and the folder and found no error. The view shows all four documents with
+special characters and numbers. The folder in this test has no alias.

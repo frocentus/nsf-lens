@@ -13,6 +13,13 @@ const HOTSPOT_END: [u8; 2] = [0xAA, 0x02];
 const HOTSPOT_FILE: u16 = 4;
 /// Begin of a run, no border.
 const HOTSPOT_FLAGS: u32 = 0x0009;
+const GRAPHIC: [u8; 2] = [0x99, 0x00];
+const IMAGE_HEADER: [u8; 2] = [0x7D, 0x00];
+const IMAGE_SEGMENT: [u8; 2] = [0x7C, 0x00];
+const IMAGE_GIF: u16 = 1;
+/// The icon in links to files, drawn for this project.
+const ICON: &[u8] = include_bytes!("../templates/attachment.gif");
+const ICON_SIDE: u16 = 32;
 /// UTF-16 units in one text record. Notes limits a record to 16,128 bytes, and
 /// no unit takes more than three.
 const RECORD_UNITS: usize = 5000;
@@ -99,8 +106,11 @@ pub(crate) fn encode_rich_text(field: &str, runs: &[TextRun<'_>]) -> Result<Vec<
     Ok(items)
 }
 
-/// The name of an attached file as a link that leads to the file.
+/// A link that leads to an attached file: an icon and the name of the file.
 /// `name` is the stored form of the name.
+///
+/// The Notes client takes a link without a graphic for damaged: it reports a
+/// corrupted attachment and adds an icon of its own.
 pub(crate) fn file_reference(name: &[u8]) -> Vec<u8> {
     // The name in the item, and the one to show.
     let names = [name, &[0], name, &[0]].concat();
@@ -113,10 +123,30 @@ pub(crate) fn file_reference(name: &[u8]) -> Vec<u8> {
     text.extend([1, 0, 0, TextStyle::default().size]);
     text.extend(name);
     let mut out = Vec::new();
-    for record in [&hotspot[..], &text, &HOTSPOT_END] {
+    for record in [&hotspot[..], &icon(), &text, &HOTSPOT_END] {
         out.extend_from_slice(record);
         out.resize(out.len().next_multiple_of(2), 0);
     }
+    out
+}
+
+/// The records of the icon, in the form in which Notes stores GIF pictures.
+fn icon() -> Vec<u8> {
+    let size = ICON.len() as u16;
+    let mut out = [&GRAPHIC[..], &28u32.to_le_bytes(), &[0; 18], &[1, 0, 0, 0]].concat();
+    out.extend(IMAGE_HEADER);
+    out.extend(28u32.to_le_bytes());
+    for value in [IMAGE_GIF, ICON_SIDE, ICON_SIDE] {
+        out.extend(value.to_le_bytes());
+    }
+    out.extend(u32::from(size).to_le_bytes());
+    out.extend(1u32.to_le_bytes()); // segments
+    out.extend([0; 8]);
+    out.extend(IMAGE_SEGMENT);
+    out.extend((10 + u32::from(size)).to_le_bytes());
+    out.extend(size.to_le_bytes());
+    out.extend(size.next_multiple_of(2).to_le_bytes());
+    out.extend(ICON);
     out
 }
 
@@ -177,6 +207,22 @@ mod tests {
             encode_rich_text("Body", &["".into()]).unwrap(),
             [Vec::<u8>::new()]
         );
+    }
+
+    #[test]
+    fn links_to_files_contain_a_graphic() {
+        assert_eq!(ICON[..10], *b"GIF89a\x20\0\x20\0");
+        assert_eq!(ICON.len() % 2, 0);
+        for name in ["a.txt", "ab.txt"] {
+            let link = file_reference(name.as_bytes());
+            let walk = nsf_core::walk_cd(&link);
+            let kinds: Vec<u8> = walk.records.iter().map(|r| r.bytes[0]).collect();
+            assert_eq!(kinds, [0xA9, 0x99, 0x7D, 0x7C, 0x85, 0xAA]);
+            let lengths: Vec<usize> = walk.records.iter().map(|r| r.bytes.len()).collect();
+            assert_eq!(lengths[1..4], [28, 28, 10 + ICON.len()]);
+            let read = parse_rich_text("Body", &[&link]);
+            assert_eq!((read.unread_bytes, read.text.as_str()), (0, name));
+        }
     }
 
     #[test]

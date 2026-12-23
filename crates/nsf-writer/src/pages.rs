@@ -59,7 +59,7 @@ pub(crate) fn xor_words(bytes: &[u8]) -> u32 {
 }
 
 /// Free pages of one bitmap: longest run, first run, last run and checksum.
-fn bitmap_summary(bits: &[u8]) -> [u8; 12] {
+pub(crate) fn bitmap_summary(bits: &[u8]) -> [u8; 12] {
     let pages = bits.len() * 8;
     let (mut longest, mut run, mut leading) = (0, 0, None);
     for page in 0..pages {
@@ -397,11 +397,14 @@ pub(crate) fn check_descriptor_blocks(file: &[u8]) -> usize {
             continue;
         }
         let end = u32_of(block, 14) as usize - BLOCK_FOOTER;
-        assert_eq!(
-            xor_words(&block[BLOCK_HEADER..end]),
-            u32_of(block, end + 8),
-            "body"
-        );
+        // Every segment, with its length in front, counts in whole words.
+        let (mut body, mut sum) = (&block[BLOCK_HEADER..end], 0);
+        while !body.is_empty() {
+            let len = 4 + (u32_of(body, 0) & 0x7FFF_FFFF) as usize;
+            sum ^= xor_words(&body[..len]);
+            body = &body[len..];
+        }
+        assert_eq!(sum, u32_of(block, end + 8), "body");
         let mut header = block[..BLOCK_HEADER].to_vec();
         put_u32(&mut header, BLOCK_CHECKSUM, 0);
         assert_eq!(xor_words(&header), u32_of(block, BLOCK_CHECKSUM), "header");

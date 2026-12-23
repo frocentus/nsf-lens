@@ -82,6 +82,32 @@ a copy. The path has to be complete:
 & "C:\HCL\Notes\ncompact.exe" -c "C:\path\to\copy.nsf"
 ```
 
+### Create a database
+
+```powershell
+cargo run --release -p nsf-writer --example create_database -- new.nsf "My database"
+```
+
+The title is optional. The database is empty: it has no forms, no views and no access control list. Documents can be
+added with `create_document`, views and forms with `copy_design` from another database. As long as there is no view, the
+Notes client reports "Database is not fully initialized yet" and does not show the documents. In the library, the
+function is `create_database`.
+
+### Copy forms and views
+
+```powershell
+# All forms, views, folders and what belongs to them
+cargo run --release -p nsf-writer --example copy_design -- source.nsf new.nsf template.ntf
+
+# Only these
+cargo run --release -p nsf-writer --example copy_design -- source.nsf new.nsf template.ntf Customer Customers
+```
+
+The result is `source.nsf` with the design of `template.ntf`, which can have an older format. Subforms, shared fields,
+pages, images and script libraries are copied too. Elements that others need have to be named as well if names are given.
+Notes builds the index of a view when it is opened, also for documents that were there before. In the library, the
+functions are `design_elements` and `copy_design`.
+
 ### Change or add a field
 
 ```powershell
@@ -135,7 +161,8 @@ Field names that the database does not have yet are created. A typing error ther
 cargo run --release -p nsf-writer --example attach_file -- source.nsf new.nsf 8F6 Body invoice.pdf photo.jpg
 ```
 
-`Body` is the rich text field that gets a link to the files. With `-` instead of a field name they appear below
+`Body` is the rich text field that gets a link to each file, with an icon and the file name. The command
+`nsf-lens images` lists this icon as an image of the document. With `-` instead of a field name they appear below
 the document.
 
 ### Delete documents
@@ -186,7 +213,14 @@ The writer refuses with an error message what it cannot handle safely.
   are not copied.
 - **Design elements and profile documents** can neither be deleted nor get responses.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
-- **A new database** cannot be created from scratch. An existing one is needed, which can be empty.
+- **New databases** have no forms, views or access control list. The writer cannot add an access control list, and
+  forms and views only as copies from another database. A title can have at most 96 bytes.
+- **Copies of forms and views:** an element is refused if the database already has one of the same kind and title; it
+  cannot be updated. Agents, the access control list, the database icon and the help documents are not copied. A
+  default form or view of the database stays the default.
+- **Copied folders** are empty. If a copied folder has an alias and was never opened, programs that use the Notes
+  interface may not find it by its short name ("A folder or view with this name already exists"). Opening it once, using
+  the whole title including the alias, or running `nfixup` helps.
 
 The evidence and measurements are in the [measurement log](validation.md), sections 16 to 20 for reading and
-21 to 29 for writing.
+21 to 32 for writing.

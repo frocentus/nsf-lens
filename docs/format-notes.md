@@ -23,6 +23,29 @@ All values are little-endian. `+N` is an offset within the structure being descr
   (`position` in units of 256 bytes, `size` in bytes). The exact meaning of the last u32 is
   unknown; the code calls it `trailer`.
 
+- Further fields (file offsets): `0x0A` database ID, which is the creation time; `0x90` that time plus 30 days in new
+  databases; `0xB4` replica ID, `0xBE` (`u16`) cutoff interval of the replication in days (90); `0xC8` title as LMBCS, in
+  an area of 128 bytes; `0x1AC` and `0x1B8` the RRV IDs of the tables of the two indexes; `0x208` time of the last check
+  for damage; `0x2EC` write count of the newest superblock.
+- Default elements (file offsets, `u32` note IDs): `0x148` + 4 × the number of the bit of the note class: `0x14C` "about"
+  document, `0x150` form, `0x154` view, `0x158` icon, `0x15C` design collection, `0x160` access control list, `0x168`
+  help. `0xAC` and `0x342` hold the newest modification time of a design element, `0x1C4` the ID of a list of user names.
+
+### An empty database
+
+`NSFDbCreate` writes 251,904 bytes: file header and two superblocks. Only when the database is opened for the first time
+does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 256 bytes:
+
+| Page | Contents |
+|---|---|
+| `0x000` | file header |
+| `0x008`, `0x0F8`, `0x1E8` | places for three superblocks; the third is filled with `AA` |
+| `0x3C8` | allocation bitmap, an older state than the one in the superblock |
+| `0x3D8`, `0x3DA` | tables of the two indexes, RRV IDs `0x106` and `0x10A` |
+| `0x3E0` | RRV bucket for objects |
+| `0x3F0`, `0x400` | places for the two copies of the BDB; only the first is in use |
+| `0x410`, `0x450` | four pages each: universal ID index and index of user names |
+
 ## Superblock, BDB and RRV
 
 - Superblock header: 100 bytes, signature `0E 00`, `declared_size` at +64,
@@ -45,6 +68,10 @@ All values are little-endian. `+N` is an offset within the structure being descr
   last page), non-summary map (8198, if present), one descriptor per bitmap (20), current copy
   of the data RRV bucket, last bitmap, `data_note_identifier_table`, log of changed notes,
   folder directory. The sizes are in the superblock header.
+- Folder directory: `F1 F1 01 00`, `u32` count, then 26 bytes per folder: universal ID (16), a TIMEDATE that is zero until
+  the folder is used, and `u16` flags (0 or 2). It has room for a multiple of 39 entries (8 + 1014 × n bytes). It is
+  missing as long as the database had no folder, and is empty after `nfixup` and `ncompact`; Notes enters folders
+  again when they are used.
 - Data RRV bucket: the copy in the body is authoritative. The bucket in the file at
   `data_rrv_position` can be outdated and then hold only `FFFFFFFF`. The checksum (+18, XOR of
   the entries) is only valid in the file; in the body it is 0.
@@ -102,7 +129,9 @@ All values are little-endian. `+N` is an offset within the structure being descr
   Their lengths are stored together in front of the text; the text offsets count across all
   blocks.
 - A CX segment holds at most 64,918 bytes. If bit 31 of the length is set, the data follows
-  uncompressed.
+  uncompressed. The segments follow each other without padding, but the checksum in the footer
+  counts each one, with its length, in whole words: XOR over the segments, the last word of each
+  padded with zeros. If it does not match, Notes ignores the copy.
 - Sizes and positions of both copies are in the file header from `0x270` on. If there is not
   enough room, both move; `0x64` counts the moves.
 - The UNK text is preceded by a `u32` with the same length as in the header (+34). Both count
@@ -192,7 +221,8 @@ entries checked match.
 - Databases with attachments have another index of this kind with keys of 4 instead of 16 bytes
   (head +4).
 - Profile documents are not in the index.
-- A second, similar index (`AF 2F`, head `04 EE`) has not been examined.
+- A second index of this kind (`AF 2F`, head `04 EE`) has user names as keys. Notes adds the name of the user who opens
+  the database, so **even an empty database contains a name**. The layout of its entries has not been examined.
 
 ## Note header and items
 
@@ -257,6 +287,24 @@ entries checked match.
   updated. Otherwise Notes creates a new one and releases the old one.
 - Long HTML values (`0x0015`) are spread over several items of the same name; the first starts with 76 zero
   bytes, the last ends with one.
+
+### Design notes
+
+Forms, views and other design elements are notes like documents, with these differences:
+
+- The ID comes from the range of the objects (`0x18` and `0x1C` in the file header), and the note is not in
+  `data_note_identifier_table`. The log of changed notes has kind `10` for a new one and `12` for a changed one.
+- The note class has the bit `0x8000` for the default element of its class.
+- `$TITLE` holds the title and, after `|`, the aliases. `$Flags` says what the element is; `F` marks a folder, `U` a
+  subform, `s` and `h` script libraries among the elements of class filter.
+- `$FormatNote` and other values of type 4 refer to notes by universal ID: `u16` count, then 16 bytes each.
+- Items of type 3 that are not files refer to objects with a type of their own: `$Collection` and `$ViewContainer` (index
+  of a view), `$FolderObject` (type 9) and `$FolderIDTable` (type 10). A folder that Notes creates gets the last two with
+  its first document.
+
+When Notes copies a design element, version, signature and values stay the same. Only the note flags `0x4204` remain;
+compressed values are unpacked. In a replica the universal ID stays; elsewhere its first 8 bytes become the database ID
+(`0x0A`), also in values of type 4.
 
 ### Response documents
 
@@ -339,7 +387,7 @@ also set for every unencrypted attachment.
 **Object record** (reached through the RRV entry as a file position): signature `0x001B` @0, total size `u32`
 @2, SHA-1 as 40 hexadecimal digits @24, length as 8 hexadecimal digits @64, data from @115. SHA-1 and length
 apply to the **stored**, that is possibly compressed, data. For empty files the field is zero. The other header
-fields have not been interpreted, but are fixed for uncompressed files: 1 @6; `0x80` @10, with data `0x81`; 1
+fields have not been interpreted, but are fixed for uncompressed files: the note class @6 (`u16`); `0x80` @10, with data `0x81`; 1
 @22 if the record is longer than a page; 8 @97 if there is data; `FF FF` @99; otherwise zero. Unlike summary
 buckets, these records have no nibble layer.
 
@@ -351,8 +399,10 @@ the flags `0x0007`, a padding byte follows the name, and the note has the flag `
 
 **Link in rich text:** hotspot record `A9 FF`, `u16` length, `u16` type 4 (file), `u32` flags (`9`), `u16`
 length of the names, then the name in the item and the displayed one, both with a zero byte. What is visible
-follows (in Notes icon and name), and `AA 02` as the end. Without a link, Notes shows the file below the
-document.
+follows, and `AA 02` as the end. Notes writes a graphic with an icon (`99 00`, then `95`, `96`, `97`, `98`) and the
+name as text. The graphic record `99 00` is required: without it the Notes client reports a corrupted
+attachment and inserts an icon itself. A GIF picture (`7D 00`, `7C 00`) as the icon works as well, and even a graphic record
+without a picture. Without a link, Notes shows the file below the document.
 
 **Huffman:** `u32` sum of all original bytes, then blocks of a `u16` table size, the tree (`i16` pairs) and
 code bits, most significant bit first. Node `n` has the entries `2n` (bit 1) and `2n+1` (bit 0); `-m` leads to
