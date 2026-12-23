@@ -16,7 +16,7 @@ This page lists what is not known about the format, what was not checked, and wh
 | Encryption of databases, documents and fields | which items and files are encrypted | method and keys | contents cannot be read |
 | Constants in the file header and in the index tables | the same in all databases examined | their meaning | `create_database` writes them as they are |
 | Counter at `0x3D4` in the file header | increases when Notes opens and writes to a file again | its meaning | the writer leaves it as it is; Notes accepts that |
-| Index of names | position, structure of its pages, what its entries contain | hash function, which elements Notes enters | the writer creates it empty and does not add copied elements; `nfixup` and `ncompact` do |
+| Index of names | position, structure of its pages, what its entries contain | hash function, which elements Notes enters | the writer does not add entries but has Notes build the index anew |
 | Non-summary bucket map with several pages (very large ODS 43 files) | maps with one page | the layout; no file was available | such values are reported as unread |
 | List of responses in an object of its own (from response 15,794 on) | when Notes creates it | its layout | the writer refuses such documents |
 | Field names with characters outside CP850 | they can be read | how Notes converts them to lower case for its hash table | the writer refuses them as new names |
@@ -74,7 +74,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Evaluate formulas, text styles, links and sections when reading.
 - Write images, tables, links and colors in rich text; write MIME contents.
 - Compress attachments; remove single attachments.
-- Enter copied design elements in the index of names; remove design elements; create forms and views without a source.
+- Remove design elements; create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.
 - Maintain `$UpdatedBy` and `$Revisions`.
 - Write formats other than ODS 55. This is a decision: Notes converts older databases

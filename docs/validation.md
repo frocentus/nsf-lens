@@ -146,8 +146,9 @@ databases, once by Notes and once by `copy_design`:
   folders, which `copy_design` leaves out.
 - Notes opens the copies and refreshes all their views. `nfixup` and `ncompact` report nothing.
 - Copied agents with a formula and with LotusScript run in Notes, and schedules can be switched on and off.
-- After `nfixup`, Notes finds all 20 agents and 15 hidden views of `bookmark.ntf` and all 99 agents and 98 hidden views of
-  `mail145.ntf` by every form of their names.
+- Notes finds all 20 agents and 15 hidden views of `bookmark.ntf` and all 99 agents and 98 hidden views of `mail145.ntf`
+  by every form of their names. The index of names that it builds has the same 1,119 and 2,084 entries for design elements
+  as in a copy made by Notes.
 - Sources with ODS 43 and ODS 20 work too.
 - Copied elements and the default view arrive in another replica.
 
@@ -171,6 +172,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   views has the number of entries that the new selection gives, the 85 other views and folders have as many as before.
   `nfixup` and `ncompact` report nothing.
 - The new version arrives in a replica that still had the old one.
+- After aliases have changed, Notes finds the elements by the new ones and no longer by the old ones.
 - A second run finds no differences and changes nothing.
 
 ## Access control list and icon
@@ -201,7 +203,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 143 tests pass, `clippy` has no warnings.
+- 144 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

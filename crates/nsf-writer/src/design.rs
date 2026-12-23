@@ -16,8 +16,8 @@
 //! only replaces an agent if its version differs, so that a schedule that was
 //! switched in the database stays as it is until there is a new version.
 //!
-//! The index of names, where Notes looks for elements first, gets no entries.
-//! It still finds them by their full title; `nfixup` completes the index.
+//! Notes finds elements in an index of names, which it builds anew when it
+//! opens the changed database.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -34,7 +34,7 @@ use crate::edit::{
     advance_time, check_version, put_time, put_u16, put_u32, refuse, u16_of, u32_of, with_zone,
     Image,
 };
-use crate::index::IdIndex;
+use crate::index::{invalidate_names, IdIndex};
 use crate::names::type_word;
 use crate::record::{Record, ORIGINATOR, ORIGINATOR_LEN};
 use crate::record::{ALL_OBJECTS, FILE_OBJECT};
@@ -501,6 +501,7 @@ fn transfer<'t>(
         for place in HEADER_DESIGN_TIMES {
             advance_time(&mut image.bytes, place, copied)?;
         }
+        invalidate_names(&mut image)?;
     }
     Ok(DesignUpdate {
         image: image.finish()?,
@@ -1015,6 +1016,10 @@ mod tests {
         assert_eq!(object(&db, id, "$AssistRunInfo"), RUN_DATA);
         assert_eq!(object(&db, id, "$LeftToDo"), DONE);
         assert_eq!(values(&db, id, "$AssistAction_Ex\0").len(), 1);
+        // Notes is told to build the index of names anew.
+        let mut image = Image::new(&db, None).unwrap();
+        invalidate_names(&mut image).unwrap();
+        assert_eq!(image.bytes, db.bytes());
         // Another language makes no other agent.
         let other = database(&[agent("fL3S", 3)]);
         assert!(copy_design(&db, &other, &ids(&other), LATER).is_err());

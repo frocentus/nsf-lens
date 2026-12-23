@@ -5,6 +5,9 @@
 //! chains. Each entry repeats the originator ID of its note. A table outside
 //! the index says where its pages are. Layout and hash function were derived
 //! from files written by Notes.
+//!
+//! A second index of the same kind leads from names to design elements. The
+//! writer does not maintain it but has Notes build it anew.
 
 use nsf_core::{Error, Result, RrvIter, RrvLocation};
 
@@ -20,6 +23,13 @@ const NIBBLES: usize = 0x18;
 const BODY: usize = 0x20;
 const LEAF: [u8; 2] = [0xAF, 0x1E];
 const HEADER: [u8; 2] = [0x03, 0xEE];
+/// The same for the index of names. Databases converted by Notes can have the
+/// second one.
+const NAME_HEADERS: [[u8; 2]; 2] = [[0x04, 0xEE], [0x03, 0xEE]];
+/// In the file header: ID of the table of pages of the index of names.
+const HEADER_NAME_INDEX: usize = 0x1B8;
+/// Written there if there is no index. Notes creates and fills it then.
+const NO_INDEX: u32 = u32::MAX;
 const DIRECTORY_PAGE: usize = 2;
 const HEADER_PAGE: usize = 3;
 
@@ -161,6 +171,68 @@ fn write_page(file: &mut [u8], offset: usize, mut page: Vec<u8>) {
     file[offset..offset + PAGE].copy_from_slice(&page);
 }
 
+/// The places of all pages, if there is a table of pages at `table`.
+fn page_table(file: &[u8], table: usize) -> Option<Vec<usize>> {
+    let head = file.get(table..table.checked_add(TABLE_ENTRIES)?)?;
+    let count = u32_of(head, TABLE_COUNT) as usize;
+    let capacity = u32_of(head, TABLE_CAPACITY) as usize;
+    let size = TABLE_ENTRIES.checked_add(capacity.checked_mul(TABLE_ENTRY)?)?;
+    if head[..2] != TABLE
+        || u32_of(head, TABLE_SIZE) as usize != size
+        || !(HEADER_PAGE + 1..=capacity).contains(&count)
+    {
+        return None;
+    }
+    let entries = file.get(table + TABLE_ENTRIES..table.checked_add(size)?)?;
+    let pages: Vec<usize> = entries
+        .chunks_exact(TABLE_ENTRY)
+        .take(count)
+        .map(|e| u32_of(e, 0) as usize * FILE_PAGE)
+        .collect();
+    let complete = pages.iter().enumerate().all(|(number, &at)| {
+        file.get(at..at + PAGE).is_some_and(|p| {
+            u32_of(p, 0) as usize == 0xFF00_0000 | number && u32_of(p, 4) as usize == PAGE
+        })
+    });
+    complete.then_some(pages)
+}
+
+/// Make Notes build the index of names anew when it opens the database next.
+///
+/// Its entries depend on rules of Notes about which elements can be found by
+/// which name. If the head of the index has no signature, Notes releases the
+/// index and fills a new one with all names.
+pub(crate) fn invalidate_names(image: &mut Image<'_>) -> Result<()> {
+    let id = u32_of(&image.bytes, HEADER_NAME_INDEX);
+    if id == 0 || id == NO_INDEX {
+        put_u32(&mut image.bytes, HEADER_NAME_INDEX, NO_INDEX);
+        return Ok(());
+    }
+    let mut head = None;
+    for (&offset, bucket) in &image.rrv {
+        for entry in RrvIter::new(bucket, offset)?.1 {
+            if let RrvLocation::FilePosition {
+                file_position_pages,
+            } = entry.location
+            {
+                if entry.rrv_identifier == id {
+                    let table = file_position_pages as usize * FILE_PAGE;
+                    head = page_table(&image.bytes, table).map(|p| p[HEADER_PAGE] + BODY);
+                }
+            }
+        }
+    }
+    let signature = head
+        .map(|at| &mut image.bytes[at..at + 2])
+        .filter(|s| **s == [0, 0] || NAME_HEADERS.iter().any(|h| **s == *h))
+        .ok_or_else(|| Error::Unsupported {
+            what: "index of names",
+            detail: "unknown layout".into(),
+        })?;
+    signature.fill(0);
+    Ok(())
+}
+
 /// Place of a hash value's chain in a leaf.
 fn chain(hash: u32, depth: usize) -> usize {
     CHAINS + 4 * (1 + (hash & (u32::MAX << depth)) as usize % 31)
@@ -221,30 +293,9 @@ impl IdIndex {
 
     /// Read the table of pages at `table`, if it is the one of this index.
     fn pages(file: &[u8], table: usize) -> Option<Vec<usize>> {
-        let head = file.get(table..table.checked_add(TABLE_ENTRIES)?)?;
-        let count = u32_of(head, TABLE_COUNT) as usize;
-        let capacity = u32_of(head, TABLE_CAPACITY) as usize;
-        let size = TABLE_ENTRIES.checked_add(capacity.checked_mul(TABLE_ENTRY)?)?;
-        if head[..2] != TABLE
-            || u32_of(head, TABLE_SIZE) as usize != size
-            || !(HEADER_PAGE + 1..=capacity).contains(&count)
-        {
-            return None;
-        }
-        let entries = file.get(table + TABLE_ENTRIES..table.checked_add(size)?)?;
-        let pages: Vec<usize> = entries
-            .chunks_exact(TABLE_ENTRY)
-            .take(count)
-            .map(|e| u32_of(e, 0) as usize * FILE_PAGE)
-            .collect();
-        let complete = pages.iter().enumerate().all(|(number, &at)| {
-            file.get(at..at + PAGE).is_some_and(|p| {
-                u32_of(p, 0) as usize == 0xFF00_0000 | number && u32_of(p, 4) as usize == PAGE
-            })
-        });
-        let header = pages[HEADER_PAGE] + BODY;
-        let ours = |body: &[u8]| body[..2] == HEADER && u16_of(body, HEADER_KEY_SIZE) == KEY_SIZE;
-        (complete && ours(&file[header..])).then_some(pages)
+        let pages = page_table(file, table)?;
+        let head = &file[pages[HEADER_PAGE] + BODY..];
+        (head[..2] == HEADER && u16_of(head, HEADER_KEY_SIZE) == KEY_SIZE).then_some(pages)
     }
 
     fn leaf(&self, file: &[u8], unid: &[u8]) -> Result<Leaf> {
@@ -440,6 +491,41 @@ mod tests {
     use super::*;
     use crate::template::embedded_seed_bytes;
     use nsf_core::Database;
+
+    #[test]
+    fn only_the_index_of_names_is_invalidated() {
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let mut image = Image::new(&db, None).unwrap();
+        let before = image.bytes.clone();
+        invalidate_names(&mut image).unwrap();
+        let changed = |image: &Image<'_>| -> Vec<usize> {
+            (0..before.len())
+                .filter(|&i| image.bytes[i] != before[i])
+                .collect()
+        };
+        let at = changed(&image);
+        assert_eq!(at.len(), 2);
+        assert!(NAME_HEADERS.contains(&[before[at[0]], before[at[1]]]));
+        assert!(IdIndex::locate(&image).is_ok());
+        // Once more before Notes has opened the database.
+        invalidate_names(&mut image).unwrap();
+        assert_eq!(changed(&image), at);
+
+        // Without an index, Notes has to know that one is missing.
+        put_u32(&mut image.bytes, HEADER_NAME_INDEX, 0);
+        invalidate_names(&mut image).unwrap();
+        assert_eq!(u32_of(&image.bytes, HEADER_NAME_INDEX), NO_INDEX);
+        // Never touch something else.
+        image.bytes[at[0]] = 0x55;
+        put_u32(
+            &mut image.bytes,
+            HEADER_NAME_INDEX,
+            u32_of(&before, HEADER_NAME_INDEX),
+        );
+        assert!(invalidate_names(&mut image).is_err());
+        put_u32(&mut image.bytes, HEADER_NAME_INDEX, 0xFFF2);
+        assert!(invalidate_names(&mut image).is_err());
+    }
 
     #[test]
     fn every_note_is_found_with_its_originator_id() {

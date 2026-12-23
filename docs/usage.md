@@ -111,8 +111,8 @@ before. In the library, the functions are `design_elements` and `copy_design`.
 **A scheduled agent that is switched on stays switched on in the copy.** As in Notes, an agent also takes along its
 signature, the log of its last run and the list of documents it has already processed.
 
-Notes finds a copied hidden element such as `(Lookup)` by its name with the brackets, but maybe not by `Lookup`. Running
-`nfixup` or `ncompact -c` once on the new file makes every name work.
+Notes finds the copied elements by all their names and aliases. It builds the index for this when it opens the new file
+for the first time.
 
 ### Replace forms, views and agents
 
@@ -274,9 +274,6 @@ The writer refuses with an error message what it cannot handle safely.
 - **Replaced design elements:** if several elements of one kind have the same title, they are only replaced together, and
   only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
 - **Copied folders** are empty.
-- **Names of copied elements:** the writer does not enter them in the index of names of the file. Until `nfixup` or
-  `ncompact -c` has run once, programs that use the Notes interface may not find hidden elements without their brackets,
-  or folders by the short form of a title with an alias ("A folder or view with this name already exists").
 
 The page [Verification](validation.md) shows how all this was checked. What is unknown, not checked or not implemented is
 listed under [knowledge gaps](knowledge-gaps.md).

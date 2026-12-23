@@ -244,6 +244,8 @@ Extendible hashing in pages of 4096 bytes.
   the database, so **every database opened in Notes contains a name**, even an empty one. It also holds names and aliases
   of forms, views, folders and agents, in lower case and for hidden elements without the brackets, each with note ID,
   originator ID, `$Flags` and language. Notes uses it to find elements by name; `nfixup` and `ncompact` build it anew.
+- Notes also does so when it opens a database whose index has no valid signature in its head, and releases the old pages.
+  With `FFFFFFFF` as the ID at `0x1B8` it creates and fills an index too, with 0 it creates one without the elements.
 
 ## Note header and items
 
