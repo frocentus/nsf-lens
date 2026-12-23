@@ -96,6 +96,10 @@ Further checks:
 - **Views** show the new values, no deleted documents, and the same hierarchy of responses as in a file written by Notes.
 - **Dates:** `@Year`, `@Hour`, `@Adjust`, `@Date`, comparisons, searching and sorting by date work.
 - **Rich text:** bold, italic, underlined, struck through, and sizes from 10 to 250 points appear in DXL as written.
+- **Links, pictures and tables:** the records are the ones that Notes writes for the same contents. In the DXL export of Notes
+  addresses, targets, sizes and cells are as written and the pictures are byte for byte the same, up to a JPEG of 4.6 MB and a
+  table of 255 × 64 cells. Links to documents lead to the right one. Notes can add text to these fields and rows to a
+  table; `nfixup` reports nothing, and nothing changes after `ncompact`.
 - **Removed files:** for a link between text, a field with only the link, a field of several items and files without a
   link, the remaining rich text records and `$FILE` items are the ones that Notes leaves. Notes extracts the other files and
   a replaced one unchanged, adds and removes more, and replicates the removal; `nfixup` and `ncompact` report nothing.
@@ -233,7 +237,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 159 tests pass, `clippy` has no warnings.
+- 165 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn a_link_is_appended_to_the_rich_text() {
         let (image, id) = with_document(&embedded_seed_bytes().unwrap());
-        for length in [0, 5, 6, 29_950] {
+        for length in [0, 5, 6, 30_850] {
             let long = "x".repeat(length);
             let runs = [long.as_str().into()];
             let value = FieldValue::RichText(&runs);
@@ -337,6 +337,48 @@ mod tests {
             let image = set_field(&db, id, "Body", FieldValue::RichText(&[]), None).unwrap();
             assert_eq!(files(&open(&image), id).len(), 1);
         }
+    }
+
+    #[test]
+    fn files_go_well_with_links_pictures_and_tables() {
+        use crate::{Link, LinkTarget, Picture, RichTextPart, Table};
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let mut data = include_bytes!("../templates/attachment.gif").to_vec();
+        data.resize(100_000, 1);
+        let picture = RichTextPart::Picture(Picture {
+            data: &data,
+            size: None,
+            description: "",
+        });
+        let link = RichTextPart::Link(Link {
+            target: LinkTarget::Url("https://example.com/"),
+            text: "Link",
+        });
+        let cells: [&[RichTextPart]; 2] = [&[link], &[picture]];
+        let rows = &[&cells[..], &cells[..]];
+        let table = RichTextPart::Table(Table { widths: &[], rows });
+        let parts = [link, picture, table];
+        let value = FieldValue::RichText(&parts);
+        let image = add_field(&open(&image), id, "Body", value, Some(TIME)).unwrap();
+        let before = open(&image);
+        let pictures = |db: &Database| {
+            let fields = db.rich_text(&note(db, id));
+            let found = fields.into_iter().flat_map(|f| f.attachments);
+            let images = found.filter(|a| a.kind == nsf_core::AttachmentKind::Image);
+            images.filter(|a| a.complete && a.data == data).count()
+        };
+        assert_eq!(pictures(&before), 3);
+        assert_eq!(text(&before, id), "Link\nLink\t\nLink\t\n");
+
+        let new = file("a.txt", b"eins");
+        let image = attach_file(&before, id, new, Some("Body"), Some(TIME)).unwrap();
+        let with_file = open(&image);
+        assert_eq!(text(&with_file, id), "Link\nLink\t\nLink\t\n\na.txt");
+        let image = remove_file(&with_file, id, "a.txt", Some(TIME)).unwrap();
+        let after = open(&image);
+        assert_eq!(pictures(&after), 3);
+        assert_eq!(text(&after, id), "Link\nLink\t\nLink\t\n\n");
+        assert!(files(&after, id).is_empty());
     }
 
     #[test]

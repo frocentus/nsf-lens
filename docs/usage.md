@@ -232,6 +232,26 @@ Field names that the database does not have yet are created. A typing error ther
 - Fields of type `longtext` do not appear in views.
 - Bold, italic and font size are only available through the library (`TextRun`).
 
+### Links, pictures and tables
+
+```powershell
+cargo run --release -p nsf-writer --example rich_text -- source.nsf new.nsf 8F6 Body "text=See " "url=https://example.com/|our page" "picture=logo.png" "table=Name|City;Miller|Vienna"
+```
+
+This replaces the rich text field `Body`, or adds it if the document does not have it. The parts follow each other:
+
+| Part | Result |
+|---|---|
+| `text=...` | text; a line break in it starts a new paragraph |
+| `url=<address>\|<text>` | link to an address |
+| `doc=<note ID>\|<text>` | link to a document of the same database |
+| `picture=<file>` | GIF, JPEG or PNG picture |
+| `picture=<width>x<height>\|<file>` | the same, shown in this size in pixels |
+| `table=a\|b;c\|d` | table with borders; `;` separates rows, `\|` cells |
+
+The library (`RichTextPart`) can do more: links to documents in other databases, a description for a picture, widths of the
+columns, and formatted text, links and pictures in the cells. A table is as wide as the window.
+
 ### Attach files
 
 ```powershell
@@ -308,8 +328,9 @@ The writer refuses with an error message what it cannot handle safely.
 | Documents per database | tested up to 12,210 |
 
 - **Signed and encrypted contents** cannot be changed.
-- **Rich text** is always replaced as a whole, including images and links. Images, tables, links and colors
-  cannot be written, nor can MIME contents.
+- **Rich text** is always replaced as a whole, including images and links. Colors, merged cells, tables without
+  borders or inside other tables, sections and buttons cannot be written, nor can MIME contents.
+- **Links** have an address of at most 2,000 bytes and a text of one line. **Tables** have at most 255 rows and 64 columns.
 - **Field names** must not start with `$` and can have at most 250 characters. New names can only contain
   Western European characters.
 - **Field type:** it stays the same when a field is changed. A date therefore cannot become a list of dates.

@@ -484,15 +484,66 @@ If the size does not match after unpacking, the value counts as damaged.
   style, not a paragraph.
 - FONTID: typeface, attributes (1 bold, 2 italic, 4 underlined, 8 struck through), color, size in points.
   Default in Notes: `01 00 00 0A`.
-- Notes writes records of at most 16,128 bytes and items of up to about 30,300 bytes. The items have the flags
+- Notes writes records of at most 16,128 bytes and items of up to 30,908 bytes. The items have the flags
   `000B` and are numbered in the last but one byte of the descriptor.
 - `CDPARAGRAPH` (`0x81`) starts a paragraph.
-- Tables: `0xA3` begin, `0xA4` cell (`u8` row, `u8` column), `0xA5` end.
+- Paragraph style `82 FF`: `u16` number, alignment, line spacing, space before and after, left margin, right margin
+  (0 = edge of the window), margin of the first line, number of tab stops; 20 `u16` tab stops; `u16` flags, `u32` kinds of
+  the tab stops, `u16` further flags. `83 04` with the number applies the style from here on; number 0 needs no definition.
+  Lengths are in twips (1/1440 inch).
+- Tables: `0xA3` begin, `0xA4` cell, `0xA5` end; [details](#tables).
 - Images: header `0x7D` (`u16` type, width, height; `u32` size, number of segments), segments `0x7C` (`u16`
   data size, `u16` segment size, data). Size and number of segments can both be zero although segments follow.
-  Headers with size zero and no segments are common and contain no image.
+  Headers with size zero and no segments are common and contain no image. [Details](#pictures).
 - File hotspots `0xA9` with type 4 only give a name; the bytes are in the `$FILE` object.
 - Notes does not list empty placeholder items (flag `0x0100`) as rich text.
+
+### Links
+
+Link to an address, as Notes writes it when importing DXL. `len` is the length of the address without its zero byte:
+
+| Record | Contents after the header |
+|---|---|
+| `DD 06` | `0000 ADFF`: begin of the link |
+| `7E FF` | `20 00 08 00 00 00 00 00` |
+| `F6 FF` | `u32` 0, `u32` 1, `u16` `len + 1`, 12 zeros, address, zero byte |
+| `F2 FF` | 8 zeros |
+| `AD FF` | `u16` type 11, `u32` flags `0x1008`, `u16` `len`, address, zero byte |
+| `DD 06`, `85 FF`, `D2 08`, `DE 06` | begin (`0000 85FF`), text, color (`01 00`, red, green, blue, 0), end |
+| `AE 02`, `DE 06` | end of the link (`0000 AE00`) |
+
+The flag `0x0008` stands for "no border", `0x1000` for an address.
+
+Link to a document, as `AppendDocLink` writes it: `AD FF` (type 11, no data), an empty text, `92 FF`, the text, `AE 02`. The
+record `92 FF` contains the replica ID of the database (8 bytes), the universal IDs of the view and of the document (16 bytes
+each, zero if there is none) and a comment with a zero byte. The DXL import writes `91 FF` instead, with a `u16` number and a
+comment; the number selects an entry of the same 40 bytes in the field `$Links` (`u16` count, then the entries).
+
+### Pictures
+
+An empty text, `99 00`, `7D 00`, the segments `7C 00` and another empty text.
+
+- Graphic record `99 00`: `u16` width and height to show the picture in, in twips, or 0 for its own size; 12 zeros; `u16` 1
+  if a size is given; `01 00 00 00`.
+- A segment holds up to 10,240 bytes of the file. With an odd number a zero byte follows, which the second length and the
+  length of the record include. Segments of one picture can be spread over several items.
+- Type in the header: 1 GIF, 2 JPEG, 3 bitmap. PNG has type 3 as well and a further record `52 14` after the header:
+  `u16` 4, `u32` size, `u32` number of segments, 8 zeros.
+- Description: `CA FF` after the segments, `u16` length, 6 zeros, text.
+
+### Tables
+
+A paragraph `81 02` with a style of its own, then `FB FF`, `A3 0E`, the cells and `A5 06` with 4 zeros. A new
+paragraph follows.
+
+- `FB FF`: `u32` flags (1 = width by the columns, `0x40` = as wide as the window), `u8` rows, `u8` columns, 14 zeros, two
+  colors, `01`, 11 zeros.
+- `A3 0E`: `u16` left margin, space between cells horizontally and vertically, two zeros, flags (1 = columns have shares
+  of the width, 2 = borders of version 4).
+- `A4 12`: `u8` row, `u8` column, `u16` left and right edge, `u16` share of the width in 1/28,800, `u8` borders (2 bits per
+  side), `u8` 2, `u16` borders (4 bits per side), `u8` rows and `u8` columns that the cell covers, `u16` color.
+- The contents of a cell start with `81 02` and a paragraph style whose margins lie 15 twips inside the left and 20 inside
+  the right edge. All cells of a column share it. An empty cell has an empty text.
 
 ## Attachments
 

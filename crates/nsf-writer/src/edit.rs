@@ -13,7 +13,7 @@ use crate::index::IdIndex;
 use crate::names::fold;
 use crate::pages::HEADER_USED_BUCKETS;
 use crate::record::Record;
-use crate::richtext::{encode_rich_text, TextRun};
+use crate::richtext::{encode_rich_text, RichTextPart};
 use nsf_core::{
     encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, ResolvedNote, Result,
     SuperblockCopy, SuperblockLayout, TimeEntry, Timedate, RRV_HEADER_LEN,
@@ -43,8 +43,9 @@ pub enum FieldValue<'a> {
     /// A text that is stored outside the note record. It does not count towards
     /// the 64 KB of the record, but views and searches by formula cannot use it.
     LongText(&'a str),
-    /// Rich text of any length; `\n` starts a new paragraph.
-    RichText(&'a [TextRun<'a>]),
+    /// Rich text of any length: text, links, pictures and tables. `\n` starts a
+    /// new paragraph.
+    RichText(&'a [RichTextPart<'a>]),
 }
 
 /// A value as it is stored, without type words.
@@ -191,11 +192,11 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded
         }
         FieldValue::Time(time) => (FieldKind::Time, encode_time(field, time)?.to_vec()),
         FieldValue::TimeList(entries) => (FieldKind::TimeRange, encode_time_list(field, entries)?),
-        FieldValue::RichText(runs) => {
+        FieldValue::RichText(parts) => {
             return Ok(Encoded {
                 kind: FieldKind::RichText,
                 summary: Some(false),
-                values: encode_rich_text(field, runs)?,
+                values: encode_rich_text(field, parts)?,
             })
         }
     };
@@ -992,7 +993,7 @@ mod tests {
         let before = used(&db);
         let long = "Größe ".repeat(500);
         let (medium, rich) = ("m".repeat(300), "ab\nc ".repeat(20_000));
-        let run = |text| [crate::TextRun::from(text)];
+        let run = |text| [crate::RichTextPart::from(text)];
         let (empty_runs, runs) = (run(""), run(rich.as_str()));
         // Object pages in use after each step.
         for (field, value, expected, pages) in [

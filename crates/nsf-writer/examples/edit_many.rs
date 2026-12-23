@@ -24,7 +24,7 @@ use std::io::Write as _;
 use nsf_core::{Database, NoteClass};
 use nsf_writer::{
     add_field, attach_file, create_document, create_response, delete_document, edit::now,
-    set_field, FieldValue, NewFile, TextRun, TextStyle, TimeEntry,
+    set_field, FieldValue, NewFile, RichTextPart, TextRun, TextStyle, TimeEntry,
 };
 use sha1::{Digest, Sha1};
 
@@ -105,9 +105,10 @@ impl Rich {
         }
     }
 
-    fn runs(&self) -> Vec<TextRun<'_>> {
+    fn runs(&self) -> Vec<RichTextPart<'_>> {
         let runs = self.texts.iter().zip(&self.styles);
-        runs.map(|(text, &style)| TextRun { text, style }).collect()
+        runs.map(|(text, &style)| TextRun { text, style }.into())
+            .collect()
     }
 
     fn expected(&self) -> String {
