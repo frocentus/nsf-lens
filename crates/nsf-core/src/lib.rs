@@ -17,6 +17,7 @@ mod cx;
 mod database;
 mod error;
 mod header;
+mod html;
 mod item;
 mod lmbcs;
 mod lmbcs_tables;
@@ -44,6 +45,7 @@ pub use database::{
 };
 pub use error::{Error, Result};
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
+pub use html::{escape_html, RichTextHtml, RICH_TEXT_CSS};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
     ItemWalk, ItemWalkStop, NoteItem, Rfc822Value, UnreachedReason, ITEM_COMPRESSED,

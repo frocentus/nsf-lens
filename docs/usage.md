@@ -18,11 +18,12 @@ the [README](../README.md).
 | `show <file> <note-id>` | show the fields and rich text of a note |
 | `fields <file>` | all field names of the database |
 | `export <file>` | write documents as JSON |
+| `html <file> <folder>` | write documents as pages for the browser |
 | `attachments <file>` | list or save attached files |
 | `images <file>` | list or save images from rich text |
 | `mime <file>` | list or save the parts of MIME mails |
 
-`nsf-lens <command> --help` shows all options. All commands except `fields` and `export` accept
+`nsf-lens <command> --help` shows all options. All commands except `fields`, `export` and `html` accept
 `--json`; `export` always writes JSON.
 
 **Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
@@ -56,6 +57,26 @@ Rich text is listed per field under the key `rich_text`. Its `links` have the `t
 | `url` | `url` |
 | `notes` | `database` (replica ID), `view` and `document` (universal IDs); missing ones are `null` |
 | `unknown` | none; the target is computed or not in the note |
+
+### Write HTML pages
+
+```powershell
+nsf-lens html database.nsf pages
+nsf-lens html database.nsf page --note 0x8FA
+```
+
+This writes a page `<note-id>.html` for each document that is not deleted and not in the trash, and an overview
+`index.html`. The folder must be new or empty. `--note` writes only the page of this note.
+
+- A page shows the rich text with its fonts, colors, lists, tables, sections, pictures and links, the text of a mail, the
+  names of the attached files, and below that the other fields. Fields whose name starts with `$` are left out.
+- Links between the documents of the database lead to their pages. Links to other documents open the Notes client.
+- The pages need no other files. They run no scripts and load nothing from the internet. HTML that comes from the
+  database, for example a mail, is shown in a closed frame; pictures of mails are missing there.
+- Paragraphs that Notes hides when reading are in the page but not visible. Paragraphs that a formula hides are shown.
+- If something cannot be read, the page says so, and the command ends with an error. Encrypted fields are named in the page.
+
+In the library, the function is `Database::rich_text_html`.
 
 ### Save attachments, images and MIME parts
 
@@ -311,9 +332,10 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Encryption:** encrypted attachments and MIME parts are reported as such but not read. For an encrypted database,
   `inspect` and `check` show `OPAQUE_OR_ENCRYPTED`, and the commands that read notes end with an error. A badly damaged
   database looks the same. `fields` works for encrypted databases too.
-- **Rich text:** text, images, links and links to files are returned. Text styles, sections, buttons and old Notes
-  bitmaps are not evaluated. Links in MIME contents and the
-  entries of bookmark databases are not listed.
+- **Rich text:** `show` and `export` return text, images, links and links to files. Fonts, paragraphs, tables and
+  sections are only in the output of `html`. It shows the names of buttons and a note in place of computed text and old
+  Notes bitmaps. The tabs of a table are placed below each other. Tab stops and gradients are left out.
+- **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** only appear as a marker, not as source text.
 - **Notes logic:** forms, views, access rights and signatures are not evaluated. Whoever can read the file
   therefore also sees documents with reader fields.

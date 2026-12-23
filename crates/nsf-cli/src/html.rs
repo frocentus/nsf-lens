@@ -1,0 +1,277 @@
+//! `nsf-lens html`: documents as pages for the browser, with an overview.
+//!
+//! Everything comes from the database and is untrusted: text is escaped, scripts
+//! and requests to other computers are forbidden by the header of each page, and
+//! HTML mails are shown in a frame without any rights.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use nsf_core::{
+    escape_html, Database, FieldKind, ItemWalkStop, LinkTarget, ResolvedNote, UnreachedReason,
+    ITEM_SEALED, RICH_TEXT_CSS,
+};
+
+use crate::attachments::{self, message_text};
+
+const CSS: &str = "\
+body{font:10pt Helvetica,Arial,sans-serif;max-width:60em;margin:2em auto;padding:0 1em}\
+h1{font-size:16pt}h2{font-size:11pt;color:#555}\
+.info td,.info th{text-align:left;vertical-align:top;padding:2px 12px 2px 0}\
+.info td{white-space:pre-wrap;overflow-wrap:anywhere}.info .date{white-space:nowrap}\
+.warning{color:#a00000}pre{white-space:pre-wrap}\
+iframe{width:100%;height:80vh;border:1px solid #ccc}";
+
+const POLICY: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; \
+     form-action 'none'; base-uri 'none'";
+
+/// What was written.
+#[derive(Debug, Default)]
+pub struct Summary {
+    pub pages: usize,
+    /// Pages of documents that could not be read completely.
+    pub incomplete: usize,
+}
+
+/// Write the documents, or only the note `only`, to a new or empty directory.
+pub fn write_pages(db: &Database, only: Option<u32>, dir: &Path) -> Result<Summary, String> {
+    let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
+    let chosen = |n: &&ResolvedNote| match only {
+        Some(id) => n.rrv_identifier == id,
+        None => {
+            n.header.note_class.is_document() && !n.header.is_likely_deletion_stub() && !n.in_trash
+        }
+    };
+    let notes: Vec<&ResolvedNote> = notes.iter().filter(chosen).collect();
+    if let (Some(id), true) = (only, notes.is_empty()) {
+        return Err(format!("no note 0x{id:X}"));
+    }
+    attachments::prepare_target(dir)?;
+
+    let database = db.header().database_id.notes_hex_id();
+    let files: HashMap<String, String> = notes
+        .iter()
+        .map(|n| (n.header.unid_hex(), file_name(n)))
+        .collect();
+    let resolve = |target: &LinkTarget| match target {
+        LinkTarget::Notes {
+            database: found,
+            document: Some(document),
+            ..
+        } if found.as_ref().map_or(true, |d| *d == database) => files.get(document).cloned(),
+        _ => None,
+    };
+    let mut summary = Summary::default();
+    let mut rows = String::new();
+    for note in notes {
+        let page = Page::read(db, note, &resolve)?;
+        write(&dir.join(file_name(note)), &page.html)?;
+        summary.pages += 1;
+        summary.incomplete += usize::from(page.incomplete);
+        let _ = writeln!(
+            rows,
+            "<tr><td><a href=\"{}\">{}</a></td><td>{}</td><td class=\"date\">{}</td></tr>",
+            file_name(note),
+            escape_html(&page.title),
+            escape_html(&page.form),
+            escape_html(&page.modified),
+        );
+    }
+    if only.is_none() {
+        let head = "<tr><th>Document</th><th>Form</th><th>Modified</th></tr>";
+        let body = format!("<table class=\"info\">\n{head}\n{rows}</table>\n");
+        write(&dir.join("index.html"), &frame("Documents", &body))?;
+    }
+    Ok(summary)
+}
+
+/// Date and time without seconds and time zone.
+fn minute(iso: &str) -> String {
+    iso.chars().take(16).collect::<String>().replace('T', " ")
+}
+
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn file_name(note: &ResolvedNote) -> String {
+    format!("{:X}.html", note.rrv_identifier)
+}
+
+/// HTML from the database in a frame that may not run scripts, load anything
+/// or lead the page elsewhere. The policy of the page also applies inside.
+fn closed_frame(source: &str) -> String {
+    format!(
+        "<iframe sandbox srcdoc=\"{}\"></iframe>",
+        escape_html(source)
+    )
+}
+
+/// A complete page. `title` is plain text, `body` is HTML.
+fn frame(title: &str, body: &str) -> String {
+    let title = escape_html(title);
+    format!(
+        "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{POLICY}\">\n\
+         <meta name=\"referrer\" content=\"no-referrer\">\n\
+         <title>{title}</title>\n<style>{CSS}{RICH_TEXT_CSS}</style>\n</head>\n\
+         <body>\n<h1>{title}</h1>\n{body}</body>\n</html>\n"
+    )
+}
+
+struct Page {
+    title: String,
+    form: String,
+    modified: String,
+    html: String,
+    incomplete: bool,
+}
+
+impl Page {
+    fn read(
+        db: &Database,
+        note: &ResolvedNote,
+        resolve: &dyn Fn(&LinkTarget) -> Option<String>,
+    ) -> Result<Self, String> {
+        let names = db.bucket_descriptor_block().map_err(|e| e.to_string())?;
+        let names = names.ok_or("database has no readable BDB")?;
+        let mut fields: Vec<(String, String)> = Vec::new();
+        // Long HTML is divided into several items.
+        let mut sources: Vec<(String, String)> = Vec::new();
+        let walk = db.note_items_walk(note);
+        let unread = walk.unreached.iter();
+        let unread = unread.filter(|u| u.reason == UnreachedReason::Unexplained);
+        let mut incomplete = walk.stop != ItemWalkStop::Complete || unread.count() > 0;
+        let mut sealed = BTreeSet::new();
+        for item in &walk.items {
+            let kind = names.field_kind(item.name_id);
+            let is_value = matches!(
+                item.effective_kind(kind),
+                FieldKind::Text
+                    | FieldKind::TextList
+                    | FieldKind::Number
+                    | FieldKind::Time
+                    | FieldKind::TimeRange
+                    | FieldKind::Rfc822Text
+            );
+            let name = names.name(item.name_id).unwrap_or_default();
+            if name.starts_with('$') {
+                continue;
+            }
+            if item.type_flags & ITEM_SEALED != 0 {
+                sealed.insert(name.to_owned());
+                continue;
+            }
+            incomplete |= item.is_damaged();
+            if item.effective_kind(kind) == FieldKind::Html {
+                let value = item.render(kind);
+                match sources.iter_mut().find(|s| s.0 == name) {
+                    Some((_, text)) => text.push_str(&value),
+                    None => sources.push((name.to_owned(), value)),
+                }
+            }
+            if is_value {
+                fields.push((name.to_owned(), item.render(kind)));
+            }
+        }
+        let find = |wanted: &str| {
+            let mut found = fields.iter().filter(|f| f.0.eq_ignore_ascii_case(wanted));
+            let value = found.find_map(|f| f.1.lines().next().map(str::trim));
+            value.filter(|v| !v.is_empty()).map(str::to_owned)
+        };
+        let id = format!("Document {:X}", note.rrv_identifier);
+        let title = ["Subject", "Title", "Name"].iter().find_map(|n| find(n));
+        let title = title.unwrap_or(id);
+        let form = find("Form").unwrap_or_default();
+
+        let mut body = String::new();
+        if incomplete {
+            body.push_str("<p class=\"warning\">Some fields could not be read.</p>\n");
+        }
+        if !sealed.is_empty() {
+            let names = Vec::from_iter(sealed).join(", ");
+            let names = escape_html(&names);
+            let _ = writeln!(body, "<p class=\"warning\">Encrypted fields: {names}</p>");
+        }
+        let rich = db.rich_text_html(note, resolve);
+        let shown = rich.iter().filter(|f| !f.item_name.starts_with('$'));
+        for field in shown {
+            let _ = writeln!(body, "<h2>{}</h2>", escape_html(&field.item_name));
+            if field.unread_bytes > 0 {
+                incomplete = true;
+                let _ = writeln!(
+                    body,
+                    "<p class=\"warning\">This field is damaged, {} bytes could not be read.</p>",
+                    field.unread_bytes
+                );
+            }
+            let _ = writeln!(body, "<div class=\"rt\">\n{}</div>", field.html);
+        }
+        for (name, source) in &sources {
+            let _ = writeln!(
+                body,
+                "<h2>{}</h2>\n{}",
+                escape_html(name),
+                closed_frame(source)
+            );
+        }
+        let mime = db.mime_content(note);
+        if let Some((kind, text)) = message_text(db, &mime.entities) {
+            body.push_str("<h2>Message</h2>\n");
+            let _ = match kind.as_str() {
+                "text/html" => writeln!(body, "{}", closed_frame(&text)),
+                _ => writeln!(body, "<pre>{}</pre>", escape_html(&text)),
+            };
+        }
+        if !mime.unreadable.is_empty() {
+            incomplete = true;
+            body.push_str("<p class=\"warning\">A part of the message could not be read.</p>\n");
+        }
+        let files = db.file_objects(note);
+        if !files.is_empty() {
+            body.push_str("<h2>Attached files</h2>\n<ul>\n");
+            for file in files {
+                let name = escape_html(&file.name);
+                let _ = writeln!(body, "<li>{name} ({} bytes)</li>", file.size);
+            }
+            body.push_str("</ul>\n");
+        }
+        body.push_str("<details><summary>Fields</summary>\n<table class=\"info\">\n");
+        for (name, value) in &fields {
+            let (name, value) = (escape_html(name), escape_html(value));
+            let _ = writeln!(body, "<tr><th>{name}</th><td>{value}</td></tr>");
+        }
+        body.push_str("</table>\n</details>\n");
+        Ok(Self {
+            html: frame(&title, &body),
+            title,
+            form,
+            modified: minute(&note.header.modification_time.iso8601().unwrap_or_default()),
+            incomplete,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_html_stays_in_its_frame() {
+        let frame = closed_frame("</iframe><script>\"x\"</script>");
+        assert_eq!(
+            frame,
+            "<iframe sandbox srcdoc=\"&lt;/iframe&gt;&lt;script&gt;&quot;x&quot;\
+             &lt;/script&gt;\"></iframe>"
+        );
+    }
+
+    #[test]
+    fn a_page_has_a_policy_and_an_escaped_title() {
+        let page = frame("</title><script>", "<p>x</p>\n");
+        assert!(page.contains("<title>&lt;/title&gt;&lt;script&gt;</title>"));
+        assert!(page.contains("content=\"default-src 'none';"));
+        assert!(!page.contains("<script"));
+    }
+}

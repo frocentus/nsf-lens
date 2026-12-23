@@ -12,6 +12,7 @@ written in Rust and consists of a command line program and two libraries. One of
 
 - List documents and design elements, show fields
 - Print rich text and MIME mails as text, with the targets of links
+- Write documents as HTML pages, with fonts, colors, lists, tables, pictures and links
 - Save attachments, images and MIME parts
 - Export documents as JSON
 
@@ -73,6 +74,12 @@ nsf-lens export database.nsf --output documents.json
 
 ```powershell
 nsf-lens attachments database.nsf --extract attachments
+```
+
+Write all documents as pages for the browser, then open `pages\index.html`:
+
+```powershell
+nsf-lens html database.nsf pages
 ```
 
 Create an empty database, and a document in it. The result is in `new.nsf`, the source stays unchanged:

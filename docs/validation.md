@@ -37,10 +37,19 @@ The databases are not part of the repository. This page only contains counts.
 | rich text items, all records byte by byte | 10,376 of 10,376 |
 | images (compared with DXL) | 2,823 of 2,823 |
 | links, target and text (compared with DXL) | 2,437 of 2,437 |
+| documents as HTML, text and font of each character | 1,126 of 1,126 |
 
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
 - The text of 913 rich text items differs from Notes in spaces and line breaks only. They belong to fields with tables,
   which Notes pads with additional tabs and line breaks.
+- The HTML was compared with the one that Notes creates (`HTMLConvertItem`), for the help of the client and of Designer:
+  1,489,419 characters, 4,892 table cells and 2,410 list entries. One empty list entry is missing in the HTML of Notes.
+  Bold, italic, underlined, Courier and the color agree for every character outside of links. Notes additionally makes
+  links of addresses in the text. Sizes were not compared, because Notes only uses seven steps.
+- Lists of all kinds, merged and colored cells, nested tables, sections, pop-ups, lines, marked text and exact colors were
+  compared with the HTML or DXL of Notes in 16 documents made for it. Notes shows sections, tabs and boxes to check
+  differently in its HTML.
+- All 3,248 links between the pages of the client help lead to a page that exists.
 - Another 513 images are in items that the DXL comparison does not cover. Their records are byte-identical with Notes.
 - Known contents: 51 attached files from 0 bytes to 3 MB, 32 MIME parts, 20 mail texts in three character sets and ten rich
   text documents, also with compressed items, are read exactly as they were put in.
@@ -238,7 +247,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 167 tests pass, `clippy` has no warnings.
+- 181 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

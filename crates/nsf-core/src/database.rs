@@ -22,7 +22,9 @@ use crate::superblock::{
     select_freshest, swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock,
     SuperblockCopy, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_HEADER_LEN,
 };
-use crate::{Error, FieldKind, MimeKind, MimeSource, Result, RichText};
+use crate::{
+    html, Error, FieldKind, LinkTarget, MimeKind, MimeSource, Result, RichText, RichTextHtml,
+};
 
 /// Raw summary bucket descriptors are 14 bytes: u32 file position + u64
 /// timestamp-shaped time + two free-byte counters. Only the first u32 is used.
@@ -51,6 +53,32 @@ pub struct Database {
     file_positions: OnceLock<BTreeMap<u32, u64>>,
     /// File offsets of the non-summary buckets in the order of their numbers.
     non_summary_buckets: Vec<u64>,
+}
+
+/// The items of a note that make up its rich text.
+#[derive(Default)]
+struct NoteRichText<'a> {
+    fields: Vec<RichTextParts<'a>>,
+    links: Vec<LinkTarget>,
+    form_links: Vec<LinkTarget>,
+}
+
+impl NoteRichText<'_> {
+    /// The targets that the links in this field refer to by number. The
+    /// contents of forms and pages have a list of their own.
+    fn targets(&self, field: &str) -> &[LinkTarget] {
+        match field.eq_ignore_ascii_case("$Body") {
+            true => &self.form_links,
+            false => &self.links,
+        }
+    }
+}
+
+struct RichTextParts<'a> {
+    name: &'a str,
+    values: Vec<&'a [u8]>,
+    /// Size of the items that are damaged.
+    damaged: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -1276,47 +1304,101 @@ impl Database {
 
     /// The rich text fields of a note in item order. Encrypted items are left out.
     pub fn rich_text(&self, note: &ResolvedNote) -> Vec<RichText> {
+        self.with_rich_text(note, |parts| {
+            let read = |field: &RichTextParts<'_>| {
+                let targets = parts.targets(field.name);
+                let mut out = parse_with_links(field.name, &field.values, targets);
+                out.unread_bytes += field.damaged;
+                out
+            };
+            parts.fields.iter().map(read).collect()
+        })
+    }
+
+    /// The rich text fields of a note as HTML, to be shown with
+    /// [`crate::RICH_TEXT_CSS`] inside of an element of the class `rt`.
+    ///
+    /// `resolve` can give the address to use for a link. Without one, links to
+    /// notes get an address that opens them in the Notes client. Formulas are
+    /// not evaluated, and the font table `$Fonts` is not returned as a field.
+    pub fn rich_text_html(
+        &self,
+        note: &ResolvedNote,
+        resolve: &dyn Fn(&LinkTarget) -> Option<String>,
+    ) -> Vec<RichTextHtml> {
+        self.with_rich_text(note, |parts| {
+            let is_fonts = |f: &&RichTextParts<'_>| f.name.eq_ignore_ascii_case("$Fonts");
+            let fonts = parts.fields.iter().find(is_fonts);
+            let fonts = fonts.and_then(|f| f.values.first());
+            let fonts = fonts.map(|value| html::font_names(value));
+            let fonts = fonts.unwrap_or_default();
+            let render = |field: &RichTextParts<'_>| {
+                let context = html::Context {
+                    targets: parts.targets(field.name),
+                    fonts: &fonts,
+                    resolve,
+                };
+                let (html, unread) = html::render(&field.values, &context);
+                RichTextHtml {
+                    item_name: field.name.to_owned(),
+                    html,
+                    unread_bytes: unread + field.damaged,
+                }
+            };
+            let fields = parts.fields.iter().filter(|f| !is_fonts(f));
+            fields.map(render).collect()
+        })
+    }
+
+    /// Call `read` with the items that make up the rich text of a note.
+    fn with_rich_text<T>(
+        &self,
+        note: &ResolvedNote,
+        read: impl FnOnce(&NoteRichText<'_>) -> Vec<T>,
+    ) -> Vec<T> {
         let Ok(Some(bdb)) = self.bucket_descriptor_block() else {
             return Vec::new();
         };
         let items = self.note_items_walk(note).items;
-        let mut fields: Vec<(u16, Vec<&[u8]>)> = Vec::new();
+        let mut out = NoteRichText::default();
+        let mut numbers: Vec<u16> = Vec::new();
         for item in &items {
-            if item.effective_kind(bdb.field_kind(item.name_id)) != FieldKind::RichText
-                || item.type_flags & (ITEM_SEALED | ITEM_PLACEHOLDER) != 0
-            {
+            if item.type_flags & (ITEM_SEALED | ITEM_PLACEHOLDER) != 0 {
                 continue;
             }
-            match fields.iter_mut().find(|(id, _)| *id == item.name_id) {
-                Some((_, values)) => values.push(item.data()),
-                None => fields.push((item.name_id, vec![item.data()])),
+            let name = bdb.name(item.name_id).unwrap_or_default();
+            match item.effective_kind(bdb.field_kind(item.name_id)) {
+                FieldKind::RichText => {}
+                FieldKind::NoteLinkList => {
+                    let list = match name {
+                        n if n.eq_ignore_ascii_case("$Links") => &mut out.links,
+                        n if n.eq_ignore_ascii_case("$FormLinks") => &mut out.form_links,
+                        _ => continue,
+                    };
+                    if list.is_empty() {
+                        *list = parse_link_list(item.data());
+                    }
+                    continue;
+                }
+                _ => continue,
+            }
+            let place = numbers.iter().position(|&n| n == item.name_id);
+            let place = place.unwrap_or_else(|| {
+                numbers.push(item.name_id);
+                out.fields.push(RichTextParts {
+                    name,
+                    values: Vec::new(),
+                    damaged: 0,
+                });
+                numbers.len() - 1
+            });
+            let field = &mut out.fields[place];
+            field.values.push(item.data());
+            if item.is_damaged() {
+                field.damaged += item.value.len();
             }
         }
-        let targets = |list: &str| {
-            let named = |item: &&crate::NoteItem<'_>| {
-                let name = bdb.name(item.name_id);
-                item.effective_kind(bdb.field_kind(item.name_id)) == FieldKind::NoteLinkList
-                    && item.type_flags & (ITEM_SEALED | ITEM_PLACEHOLDER) == 0
-                    && name.is_some_and(|name| name.eq_ignore_ascii_case(list))
-            };
-            let item = items.iter().find(named);
-            item.map_or_else(Vec::new, |item| parse_link_list(item.data()))
-        };
-        fields
-            .iter()
-            .map(|(id, values)| {
-                let name = bdb.name(*id).unwrap_or_default();
-                // The contents of forms and pages have a list of their own.
-                let list = match name.eq_ignore_ascii_case("$Body") {
-                    true => "$FormLinks",
-                    false => "$Links",
-                };
-                let mut field = parse_with_links(name, values, &targets(list));
-                let damaged = items.iter().filter(|i| i.name_id == *id && i.is_damaged());
-                field.unread_bytes += damaged.map(|i| i.value.len()).sum::<usize>();
-                field
-            })
-            .collect()
+        read(&out)
     }
 
     /// The files attached to a note, from its `$FILE` items. A `$FILE` item

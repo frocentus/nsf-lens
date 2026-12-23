@@ -356,7 +356,7 @@ impl Hotspot {
 }
 
 /// The target in the record in front of a hotspot.
-fn href_target(body: &[u8], targets: &[LinkTarget]) -> Option<LinkTarget> {
+pub(crate) fn href_target(body: &[u8], targets: &[LinkTarget]) -> Option<LinkTarget> {
     // Formulas and embedded IDs have flags.
     if body.len() < HREF_HEADER_LEN || u16_at(body, 0) != 0 {
         return None;
@@ -378,7 +378,7 @@ fn href_target(body: &[u8], targets: &[LinkTarget]) -> Option<LinkTarget> {
 }
 
 /// The link that starts with this hotspot, still without text.
-fn begin_link(body: &[u8], href: Option<LinkTarget>) -> Option<Link> {
+pub(crate) fn begin_link(body: &[u8], href: Option<LinkTarget>) -> Option<Link> {
     if body.len() < 8 || u16_at(body, 0) != HOTSPOT_TYPE_LINK {
         return None;
     }
@@ -399,7 +399,7 @@ fn begin_link(body: &[u8], href: Option<LinkTarget>) -> Option<Link> {
 }
 
 /// A record that links to a note, a view or a database.
-fn note_link(record: &CdRecord<'_>, targets: &[LinkTarget]) -> Option<Link> {
+pub(crate) fn note_link(record: &CdRecord<'_>, targets: &[LinkTarget]) -> Option<Link> {
     let (target, rest) = match record.signature {
         SIG_LINK_NUMBER if record.body.len() >= 2 => {
             let target = targets.get(usize::from(u16_at(record.body, 0)));
@@ -434,7 +434,7 @@ fn hotspot_file_name(body: &[u8]) -> Option<String> {
     (!unique.is_empty()).then(|| decode_lmbcs(unique))
 }
 
-fn image_ext(declared: u16, data: &[u8]) -> &'static str {
+pub(crate) fn image_ext(declared: u16, data: &[u8]) -> &'static str {
     const SIGS: &[(&[u8], &str)] = &[
         (&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A], "png"),
         (&[0xFF, 0xD8, 0xFF], "jpg"),

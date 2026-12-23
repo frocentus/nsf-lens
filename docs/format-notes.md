@@ -482,21 +482,53 @@ If the size does not match after unpacking, the value counts as damaged.
   `[sig:u8][len:u8]` (2 bytes). `len` includes the header; records are aligned to even boundaries.
 - `CDTEXT` (`0x85`): 4-byte FONTID, then LMBCS. NUL stands for a line break. A record is a run of text in one
   style, not a paragraph.
-- FONTID: typeface, attributes (1 bold, 2 italic, 4 underlined, 8 struck through), color, size in points.
-  Default in Notes: `01 00 00 0A`.
+- FONTID: typeface, attributes (1 bold, 2 italic, 4 underlined, 8 struck through, `0x10` superscript, `0x20`
+  subscript), color, size in points. Default in Notes: `01 00 00 0A`. [Details](#fonts-and-colors).
 - Notes writes records of at most 16,128 bytes and items of up to 30,908 bytes. The items have the flags
   `000B` and are numbered in the last but one byte of the descriptor.
 - `CDPARAGRAPH` (`0x81`) starts a paragraph.
 - Paragraph style `82 FF`: `u16` number, alignment, line spacing, space before and after, left margin, right margin
   (0 = edge of the window), margin of the first line, number of tab stops; 20 `u16` tab stops; `u16` flags, `u32` kinds of
   the tab stops, `u16` further flags. `83 04` with the number applies the style from here on; number 0 needs no definition.
-  Lengths are in twips (1/1440 inch).
+  Lengths are in twips (1/1440 inch). [Details](#paragraphs-and-lists).
 - Tables: `0xA3` begin, `0xA4` cell, `0xA5` end; [details](#tables).
 - Images: header `0x7D` (`u16` type, width, height; `u32` size, number of segments), segments `0x7C` (`u16`
   data size, `u16` segment size, data). Size and number of segments can both be zero although segments follow.
   Headers with size zero and no segments are common and contain no image. [Details](#pictures).
 - File hotspots `0xA9` with type 4 only give a name; the bytes are in the `$FILE` object.
 - Notes does not list empty placeholder items (flag `0x0100`) as rich text.
+
+### Fonts and colors
+
+- Typefaces: 0 Times, 1 Helvetica, 4 Courier. From 5 on, the number is looked up in the field `$Fonts`: record `8B FF`,
+  `u16` count, then 34 bytes each: number, family, name filled up with zeros.
+- Colors by number: 0 black, 1 white, 2 red, 3 green, 4 blue, 5 magenta, 6 yellow, 7 cyan, 8 to 13 the same from red on but
+  dark, 14 gray, 15 light gray.
+- Exact color: `D2 08` after the text it belongs to: `u16` flags, red, green, blue, 0. Flags: 1 = color given, 4 = none,
+  8 = color of the system; `0x8000`, `0x4000` and `0x2000` mark the text in yellow, pink or blue.
+
+### Paragraphs and lists
+
+- Alignment: 0 left, 1 right, 2 justified, 3 centered, 4 without line breaks. Line spacing: 0 single, 1 one and a half,
+  2 double. Space before and after is counted in half lines.
+- A left margin of 1,440 stands for no indentation. In a table, margins count from the left edge of the cell.
+- Flags: 1 new page, `0x0010` hidden when reading, `0x0020` when editing, `0x0040` when printing, `0x0400` bullets,
+  `0x0800` hidden by a formula (record `BB FF`), `0x1000` numbers, `0x2000` hidden in the preview, `0x8000` hidden in Notes.
+- Further flags: 1 hidden in the browser, 8 margins in percent. Together with bullets: 2 box with a check mark, `0x2000`
+  empty box, `0x0800` circle, `0x1000` square. Together with numbers: `0x1800` A, `0x1802` a, `0x0802` I, `0x1002` i.
+- Numbers go on at the same indentation, also over deeper paragraphs and with another kind of number. Any other
+  paragraph that is not indented further makes them start at 1 again. The numbers are not stored.
+
+### Sections, pop-ups and lines
+
+- Section: `AD FF` with type 12, title `AC FF` (`u32` flags, 2 = expanded; FONTID; with the flag `0x04000000` a `u16`
+  color; title with a zero byte), the contents, `AE 02`. Sections can be nested.
+- Pop-up: `A9 FF` with type 22 or 1 and the text to show, the visible text, `AA 02`. With the flag `0x0010` or
+  `0x00040000` it is a formula.
+- Button: `A9 FF` with type 3, record `AB FF` with the label from offset 12 of its contents on, `AA 02`.
+- Anchor: `CB FF`, `u16` length, `u32` 0, name. A link to it has the address `#name`.
+- Line: `C9 FF`, `u32` flags (1 = has a color, 2 = gradient, 4 = width in percent, 8 = no shadow), `u16` width and height in
+  twips. The exact color follows in `D2 08`.
 
 ### Links
 
@@ -548,6 +580,14 @@ paragraph follows.
   side), `u8` 2, `u16` borders (4 bits per side), `u8` rows and `u8` columns that the cell covers, `u16` color.
 - The contents of a cell start with `81 02` and a paragraph style whose margins lie 15 twips inside the left and 20 inside
   the right edge. All cells of a column share it. An empty cell has an empty text.
+- Flags of a cell, the second `u8` after the share: 1 = has a color, 2 = 4 bits per side for the borders, 4 and 8 = covered
+  by a merged cell, `0x20` = contents in the middle, `0x80` = at the bottom. The borders are in the order left, right,
+  top, bottom.
+- The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns.
+- The exact color of a cell, `D3 08`, follows its contents and is structured like `D2 08`. `FB FF` has the color of the
+  borders at offset 28 of its contents, which applies with the flag `0x20`.
+- Label of a row, or of a tab: `E3 FF`, 128 bytes with the text.
+- A table inside of a table has the records `CF`, `D0` and `D1` instead of `A3`, `A4` and `A5`.
 
 ## Attachments
 

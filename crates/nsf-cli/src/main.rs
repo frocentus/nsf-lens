@@ -10,6 +10,7 @@ use attachments::Selection;
 
 mod attachments;
 mod export;
+mod html;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -75,6 +76,18 @@ enum Command {
         /// Include design notes, special notes and likely deletion stubs.
         #[arg(long)]
         all_notes: bool,
+    },
+    /// Write documents as HTML pages, with an overview in index.html.
+    ///
+    /// Contains rich text with its pictures, links and tables, and the message
+    /// text of mails. Attached files are only listed.
+    Html {
+        path: PathBuf,
+        /// Directory for the pages. It must be new or empty.
+        output: PathBuf,
+        /// Only this note: RRV identifier, decimal or 0x-prefixed hex.
+        #[arg(long)]
+        note: Option<String>,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -543,6 +556,21 @@ fn run(cli: Cli) -> Result<(), String> {
             } else {
                 print_json(&export)
             }
+        }
+        Command::Html { path, output, note } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let note = note.as_deref().map(parse_id).transpose()?;
+            let summary = html::write_pages(&db, note, &output)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("wrote {} page(s) to {}", summary.pages, output.display());
+            if summary.incomplete > 0 {
+                return Err(format!(
+                    "{} of them could not be read completely",
+                    summary.incomplete
+                ));
+            }
+            Ok(())
         }
         Command::Mime {
             path,

@@ -239,7 +239,7 @@ pub fn printable(name: &str) -> String {
         .collect()
 }
 
-fn prepare_target(dir: &Path) -> Result<(), String> {
+pub fn prepare_target(dir: &Path) -> Result<(), String> {
     let error = |e| format!("cannot use {}: {e}", dir.display());
     fs::create_dir_all(dir).map_err(error)?;
     if fs::read_dir(dir).map_err(error)?.next().is_some() {
