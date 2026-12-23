@@ -537,7 +537,8 @@ impl Database {
             .clone()
     }
 
-    fn cached_bdb(&self) -> Option<&Bdb> {
+    /// The same without a copy.
+    pub(crate) fn cached_bdb(&self) -> Option<&Bdb> {
         self.bdb_cache
             .get_or_init(|| self.load_bucket_descriptor_block())
             .as_ref()
@@ -1467,6 +1468,14 @@ impl Database {
         let size = u32::from_le_bytes([header[2], header[3], header[4], header[5]]) as usize;
         let known = header[..2] == [0x1B, 0x00] && size >= header.len();
         record.get(..size).filter(|_| known)
+    }
+
+    /// What an object holds, without the header of its record, which has two
+    /// formats.
+    pub(crate) fn object_content(&self, identifier: u32) -> Option<&[u8]> {
+        let offset = *self.file_positions().get(&identifier)?;
+        let record = self.bytes.get(usize::try_from(offset).ok()?..)?;
+        crate::attachment::object_content(record).ok()
     }
 
     /// The bytes of an attached file, decompressed. Returned only when the

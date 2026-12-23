@@ -1,10 +1,16 @@
-//! The `views` and `view` commands: rows from the stored index of a view.
+//! The `views` and `view` commands: rows from the stored index of a view, or
+//! calculated ones.
 
-use nsf_core::{Database, FieldKind, NoteClass, ResolvedNote, ViewEntry, ViewIndex, ViewValue};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use nsf_core::{
+    Database, FieldKind, Locale, NoteClass, ResolvedNote, Settings, Timedate, ViewColumn,
+    ViewEntry, ViewIndex, ViewValue,
+};
 use serde_json::{json, Value};
 
 use crate::attachments::printable;
-use crate::{export, field_value, fmt_time, parse_id, time_json};
+use crate::{export, field_value, fmt_time, parse_id, time_json, Calculation, Region};
 
 /// A view or folder and what is known about its index.
 pub struct Listed {
@@ -70,34 +76,108 @@ impl Listed {
 
 /// One view with its rows.
 pub struct Rows {
-    pub index: ViewIndex,
     note_id: u32,
     title: String,
     sorting: u16,
+    sortings: u16,
+    hierarchical: bool,
+    columns: Vec<ViewColumn>,
     rows: Vec<nsf_core::ViewRow>,
+    /// The time of the last update and whether something changed later. `None`
+    /// for calculated rows.
+    stored: Option<(Timedate, bool)>,
+    warnings: Vec<String>,
 }
 
 /// The rows of the view with this name, alias or note ID (`0x…`).
-pub fn read(db: &Database, wanted: &str, sorting: u16) -> Result<Rows, String> {
+pub fn read(
+    db: &Database,
+    wanted: &str,
+    sorting: u16,
+    calculation: &Calculation,
+) -> Result<Rows, String> {
     let (note, title) = find(db, wanted)?;
-    let index = db.view_index(&note).map_err(|e| e.to_string())?;
-    let index = index.ok_or_else(|| {
-        format!("view {wanted} has no stored index; Notes creates it when the view is opened")
-    })?;
-    let rows = index.rows(sorting).map_err(|e| e.to_string())?;
+    if calculation.calculate {
+        return calculated(db, &note, title, sorting, calculation);
+    }
+    let reason = match db.view_index(&note) {
+        Ok(Some(index)) => return stored(&index, &note, title, sorting),
+        Ok(None) => "Notes has not stored the rows of this view".to_string(),
+        Err(e) => format!("the stored rows cannot be read ({e})"),
+    };
+    let mut rows = calculated(db, &note, title, sorting, calculation)
+        .map_err(|e| format!("{reason}, and they cannot be calculated: {e}"))?;
+    rows.warnings
+        .insert(0, format!("{reason}; they are calculated"));
+    Ok(rows)
+}
+
+fn stored(
+    index: &ViewIndex,
+    note: &ResolvedNote,
+    title: String,
+    sorting: u16,
+) -> Result<Rows, String> {
+    let outdated = index.outdated.then(|| {
+        format!(
+            "the index is from {}, and documents or the view were changed later; rows can be \
+             missing or outdated; --calculate shows the current ones of a view",
+            fmt_time(index.updated)
+        )
+    });
     Ok(Rows {
-        index,
         note_id: note.rrv_identifier,
         title,
         sorting,
-        rows,
+        sortings: index.sortings,
+        hierarchical: index.hierarchical,
+        columns: index.columns.clone(),
+        rows: index.rows(sorting).map_err(|e| e.to_string())?,
+        stored: Some((index.updated, index.outdated)),
+        warnings: outdated.into_iter().collect(),
+    })
+}
+
+fn calculated(
+    db: &Database,
+    note: &ResolvedNote,
+    title: String,
+    sorting: u16,
+    calculation: &Calculation,
+) -> Result<Rows, String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    let now = now.and_then(|now| Timedate::from_unix_seconds(now.as_secs() as i64));
+    let settings = Settings {
+        locale: match calculation.region {
+            Region::Us => Locale::us(),
+            Region::German => Locale::german(),
+        },
+        now: now.ok_or("the clock of the computer is wrong")?,
+        user_name: calculation.user.clone(),
+    };
+    let view = db.calculate_view(note, sorting, &settings);
+    let view = view.map_err(|e| e.to_string())?;
+    let warnings = view.incomplete.iter().map(|(column, error)| {
+        let name = &view.columns[*column].name;
+        format!("column {name} is incomplete: {error}")
+    });
+    Ok(Rows {
+        note_id: note.rrv_identifier,
+        title,
+        sorting,
+        sortings: view.sortings,
+        hierarchical: view.hierarchical,
+        warnings: warnings.collect(),
+        columns: view.columns,
+        rows: view.rows,
+        stored: None,
     })
 }
 
 impl Rows {
     /// A line with the column titles and one per row, separated by tabs.
     pub fn text(&self) -> String {
-        let columns = &self.index.columns;
+        let columns = &self.columns;
         let shown: Vec<usize> = (0..columns.len()).filter(|&i| !columns[i].hidden).collect();
         let mut out = "Position\tNote".to_owned();
         for &i in &shown {
@@ -146,25 +226,21 @@ impl Rows {
         json!({
             "note_id": format!("{:X}", self.note_id),
             "title": self.title,
-            "hierarchical": self.index.hierarchical,
+            "hierarchical": self.hierarchical,
             "sorting": self.sorting,
-            "sortings": self.index.sortings,
-            "updated": time_json(self.index.updated),
-            "outdated": self.index.outdated,
-            "columns": self.index.columns,
+            "sortings": self.sortings,
+            "calculated": self.stored.is_none(),
+            "updated": self.stored.and_then(|(updated, _)| time_json(updated)),
+            "outdated": self.stored.map(|(_, outdated)| outdated),
+            "warnings": self.warnings,
+            "columns": self.columns,
             "rows": rows.collect::<Vec<_>>(),
         })
     }
 
     /// What users should know before they rely on the rows.
-    pub fn warning(&self) -> Option<String> {
-        self.index.outdated.then(|| {
-            format!(
-                "the index is from {}, and documents or the view were changed later; \
-                 rows can be missing or outdated",
-                fmt_time(self.index.updated)
-            )
-        })
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 }
 

@@ -1,6 +1,8 @@
 //! Truncation and header-mutation smoke test over local fixtures.
 //! `cargo run -p nsf-core --example robustness_smoke -- corpus/fixtures`
 //!
+//! The arguments are directories or single files.
+//!
 //! This is not a coverage-guided fuzzer; it catches panics/hangs on a small
 //! deterministic set of malformed inputs through the same public pipeline as
 //! `nsf-lens inspect`.
@@ -9,6 +11,12 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 fn exercise(db: &nsf_core::Database) {
     let _ = db.inspect();
+    let mut views = 3;
+    let settings = nsf_core::Settings {
+        locale: nsf_core::Locale::german(),
+        now: nsf_core::Timedate::EMPTY,
+        user_name: String::new(),
+    };
     for note in db.enumerate_notes().map(|e| e.notes).unwrap_or_default() {
         for file in db.file_objects(&note) {
             let _ = db.read_file_object(&file);
@@ -20,6 +28,11 @@ fn exercise(db: &nsf_core::Database) {
                 let _ = index.rows(sorting);
             }
         }
+        // Each one reads all documents, so a few must do.
+        let is_view = note.header.note_class.0 & nsf_core::NoteClass::VIEW != 0;
+        if is_view && views > 0 && db.calculate_view(&note, 0, &settings).is_ok() {
+            views -= 1;
+        }
         for entity in db.mime_content(&note).entities {
             if let Ok(data) = db.read_mime_entity(&entity) {
                 let _ = entity.text(&data);
@@ -29,13 +42,20 @@ fn exercise(db: &nsf_core::Database) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "corpus/fixtures".into());
-    let mut paths: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .collect();
+    let mut wanted: Vec<_> = std::env::args().skip(1).collect();
+    if wanted.is_empty() {
+        wanted.push("corpus/fixtures".into());
+    }
+    let mut paths = Vec::new();
+    for path in wanted.into_iter().map(std::path::PathBuf::from) {
+        if path.is_dir() {
+            let entries = std::fs::read_dir(path)?;
+            paths.extend(entries.filter_map(|e| e.ok().map(|e| e.path())));
+        } else {
+            paths.push(path);
+        }
+    }
+    paths.retain(|p| p.is_file());
     paths.sort();
 
     let mut cases = 0usize;

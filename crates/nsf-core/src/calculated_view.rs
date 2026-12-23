@@ -1,0 +1,1282 @@
+//! Rows of a view that are calculated from its design and the documents, as
+//! Notes does when it builds the index.
+//!
+//! The rules are in `docs/format-notes.md`. In short: the selection formula
+//! chooses documents, each sorted column adds a part to their sort key, and a
+//! document with several values can be there several times. Categories are
+//! groups of documents with the same start of the key. In a hierarchy, responses
+//! are below their parents instead of having a place of their own.
+
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+use crate::formula::{evaluate_columns, Collation, Column};
+use crate::reader::u16_at;
+use crate::view::{show_totals, view_format, Totals, ViewFormat, MAX_LEVELS};
+use crate::{
+    decode_lmbcs, encode_lmbcs, Database, Error, EvaluationError, FieldKind, Formula,
+    FormulaDocument, FormulaError, Function, Locale, NoteDocument, ResolvedNote, Result, Settings,
+    TimeEntry, Timedate, Value, ViewColumn, ViewEntry, ViewRow, ViewTotal, ViewValue,
+};
+
+const COLLATION_HEADER: usize = 6;
+const COLLATION_SIGNATURE: u8 = 0x44;
+const DESCRIPTOR: usize = 7;
+const DESCRIPTOR_SIGNATURE: u8 = 0x66;
+
+const KEY: u8 = 0;
+const BY_NOTE_ID: u8 = 3;
+const CATEGORY: u8 = 7;
+
+const DESCENDING: u8 = 0x01;
+const PERMUTED: u8 = 0x08;
+/// Values are separate entries without categories.
+const FLAT_CATEGORY: u8 = 0x20;
+const CASE_SENSITIVE: u8 = 0x40;
+const ACCENT_SENSITIVE: u8 = 0x80;
+const UNKNOWN_FLAGS: u8 = 0x12;
+
+/// `$FormulaClass` of views that show documents.
+const DOCUMENTS: &str = "1";
+
+/// Documents with several values and shared responses multiply rows.
+const MAX_ROWS: usize = 4_000_000;
+
+/// The rows of a view, calculated from its design and the documents.
+#[derive(Debug, Clone)]
+pub struct CalculatedView {
+    pub columns: Vec<ViewColumn>,
+    /// See [`crate::ViewIndex::hierarchical`].
+    pub hierarchical: bool,
+    /// See [`crate::ViewIndex::sortings`].
+    pub sortings: u16,
+    pub rows: Vec<ViewRow>,
+    /// Columns that have no values for some documents, because this library
+    /// cannot calculate their formula, by position.
+    pub incomplete: Vec<(usize, EvaluationError)>,
+}
+
+fn unsupported(detail: impl Into<String>) -> Error {
+    Error::Unsupported {
+        what: "calculation of the view",
+        detail: detail.into(),
+    }
+}
+
+/// One of the columns that decide about the order.
+#[derive(Debug, Clone, Copy)]
+struct Sorted {
+    column: usize,
+    category: bool,
+    /// Does each value of a list have its own row?
+    separate: bool,
+    descending: bool,
+    collation: Collation,
+}
+
+/// The columns by which `$Collation` sorts.
+fn sorted_columns(collation: &[u8], columns: &[ViewColumn]) -> Result<Vec<Sorted>> {
+    let damaged = || unsupported("its sorting is damaged");
+    let header = collation.get(..COLLATION_HEADER).ok_or_else(damaged)?;
+    if header[5] != COLLATION_SIGNATURE {
+        return Err(damaged());
+    }
+    if header[4] & 1 != 0 {
+        return Err(unsupported("it shows only one document per key"));
+    }
+    let count = usize::from(u16_at(header, 2));
+    let texts = COLLATION_HEADER + count * DESCRIPTOR;
+    let mut sorted = Vec::new();
+    for i in 0..count {
+        let at = COLLATION_HEADER + i * DESCRIPTOR;
+        let entry = collation.get(at..at + DESCRIPTOR).ok_or_else(damaged)?;
+        let (flags, kind) = (entry[0], entry[2]);
+        if entry[1] != DESCRIPTOR_SIGNATURE {
+            return Err(damaged());
+        }
+        if kind == BY_NOTE_ID {
+            break;
+        }
+        if !matches!(kind, KEY | CATEGORY) || flags & UNKNOWN_FLAGS != 0 {
+            let detail = format!("sorting of type {kind} with flags 0x{flags:02X}");
+            return Err(unsupported(detail));
+        }
+        let name_at = texts + usize::from(u16_at(entry, 3));
+        let name = collation.get(name_at..name_at + usize::from(u16_at(entry, 5)));
+        let name = decode_lmbcs(name.ok_or_else(damaged)?);
+        let column = columns.iter().position(|c| c.name == name);
+        let flat = flags & FLAT_CATEGORY != 0;
+        sorted.push(Sorted {
+            column: column.ok_or_else(|| unsupported(format!("there is no column {name}")))?,
+            category: kind == CATEGORY && !flat,
+            separate: kind == CATEGORY || flat || flags & PERMUTED != 0,
+            descending: flags & DESCENDING != 0,
+            collation: Collation {
+                ignore_case: flags & CASE_SENSITIVE == 0,
+                ignore_accents: flags & ACCENT_SENSITIVE == 0,
+            },
+        });
+    }
+    Ok(sorted)
+}
+
+/// A value in the order of Notes: IDs, errors, numbers, times, texts. Lists are
+/// compared element by element.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Key {
+    Id(Vec<u8>),
+    Error,
+    Number(Vec<i64>),
+    Time(Vec<[u32; 4]>),
+    /// The empty text is the last one.
+    Text(Vec<(bool, Vec<u32>)>),
+}
+
+impl Key {
+    fn new(value: Option<&Value>, collation: Collation) -> Self {
+        let text = |text: &String| (text.is_empty(), collation.weights(text).collect());
+        match value {
+            Some(Value::Other(FieldKind::NoteRefList, id)) => Self::Id(id.clone()),
+            Some(Value::Error(_)) => Self::Error,
+            Some(Value::Number(list)) => {
+                Self::Number(list.iter().map(|n| number_key(*n)).collect())
+            }
+            Some(Value::Time(list)) => Self::Time(list.iter().map(time_key).collect()),
+            Some(Value::Text(list)) => Self::Text(list.iter().map(text).collect()),
+            _ => Self::Text(vec![(true, Vec::new())]),
+        }
+    }
+}
+
+/// An integer with the same order as the number.
+fn number_key(number: f64) -> i64 {
+    // There is only one zero.
+    let bits = (number + 0.0).to_bits() as i64;
+    bits ^ ((bits >> 63) as u64 >> 1) as i64
+}
+
+/// Notes compares the stored numbers: times in UTC, a date without time after
+/// all times of the day, and a time without date after all dates.
+fn time_key(entry: &TimeEntry) -> [u32; 4] {
+    let parts = |time: Timedate| [time.inner_1 & 0xFF_FFFF, time.inner_0];
+    match entry {
+        TimeEntry::One(time) => {
+            let [day, ticks] = parts(*time);
+            [day, ticks, 0, 0]
+        }
+        TimeEntry::Range(from, to) => {
+            let ([day, ticks], [last, end]) = (parts(*from), parts(*to));
+            [day, ticks, last, end]
+        }
+    }
+}
+
+/// Set in the status of profile documents, which are in no view.
+const HIDDEN: u16 = 0x0040;
+
+/// The elements of a list without repetitions.
+fn elements(value: Option<&Value>, collation: Collation) -> Vec<(Key, Option<Value>)> {
+    let list: Vec<Option<Value>> = match value {
+        Some(value) => value.clone().elements().into_iter().map(Some).collect(),
+        None => vec![None],
+    };
+    let mut seen = HashSet::new();
+    let mut distinct = Vec::new();
+    for value in list {
+        let key = Key::new(value.as_ref(), collation);
+        if seen.insert(key.clone()) {
+            distinct.push((key, value));
+        }
+    }
+    distinct
+}
+
+/// What a sorted column adds to the sort key of a row.
+#[derive(Debug, Clone)]
+enum Part {
+    /// One key, or the levels of a separate value, whose texts are compared
+    /// like categories.
+    Keys(Vec<Key>),
+    /// `A\B` is the category B within A.
+    Category(Vec<Key>),
+}
+
+/// The order of two rows by one column.
+fn compare(a: &Part, b: &Part, descending: bool) -> Ordering {
+    let directed = |order: Ordering| match descending {
+        true => order.reverse(),
+        false => order,
+    };
+    match (a, b) {
+        (Part::Keys(a), Part::Keys(b)) => directed(a.cmp(b)),
+        (Part::Category(a), Part::Category(b)) => {
+            let common = a.len().min(b.len());
+            // Documents come before the categories within their own one.
+            directed(a[..common].cmp(&b[..common])).then(a.len().cmp(&b.len()))
+        }
+        // The same column has the same kind in all rows.
+        _ => Ordering::Equal,
+    }
+}
+
+/// A document at one place of the view.
+struct Line {
+    document: usize,
+    parts: Vec<Part>,
+    /// Values that differ from those of the document: one element of a list.
+    shown: Vec<(usize, Option<Value>)>,
+    /// The texts of the categories, one list per column with categories.
+    titles: Vec<Vec<Option<Value>>>,
+}
+
+struct Document {
+    /// Position among all documents of the database.
+    at: usize,
+    note_id: u32,
+    unid: String,
+    values: Vec<Option<Value>>,
+}
+
+/// A row that is not a response, or the whole view.
+struct Group {
+    /// The place in the list of lines for a document, or else a category.
+    line: Option<usize>,
+    /// The values of a category.
+    values: Vec<(usize, Option<Value>)>,
+    below: Vec<usize>,
+    sums: Vec<f64>,
+}
+
+/// In formulas of views, these functions are 0. That the selection uses them is
+/// what adds responses.
+struct ViewDocument<'a>(NoteDocument<'a>);
+
+impl FormulaDocument for ViewDocument<'_> {
+    fn item(&self, name: &str) -> Option<Value> {
+        self.0.item(name)
+    }
+
+    fn function(&self, function: Function, arguments: &[Value]) -> Option<Value> {
+        match (function.name()?, arguments) {
+            (ALL_CHILDREN | ALL_DESCENDANTS, []) => Some(Value::number(0.0)),
+            _ => self.0.function(function, arguments),
+        }
+    }
+}
+
+const ALL_CHILDREN: &str = "AllChildren";
+const ALL_DESCENDANTS: &str = "AllDescendants";
+
+/// The items of a view note that matter here.
+struct Design {
+    /// Does it show the documents in the trash instead of the others?
+    trash: bool,
+    format: ViewFormat,
+    selection: Formula,
+    /// Design and additional sortings.
+    collations: Vec<Vec<u8>>,
+    /// Is the view sorted by the Unicode collation algorithm?
+    unicode: bool,
+}
+
+/// What the selection of a view gives.
+struct Selected {
+    documents: Vec<Document>,
+    /// Of all visible notes, if the view needs them.
+    parents: Vec<Parent>,
+    incomplete: Vec<(usize, EvaluationError)>,
+}
+
+/// Calculates the columns of one document after the other.
+struct ColumnValues<'a> {
+    columns: &'a [ViewColumn],
+    formulas: Vec<Option<Formula>>,
+    settings: &'a Settings,
+    /// Columns with a function that is not supported, and the first error.
+    incomplete: Vec<(usize, EvaluationError)>,
+}
+
+impl<'a> ColumnValues<'a> {
+    fn new(columns: &'a [ViewColumn], settings: &'a Settings) -> Result<Self> {
+        let formulas = columns.iter().map(|c| match &c.formula[..] {
+            [] => Ok(None),
+            // A constant is in the design, and Notes does not sort by it.
+            _ if c.constant.is_some() => Ok(None),
+            formula => Formula::from_compiled(formula).map(Some),
+        });
+        Ok(Self {
+            columns,
+            formulas: formulas.collect::<Result<_>>()?,
+            settings,
+            incomplete: Vec::new(),
+        })
+    }
+
+    fn of(&mut self, document: &ViewDocument) -> Vec<Option<Value>> {
+        let list = self.columns.iter().zip(&self.formulas);
+        let list: Vec<Column> = list.map(|(c, f)| (&c.name[..], f.as_ref())).collect();
+        let values = evaluate_columns(&list, document, self.settings);
+        let mut known = Vec::new();
+        for (i, value) in values.into_iter().enumerate() {
+            known.push(match value {
+                _ if self.columns[i].constant.is_some() => None,
+                Ok(value) => value.map(index_value),
+                Err(error) => {
+                    if self.incomplete.iter().all(|known| known.0 != i) {
+                        self.incomplete.push((i, error));
+                    }
+                    None
+                }
+            });
+        }
+        known
+    }
+}
+
+/// Can the note be in a view?
+fn is_visible(note: &ResolvedNote, trash: bool) -> bool {
+    note.header.note_class.is_document()
+        && !note.header.is_likely_deletion_stub()
+        && note.in_trash == trash
+        && note.header.status_flags & HIDDEN == 0
+}
+
+/// What is known about the parent of a document.
+#[derive(Clone, Copy, PartialEq)]
+enum Parent {
+    /// The document is not a response.
+    None,
+    Missing,
+    /// Position in the list of documents.
+    Known(usize),
+}
+
+impl Database {
+    /// Calculates the rows of a view, whether Notes stored them or not.
+    /// `sorting` counts from 0, as in [`crate::ViewIndex::rows`].
+    ///
+    /// Fails if the view needs something this library cannot calculate, and for
+    /// folders, whose documents are not chosen by a formula.
+    pub fn calculate_view(
+        &self,
+        view: &ResolvedNote,
+        sorting: u16,
+        settings: &Settings,
+    ) -> Result<CalculatedView> {
+        let design = self.view_design(view)?;
+        let sortings = design.collations.len().max(1) as u16;
+        if sorting >= sortings {
+            return Err(Error::Unsupported {
+                what: "sorting",
+                detail: format!("the view has {sortings}, counted from 0"),
+            });
+        }
+        let columns = design.format.columns;
+        let hierarchical = design.format.hierarchical;
+        let sorted = match design.collations.get(usize::from(sorting)) {
+            Some(collation) => sorted_columns(collation, &columns)?,
+            None => Vec::new(),
+        };
+        if design.unicode && !sorted.is_empty() {
+            return Err(unsupported("it is sorted by the rules of Unicode"));
+        }
+
+        let notes = self.enumerate_notes()?.notes;
+        let notes = notes.iter().filter(|n| is_visible(n, design.trash));
+        let Selected {
+            documents,
+            parents,
+            incomplete,
+        } = self.selected(notes, &design.selection, &columns, hierarchical, settings)?;
+        let missing = |s: &Sorted| incomplete.iter().find(|(column, _)| *column == s.column);
+        if let Some((column, error)) = sorted.iter().find_map(missing) {
+            let name = &columns[*column].name;
+            return Err(unsupported(format!("column {name}: {error}")));
+        }
+
+        let mut builder = Builder {
+            columns: &columns,
+            sorted: &sorted,
+            incomplete: &incomplete,
+            locale: &settings.locale,
+            documents: &documents,
+            responses: HashMap::new(),
+            rows: Vec::new(),
+        };
+        let mut main: Vec<usize> = (0..documents.len()).collect();
+        if hierarchical {
+            main.retain(|&i| parents[documents[i].at] == Parent::None);
+            builder.add_responses(&parents);
+        }
+        builder.build(&main)?;
+        let rows = builder.rows;
+        Ok(CalculatedView {
+            columns,
+            hierarchical,
+            sortings,
+            rows,
+            incomplete,
+        })
+    }
+
+    fn view_design(&self, view: &ResolvedNote) -> Result<Design> {
+        let bdb = self.bucket_descriptor_block()?;
+        let items = self.note_items(view);
+        let item = |name: &str| {
+            let is_wanted = |id| bdb.as_ref()?.name(id).map(|n| n.eq_ignore_ascii_case(name));
+            let item = items.iter().find(|i| is_wanted(i.name_id) == Some(true));
+            item.map(|i| i.data().to_vec())
+        };
+        let text = |name: &str| item(name).map(|t| decode_lmbcs(&t)).unwrap_or_default();
+        let flags = text("$Flags");
+        if flags.contains('a') {
+            return Err(unsupported("it shows the documents that are in no folder"));
+        }
+        if flags.contains('F') {
+            return Err(unsupported(
+                "it is a folder, whose documents are not calculated",
+            ));
+        }
+        if text("$FormulaClass") != DOCUMENTS {
+            return Err(unsupported("it does not show documents"));
+        }
+        let (Some(format), Some(selection)) = (item("$ViewFormat"), item("$Formula")) else {
+            return Err(unsupported("it has no complete design"));
+        };
+        let format = view_format(&format)?;
+        if format.hierarchical && format.partial {
+            return Err(unsupported("it shows parts of its response hierarchy"));
+        }
+        let names = (0..).map(|n| match n {
+            0 => "$Collation".to_string(),
+            n => format!("$Collation{n}"),
+        });
+        Ok(Design {
+            trash: flags.contains('l'),
+            format,
+            selection: Formula::from_compiled(&selection)?,
+            collations: names.map_while(|name| item(&name)).collect(),
+            unicode: text("$CollationType").starts_with('@'),
+        })
+    }
+
+    fn parents(&self, notes: &[&ResolvedNote]) -> Vec<Parent> {
+        let ids = notes.iter().enumerate();
+        let ids: HashMap<String, usize> = ids.map(|(i, n)| (n.header.unid_hex(), i)).collect();
+        let parent = |note: &&ResolvedNote| match self.parent_unid(note) {
+            None => Parent::None,
+            Some(id) => ids.get(&id).map_or(Parent::Missing, |i| Parent::Known(*i)),
+        };
+        notes.iter().map(parent).collect()
+    }
+
+    /// Which documents does the formula select?
+    /// The documents of the view with the values of their columns. The items of
+    /// a note are read once and not kept, because they can be large.
+    fn selected<'a>(
+        &'a self,
+        notes: impl Iterator<Item = &'a ResolvedNote>,
+        selection: &Formula,
+        columns: &[ViewColumn],
+        hierarchical: bool,
+        settings: &Settings,
+    ) -> Result<Selected> {
+        let mut columns = ColumnValues::new(columns, settings)?;
+        let mut visible = Vec::new();
+        let mut values = Vec::new();
+        for note in notes {
+            let document = ViewDocument(self.formula_document(note));
+            // Notes does not show a note without any fields.
+            if document.0.is_empty() {
+                continue;
+            }
+            let result = selection.evaluate(&document, settings);
+            let result = result.map_err(|e| unsupported(format!("its selection: {e}")))?;
+            let selected = result.value.is_true();
+            values.push(selected.then(|| columns.of(&document)));
+            visible.push(note);
+        }
+
+        let descendants = selection.calls(ALL_DESCENDANTS);
+        let responses = descendants || selection.calls(ALL_CHILDREN);
+        let parents = match hierarchical || responses {
+            true => self.parents(&visible),
+            false => Vec::new(),
+        };
+        if responses {
+            let mut children = vec![Vec::new(); visible.len()];
+            for (i, parent) in parents.iter().enumerate() {
+                if let Parent::Known(parent) = parent {
+                    children[*parent].push(i);
+                }
+            }
+            let selected = (0..visible.len()).filter(|i| values[*i].is_some());
+            let mut open: Vec<usize> = selected.collect();
+            while let Some(parent) = open.pop() {
+                for &child in &children[parent] {
+                    if values[child].is_some() {
+                        continue;
+                    }
+                    let document = self.formula_document(visible[child]);
+                    values[child] = Some(columns.of(&ViewDocument(document)));
+                    if descendants {
+                        open.push(child);
+                    }
+                }
+            }
+        }
+
+        let documents = visible.iter().zip(values).enumerate();
+        let documents = documents.filter_map(|(at, (note, values))| {
+            Some(Document {
+                at,
+                note_id: note.rrv_identifier,
+                unid: note.header.unid_hex(),
+                values: values?,
+            })
+        });
+        let documents = documents.collect();
+        let mut incomplete = columns.incomplete;
+        incomplete.sort_by_key(|(column, _)| *column);
+        Ok(Selected {
+            documents,
+            parents,
+            incomplete,
+        })
+    }
+}
+
+struct Builder<'a> {
+    columns: &'a [ViewColumn],
+    sorted: &'a [Sorted],
+    incomplete: &'a [(usize, EvaluationError)],
+    locale: &'a Locale,
+    documents: &'a [Document],
+    /// The responses to a document in their order.
+    responses: HashMap<usize, Vec<usize>>,
+    rows: Vec<ViewRow>,
+}
+
+impl Builder<'_> {
+    /// Responses are sorted by the columns without categories, and by the first
+    /// value where a column shows separate values.
+    fn add_responses(&mut self, parents: &[Parent]) {
+        let places = self.documents.iter().enumerate();
+        let places: HashMap<usize, usize> = places.map(|(i, d)| (d.at, i)).collect();
+        for (i, document) in self.documents.iter().enumerate() {
+            if let Parent::Known(parent) = parents[document.at] {
+                if let Some(parent) = places.get(&parent) {
+                    self.responses.entry(*parent).or_default().push(i);
+                }
+            }
+        }
+        let columns: Vec<_> = self.sorted.iter().filter(|s| !s.category).collect();
+        let key = |i: usize| -> Vec<Part> {
+            let part = |s: &&Sorted| {
+                let value = self.documents[i].values[s.column].as_ref();
+                Part::Keys(match s.separate {
+                    true => levels(&elements(value, s.collation).swap_remove(0).1, s.collation),
+                    false => vec![Key::new(value, s.collation)],
+                })
+            };
+            columns.iter().map(part).collect()
+        };
+        for list in self.responses.values_mut() {
+            list.sort_by_cached_key(|i| self.documents[*i].note_id);
+            let mut keyed: Vec<_> = list.iter().map(|i| (key(*i), *i)).collect();
+            keyed.sort_by(|(a, _), (b, _)| {
+                let parts = a.iter().zip(b).zip(&columns);
+                let order = parts.map(|((a, b), s)| compare(a, b, s.descending));
+                order.fold(Ordering::Equal, Ordering::then)
+            });
+            *list = keyed.into_iter().map(|(_, i)| i).collect();
+        }
+    }
+
+    /// The places of a document that is not a response: one for each
+    /// combination of its separate values.
+    fn lines(&self, document: usize, lines: &mut Vec<Line>) -> Result<()> {
+        let values = &self.documents[document].values;
+        // Beside separate values, the columns with categories show only one
+        // element, too.
+        let is_list = |s: &Sorted| values[s.column].as_ref().is_some_and(|v| v.len() > 1);
+        let mut separate = self.sorted.iter().filter(|s| s.separate && !s.category);
+        let single = separate.any(is_list);
+        let mut own = vec![Line {
+            document,
+            parts: Vec::new(),
+            shown: Vec::new(),
+            titles: Vec::new(),
+        }];
+        for s in self.sorted {
+            let value = values[s.column].as_ref();
+            if !s.separate {
+                let key = Part::Keys(vec![Key::new(value, s.collation)]);
+                own.iter_mut().for_each(|line| line.parts.push(key.clone()));
+                continue;
+            }
+            let list = elements(value, s.collation);
+            if lines.len() + own.len() * list.len() > MAX_ROWS {
+                return Err(unsupported(format!("it has more than {MAX_ROWS} rows")));
+            }
+            let first = list.iter().min_by(|(_, a), (_, b)| {
+                let [a, b] = [a, b].map(|v| Part::Category(levels(v, s.collation)));
+                compare(&a, &b, s.descending)
+            });
+            let first = first.and_then(|(_, value)| value.clone());
+            // Of equal elements, the last one names the category.
+            let all = value.map_or(Vec::new(), |v| v.clone().elements());
+            let spelling = |key: &Key, value: &Option<Value>| {
+                let mut same = all.iter().rev();
+                let same = same.find(|v| Key::new(Some(v), s.collation) == *key);
+                same.cloned().or_else(|| value.clone())
+            };
+            let extended = own.iter().flat_map(|line| {
+                list.iter().map(|(key, value)| {
+                    let mut line = Line {
+                        document,
+                        parts: line.parts.clone(),
+                        shown: line.shown.clone(),
+                        titles: line.titles.clone(),
+                    };
+                    let keys = levels(value, s.collation);
+                    if s.category {
+                        line.parts.push(Part::Category(keys));
+                        line.titles.push(categories(spelling(key, value)));
+                        if single {
+                            line.shown.push((s.column, first.clone()));
+                        }
+                    } else {
+                        line.parts.push(Part::Keys(keys));
+                        line.shown.push((s.column, value.clone()));
+                    }
+                    line
+                })
+            });
+            own = extended.collect();
+        }
+        lines.extend(own);
+        Ok(())
+    }
+
+    fn compare_lines(&self, a: &Line, b: &Line) -> Ordering {
+        let parts = a.parts.iter().zip(&b.parts).zip(self.sorted);
+        let order = parts.map(|((a, b), s)| compare(a, b, s.descending));
+        let note_id = |line: &Line| self.documents[line.document].note_id;
+        order
+            .fold(Ordering::Equal, Ordering::then)
+            .then_with(|| note_id(a).cmp(&note_id(b)))
+    }
+
+    /// Creates all rows. `main` are the documents that are not responses.
+    fn build(&mut self, main: &[usize]) -> Result<()> {
+        let mut lines = Vec::new();
+        for document in main {
+            self.lines(*document, &mut lines)?;
+        }
+        lines.sort_by(|a, b| self.compare_lines(a, b));
+        let groups = self.groups(&lines);
+        let all = totals(&groups[0]);
+        // Groups that are still to be shown, with the place of their parent.
+        let mut open: Vec<(usize, usize, Vec<u32>)> = Vec::new();
+        let add = |open: &mut Vec<_>, parent: usize, position: &[u32]| {
+            let below = below(position, &groups[parent].below);
+            open.extend(below.map(|(group, position)| (group, parent, position)));
+        };
+        add(&mut open, 0, &[]);
+        while let Some((at, parent, position)) = open.pop() {
+            let group = &groups[at];
+            if position.len() > MAX_LEVELS {
+                return Err(too_deep());
+            }
+            if let Some(line) = group.line {
+                self.document_rows(&lines[line], position)?;
+                continue;
+            }
+            let mut values = vec![None; self.columns.len()];
+            for (column, value) in &group.values {
+                values[*column] = value.as_ref().and_then(stored);
+            }
+            let totals = [&totals(group), &totals(&groups[parent]), &all];
+            self.show_totals(totals, &mut values);
+            add(&mut open, at, &position);
+            self.push(position, ViewEntry::Category, values)?;
+        }
+        if self.columns.iter().any(|c| c.total.is_some()) {
+            let mut values = vec![None; self.columns.len()];
+            self.show_totals([&all; 3], &mut values);
+            let position = vec![groups[0].below.len() as u32 + 1];
+            self.push(position, ViewEntry::Total, values)?;
+        }
+        Ok(())
+    }
+
+    fn show_totals(&self, totals: [&Totals; 3], values: &mut [Option<ViewValue>]) {
+        show_totals(self.columns, totals, values);
+        for (column, _) in self.incomplete {
+            if self.columns[*column].total.is_some() {
+                values[*column] = None;
+            }
+        }
+    }
+
+    fn push(
+        &mut self,
+        position: Vec<u32>,
+        entry: ViewEntry,
+        values: Vec<Option<ViewValue>>,
+    ) -> Result<()> {
+        if self.rows.len() >= MAX_ROWS {
+            return Err(unsupported(format!("it has more than {MAX_ROWS} rows")));
+        }
+        self.rows.push(ViewRow {
+            position,
+            entry,
+            values,
+        });
+        Ok(())
+    }
+
+    /// The row of a document and those of its responses.
+    fn document_rows(&mut self, line: &Line, position: Vec<u32>) -> Result<()> {
+        let mut open = vec![(line.document, position)];
+        while let Some((at, position)) = open.pop() {
+            if position.len() > MAX_LEVELS {
+                return Err(too_deep());
+            }
+            let document = &self.documents[at];
+            let mut values = document.values.clone();
+            if open.is_empty() && at == line.document {
+                for (column, value) in &line.shown {
+                    values[*column] = value.clone();
+                }
+            }
+            let shown = values.iter().zip(self.columns);
+            let shown = shown.map(|(value, column)| match &column.constant {
+                Some(constant) => Some(constant.clone()),
+                None => value.as_ref().and_then(stored),
+            });
+            let shown = shown.collect();
+            let entry = ViewEntry::Document {
+                note_id: document.note_id,
+                unid: document.unid.clone(),
+            };
+            let responses = self.responses.get(&at).map_or(&[][..], |r| r);
+            open.extend(below(&position, responses));
+            self.push(position, entry, shown)?;
+        }
+        Ok(())
+    }
+
+    /// The documents in their categories. The first group is the whole view.
+    fn groups(&self, lines: &[Line]) -> Vec<Group> {
+        let count = |kind: Option<ViewTotal>| match kind {
+            Some(ViewTotal::AveragePerDocument) => 2,
+            Some(_) => 1,
+            None => 0,
+        };
+        let sums = self.columns.iter().map(|c| count(c.total)).sum();
+        let group = |line| Group {
+            line,
+            values: Vec::new(),
+            below: Vec::new(),
+            sums: vec![0.0; sums],
+        };
+        let mut groups = vec![group(None)];
+        // The categories around the current line, from the outside.
+        let mut open: Vec<usize> = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            let common = match at {
+                0 => 0,
+                _ => common_categories(&lines[at - 1], line),
+            };
+            open.truncate(common);
+            let titles = self.titles(line);
+            // A category looks as in its first row with a document.
+            for values in titles.into_iter().skip(open.len()) {
+                let new = groups.len();
+                groups.push(group(None));
+                groups[new].values = values;
+                groups[open.last().copied().unwrap_or(0)].below.push(new);
+                open.push(new);
+            }
+            let new = groups.len();
+            groups.push(group(Some(at)));
+            groups[open.last().copied().unwrap_or(0)].below.push(new);
+            let numbers = self.numbers(line);
+            for group in open.iter().chain([&0]) {
+                let sums = groups[*group].sums.iter_mut().zip(&numbers);
+                sums.for_each(|(sum, number)| *sum += number);
+            }
+        }
+        groups
+    }
+
+    /// What each category around the line shows: its own title, and the sorted
+    /// columns in front of it since the last category.
+    fn titles(&self, line: &Line) -> Vec<Vec<(usize, Option<Value>)>> {
+        let mut all = Vec::new();
+        let mut before = Vec::new();
+        let mut titles = line.titles.iter();
+        for s in self.sorted {
+            if !s.category {
+                let shown = line.shown.iter().find(|(column, _)| *column == s.column);
+                let own = &self.documents[line.document].values[s.column];
+                before.push((s.column, shown.map_or(own, |(_, value)| value).clone()));
+                continue;
+            }
+            for title in titles.next().into_iter().flatten() {
+                let mut values = std::mem::take(&mut before);
+                values.push((s.column, title.clone()));
+                all.push(values);
+            }
+        }
+        all
+    }
+
+    /// What the document adds to the totals.
+    fn numbers(&self, line: &Line) -> Vec<f64> {
+        let mut numbers = Vec::new();
+        for (column, kind) in self.columns.iter().enumerate() {
+            let Some(kind) = kind.total else { continue };
+            let shown = line.shown.iter().find(|(shown, _)| *shown == column);
+            let own = &self.documents[line.document].values[column];
+            // Only the first value of a list counts.
+            let number = match shown.map_or(own, |(_, value)| value) {
+                Some(Value::Number(list)) => list.first().copied(),
+                Some(Value::Text(list)) => {
+                    let text = list.first();
+                    text.and_then(|t| self.locale.parse_whole_number(t))
+                }
+                _ => None,
+            };
+            numbers.push(number.unwrap_or(0.0));
+            if kind == ViewTotal::AveragePerDocument {
+                numbers.push(f64::from(u8::from(number.is_some())));
+            }
+        }
+        numbers
+    }
+}
+
+/// The rows below another one with their positions, the last one first.
+fn below<'a>(
+    position: &'a [u32],
+    list: &'a [usize],
+) -> impl Iterator<Item = (usize, Vec<u32>)> + 'a {
+    let numbered = list.iter().enumerate().rev();
+    numbered.map(move |(n, at)| (*at, [position, &[n as u32 + 1]].concat()))
+}
+
+fn too_deep() -> Error {
+    unsupported(format!("it has more than {MAX_LEVELS} levels"))
+}
+
+fn totals(group: &Group) -> Totals {
+    Totals {
+        children: group.below.len() as f64,
+        sums: group.sums.clone(),
+    }
+}
+
+/// The value as the index has it.
+fn index_value(value: Value) -> Value {
+    match value {
+        // The result of an impossible calculation is an error there.
+        Value::Number(list) if list.iter().any(|n| n.is_infinite()) => {
+            Value::Error(FormulaError::OUT_OF_BOUNDS)
+        }
+        value => value,
+    }
+}
+
+/// The levels of a category.
+fn categories(value: Option<Value>) -> Vec<Option<Value>> {
+    match value {
+        Some(Value::Text(list)) => {
+            let text = list.first().map_or("", |t| t);
+            text.split('\\').map(|t| Some(Value::text(t))).collect()
+        }
+        value => vec![value],
+    }
+}
+
+fn levels(value: &Option<Value>, collation: Collation) -> Vec<Key> {
+    let levels = categories(value.clone());
+    let keys = levels.iter().map(|v| Key::new(v.as_ref(), collation));
+    keys.collect()
+}
+
+/// The number of categories that two neighbouring lines share.
+fn common_categories(a: &Line, b: &Line) -> usize {
+    let mut common = 0;
+    // Counted only if the columns in front are equal, too.
+    for (a, b) in a.parts.iter().zip(&b.parts) {
+        match (a, b) {
+            (Part::Category(a), Part::Category(b)) => {
+                let equal = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+                common += equal;
+                if equal < a.len().max(b.len()) {
+                    break;
+                }
+            }
+            (Part::Keys(a), Part::Keys(b)) if a == b => {}
+            _ => break,
+        }
+    }
+    common
+}
+
+/// The value as Notes stores it in the index.
+fn stored(value: &Value) -> Option<ViewValue> {
+    let list = |kind: u16, count: usize, ranges: usize, data: Vec<u8>| {
+        let count = u16::try_from(count).ok()?.to_le_bytes();
+        let ranges = u16::try_from(ranges).ok()?.to_le_bytes();
+        Some([&kind.to_le_bytes()[..], &count, &ranges, &data].concat())
+    };
+    let time = |t: &Timedate| [t.inner_0.to_le_bytes(), t.inner_1.to_le_bytes()].concat();
+    Some(ViewValue(match value {
+        Value::Text(texts) => match &texts[..] {
+            [text] => [&[0x00, 0x05][..], &encode_lmbcs(text)].concat(),
+            texts => {
+                let texts: Vec<_> = texts.iter().map(|t| encode_lmbcs(t)).collect();
+                let count = u16::try_from(texts.len()).ok()?;
+                let mut data = [&[0x01, 0x05][..], &count.to_le_bytes()].concat();
+                for text in &texts {
+                    data.extend(u16::try_from(text.len()).ok()?.to_le_bytes());
+                }
+                data.extend(texts.concat());
+                data
+            }
+        },
+        Value::Number(numbers) => {
+            let data: Vec<_> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();
+            match numbers.len() {
+                1 => [&[0x00, 0x03][..], &data].concat(),
+                count => list(0x0301, count, 0, data)?,
+            }
+        }
+        Value::Time(times) => match &times[..] {
+            [TimeEntry::One(one)] => [&[0x00, 0x04][..], &time(one)].concat(),
+            times => {
+                // Notes stores single times before the ranges.
+                let (mut single, mut ranges) = (Vec::new(), Vec::new());
+                for entry in times {
+                    match entry {
+                        TimeEntry::One(one) => single.extend(time(one)),
+                        TimeEntry::Range(from, to) => {
+                            ranges.extend([time(from), time(to)].concat());
+                        }
+                    }
+                }
+                let counts = (single.len() / 8, ranges.len() / 16);
+                list(0x0401, counts.0, counts.1, [single, ranges].concat())?
+            }
+        },
+        Value::Error(_) => vec![0x00, 0x01],
+        Value::Unavailable | Value::Nothing => vec![0x00, 0x02],
+        Value::Other(FieldKind::NoteRefList, id) => [&[0x04, 0x00][..], id].concat(),
+        Value::Other(FieldKind::RichText, data) => [&[0x01, 0x00][..], data].concat(),
+        Value::Other(..) => return None,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT_ORDER: u8 = CASE_SENSITIVE | ACCENT_SENSITIVE;
+
+    fn column(name: &str, total: Option<ViewTotal>) -> ViewColumn {
+        ViewColumn::new(name, total)
+    }
+
+    /// `$Collation` with entries of type, flags and column name.
+    fn collation(entries: &[(u8, u8, &str)]) -> Vec<u8> {
+        let mut bytes = vec![0, 0, entries.len() as u8, 0, 0, COLLATION_SIGNATURE];
+        let mut names: Vec<u8> = Vec::new();
+        for (kind, flags, name) in entries {
+            bytes.extend([*flags, DESCRIPTOR_SIGNATURE, *kind]);
+            bytes.extend((names.len() as u16).to_le_bytes());
+            bytes.extend((name.len() as u16).to_le_bytes());
+            names.extend(name.as_bytes());
+        }
+        bytes.extend(names);
+        bytes
+    }
+
+    fn texts(list: &[&str]) -> Value {
+        Value::Text(list.iter().map(|t| t.to_string()).collect())
+    }
+
+    fn time(text: &str) -> Value {
+        Value::time(Timedate::from_iso8601(text).unwrap())
+    }
+
+    /// The rows of a view, as position, note ID and values. The documents get
+    /// the note IDs 1, 2, …; `parents` counts from 0.
+    fn rows(
+        columns: &[ViewColumn],
+        sorting: &[(u8, u8, &str)],
+        documents: Vec<Vec<Value>>,
+        parents: &[Parent],
+    ) -> Vec<String> {
+        let sorted = sorted_columns(&collation(sorting), columns).unwrap();
+        let documents: Vec<Document> = documents
+            .into_iter()
+            .enumerate()
+            .map(|(at, values)| Document {
+                at,
+                note_id: at as u32 + 1,
+                unid: String::new(),
+                values: values.into_iter().map(Some).collect(),
+            })
+            .collect();
+        let mut builder = Builder {
+            columns,
+            sorted: &sorted,
+            incomplete: &[],
+            locale: &Locale::german(),
+            documents: &documents,
+            responses: HashMap::new(),
+            rows: Vec::new(),
+        };
+        let mut main: Vec<usize> = (0..documents.len()).collect();
+        if !parents.is_empty() {
+            main.retain(|i| parents[*i] == Parent::None);
+            builder.add_responses(parents);
+        }
+        builder.build(&main).unwrap();
+        let line = |row: &ViewRow| {
+            let position: Vec<_> = row.position.iter().map(u32::to_string).collect();
+            let entry = match row.entry {
+                ViewEntry::Document { note_id, .. } => note_id.to_string(),
+                ViewEntry::Category => "category".into(),
+                ViewEntry::Total => "total".into(),
+            };
+            let value = |value: &Option<ViewValue>| match value {
+                None => "-".to_string(),
+                Some(value) if value.is_error() => "error".into(),
+                Some(value) => value.item().render(FieldKind::Unknown),
+            };
+            let values: Vec<_> = row.values.iter().map(value).collect();
+            format!("{} {entry} {}", position.join("."), values.join("|"))
+        };
+        builder.rows.iter().map(line).collect()
+    }
+
+    /// The note IDs in the order of a view with one sorted column.
+    fn order(kind: u8, flags: u8, values: Vec<Value>) -> Vec<u32> {
+        let columns = [column("A", None)];
+        let documents = values.into_iter().map(|v| vec![v]).collect();
+        let rows = rows(&columns, &[(kind, flags, "A")], documents, &[]);
+        let ids = rows
+            .iter()
+            .filter_map(|r| r.split(' ').nth(1)?.parse().ok());
+        ids.collect()
+    }
+
+    #[test]
+    fn values_are_sorted_by_type_and_content() {
+        let values = || {
+            vec![
+                Value::text(""),
+                Value::text("b"),
+                Value::text("B"),
+                Value::text("a"),
+                time("10:00"),
+                time("2024-01-05"),
+                time("2024-01-05T12:00:00Z"),
+                time("2024-01-05T00:30:00+01:00"),
+                Value::number(-5.0),
+                Value::Number(vec![2.0, 1.0]),
+                Value::number(2.0),
+                Value::Error(FormulaError::NUMBER_EXPECTED),
+                Value::text("b"),
+                Value::universal_id("0123456789ABCDEF0123456789ABCDEF").unwrap(),
+            ]
+        };
+        // The day starts in UTC, and is itself after all of its times.
+        let ascending = [14, 12, 9, 11, 10, 8, 7, 6, 5, 4, 2, 13, 3, 1];
+        assert_eq!(order(KEY, TEXT_ORDER, values()), ascending);
+        // Equal values stay in the order of their note IDs.
+        let descending = [1, 3, 2, 13, 4, 5, 6, 7, 8, 10, 11, 9, 12, 14];
+        assert_eq!(order(KEY, TEXT_ORDER | DESCENDING, values()), descending);
+        let ignored = [14, 12, 9, 11, 10, 8, 7, 6, 5, 4, 2, 3, 13, 1];
+        assert_eq!(order(KEY, 0, values()), ignored);
+    }
+
+    #[test]
+    fn categories_have_levels_and_totals() {
+        let columns = [
+            column("Cat", None),
+            column("N", Some(ViewTotal::Sum)),
+            column("P", Some(ViewTotal::AveragePerDocument)),
+        ];
+        let document = |cat: Value, n: Value| vec![cat, n.clone(), n];
+        let documents = vec![
+            document(Value::text("b\\x"), Value::number(1.0)),
+            document(Value::text("b"), Value::text("2,5")),
+            document(texts(&["b", "a", "b"]), Value::text("7 pieces")),
+            document(Value::text("B"), Value::Number(vec![4.0, 9.0])),
+        ];
+        assert_eq!(
+            rows(&columns, &[(CATEGORY, 0, "Cat")], documents, &[]),
+            [
+                "1 category a|0|0",
+                "1.1 3 b; a; b|7 pieces|7 pieces",
+                "2 category b|7.5|2.5",
+                "2.1 2 b|2,5|2,5",
+                "2.2 3 b; a; b|7 pieces|7 pieces",
+                "2.3 4 B|4; 9|4; 9",
+                "2.4 category x|1|1",
+                "2.4.1 1 b\\x|1|1",
+                "3 total -|7.5|2.5",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_category_is_written_as_in_its_first_row() {
+        let columns = ["Cat", "S"].map(|name| column(name, None));
+        let documents = vec![
+            vec![texts(&["ABC\\x"]), Value::text("1")],
+            vec![texts(&["Abc"]), Value::text("3")],
+            vec![texts(&["aBC", "abc"]), Value::text("2")],
+        ];
+        let sorting = [(CATEGORY, 0, "Cat"), (KEY, 0, "S")];
+        assert_eq!(
+            rows(&columns, &sorting, documents, &[]),
+            [
+                "1 category abc|-",
+                "1.1 3 aBC; abc|2",
+                "1.2 2 Abc|3",
+                "1.3 category x|-",
+                "1.3.1 1 ABC\\x|1",
+            ]
+        );
+    }
+
+    #[test]
+    fn separate_values_have_their_own_rows() {
+        let columns = ["Cat", "L", "S"].map(|name| column(name, None));
+        let documents = || {
+            vec![
+                vec![texts(&["y", "x"]), texts(&["b", "a"]), Value::text("one")],
+                vec![texts(&["y", "x"]), Value::text("a"), Value::text("two")],
+            ]
+        };
+        let sorting = [
+            (CATEGORY, TEXT_ORDER, "Cat"),
+            (KEY, TEXT_ORDER | PERMUTED, "L"),
+        ];
+        assert_eq!(
+            rows(&columns, &sorting, documents(), &[]),
+            [
+                "1 category x|-|-",
+                "1.1 1 x|a|one",
+                "1.2 2 y; x|a|two",
+                "1.3 1 x|b|one",
+                "2 category y|-|-",
+                "2.1 1 x|a|one",
+                "2.2 2 y; x|a|two",
+                "2.3 1 x|b|one",
+            ]
+        );
+        let flat = [(CATEGORY, TEXT_ORDER | FLAT_CATEGORY, "Cat")];
+        assert_eq!(
+            rows(&columns, &flat, documents(), &[]),
+            [
+                "1 1 x|b; a|one",
+                "2 2 x|a|two",
+                "3 1 y|b; a|one",
+                "4 2 y|a|two"
+            ]
+        );
+    }
+
+    #[test]
+    fn responses_are_below_their_parents() {
+        let columns = [
+            column("Cat", None),
+            column("S", None),
+            column("N", Some(ViewTotal::Sum)),
+        ];
+        let document = |cat: Value, s: &str| vec![cat, Value::text(s), Value::number(1.0)];
+        let documents = vec![
+            document(texts(&["x", "y"]), "main"),
+            document(Value::text("a"), "b"),
+            document(Value::text("z"), "a"),
+            document(Value::text("x"), "deep"),
+            document(Value::text("x"), "without parent"),
+            document(Value::text("x"), "circle"),
+        ];
+        let known = Parent::Known;
+        let parents = [
+            Parent::None,
+            known(0),
+            known(0),
+            known(1),
+            Parent::Missing,
+            known(5),
+        ];
+        let sorting = [(CATEGORY, 0, "Cat"), (KEY, 0, "S")];
+        // The category of a response does not matter, and totals leave it out.
+        assert_eq!(
+            rows(&columns, &sorting, documents, &parents),
+            [
+                "1 category x|-|1",
+                "1.1 1 x; y|main|1",
+                "1.1.1 3 z|a|1",
+                "1.1.2 2 a|b|1",
+                "1.1.2.1 4 x|deep|1",
+                "2 category y|-|1",
+                "2.1 1 x; y|main|1",
+                "2.1.1 3 z|a|1",
+                "2.1.2 2 a|b|1",
+                "2.1.2.1 4 x|deep|1",
+                "3 total -|-|2",
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_sortings_are_refused() {
+        let columns = [column("A", None)];
+        let refused = |entries: &[(u8, u8, &str)]| {
+            let result = sorted_columns(&collation(entries), &columns);
+            matches!(result, Err(Error::Unsupported { .. }))
+        };
+        assert!(refused(&[(KEY, 0, "B")]));
+        assert!(refused(&[(6, 0, "A")]));
+        assert!(refused(&[(KEY, 0x10, "A")]));
+        assert!(!refused(&[(BY_NOTE_ID, 0, "")]));
+        let mut unique = collation(&[(KEY, 0, "A")]);
+        assert!(sorted_columns(&unique[..unique.len() - 1], &columns).is_err());
+        unique[4] = 1;
+        assert!(sorted_columns(&unique, &columns).is_err());
+    }
+
+    #[test]
+    fn too_many_rows_are_refused() {
+        let columns = ["A", "B", "C", "D"].map(|name| column(name, None));
+        let list = || Value::Number((0..100).map(f64::from).collect());
+        let values = vec![Some(list()), Some(list()), Some(list()), Some(list())];
+        let sorting = ["A", "B", "C", "D"].map(|name| (KEY, PERMUTED, name));
+        let builder = Builder {
+            columns: &columns,
+            sorted: &sorted_columns(&collation(&sorting), &columns).unwrap(),
+            incomplete: &[],
+            locale: &Locale::us(),
+            documents: &[Document {
+                at: 0,
+                note_id: 1,
+                unid: String::new(),
+                values,
+            }],
+            responses: HashMap::new(),
+            rows: Vec::new(),
+        };
+        assert!(builder.lines(0, &mut Vec::new()).is_err());
+    }
+}

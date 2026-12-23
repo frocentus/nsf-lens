@@ -12,6 +12,7 @@
 mod attachment;
 mod bdb;
 mod bucket;
+mod calculated_view;
 mod cd;
 mod cx;
 mod database;
@@ -33,6 +34,7 @@ mod view;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
+pub use calculated_view::CalculatedView;
 pub use cd::{
     parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, Link,
     LinkTarget, RichText,

@@ -23,7 +23,6 @@ This page lists what is not known about the format, what was not checked, and wh
 | `$ACLDigest` | 16 bytes, not MD5, SHA-1 or SHA-256 of the list or its parts | how it is computed | the writer leaves it out; Notes accepts that |
 | Bytes 3 to 5 of `IconBitmap` | differ between databases | their meaning | the writer always uses `01 00 00` |
 | Header of an attachment object | the values for uncompressed files | the meaning of most fields | files are stored without compression |
-| Attachments before ODS 43 (signature `0x0007`) | that they exist | the layout; no file was available | they cannot be saved |
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
 | Objects of views (`$Collection`, `$ViewContainer`) | rows, columns, sortings, totals and time of the last update | other fields; how Notes changes an index | they can be read; the writer does not copy them, Notes creates them |
@@ -44,6 +43,8 @@ This page lists what is not known about the format, what was not checked, and wh
 - **838 date fields** of the test databases have no value in the export. Almost all of them consist of zero bytes; what
   Notes means by that is not known.
 
+- **Categories:** if a document has the same category in two spellings, such as `Contacts` and `contacts`, Notes shows
+  sometimes the first and sometimes the last one. The calculation takes the last one.
 - **Formulas:** `@Sort` in Notes changes the order of equal elements in a way that was not found out. `@Text` with the
   format `F` shows wrong digits for numbers from 10<sup>15</sup> on; the library shows the right ones.
 
@@ -58,6 +59,7 @@ Reading:
   part, so only the tests of the project contain some.
 - Formulas in Notes with other regional settings than German ones, and in other languages.
 - Views that several users see differently, such as private ones, and views with reader fields on a server.
+- Calculated views whose formulas depend on the current time.
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates.
 
 Writing:
@@ -82,9 +84,12 @@ These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
 - Decrypt contents; change encrypted documents and signed fields.
-- Update the index of a view, or show views that have none.
-- Calculate formulas in the command line program: those of views, and those that hide paragraphs, compute text or titles,
-  or belong to buttons.
+- Update the index of a view in the file.
+- Calculate views of documents that are in no folder, and views with Unicode sorting (`$CollationType` `@UCA`), unique
+  keys, a partial hierarchy of responses (second flags word of `$ViewFormat`, `0x0020`) or lists that are sorted in pairs.
+  Read the stored index of a partial hierarchy.
+- Calculate the formulas of documents in the command line program: those that hide paragraphs, compute text or titles, or
+  belong to buttons.
 - Functions that need the client, the server or other documents, such as `@DbLookup`, `@Prompt`, `@Command`,
   `@Environment` or `@UserRoles`. Programs that use the library can supply them (`FormulaDocument`).
 - Other functions without a calculation: `@Abstract`, `@Certificate`, `@DocLength`, `@GetProfileField`, `@Password`,

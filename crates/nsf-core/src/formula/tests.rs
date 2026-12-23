@@ -253,3 +253,80 @@ fn values_of_other_types_can_be_compared() {
         assert_eq!(result(source), expected, "{source}");
     }
 }
+
+#[test]
+fn view_columns_can_use_the_ones_before() {
+    let formula = |source| Formula::parse(source, &locale()).unwrap();
+    let formulas = [
+        formula("x := \"a\"; x + \"b\""),
+        formula("$1 + \"c\" + x"),
+        formula("@DbTitle"),
+        formula("$3"),
+    ];
+    let columns = [
+        ("$1", Some(&formulas[0])),
+        ("$2", Some(&formulas[1])),
+        ("$3", Some(&formulas[2])),
+        ("$4", Some(&formulas[3])),
+        ("Missing", None),
+    ];
+    let values = evaluate_columns(&columns, &(), &settings());
+    // Variables are not shared, and a missing field is an empty text.
+    assert_eq!(values[0], Ok(Some(Value::text("ab"))));
+    assert_eq!(values[1], Ok(Some(Value::text("abc"))));
+    assert!(matches!(values[2], Err(EvaluationError::Unsupported(_))));
+    assert_eq!(values[3], values[2]);
+    assert_eq!(values[4], Ok(None));
+}
+
+#[test]
+fn functions_are_found_anywhere_in_a_formula() {
+    let calls = |source| {
+        let formula = Formula::parse(source, &locale()).unwrap();
+        formula.calls("AllDescendants")
+    };
+    assert!(calls("SELECT Form = \"T\" | @AllDescendants"));
+    assert!(calls("x := @If(1; 2; -(@AllDescendants)); SELECT x"));
+    assert!(!calls("SELECT @AllChildren | AllDescendants = 1"));
+}
+
+#[test]
+fn hierarchical_names_get_their_usual_order() {
+    let name = |action, text| result(&format!("@Name([{action}]; \"{text}\")"));
+    let cases = [
+        (
+            "C=AT/O=Acme/OU=IT/CN=Anna",
+            "Anna/IT/Acme/AT",
+            "CN=Anna/OU=IT/O=Acme/C=AT",
+        ),
+        (
+            "CN=Anna/OU=www.acme.com/news/O=Acme",
+            "Anna/www.acme.com/news/Acme",
+            "CN=Anna/OU=www.acme.com/OU=news/O=Acme",
+        ),
+        ("/OU=IT/O=Acme", "/IT/Acme", "OU=IT/O=Acme"),
+        // It would become a country.
+        ("CN=Anna/O=AC", "Anna/O=AC", "CN=Anna/O=AC"),
+        ("Anna/AT", "Anna/AT", "CN=Anna/C=AT"),
+        // Unknown, repeated or missing parts.
+        (
+            "CN=Anna/L=Wien/O=Acme",
+            "CN=Anna/L=Wien/O=Acme",
+            "CN=Anna/L=Wien/O=Acme",
+        ),
+        (
+            "CN=Anna/O=A1x/O=B2x",
+            "CN=Anna/O=A1x/O=B2x",
+            "CN=Anna/O=A1x/O=B2x",
+        ),
+        ("CN=Anna/OU=IT", "CN=Anna/OU=IT", "CN=Anna/OU=IT"),
+    ];
+    for (text, short, long) in cases {
+        assert_eq!(name("Abbreviate", text), result(&format!("\"{short}\"")));
+        assert_eq!(name("Canonicalize", text), result(&format!("\"{long}\"")));
+    }
+    assert_eq!(
+        name("HierarchyOnly", "CN=Anna/OU=IT/O=Acme"),
+        result("\"OU=IT/O=Acme\"")
+    );
+}

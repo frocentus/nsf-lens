@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use super::value::Value;
-use super::{FormulaDocument, Function};
+use super::{FormulaDocument, FormulaError, Function};
 use crate::{
     Database, FieldKind, FileObject, NoteItem, ResolvedNote, Rfc822Value, TimeEntry, Timedate,
+    ITEM_NO_TYPE_WORD,
 };
 
 /// A note as formulas see it.
@@ -14,9 +15,9 @@ pub struct NoteDocument<'a> {
     note: &'a ResolvedNote,
     /// The names of all items in the order of the note.
     names: Vec<String>,
-    /// By name in lower case. Formulas see only the first item of a name.
-    /// `None` is a value that this library does not pass on to them.
-    items: HashMap<String, Option<Value>>,
+    /// By name in lower case, with the kind of the field. Formulas see only the
+    /// first item of a name.
+    items: HashMap<String, (NoteItem<'a>, FieldKind)>,
 }
 
 impl Database {
@@ -24,14 +25,14 @@ impl Database {
     pub fn formula_document<'a>(&'a self, note: &'a ResolvedNote) -> NoteDocument<'a> {
         let mut names = Vec::new();
         let mut items = HashMap::new();
-        if let Ok(Some(bdb)) = self.bucket_descriptor_block() {
+        if let Some(bdb) = self.cached_bdb() {
             for item in self.note_fields_walk(note).items {
                 let Some(name) = bdb.name(item.name_id) else {
                     continue;
                 };
                 names.push(name.to_string());
-                let value = || item_value(&item, bdb.field_kind(item.name_id));
-                items.entry(name.to_lowercase()).or_insert_with(value);
+                let kind = bdb.field_kind(item.name_id);
+                items.entry(name.to_lowercase()).or_insert((item, kind));
             }
         }
         NoteDocument {
@@ -43,8 +44,20 @@ impl Database {
     }
 }
 
+impl NoteDocument<'_> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
 /// The value of an item for formulas.
 pub(crate) fn item_value(item: &NoteItem<'_>, kind: FieldKind) -> Option<Value> {
+    // A formula that failed left the type for errors and its number.
+    if let (0, [0x00, 0x01, low, high]) = (item.type_flags & ITEM_NO_TYPE_WORD, item.value) {
+        return Some(Value::Error(FormulaError(u16::from_le_bytes([
+            *low, *high,
+        ]))));
+    }
     let data = item.data();
     let kind = item.effective_kind(kind);
     Some(match kind {
@@ -83,10 +96,10 @@ pub(crate) fn item_value(item: &NoteItem<'_>, kind: FieldKind) -> Option<Value> 
 
 impl FormulaDocument for NoteDocument<'_> {
     fn item(&self, name: &str) -> Option<Value> {
-        let item = self.items.get(&name.to_lowercase())?;
+        let (item, kind) = self.items.get(&name.to_lowercase())?;
         // Damaged values and types that formulas have no use for.
         let unknown = || Value::Other(FieldKind::Unknown, Vec::new());
-        Some(item.clone().unwrap_or_else(unknown))
+        Some(item_value(item, *kind).unwrap_or_else(unknown))
     }
 
     fn function(&self, function: Function, arguments: &[Value]) -> Option<Value> {

@@ -155,6 +155,18 @@ impl Timedate {
             .map(|c| c.iso8601())
     }
 
+    /// A moment from the seconds since 1970, in UTC.
+    pub fn from_unix_seconds(seconds: i64) -> Option<Self> {
+        let day = seconds.div_euclid(86_400).checked_add(UNIX_EPOCH_DAY)?;
+        let day = u32::try_from(day).ok()?;
+        (FIRST_GREGORIAN_DAY..=LAST_DAY)
+            .contains(&day)
+            .then_some(Self {
+                inner_0: seconds.rem_euclid(86_400) as u32 * 100,
+                inner_1: day,
+            })
+    }
+
     /// Reads `2024-07-15`, `14:30`, `14:30:05.12` or a moment such as
     /// `2024-07-15T14:30:05+02:00`, with `Z` for UTC.
     ///

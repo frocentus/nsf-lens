@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use nsf_core::{
     AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, ResolvedNote, Timedate,
 };
@@ -24,6 +24,29 @@ mod views;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+/// How to calculate the rows of a view.
+#[derive(Debug, Args)]
+struct Calculation {
+    /// Calculate the rows from the design and the documents, even if Notes
+    /// stored them.
+    #[arg(long)]
+    calculate: bool,
+    /// Regional settings for formulas that convert numbers and times.
+    #[arg(long, value_enum, default_value_t = Region::Us)]
+    region: Region,
+    /// The name that `@UserName` returns, such as `CN=Anna Berg/O=Acme`.
+    #[arg(long, default_value = "")]
+    user: String,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Region {
+    /// `1.5`, `12/24/2026`, times in UTC
+    Us,
+    /// `1,5`, `24.12.2026`, Central European Time
+    German,
 }
 
 #[derive(Debug, Subcommand)]
@@ -73,10 +96,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show the rows of a view or folder from its stored index.
+    /// Show the rows of a view or folder.
     ///
-    /// These are the rows and column values at the last update by Notes. A
-    /// warning says when something was changed later.
+    /// These are the rows and column values that Notes stored at the last
+    /// update. A warning says when something was changed later. If there are
+    /// none, the rows of a view are calculated.
     View {
         path: PathBuf,
         /// Name or alias, or the note ID as 0x-prefixed hex.
@@ -85,6 +109,8 @@ enum Command {
         /// can choose by clicking a column title.
         #[arg(long, default_value_t = 0)]
         sorting: u16,
+        #[command(flatten)]
+        calculation: Calculation,
         #[arg(long)]
         json: bool,
     },
@@ -608,13 +634,14 @@ fn run(cli: Cli) -> Result<(), String> {
             path,
             view,
             sorting,
+            calculation,
             json,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let rows =
-                views::read(&db, &view, sorting).map_err(|e| format!("{}: {e}", path.display()))?;
-            if let Some(warning) = rows.warning() {
+            let rows = views::read(&db, &view, sorting, &calculation)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            for warning in rows.warnings() {
                 eprintln!("nsf-lens: {warning}");
             }
             if json {

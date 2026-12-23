@@ -480,6 +480,7 @@ parent, slot 2n+2 one by note ID. A tree starts with `EB BB`: at `0x08` its top 
 - The reference at +4 is the next node, or in a leaf the tree of the rows below this row: of a category or of the responses to
   a document. The last entry of a leaf has no row.
 - The key is a `u32` note ID (bit 31 set: category) and a record. The data are a record, the universal ID and a `u32`.
+- A document in several categories has its responses below each of its rows. All these rows refer to the same tree.
 - Separate data are used for large rows and for documents in several categories: `u16` 1, `u16` size, `u32` next part, `u32`
   number of uses, in some indexes `u32` total size, then reference and `u16` size. If the size of the key is 0, the first
   part is the key.
@@ -491,6 +492,61 @@ starts with its type. The columns of the key take precedence over those of the d
 
 **Totals.** Per column with a total, a sum as `f64`; for the average per document also the number of documents. Notes
 calculates averages and percentages from them when it shows the view, with 0 instead of a division by 0.
+
+### Rows of a view
+
+The rows follow from the design of the view and the documents. These rules apply to views with `$FormulaClass` `1`.
+
+**Documents.** Views do not show documents in the trash, nor those with bit `0x0040` in the status of the note header, which
+profile documents have. With `l` in `$Flags`, a view shows the documents in the trash instead, and with `a` those that are in
+no folder.
+
+**Sorting.** `$Collation` describes sorting 0, `$Collation1` and so on the others: `u16` size, `u16` number of entries, `u8`
+flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the columns.
+
+| Entry | Meaning |
+|---|---|
+| +0 | `u8` flags |
+| +1 | `0x66` |
+| +2 | `u8` kind: 0 column, 3 note ID, 6 position, 7 category |
+| +3 | `u16` position and `u16` length of the name of the column |
+
+| Flag | Meaning |
+|---:|---|
+| `0x01` | descending |
+| `0x02` | ignore prefixes |
+| `0x08` | show multiple values as separate entries |
+| `0x10` | the same, in pairs with other columns |
+| `0x20` | category column without rows for the categories |
+| `0x40` | case matters |
+| `0x80` | accents matter |
+
+- The order is: IDs, errors, numbers, times, texts, and the empty text last. A missing field is an empty text. Lists are
+  compared element by element, and the shorter one comes first.
+- Times are compared in UTC. A date without time comes after all times of its day, a time without date after all dates.
+- `0x01` reverses all of this. Documents with equal keys are always in ascending order of their note IDs.
+- Columns with a constant have no influence on the order.
+
+**Categories.** A document is in the category of each element of its list. `\` divides a text into levels.
+
+- Documents that are directly in a category come before its subcategories, also in descending order.
+- Elements that are equal in the sense of the sorting are one category. Its row shows the text of the first document below it.
+- Sorted columns to the left of a category column divide the categories as well, and their value is in the row.
+- If a document has a list in a column with separate entries, its rows show only the first element of a list in a category
+  column, in the order of the sorting. Otherwise they show the whole list.
+
+**Responses** in a view with a hierarchy are only shown below their parent document. Without it in the view, they are missing.
+
+- They are sorted by the sorted columns except the categories, and in columns with separate entries by the first element.
+- They are repeated wherever their parent is shown, and totals do not count them.
+- `@AllChildren` and `@AllDescendants` return 0. If the selection contains one of them anywhere, the direct responses or all
+  descendants of the selected documents are added.
+
+**Column values.** A field with the name of the column takes precedence over the formula of the column. A formula can use the
+columns to its left by name, but not the variables of other formulas. Infinite numbers are stored as errors.
+
+**Totals** count the first element of a list. A text counts if all of it is a number in the regional settings, and other
+values are 0. The average per document counts only documents with a number. A document in several categories counts in each.
 
 ### Trash
 
@@ -729,6 +785,10 @@ follows, and `AA 02` as the end. Notes writes a graphic with an icon (`99 00`, t
 name as text. The graphic record `99 00` is required: without it the Notes client reports a corrupted
 attachment and inserts an icon itself. A GIF picture (`7D 00`, `7C 00`) as the icon works as well, and even a graphic record
 without a picture. Without a link, Notes shows the file below the document.
+
+**Older header:** databases that an old version of Notes created keep a shorter header for their objects, also for those
+that a current Notes adds: 22 bytes, `07 00`, `u32` size +2, class +6, without a check value. The contents are the same.
+Offsets in objects that are given in this document count from the start of the longer header (115 bytes).
 
 **Removing a file:** the `$FILE` item goes, the RRV entry of the object becomes `7FFFFFFF 00000000`, and its pages are
 free. The other `$FILE` items keep their numbers among items of the same name; a new file gets the highest number

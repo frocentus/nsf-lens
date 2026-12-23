@@ -23,6 +23,10 @@ const HOST_MASK: u16 = 0x0F00;
 /// payload behind a fixed header.
 const OBJECT_SIGNATURE: u16 = 0x001B;
 pub(crate) const OBJECT_HEADER_LEN: usize = 115;
+/// The shorter header in databases that an older Notes created, without a
+/// check value.
+const OLD_OBJECT_SIGNATURE: u16 = 0x0007;
+const OLD_OBJECT_HEADER_LEN: usize = 22;
 /// 40 hex digits SHA-1 of the stored payload, then 8 hex digits of its length.
 const DIGEST_OFFSET: usize = 24;
 const DIGEST_LEN: usize = 48;
@@ -145,16 +149,10 @@ impl std::error::Error for AttachmentError {}
 /// The payload of the object record at the start of `record`, checked against
 /// the SHA-1 and length in the record's header.
 pub(crate) fn object_payload(record: &[u8]) -> Result<&[u8], AttachmentError> {
-    if record.len() < OBJECT_HEADER_LEN {
-        return Err(AttachmentError::ObjectOutOfBounds);
+    let payload = object_content(record)?;
+    if u16_at(record, 0) == OLD_OBJECT_SIGNATURE {
+        return Ok(payload);
     }
-    let found_signature = u16_at(record, 0);
-    if found_signature != OBJECT_SIGNATURE {
-        return Err(AttachmentError::NotAnObject { found_signature });
-    }
-    let payload = record
-        .get(OBJECT_HEADER_LEN..u32_at(record, 2) as usize)
-        .ok_or(AttachmentError::ObjectOutOfBounds)?;
     let digest = &record[DIGEST_OFFSET..DIGEST_OFFSET + DIGEST_LEN];
     // Notes leaves the field zero for empty files.
     if digest.iter().any(|&b| b != 0) {
@@ -164,6 +162,21 @@ pub(crate) fn object_payload(record: &[u8]) -> Result<&[u8], AttachmentError> {
         }
     }
     Ok(payload)
+}
+
+/// The bytes behind the header of an object record.
+pub(crate) fn object_content(record: &[u8]) -> Result<&[u8], AttachmentError> {
+    if record.len() < OLD_OBJECT_HEADER_LEN {
+        return Err(AttachmentError::ObjectOutOfBounds);
+    }
+    let header_len = match u16_at(record, 0) {
+        OBJECT_SIGNATURE => OBJECT_HEADER_LEN,
+        OLD_OBJECT_SIGNATURE => OLD_OBJECT_HEADER_LEN,
+        found_signature => return Err(AttachmentError::NotAnObject { found_signature }),
+    };
+    record
+        .get(header_len..u32_at(record, 2) as usize)
+        .ok_or(AttachmentError::ObjectOutOfBounds)
 }
 
 /// Turn a verified payload into the attached file.
@@ -410,6 +423,28 @@ mod tests {
         r[DIGEST_OFFSET..DIGEST_OFFSET + DIGEST_LEN].copy_from_slice(digest.as_bytes());
         r.extend(payload);
         r
+    }
+
+    #[test]
+    fn both_object_headers_are_read() {
+        let new = record(b"contents");
+        assert_eq!(object_payload(&new), Ok(&b"contents"[..]));
+
+        let mut old = vec![0x07, 0, 30, 0, 0, 0, 1, 0, 0, 0, 0x81];
+        old.resize(OLD_OBJECT_HEADER_LEN, 0);
+        old.extend(b"contents, and the rest of the page");
+        assert_eq!(object_payload(&old), Ok(&b"contents"[..]));
+        let short = object_payload(&old[..29]);
+        assert_eq!(short, Err(AttachmentError::ObjectOutOfBounds));
+        old[2] = 21;
+        assert_eq!(
+            object_payload(&old),
+            Err(AttachmentError::ObjectOutOfBounds)
+        );
+        old[0] = 0x08;
+        let found_signature = 8;
+        let unknown = Err(AttachmentError::NotAnObject { found_signature });
+        assert_eq!(object_payload(&old), unknown);
     }
 
     #[test]

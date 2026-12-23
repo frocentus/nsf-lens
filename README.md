@@ -15,7 +15,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Write documents as HTML pages, with fonts, colors, lists, tables, pictures and links
 - Save attachments, images and MIME parts
 - Export documents as JSON
-- Show the rows of views and folders as Notes last stored them
+- Show the rows of views and folders as Notes last stored them, or calculate the current rows of a view
 - Show the source text of formulas; the library also calculates them
 
 **Writing** (ODS 55 only, always to a new file)
@@ -86,6 +86,12 @@ nsf-lens views database.nsf
 
 ```powershell
 nsf-lens view database.nsf "Customers"
+```
+
+Calculate the rows from the documents instead of showing the ones Notes stored:
+
+```powershell
+nsf-lens view database.nsf "Customers" --calculate
 ```
 
 Write all documents with their attached files as pages for the browser, then open `pages\index.html`:
@@ -170,8 +176,8 @@ started as a port of the Java engine in [domcouch](https://github.com/frocentus/
 ## Limitations
 
 - Encrypted databases and contents are detected but not decrypted.
-- The command line program does not calculate formulas; views are shown as Notes last stored them. Forms, access rights and
-  signatures are not evaluated.
+- The command line program calculates formulas only for views, and not for all of them. Forms, access rights and signatures
+  are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
 - Forms, views and agents can only be taken from another database. An existing access control list or icon cannot be changed.

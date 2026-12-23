@@ -13,7 +13,7 @@ jJkKlLmMnNñÑoOºóÓòÒôÔõÕøØpPqQrRsStTþÞuUúÚùÙûÛvVwWxXyYýÝÿ
 £×¿®¬½¼¡«»©¢¥¤¦µ¯´±¾¶§÷¸°¨·";
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Collation {
+pub(crate) struct Collation {
     pub ignore_case: bool,
     pub ignore_accents: bool,
 }
@@ -40,7 +40,7 @@ pub(super) fn base_letter(c: char) -> char {
 }
 
 impl Collation {
-    fn weights(self, text: &str) -> impl Iterator<Item = u32> + '_ {
+    pub(crate) fn weights(self, text: &str) -> impl Iterator<Item = u32> + '_ {
         let expanded = text.chars().flat_map(|c| {
             let (first, second) = match c {
                 'ä' => ('a', Some('e')),

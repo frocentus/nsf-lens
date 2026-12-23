@@ -51,19 +51,26 @@ nsf-lens show database.nsf 0x8FA --full-body --max-chars 0
 nsf-lens views database.nsf
 nsf-lens view database.nsf Customers
 nsf-lens view database.nsf 0x14A --sorting 1 --json
+nsf-lens view database.nsf Customers --calculate --region german
 ```
 
-Notes stores the rows of a view when it is opened. `view` shows these rows with their column values; it does not
-calculate any formula itself. The view is given by its name, an alias or its note ID.
+Notes stores the rows of a view when it is opened. `view` shows these rows with their column values. With `--calculate`, or
+if there are no stored rows, it calculates them from the design of the view and the documents. The database is not changed.
+The view is given by its name, an alias or its note ID.
 
 - `views` shows for each view the number of rows, or `no stored index` if Notes has not opened it in this file.
 - If documents or the view were changed after the last update, `views` shows `may be outdated`, and `view` prints a
-  warning. Rows can then be missing or outdated.
+  warning. Rows can then be missing or outdated; `--calculate` shows the current ones.
 - The output has a line for each row, with tabs between the columns: position, note ID and values. Categories have no note
   ID, the last row of a view with totals is marked `total`. Responses have positions below their document, such as `2.1`.
 - `--sorting` chooses one of the sortings that users get by clicking a column title; 0 is the normal one.
+- `--region` (`us` or `german`) says how calculated formulas convert numbers and times, and `--user` which name `@UserName`
+  returns. Notes takes both from the user who opens the view. Without them, the American form, UTC and an empty name are used.
+- If a column needs a function that is not supported, `view` prints a warning and the values are missing. If the selection
+  or a sorted column needs it, the view is not calculated.
 - Hidden columns are only in the output of `--json`. It also has the universal IDs, the time of the last update and, for each
   column, name, title and kind of total. Percentages are parts of 1. Values that the formula could not calculate are `null`.
+  `calculated` tells where the rows come from, and `warnings` has the texts of the warnings.
 
 ### Export as JSON
 
@@ -373,11 +380,13 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
   American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
-- **Views** can only be shown if Notes has stored their rows, and not in the older format `0x0072` that some old databases
-  have. The program cannot update them.
-- **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only by the library. Whoever can
-  read the file therefore also sees documents with reader fields.
-- **Very old attachments** from before ODS 43 (signature `0x0007`) cannot be saved.
+- **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have, nor for views with a
+  partial hierarchy of responses. The program cannot update them.
+- **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, columns with unique keys, a
+  partial hierarchy, and functions such as `@Version` or `@DbLookup` are reported as not supported. A view can have up to
+  4,000,000 rows.
+- **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views and by the library.
+  Whoever can read the file therefore also sees documents with reader fields.
 - **MIME parts** shared by several notes are reported as not supported.
 - **Very large ODS 43 files** can have a non-summary bucket map of several pages. `inspect` reports this; the
   values concerned count as unread.

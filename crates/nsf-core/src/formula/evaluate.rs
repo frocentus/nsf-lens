@@ -64,10 +64,19 @@ impl Formula {
         document: &dyn FormulaDocument,
         settings: &Settings,
     ) -> Result<Evaluation, EvaluationError> {
+        self.evaluate_with(HashMap::new(), document, settings)
+    }
+
+    fn evaluate_with(
+        &self,
+        variables: HashMap<String, Value>,
+        document: &dyn FormulaDocument,
+        settings: &Settings,
+    ) -> Result<Evaluation, EvaluationError> {
         let mut evaluator = Evaluator {
             document,
             settings,
-            variables: HashMap::new(),
+            variables,
             fields: Vec::new(),
             steps: 0,
             depth: 0,
@@ -82,6 +91,48 @@ impl Formula {
             fields: evaluator.fields,
         })
     }
+}
+
+/// A calculated column of a view, by its name.
+pub(crate) type Column<'a> = (&'a str, Option<&'a Formula>);
+
+/// Calculates the columns of a view from left to right. A formula can use the
+/// columns before it by name. A field with the name of a column takes precedence
+/// over the formula, and a column without a formula shows that field. `None`
+/// stands for a missing field.
+pub(crate) fn evaluate_columns(
+    columns: &[Column<'_>],
+    document: &dyn FormulaDocument,
+    settings: &Settings,
+) -> Vec<Result<Option<Value>, EvaluationError>> {
+    let mut known = HashMap::new();
+    let mut failed: Vec<(&str, EvaluationError)> = Vec::new();
+    let mut values = Vec::new();
+    for (name, formula) in columns {
+        let field = document.item(name);
+        let (None, Some(formula)) = (&field, formula) else {
+            values.push(Ok(field));
+            continue;
+        };
+        // The formula cannot be calculated without a column that failed.
+        let reads = |failed: &str| {
+            let mut is_name =
+                |e: &Expr| matches!(e, Expr::Variable(name) if name.eq_ignore_ascii_case(failed));
+            formula.any(&mut is_name)
+        };
+        let result = match failed.iter().find(|(failed, _)| reads(failed)) {
+            Some((_, error)) => Err(*error),
+            None => formula.evaluate_with(known.clone(), document, settings),
+        };
+        match &result {
+            Ok(result) => {
+                known.insert(name.to_lowercase(), result.value.clone());
+            }
+            Err(error) => failed.push((name, *error)),
+        }
+        values.push(result.map(|r| Some(r.value)));
+    }
+    values
 }
 
 /// Why the calculation of an expression ends early.

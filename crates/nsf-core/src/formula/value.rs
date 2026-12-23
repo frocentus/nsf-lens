@@ -207,6 +207,16 @@ impl Value {
         matches!(self, Self::Number(list) if list.iter().any(|n| *n != 0.0))
     }
 
+    /// The number of elements.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Text(list) => list.len(),
+            Self::Number(list) => list.len(),
+            Self::Time(list) => list.len(),
+            _ => 1,
+        }
+    }
+
     /// Approximate size in bytes.
     pub(super) fn size(&self) -> usize {
         match self {
@@ -241,7 +251,7 @@ impl Value {
     }
 
     /// The elements as values of their own.
-    pub(super) fn elements(self) -> Vec<Self> {
+    pub(crate) fn elements(self) -> Vec<Self> {
         match self {
             Self::Text(list) => list.into_iter().map(Self::text).collect(),
             Self::Number(list) => list.into_iter().map(Self::number).collect(),

@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use crate::reader::{slice, u16_at, u32_at};
 use crate::{decode_lmbcs, Database, Error, NoteItem, ResolvedNote, Result, Timedate};
 
-/// In the table of pages (object of `$ViewContainer`).
-const TABLE_COUNT: usize = 0x10B;
-const TABLE_ENTRIES: usize = 0x113;
+/// In the table of pages (object of `$ViewContainer`), behind the object header.
+const TABLE_COUNT: usize = 0x98;
+const TABLE_ENTRIES: usize = 0xA0;
 const TABLE_ENTRY: usize = 12;
 const FILE_PAGE: u64 = 256;
 
@@ -23,13 +23,13 @@ const VALUE_PAGE: usize = 1;
 const VALUES: usize = 0x58;
 const VALUE_PAGE_SIGNATURE: [u8; 2] = [0xAA, 0xAD];
 
-/// In the object of `$Collection`.
-const COLLECTION_MARK: usize = 0x73;
+/// In the object of `$Collection`, behind the object header.
+const COLLECTION_MARK: usize = 0;
 const COLLECTION_VERSION: u16 = 0x0372;
-const COLLECTION_SORTINGS: usize = 0x7B;
-const COLLECTION_UPDATED: usize = 0x9F;
-const COLLECTION_VIEW_CHANGED: usize = 0x11B;
-const COLLECTION_FORMULA: usize = 0x153;
+const COLLECTION_SORTINGS: usize = 0x08;
+const COLLECTION_UPDATED: usize = 0x2C;
+const COLLECTION_VIEW_CHANGED: usize = 0xA8;
+const COLLECTION_FORMULA: usize = 0xE0;
 /// The part of the formula that lists the names of the columns.
 const FORMULA_NAMES: u16 = 5;
 
@@ -46,16 +46,19 @@ const CATEGORY: u32 = 0x8000_0000;
 const MASKED_COLUMNS: usize = 24;
 
 /// Notes allows 32 levels of rows.
-const MAX_LEVELS: usize = 32;
+pub(crate) const MAX_LEVELS: usize = 32;
 const MAX_HEIGHT: u8 = 16;
 /// Rows of damaged files could refer to the same data again and again.
 const MAX_ROW_BYTES: usize = 256 << 20;
+const ROW_OVERHEAD: usize = 64;
 const MAX_PARTS: usize = 256;
 
 const VIEW_FORMAT_HEADER: usize = 10;
 const COLUMN_FORMAT: usize = 32;
 const COLUMN_SIGNATURE: u16 = 0x4356;
 const FLAG_FLAT_INDEX: u16 = 0x0002;
+/// In the second word with flags.
+const FLAG_PARTIAL_HIERARCHY: u16 = 0x0020;
 const COLUMN_HIDDEN: u16 = 0x0008;
 
 /// How the total of a column is calculated.
@@ -82,11 +85,29 @@ pub struct ViewColumn {
     /// Position in the records of the index.
     #[serde(skip)]
     position: Option<usize>,
+    /// The compiled formula; without one, the column shows the field `name`.
+    #[serde(skip)]
+    pub(crate) formula: Vec<u8>,
+}
+
+#[cfg(test)]
+impl ViewColumn {
+    pub(crate) fn new(name: &str, total: Option<ViewTotal>) -> Self {
+        Self {
+            name: name.into(),
+            title: String::new(),
+            hidden: false,
+            total,
+            constant: None,
+            position: None,
+            formula: Vec::new(),
+        }
+    }
 }
 
 /// The value of a column as it is stored, with its type.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ViewValue(Vec<u8>);
+pub struct ViewValue(pub(crate) Vec<u8>);
 
 impl ViewValue {
     pub fn item(&self) -> NoteItem<'_> {
@@ -198,8 +219,8 @@ impl Database {
             if id == 0 {
                 return Ok(None);
             }
-            let record = self.object_record(id);
-            record
+            let content = self.object_content(id);
+            content
                 .map(Some)
                 .ok_or_else(|| bad("object", format!("0x{id:X} cannot be read")))
         };
@@ -218,7 +239,7 @@ impl Database {
         let format = item("$ViewFormat").map(|i| i.data().to_vec());
         let design = format.map(|f| view_format(&f)).transpose()?;
         let (mut columns, hierarchical) = match design {
-            Some((columns, flags)) => (columns, flags & FLAG_FLAT_INDEX == 0),
+            Some(design) => (design.columns, design.hierarchical),
             None => (Vec::new(), names.iter().any(|n| n == "$REF")),
         };
         // Without a design of its own, the columns are those of the index.
@@ -232,6 +253,7 @@ impl Database {
                 total: None,
                 constant: None,
                 position: None,
+                formula: Vec::new(),
             }));
         }
         // Same order, but columns with a constant are not stored.
@@ -285,10 +307,16 @@ fn column_names(collection: &[u8]) -> Result<Vec<String>> {
         .collect()
 }
 
-/// Columns and flags from `$ViewFormat` (`VIEW_TABLE_FORMAT` in the C API).
-fn view_format(format: &[u8]) -> Result<(Vec<ViewColumn>, u16)> {
+pub(crate) struct ViewFormat {
+    pub columns: Vec<ViewColumn>,
+    pub hierarchical: bool,
+    /// Only parts of the hierarchy are kept in the index.
+    pub partial: bool,
+}
+
+/// Reads `$ViewFormat` (`VIEW_TABLE_FORMAT` in the C API).
+pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
     let count = usize::from(u16_of(format, 2)?);
-    let flags = u16_of(format, 6)?;
     let mut text_at = VIEW_FORMAT_HEADER + count * COLUMN_FORMAT;
     let mut columns = Vec::new();
     for i in 0..count {
@@ -328,9 +356,14 @@ fn view_format(format: &[u8]) -> Result<(Vec<ViewColumn>, u16)> {
             total,
             constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
             position: None,
+            formula: texts[2].to_vec(),
         });
     }
-    Ok((columns, flags))
+    Ok(ViewFormat {
+        columns,
+        hierarchical: u16_of(format, 6)? & FLAG_FLAT_INDEX == 0,
+        partial: u16_of(format, 8)? & FLAG_PARTIAL_HIERARCHY != 0,
+    })
 }
 
 fn read_pages(file: &[u8], table: &[u8]) -> Result<Vec<Vec<u8>>> {
@@ -377,21 +410,50 @@ fn restore_sectors(page: &mut [u8], number: usize) -> Result<()> {
 
 /// The totals of a tree, in the order of the columns that have one.
 #[derive(Clone)]
-struct Totals {
-    children: f64,
-    sums: Vec<f64>,
+pub(crate) struct Totals {
+    pub children: f64,
+    /// For an average per document, the number of documents follows the sum.
+    pub sums: Vec<f64>,
+}
+
+/// Adds the totals of a group to the values of its row.
+pub(crate) fn show_totals(
+    columns: &[ViewColumn],
+    [own, parent, all]: [&Totals; 3],
+    values: &mut [Option<ViewValue>],
+) {
+    let mut at = 0;
+    for (column, value) in columns.iter().zip(values) {
+        let Some(kind) = column.total else { continue };
+        let sum = own.sums[at];
+        // Notes shows 0 where the calculation would divide by 0.
+        let part_of = |whole: f64| if whole == 0.0 { 0.0 } else { sum / whole };
+        let total = match kind {
+            ViewTotal::Sum => sum,
+            ViewTotal::AveragePerChild => part_of(own.children),
+            ViewTotal::PercentOfAll => part_of(all.sums[at]),
+            ViewTotal::PercentOfParent => part_of(parent.sums[at]),
+            ViewTotal::AveragePerDocument => {
+                at += 1;
+                part_of(own.sums[at])
+            }
+        };
+        at += 1;
+        *value = Some(ViewValue::number(total));
+    }
 }
 
 struct Walk {
-    seen: BTreeSet<u32>,
     row_bytes: usize,
     all: Totals,
     rows: Vec<ViewRow>,
 }
 
 impl Walk {
+    /// Counts a node or row. Several rows can share what is below them, so that
+    /// damaged files could otherwise take very long.
     fn count(&mut self, bytes: usize) -> Result<()> {
-        self.row_bytes += bytes;
+        self.row_bytes += bytes + ROW_OVERHEAD;
         (self.row_bytes <= MAX_ROW_BYTES)
             .then_some(())
             .ok_or_else(|| bad("row", "all rows together are too large".into()))
@@ -420,7 +482,6 @@ impl ViewIndex {
         let root = slot << 24;
         let all = self.totals(self.object(root)?)?;
         let mut walk = Walk {
-            seen: BTreeSet::new(),
             row_bytes: 0,
             all: all.clone(),
             rows: Vec::new(),
@@ -428,7 +489,7 @@ impl ViewIndex {
         self.tree(root, &[], &mut walk)?;
         if !all.sums.is_empty() {
             let mut values = vec![None; self.columns.len()];
-            self.show_totals(&all, &all, &all, &mut values);
+            show_totals(&self.columns, [&all; 3], &mut values);
             walk.rows.push(ViewRow {
                 position: vec![all.children as u32 + 1],
                 entry: ViewEntry::Total,
@@ -485,35 +546,6 @@ impl ViewIndex {
         })
     }
 
-    /// Add the totals of a group to the values of its row.
-    fn show_totals(
-        &self,
-        own: &Totals,
-        parent: &Totals,
-        all: &Totals,
-        values: &mut [Option<ViewValue>],
-    ) {
-        let mut at = 0;
-        for (column, value) in self.columns.iter().zip(values) {
-            let Some(kind) = column.total else { continue };
-            let sum = own.sums[at];
-            // Notes shows 0 where the calculation would divide by 0.
-            let part_of = |whole: f64| if whole == 0.0 { 0.0 } else { sum / whole };
-            let total = match kind {
-                ViewTotal::Sum => sum,
-                ViewTotal::AveragePerChild => part_of(own.children),
-                ViewTotal::PercentOfAll => part_of(all.sums[at]),
-                ViewTotal::PercentOfParent => part_of(parent.sums[at]),
-                ViewTotal::AveragePerDocument => {
-                    at += 1;
-                    part_of(own.sums[at])
-                }
-            };
-            at += 1;
-            *value = Some(ViewValue::number(total));
-        }
-    }
-
     fn tree(&self, root: u32, above: &[u32], walk: &mut Walk) -> Result<()> {
         if above.len() >= MAX_LEVELS {
             return Err(bad("tree", format!("more than {MAX_LEVELS} levels")));
@@ -521,7 +553,8 @@ impl ViewIndex {
         let record = self.object(root)?;
         let own = self.totals(record)?;
         let mut leaves = Vec::new();
-        self.leaves(u32_at(record, 8), None, walk, &mut leaves)?;
+        let mut seen = BTreeSet::new();
+        self.leaves(u32_at(record, 8), None, &mut seen, walk, &mut leaves)?;
         if leaves.len() as f64 != own.children {
             let detail = format!("{} rows instead of {}", leaves.len(), own.children);
             return Err(bad("tree", detail));
@@ -538,8 +571,8 @@ impl ViewIndex {
             }
             if is_category && !own.sums.is_empty() {
                 let below = self.totals(self.object(leaf.below)?)?;
-                let all = walk.all.clone();
-                self.show_totals(&below, &own, &all, &mut walk.rows[at].values);
+                let values = &mut walk.rows[at].values;
+                show_totals(&self.columns, [&below, &own, &walk.all], values);
             }
             self.tree(leaf.below, &position, walk)?;
         }
@@ -550,13 +583,15 @@ impl ViewIndex {
         &self,
         reference: u32,
         expected_height: Option<u8>,
+        seen: &mut BTreeSet<u32>,
         walk: &mut Walk,
         out: &mut Vec<Leaf>,
     ) -> Result<()> {
         // In a tree, each node is there once. This also ends circles.
-        if !walk.seen.insert(reference) {
+        if !seen.insert(reference) {
             return Err(bad("node", format!("0x{reference:X} is there twice")));
         }
+        walk.count(0)?;
         let node = self.object(reference)?;
         let header = part(node, 0, NODE_HEADER)?;
         // Leaves have the height 0, the nodes above them 1 and so on.
@@ -571,7 +606,7 @@ impl ViewIndex {
             let entry = part(node, NODE_HEADER + i * NODE_ENTRY, 18)?;
             let (below, last) = (u32_at(entry, 4), u32_at(entry, 8) & 1 != 0);
             if height > 0 {
-                self.leaves(below, Some(height - 1), walk, out)?;
+                self.leaves(below, Some(height - 1), seen, walk, out)?;
             } else if !last {
                 let [at, key, size] = [12, 14, 16].map(|o| usize::from(u16_at(entry, o)));
                 let record = part(node, at, size)?;
@@ -826,6 +861,7 @@ mod tests {
             total,
             constant: None,
             position: Some(position),
+            formula: Vec::new(),
         }
     }
 
@@ -861,6 +897,43 @@ mod tests {
             format!("{} {entry} {}", position.join("."), values.join("|"))
         };
         index.rows(0).unwrap().into_iter().map(line).collect()
+    }
+
+    #[test]
+    fn a_document_in_two_categories_has_its_responses_in_both() {
+        let row = |id: u32, name: &str| {
+            let key = key(id, record(2, &[(1, Ok(text(name)))]));
+            (key, data(record(2, &[]), 0))
+        };
+        let category = |id: u32, name: &str| {
+            let key = key(CATEGORY | id, record(1, &[(0, Ok(text(name)))]));
+            (key, data(record(2, &[]), 0))
+        };
+        let with = |below, (key, data)| leaf(&[(below, key, data, NOWHERE)]);
+        let ((a, a_data), (b, b_data)) = (category(4, "a"), category(8, "b"));
+        let objects = [
+            root(slot(1), 2, &[]),
+            leaf(&[(slot(2), a, a_data, NOWHERE), (slot(4), b, b_data, NOWHERE)]),
+            root(slot(3), 1, &[]),
+            with(slot(6), row(0x11, "main")),
+            root(slot(5), 1, &[]),
+            with(slot(6), row(0x11, "main")),
+            root(slot(7), 1, &[]),
+            with(NOWHERE, row(0x12, "response")),
+        ];
+        let columns = vec![column("Cat", 0, None), column("Subject", 1, None)];
+        let rows = lines(&index(columns, &objects, &[]));
+        assert_eq!(
+            rows,
+            [
+                "1 category a|-",
+                "1.1 11 00 -|main",
+                "1.1.1 12 00 -|response",
+                "2 category b|-",
+                "2.1 11 00 -|main",
+                "2.1.1 12 00 -|response",
+            ]
+        );
     }
 
     #[test]
@@ -1051,8 +1124,9 @@ mod tests {
         }
         format.extend(b"CatTitle$2form");
         format.extend(&constant);
-        let (columns, flags) = view_format(&format).unwrap();
-        assert_eq!(flags & FLAG_FLAT_INDEX, FLAG_FLAT_INDEX);
+        let design = view_format(&format).unwrap();
+        assert!(!design.hierarchical && !design.partial);
+        let columns = design.columns;
         assert_eq!((&*columns[0].name, &*columns[0].title), ("Cat", "Title"));
         assert!(columns[0].hidden && columns[0].constant.is_none());
         assert_eq!(columns[0].total, Some(ViewTotal::Sum));

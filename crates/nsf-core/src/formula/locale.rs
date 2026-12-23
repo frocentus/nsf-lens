@@ -524,6 +524,17 @@ impl Locale {
     /// A number at the start of a text. What follows it does not matter, but
     /// `%` divides by 100.
     pub(super) fn parse_number(&self, text: &str) -> Option<f64> {
+        self.read_number(text).map(|(value, _)| value)
+    }
+
+    /// The number that a text consists of.
+    pub(crate) fn parse_whole_number(&self, text: &str) -> Option<f64> {
+        let (value, rest) = self.read_number(text)?;
+        rest.trim().is_empty().then_some(value)
+    }
+
+    /// The number at the start of a text and the rest of the text.
+    fn read_number(&self, text: &str) -> Option<(f64, String)> {
         let text = text.trim_start();
         let mut number = String::new();
         let mut rest = text.chars().peekable();
@@ -565,11 +576,11 @@ impl Locale {
             }
         }
         let value: f64 = number.parse().ok()?;
-        match rest.peek() {
-            Some('%') => Some(value / 100.0),
-            _ => Some(value),
-        }
-        .filter(|v| v.is_finite())
+        let value = match rest.next_if_eq(&'%') {
+            Some(_) => value / 100.0,
+            None => value,
+        };
+        value.is_finite().then(|| (value, rest.collect()))
     }
 
     /// A date, a time or both somewhere in a text, or a range of them. Notes

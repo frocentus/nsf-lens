@@ -21,6 +21,9 @@ mod text;
 mod times;
 mod value;
 
+pub(crate) use collate::Collation;
+pub(crate) use evaluate::{evaluate_columns, Column};
+
 pub use document::NoteDocument;
 pub use evaluate::{Evaluation, FormulaDocument, Settings};
 pub use locale::{DateOrder, Locale, SummerTime, Zone};
@@ -249,6 +252,23 @@ struct Layout {
     select: bool,
 }
 
+impl Formula {
+    /// Is there an expression with this property in the formula?
+    pub(crate) fn any(&self, property: &mut dyn FnMut(&Expr) -> bool) -> bool {
+        self.statements.iter().any(|s| match &s.kind {
+            StatementKind::Expression(value)
+            | StatementKind::Main { value, .. }
+            | StatementKind::Assign { value, .. } => value.any(property),
+            StatementKind::Remark(_) => false,
+        })
+    }
+
+    /// Does the formula call this function?
+    pub(crate) fn calls(&self, name: &str) -> bool {
+        self.any(&mut |e| matches!(e, Expr::Call(f, _) if f.name() == Some(name)))
+    }
+}
+
 impl Statement {
     fn new(kind: StatementKind) -> Self {
         Self { kind, layout: None }
@@ -256,6 +276,20 @@ impl Statement {
 }
 
 impl Expr {
+    fn any(&self, property: &mut dyn FnMut(&Expr) -> bool) -> bool {
+        property(self)
+            || match self {
+                Self::Group(value) | Self::Unary(_, value) | Self::Assign { value, .. } => {
+                    value.any(property)
+                }
+                Self::Chain(first, rest) => {
+                    first.any(property) || rest.iter().any(|(_, value)| value.any(property))
+                }
+                Self::Call(_, arguments) => arguments.iter().any(|value| value.any(property)),
+                _ => false,
+            }
+    }
+
     /// `left operator right`, joined to an existing chain on the left.
     fn chain(left: Expr, operator: Operator, right: Expr) -> Self {
         match left {

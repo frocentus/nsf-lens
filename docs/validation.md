@@ -43,8 +43,11 @@ The databases are not part of the repository. This page only contains counts.
 | rows of 114 views and folders in 15 databases: position, note ID, universal ID | 45,345 of 45,345 |
 | column values in these rows, byte by byte | 117,271 of 117,271 |
 | totals in these views, of all five kinds | 97 of 97 |
+| rows of 380 calculated views, with position and note ID | 392,429 of 392,429 |
+| column values and totals in these rows | 1,761,510 of 1,761,513 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
 | results of formulas (`NSFComputeEvaluate`) | 23,055 of 23,361 |
+| `@Name` with 93 unusual names | 1,003 of 1,028 |
 | functions about a document, for 179 documents | 5,419 of 5,545 |
 | column values calculated from the formulas of views | 176,916 of 177,285 |
 
@@ -76,8 +79,14 @@ The databases are not part of the repository. This page only contains counts.
   attachments and items.
 - The calculated column values are those of views that were up to date. In the 369 other cases, the column shows several
   values as separate entries, and the stored value is one of those calculated. 668 values more need `@Version`.
-- The selection formulas of all up-to-date views choose the documents that Notes shows, except for one note
-  without any fields in the help of the client. Those with `@AllDescendants` or `@Version` were not compared.
+- Of the calculated views, most are from test databases with all kinds of sorting, categories, lists, responses and totals.
+  The others are all views of 9 real databases that Notes had just built, except those listed under
+  [knowledge gaps](knowledge-gaps.md#not-implemented). The largest one has 150,144 rows. The 3 other values are
+  categories that one document has in two spellings.
+- 12 views of two of these databases had no stored rows. They were calculated before Notes built them.
+- One of the two is in ODS 43 with the older header for objects. The 7,899 rows that Notes stored in it are also read
+  correctly, and so are five files that Notes attached to a copy.
+- Of the unusual names, 16 are reported as not supported, because Notes takes the organization from the user.
 - After a document was added, changed or deleted, exactly those views are marked as outdated that Notes had not updated
   since. Notes updates a folder immediately when a document is put in or taken out.
 - All 3,248 links between the pages of the client help lead to a page that exists.
@@ -278,12 +287,25 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 208 tests pass, `clippy` has no warnings.
+- 220 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
 - Copying design from randomly damaged sources, 400 rounds: no crash.
 - Deleting all design elements in randomly damaged databases, 600 rounds: no crash.
+
+## Speed
+
+A test database of 108 MB with 50,000 documents of the same form, on one computer. The time of `view` includes
+opening the file and writing the rows as text. `nupdall -R` also writes the index into the database; its own start takes
+1.3 seconds of the time shown.
+
+| View | Rows | `view --calculate` | `nupdall -T … -R` |
+|---|---:|---:|---:|
+| one sorted column | 50,000 | 0.6 s | 1.8 s |
+| categories in three levels, totals | 50,944 | 2.1 s | 4.6 s |
+| the same with a hierarchy of responses | 50,944 | 2.6 s | 5.0 s |
+| each document in three categories | 150,144 | 2.2 s | 5.0 s |
 
 ## Repeating the checks
 
