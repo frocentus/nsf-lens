@@ -1,16 +1,14 @@
 //! The `views` and `view` commands: rows from the stored index of a view, or
 //! calculated ones.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use nsf_core::{
-    Database, FieldKind, Locale, NoteClass, ResolvedNote, Settings, Timedate, ViewColumn,
-    ViewEntry, ViewIndex, ViewValue,
+    Database, FieldKind, NoteClass, ResolvedNote, Timedate, ViewColumn, ViewEntry, ViewIndex,
+    ViewValue,
 };
 use serde_json::{json, Value};
 
 use crate::attachments::printable;
-use crate::{export, field_value, fmt_time, parse_id, time_json, Calculation, Region};
+use crate::{export, field_value, fmt_time, parse_id, time_json, Reader};
 
 /// A view or folder and what is known about its index.
 pub struct Listed {
@@ -94,18 +92,19 @@ pub fn read(
     db: &Database,
     wanted: &str,
     sorting: u16,
-    calculation: &Calculation,
+    calculate: bool,
+    reader: &Reader,
 ) -> Result<Rows, String> {
     let (note, title) = find(db, wanted)?;
-    if calculation.calculate {
-        return calculated(db, &note, title, sorting, calculation);
+    if calculate {
+        return calculated(db, &note, title, sorting, reader);
     }
     let reason = match db.view_index(&note) {
         Ok(Some(index)) => return stored(&index, &note, title, sorting),
         Ok(None) => "Notes has not stored the rows of this view".to_string(),
         Err(e) => format!("the stored rows cannot be read ({e})"),
     };
-    let mut rows = calculated(db, &note, title, sorting, calculation)
+    let mut rows = calculated(db, &note, title, sorting, reader)
         .map_err(|e| format!("{reason}, and they cannot be calculated: {e}"))?;
     rows.warnings
         .insert(0, format!("{reason}; they are calculated"));
@@ -143,18 +142,9 @@ fn calculated(
     note: &ResolvedNote,
     title: String,
     sorting: u16,
-    calculation: &Calculation,
+    reader: &Reader,
 ) -> Result<Rows, String> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
-    let now = now.and_then(|now| Timedate::from_unix_seconds(now.as_secs() as i64));
-    let settings = Settings {
-        locale: match calculation.region {
-            Region::Us => Locale::us(),
-            Region::German => Locale::german(),
-        },
-        now: now.ok_or("the clock of the computer is wrong")?,
-        user_name: calculation.user.clone(),
-    };
+    let settings = reader.settings()?;
     let view = db.calculate_view(note, sorting, &settings);
     let view = view.map_err(|e| e.to_string())?;
     let warnings = view.incomplete.iter().map(|(column, error)| {

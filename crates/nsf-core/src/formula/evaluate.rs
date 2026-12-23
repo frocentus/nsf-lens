@@ -253,6 +253,8 @@ impl Evaluator<'_> {
 
     fn expression(&mut self, expression: &Expr) -> Step {
         Ok(match expression {
+            // The compiled form of `@Error`.
+            Expr::Number(number) if number.is_infinite() => Value::Error(FormulaError::ERROR),
             Expr::Number(number) => Value::number(*number),
             Expr::Text(text) => Value::text(text.clone()),
             Expr::Time(time) => Value::Time(vec![*time]),
@@ -323,8 +325,7 @@ impl Evaluator<'_> {
             },
             ("IsError", [value]) => {
                 let value = self.value(value)?;
-                let impossible = matches!(&value, Value::Number(n) if n.contains(&f64::INFINITY));
-                Value::truth(impossible || matches!(value, Value::Error(_)))
+                Value::truth(value.is_impossible() || matches!(value, Value::Error(_)))
             }
             ("IsAvailable", [value]) => Value::truth(self.is_available(value)?),
             ("IsUnavailable", [value]) => Value::truth(!self.is_available(value)?),
@@ -390,13 +391,19 @@ impl Evaluator<'_> {
                 }
                 value
             }
-            ("Text", [value]) => match self.operand(value)? {
+            ("Text", [value, format @ ..]) => match self.operand(value)? {
                 Value::Error(error) => match error.message() {
                     Some(text) => Value::text(text),
                     None => Value::Error(error),
                 },
                 Value::Unavailable => Value::text(""),
-                value => return self.calculate(function, name, &[], &[value]),
+                value => {
+                    let mut values = vec![value];
+                    for format in format {
+                        values.push(self.operand(format)?);
+                    }
+                    return self.calculate(function, name, &[], &values);
+                }
             },
             _ => return self.plain_call(function, name, arguments),
         })
@@ -646,16 +653,11 @@ fn apply(unary: Unary, value: Value) -> Outcome {
         return Ok(value);
     }
     let list = value.numbers()?.iter();
-    Ok(Value::Number(match unary {
-        Unary::Plus | Unary::Minus => list.map(|n| checked(-n)).collect(),
-        Unary::Not => {
-            let not = |n: &f64| match n.is_finite() {
-                true => f64::from(u8::from(*n == 0.0)),
-                false => *n,
-            };
-            list.map(not).collect()
-        }
-    }))
+    Ok(match unary {
+        Unary::Plus | Unary::Minus => Value::Number(list.map(|n| -n).collect()),
+        Unary::Not if value.is_impossible() => Value::number(f64::INFINITY),
+        Unary::Not => Value::Number(list.map(|n| f64::from(u8::from(*n == 0.0))).collect()),
+    })
 }
 
 /// Compares the parts two times have in common; without any they are equal.
@@ -685,19 +687,14 @@ fn seconds_between(a: Timedate, b: Timedate) -> f64 {
 fn connect(operator: Operator, left: Value, right: Value) -> Outcome {
     let decisive = operator == Operator::Or;
     let truth = |value: &Value| match value {
-        Value::Number(list) if list.contains(&f64::INFINITY) => None,
         Value::Number(_) => Some(value.is_true()),
         _ => None,
     };
     if [&left, &right].map(truth).contains(&Some(decisive)) {
         return Ok(Value::truth(decisive));
     }
-    let is_error = |value: &Value| match value {
-        Value::Number(_) => truth(value).is_none(),
-        value => value.is_error(),
-    };
     for value in [&left, &right] {
-        if is_error(value) {
+        if value.is_error() {
             return Ok(value.clone());
         }
     }
@@ -744,6 +741,10 @@ pub(super) fn operate(operator: Operator, left: Value, right: Value, zone: Zone)
         _ => Ordering::is_ge,
     };
     let equality = matches!(operator, Operator::Equal | Operator::NotEqual);
+    let numbers = matches!((&left, &right), (Value::Number(_), Value::Number(_)));
+    if (numbers || equality) && (left.is_impossible() || right.is_impossible()) {
+        return Ok(Value::number(f64::INFINITY));
+    }
     let found = match (&left, &right) {
         (Value::Text(a), Value::Text(b)) if equality => {
             combine(a, b, permuted, |a, b| accept(a.cmp(b)))

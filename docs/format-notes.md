@@ -543,7 +543,7 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
   descendants of the selected documents are added.
 
 **Column values.** A field with the name of the column takes precedence over the formula of the column. A formula can use the
-columns to its left by name, but not the variables of other formulas. Infinite numbers are stored as errors.
+columns to its left by name, but not the variables of other formulas.
 
 **Totals** count the first element of a list. A text counts if all of it is a number in the regional settings, and other
 values are 0. The average per document counts only documents with a number. A document in several categories counts in each.
@@ -628,8 +628,13 @@ permuted operators such as `*+` have the priority of the plain ones, `**` and `*
 
 - A missing field is an empty text. `@Unavailable` makes everything unavailable that is calculated with it.
 - `&` and `|` do not need both sides: 0 on one side of `&` is enough for 0, even if the other side is an error.
-- An impossible calculation such as `1/0` is the number `inf`. Other errors have a number, and `@Text` turns them into
-  their message.
+- An impossible calculation such as `1/0` is the number `inf`, and is stored as such in the index of a view. In a list it
+  concerns only its own element. A comparison with it and `!` give `inf` again. `&`, `|` and `@If` treat it as true, and
+  where a position or number of characters is needed, it is 0.
+- Other errors have a number and spread to everything that is calculated with them, except with `@IfError`, `@IsError` and
+  `@Text`, which turns them into their message. `@Error` is the error `0x0536`. Its compiled form is the constant `inf`, and
+  its message is `@ERROR` with a line break.
+- `SELECT @Error` selects all documents, and `@Error` hides a paragraph. Other errors, such as that of `"a"+1`, do not.
 - Universal IDs, rich text and objects can only be compared with their own kind. `!=` is then always true.
 - Permuted comparisons (`*=`) of times do not compare each with each, but pair by pair, for the elements on the left.
 - `@Adjust` adds days, hours, minutes and seconds first, and then years and months. If the month is too short, the result is
@@ -678,7 +683,12 @@ permuted operators such as `*+` have the priority of the plain ones, `**` and `*
   2 double. Space before and after is counted in half lines.
 - A left margin of 1,440 stands for no indentation. In a table, margins count from the left edge of the cell.
 - Flags: 1 new page, `0x0010` hidden when reading, `0x0020` when editing, `0x0040` when printing, `0x0400` bullets,
-  `0x0800` hidden by a formula (record `BB FF`), `0x1000` numbers, `0x2000` hidden in the preview, `0x8000` hidden in Notes.
+  `0x0800` hidden by a formula, `0x1000` numbers, `0x2000` hidden in the preview, `0x8000` hidden in Notes.
+- The formula that hides paragraphs is in the record `BB FF`: `u16` number of the style, 8 bytes, the compiled formula. It
+  also exists without the flag `0x0800` and has no effect then.
+- Hidden paragraphs do not count in lists, and lists go on after them. A row of a table in which all cells have only
+  hidden contents is not shown, nor is a table that has only such rows. The style of the paragraph with the table itself
+  does not matter.
 - Further flags: 1 hidden in the browser, 8 margins in percent. Together with bullets: 2 box with a check mark, `0x2000`
   empty box, `0x0800` circle, `0x1000` square. Together with numbers: `0x1800` A, `0x1802` a, `0x0802` I, `0x1002` i.
 - Numbers go on at the same indentation, also over deeper paragraphs and with another kind of number. Any other
@@ -687,9 +697,12 @@ permuted operators such as `*+` have the priority of the plain ones, `**` and `*
 ### Sections, pop-ups and lines
 
 - Section: `AD FF` with type 12, title `AC FF` (`u32` flags, 2 = expanded; FONTID; with the flag `0x04000000` a `u16`
-  color; title with a zero byte), the contents, `AE 02`. Sections can be nested.
+  color; title with a zero byte, or a compiled formula with the flag `0x2000`), the contents, `AE 02`. Sections can be
+  nested. If the paragraph with the title is hidden, Notes shows the contents without a section.
 - Pop-up: `A9 FF` with type 22 or 1 and the text to show, the visible text, `AA 02`. With the flag `0x0010` or
   `0x00040000` it is a formula.
+- Computed text: `A9 FF` with type 1, the flag `0x00040000` and the compiled formula, an empty text whose font and color
+  apply to the result, `AA 02`. Elements of a list are separated by a comma and a space.
 - Button: `A9 FF` with type 3, record `AB FF` with the label from offset 12 of its contents on, `AA 02`.
 - Anchor: `CB FF`, `u16` length, `u32` 0, name. A link to it has the address `#name`.
 - Line: `C9 FF`, `u32` flags (1 = has a color, 2 = gradient, 4 = width in percent, 8 = no shadow), `u16` width and height in
@@ -710,6 +723,9 @@ Link to an address, as Notes writes it when importing DXL. `len` is the length o
 | `AE 02`, `DE 06` | end of the link (`0000 AE00`) |
 
 The flag `0x0008` stands for "no border", `0x1000` for an address.
+
+If a formula computes the address, the first `u32` of `F6 FF` is 1 and the compiled formula is in the place of the address.
+There is no record `AD FF`, and the link ends with `7F 02`.
 
 Link to a document, as `AppendDocLink` writes it: `AD FF` (type 11, no data), an empty text, `92 FF`, the text, `AE 02`. The
 record `92 FF` contains the replica ID of the database (8 bytes), the universal IDs of the view and of the document (16 bytes

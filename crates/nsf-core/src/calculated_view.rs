@@ -15,8 +15,8 @@ use crate::reader::u16_at;
 use crate::view::{show_totals, view_format, Totals, ViewFormat, MAX_LEVELS};
 use crate::{
     decode_lmbcs, encode_lmbcs, Database, Error, EvaluationError, FieldKind, Formula,
-    FormulaDocument, FormulaError, Function, Locale, NoteDocument, ResolvedNote, Result, Settings,
-    TimeEntry, Timedate, Value, ViewColumn, ViewEntry, ViewRow, ViewTotal, ViewValue,
+    FormulaDocument, Function, Locale, NoteDocument, ResolvedNote, Result, Settings, TimeEntry,
+    Timedate, Value, ViewColumn, ViewEntry, ViewRow, ViewTotal, ViewValue,
 };
 
 const COLLATION_HEADER: usize = 6;
@@ -320,7 +320,7 @@ impl<'a> ColumnValues<'a> {
         for (i, value) in values.into_iter().enumerate() {
             known.push(match value {
                 _ if self.columns[i].constant.is_some() => None,
-                Ok(value) => value.map(index_value),
+                Ok(value) => value,
                 Err(error) => {
                     if self.incomplete.iter().all(|known| known.0 != i) {
                         self.incomplete.push((i, error));
@@ -879,17 +879,6 @@ fn totals(group: &Group) -> Totals {
     }
 }
 
-/// The value as the index has it.
-fn index_value(value: Value) -> Value {
-    match value {
-        // The result of an impossible calculation is an error there.
-        Value::Number(list) if list.iter().any(|n| n.is_infinite()) => {
-            Value::Error(FormulaError::OUT_OF_BOUNDS)
-        }
-        value => value,
-    }
-}
-
 /// The levels of a category.
 fn categories(value: Option<Value>) -> Vec<Option<Value>> {
     match value {
@@ -973,7 +962,10 @@ fn stored(value: &Value) -> Option<ViewValue> {
                 list(0x0401, counts.0, counts.1, [single, ranges].concat())?
             }
         },
-        Value::Error(_) => vec![0x00, 0x01],
+        Value::Error(error) => {
+            let number = error.0.to_le_bytes();
+            vec![0x00, 0x01, number[0], number[1]]
+        }
         Value::Unavailable | Value::Nothing => vec![0x00, 0x02],
         Value::Other(FieldKind::NoteRefList, id) => [&[0x04, 0x00][..], id].concat(),
         Value::Other(FieldKind::RichText, data) => [&[0x01, 0x00][..], data].concat(),
@@ -984,6 +976,7 @@ fn stored(value: &Value) -> Option<ViewValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FormulaError;
 
     const TEXT_ORDER: u8 = CASE_SENSITIVE | ACCENT_SENSITIVE;
 

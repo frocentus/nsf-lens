@@ -64,6 +64,12 @@ The databases are not part of the repository. This page only contains counts.
 - Five pictures in three mails, made by Notes, are in the page byte by byte and at the right place: by content ID, by address
   (`Content-Location`), as a background, without a reference, and one of 330 KB. In the browser, a script in a mail did not
   run, and a picture from the internet was not loaded.
+- Formulas in documents were compared with the HTML of Notes in 10 documents made for it: 58 conditions that hide
+  paragraphs, 39 computed texts, titles of sections, pop-ups, links, lists and tables. The results agree except for functions
+  that are not supported. `@ClientType` is `Notes` here and `Web` in the HTML of Notes. About 5,300 pages of 21 databases
+  without such formulas are the same as before.
+- 182 formulas with `@Error` or an impossible calculation were compared with the computed text that Notes shows, and 66 as
+  columns of a view: 178 and all 66 agree.
 - With `html --attachments`, 93 files from four databases are the same (name and SHA-256) as with `attachments`. All 150
   links to them, 57 of these in rich text, lead to the right place. 18 encrypted files are reported on the pages.
 - In the overview of these 9 databases, 3,307 responses are below the same document as in Notes. All 636 lists in it are in
@@ -287,7 +293,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 220 tests pass, `clippy` has no warnings.
+- 224 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

@@ -1322,13 +1322,23 @@ impl Database {
     ///
     /// `resolve` can give the address to use for a link or an attached file.
     /// Without one, links to notes get an address that opens them in the Notes
-    /// client, and files are only named. Formulas are
-    /// not evaluated, and the font table `$Fonts` is not returned as a field.
+    /// client, and files are only named. The font table `$Fonts` is not
+    /// returned as a field.
+    ///
+    /// With `settings`, the formulas of a document are calculated: those that
+    /// hide paragraphs and those for texts, titles and addresses. The ones in
+    /// design elements are for the documents shown with them and are left alone.
     pub fn rich_text_html(
         &self,
         note: &ResolvedNote,
+        settings: Option<&crate::Settings>,
         resolve: &dyn Fn(Reference<'_>) -> Option<String>,
     ) -> Vec<RichTextHtml> {
+        let settings = settings.filter(|_| note.header.note_class.is_document());
+        let document = settings.map(|s| (self.formula_document(note), s));
+        let formulas = document
+            .as_ref()
+            .map(|(document, settings)| html::Formulas { document, settings });
         self.with_rich_text(note, |parts| {
             let is_fonts = |f: &&RichTextParts<'_>| f.name.eq_ignore_ascii_case("$Fonts");
             let fonts = parts.fields.iter().find(is_fonts);
@@ -1340,13 +1350,11 @@ impl Database {
                     targets: parts.targets(field.name),
                     fonts: &fonts,
                     resolve,
+                    formulas,
                 };
-                let (html, unread) = html::render(&field.values, &context);
-                RichTextHtml {
-                    item_name: field.name.to_owned(),
-                    html,
-                    unread_bytes: unread + field.damaged,
-                }
+                let mut out = html::render(field.name, &field.values, &context);
+                out.unread_bytes += field.damaged;
+                out
             };
             let fields = parts.fields.iter().filter(|f| !is_fonts(f));
             fields.map(render).collect()

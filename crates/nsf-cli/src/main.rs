@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use nsf_core::{
-    AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, ResolvedNote, Timedate,
+    AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, Locale, ResolvedNote,
+    Settings, Timedate,
 };
 use serde_json::json;
 
@@ -26,19 +28,31 @@ struct Cli {
     command: Command,
 }
 
-/// How to calculate the rows of a view.
+/// For whom formulas are calculated.
 #[derive(Debug, Args)]
-struct Calculation {
-    /// Calculate the rows from the design and the documents, even if Notes
-    /// stored them.
-    #[arg(long)]
-    calculate: bool,
+struct Reader {
     /// Regional settings for formulas that convert numbers and times.
     #[arg(long, value_enum, default_value_t = Region::Us)]
     region: Region,
     /// The name that `@UserName` returns, such as `CN=Anna Berg/O=Acme`.
     #[arg(long, default_value = "")]
     user: String,
+}
+
+impl Reader {
+    /// The surroundings of formulas at this moment.
+    fn settings(&self) -> Result<Settings, String> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+        let now = now.and_then(|now| Timedate::from_unix_seconds(now.as_secs() as i64));
+        Ok(Settings {
+            locale: match self.region {
+                Region::Us => Locale::us(),
+                Region::German => Locale::german(),
+            },
+            now: now.ok_or("the clock of the computer is wrong")?,
+            user_name: self.user.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -110,7 +124,11 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         sorting: u16,
         #[command(flatten)]
-        calculation: Calculation,
+        reader: Reader,
+        /// Calculate the rows from the design and the documents, even if Notes
+        /// stored them.
+        #[arg(long)]
+        calculate: bool,
         #[arg(long)]
         json: bool,
     },
@@ -141,6 +159,8 @@ enum Command {
         /// Save the attached files too, in the folder `files`, and link them.
         #[arg(long)]
         attachments: bool,
+        #[command(flatten)]
+        reader: Reader,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -634,12 +654,13 @@ fn run(cli: Cli) -> Result<(), String> {
             path,
             view,
             sorting,
-            calculation,
+            reader,
+            calculate,
             json,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let rows = views::read(&db, &view, sorting, &calculation)
+            let rows = views::read(&db, &view, sorting, calculate, &reader)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             for warning in rows.warnings() {
                 eprintln!("nsf-lens: {warning}");
@@ -656,11 +677,12 @@ fn run(cli: Cli) -> Result<(), String> {
             output,
             note,
             attachments,
+            reader,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             let note = note.as_deref().map(parse_id).transpose()?;
-            let summary = html::write_pages(&db, note, attachments, &output)
+            let summary = html::write_pages(&db, note, attachments, &reader.settings()?, &output)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             println!("wrote {} page(s) to {}", summary.pages, output.display());
             if attachments {

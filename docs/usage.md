@@ -114,7 +114,10 @@ and others that Notes does not show in views are listed too.
   database, for example a mail, is shown in a closed frame. Links in it do not work.
 - Of a mail with several versions of its text, the HTML is shown. Pictures that are part of the mail are at their place in
   the text, or below it if the text does not refer to them. Pictures that the mail would load from the internet are missing.
-- Paragraphs that Notes hides when reading are in the page but not visible. Paragraphs that a formula hides are shown.
+- Paragraphs that Notes hides when reading, or that a formula hides, are in the page but not visible.
+- Computed texts, titles of sections, pop-ups and addresses of links have the result of their formula. `--region` and
+  `--user` have the same meaning as for [`view`](#views-and-folders). If a formula needs a function that is not
+  supported, the page says so, shows the paragraph and has a remark in place of the text.
 - If something cannot be read or saved, the page says so, and the command ends with an error. Encrypted fields are named
   in the page.
 
@@ -375,7 +378,7 @@ change. Notes removes documents from the trash for good after the time that is s
   `inspect` and `check` show `OPAQUE_OR_ENCRYPTED`, and the commands that read notes end with an error. A badly damaged
   database looks the same. `fields` works for encrypted databases too.
 - **Rich text:** `show` and `export` return text, images, links and links to files. Fonts, paragraphs, tables and
-  sections are only in the output of `html`. It shows the names of buttons and a note in place of computed text and old
+  sections are only in the output of `html`. It shows the names of buttons and a remark in place of old
   Notes bitmaps. The tabs of a table are placed below each other. Tab stops and gradients are left out.
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
@@ -385,8 +388,8 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, columns with unique keys, a
   partial hierarchy, and functions such as `@Version` or `@DbLookup` are reported as not supported. A view can have up to
   4,000,000 rows.
-- **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views and by the library.
-  Whoever can read the file therefore also sees documents with reader fields.
+- **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views,
+  HTML pages and by the library. Whoever can read the file therefore also sees documents with reader fields.
 - **MIME parts** shared by several notes are reported as not supported.
 - **Very large ODS 43 files** can have a non-summary bucket map of several pages. `inspect` reports this; the
   values concerned count as unread.

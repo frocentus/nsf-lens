@@ -355,6 +355,14 @@ impl Hotspot {
     }
 }
 
+/// The formula that computes the address of a link, if it has one.
+pub(crate) fn href_formula(body: &[u8]) -> Option<&[u8]> {
+    if body.len() < HREF_HEADER_LEN || u16_at(body, 0) != 1 || u16_at(body, 4) != 1 {
+        return None;
+    }
+    body.get(HREF_HEADER_LEN..HREF_HEADER_LEN + usize::from(u16_at(body, 8)))
+}
+
 /// The target in the record in front of a hotspot.
 pub(crate) fn href_target(body: &[u8], targets: &[LinkTarget]) -> Option<LinkTarget> {
     // Formulas and embedded IDs have flags.

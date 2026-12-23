@@ -43,6 +43,8 @@ impl FormulaError {
     pub const UNKNOWN_KEYWORD: Self = Self(0x521);
     pub const NOT_IMPLEMENTED: Self = Self(0x532);
     pub const INCORRECT_TYPE: Self = Self(0x534);
+    /// The value of `@Error`.
+    pub const ERROR: Self = Self(0x536);
     pub const SUBSET_ZERO: Self = Self(0x53A);
     pub const TEXT_EXPECTED: Self = Self(0x53C);
     pub const NUMBER_EXPECTED: Self = Self(0x53D);
@@ -75,6 +77,7 @@ impl FormulaError {
             Self::UNKNOWN_KEYWORD => "Unknown [KeyWord] for @Function",
             Self::NOT_IMPLEMENTED => "Invalid formula: unknown function/operator",
             Self::INCORRECT_TYPE => "Incorrect data type for operator or @Function",
+            Self::ERROR => "@ERROR\n",
             Self::SUBSET_ZERO => "The second argument to @Subset must not be zero",
             Self::TEXT_EXPECTED => "Incorrect data type for operator or @Function: Text expected",
             Self::NUMBER_EXPECTED => {
@@ -202,9 +205,31 @@ impl Value {
         matches!(self, Self::Text(list) if matches!(&list[..], [text] if text.is_empty()))
     }
 
-    /// Is a condition with this value met? One element other than 0 is enough.
+    /// The text that stands for the value in a document. Lists are separated by
+    /// commas, and for a formula that failed there is none.
+    pub(crate) fn displayed(&self, locale: &super::Locale) -> String {
+        let list: Vec<String> = match self {
+            Self::Text(list) => list.clone(),
+            Self::Number(list) => list.iter().map(|n| locale.number(*n)).collect(),
+            Self::Time(list) => list.iter().map(|t| locale.entry(*t)).collect(),
+            Self::Error(FormulaError::ERROR) => vec!["@ERROR".to_owned()],
+            _ => Vec::new(),
+        };
+        list.join(", ")
+    }
+
+    /// Is a condition with this value met? One element other than 0 is enough,
+    /// and Notes also selects or hides something for `@Error`.
     pub fn is_true(&self) -> bool {
-        matches!(self, Self::Number(list) if list.iter().any(|n| *n != 0.0))
+        match self {
+            Self::Number(list) => list.iter().any(|n| *n != 0.0),
+            value => *value == Self::Error(FormulaError::ERROR),
+        }
+    }
+
+    /// Does it have the result of an impossible calculation such as `1/0`?
+    pub(super) fn is_impossible(&self) -> bool {
+        matches!(self, Self::Number(list) if list.iter().any(|n| !n.is_finite()))
     }
 
     /// The number of elements.
@@ -273,8 +298,10 @@ impl Value {
     /// sizes and leaves room to calculate.
     pub(super) fn count(&self) -> Result<i64, FormulaError> {
         const LIMIT: f64 = 1e9;
-        self.first_number()
-            .map(|n| n.round().clamp(-LIMIT, LIMIT) as i64)
+        self.first_number().map(|n| match n.is_finite() {
+            true => n.round().clamp(-LIMIT, LIMIT) as i64,
+            false => 0,
+        })
     }
 }
 

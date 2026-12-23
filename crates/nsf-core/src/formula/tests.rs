@@ -71,6 +71,8 @@ fn show(value: &Value) -> String {
             };
             join(list.iter().map(entry).collect())
         }
+        // `NSFComputeEvaluate` returns `@Error` as this number.
+        Value::Error(FormulaError::ERROR) => "inf".into(),
         Value::Error(error) => format!("error 0x{:04X}", error.0),
         other => format!("{other:?}").to_lowercase(),
     }
@@ -164,6 +166,30 @@ fn deep_and_endless_formulas_end() {
     ] {
         assert_eq!(result(source), expensive, "{source}");
     }
+}
+
+/// `@Error` spreads, but an impossible calculation is a number of its own.
+#[test]
+fn errors_spread_as_in_notes() {
+    let error = result("@Error");
+    for source in [
+        "@Error = 1",
+        "1 : @Error",
+        "@If(@Error; 1; 2)",
+        "@Max(1; @Error)",
+        "@Error | 0",
+        "@IsMember(\"a\"; \"a\") & @Error",
+    ] {
+        assert_eq!(result(source), error, "{source}");
+    }
+    assert_eq!(result("@Error & 0"), "0");
+    assert_eq!(result("@IfError(@Error; 3)"), "3");
+    assert_eq!(result("@Length(@Text(@Error))"), "7");
+    assert_eq!(result("@Length(@Text(1 / 0))"), "6");
+    assert_eq!(result("@Elements((1 : 2) / (1 : 0))"), "2");
+    assert_eq!(result("@IsError((1 / 0) = 1)"), "1");
+    assert_eq!(result("(1 / 0) & 1"), "1");
+    assert_eq!(result("@Left(\"abc\"; 1 / 0)"), "\"\"");
 }
 
 #[test]

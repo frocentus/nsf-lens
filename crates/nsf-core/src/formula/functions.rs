@@ -42,7 +42,7 @@ impl Call<'_> {
         match (self.name, self.values) {
             ("True" | "All" | "Success", []) => unary(true),
             ("False", []) => unary(false),
-            ("Error", []) => Ok(Value::number(f64::INFINITY)),
+            ("Error", []) => Err(FormulaError::ERROR.into()),
             ("Pi", []) => Ok(Value::number(std::f64::consts::PI)),
             ("NewLine", []) => Ok(Value::text("\n")),
             ("Random", []) => {

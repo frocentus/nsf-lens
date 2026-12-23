@@ -10,7 +10,7 @@ use std::path::Path;
 
 use nsf_core::{
     escape_html, Database, FieldKind, FileObject, ItemWalkStop, LinkTarget, MimeSource, Reference,
-    ResolvedNote, Timedate, UnreachedReason, ITEM_SEALED, RICH_TEXT_CSS,
+    ResolvedNote, Settings, Timedate, UnreachedReason, ITEM_SEALED, RICH_TEXT_CSS,
 };
 
 use crate::overview::{self, minute, Entry};
@@ -42,6 +42,7 @@ pub fn write_pages(
     db: &Database,
     only: Option<u32>,
     save_files: bool,
+    settings: &Settings,
     dir: &Path,
 ) -> Result<Summary, String> {
     let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
@@ -73,7 +74,7 @@ pub fn write_pages(
     let mut summary = Summary::default();
     let mut entries = Vec::new();
     for note in notes {
-        let page = Page::read(db, note, &page_of, save_files.then_some(dir))?;
+        let page = Page::read(db, note, settings, &page_of, save_files.then_some(dir))?;
         write(&dir.join(file_name(note)), &page.html)?;
         summary.pages += 1;
         summary.incomplete += usize::from(page.incomplete);
@@ -212,6 +213,7 @@ impl Page {
     fn read(
         db: &Database,
         note: &ResolvedNote,
+        settings: &Settings,
         page_of: &dyn Fn(&LinkTarget) -> Option<String>,
         save_to: Option<&Path>,
     ) -> Result<Self, String> {
@@ -295,7 +297,7 @@ impl Page {
             let read = || db.read_file_object(file).map_err(|e| e.to_string());
             files.push(Attached::new(note, save_to, name, size, read)?);
         }
-        let rich = db.rich_text_html(note, &|reference| match reference {
+        let rich = db.rich_text_html(note, Some(settings), &|reference| match reference {
             Reference::Link(target) => page_of(target),
             Reference::File(name) => {
                 let file = files.iter().find(|f| f.name == name)?;
@@ -311,6 +313,14 @@ impl Page {
                     body,
                     "<p class=\"warning\">This field is damaged, {} bytes could not be read.</p>",
                     field.unread_bytes
+                );
+            }
+            if !field.uncalculated.is_empty() {
+                let _ = writeln!(
+                    body,
+                    "<p class=\"warning\">Some formulas could not be calculated: {}. Paragraphs that \
+                     they may hide are shown.</p>",
+                    escape_html(&field.uncalculated.join("; "))
                 );
             }
             let _ = writeln!(body, "<div class=\"rt\">\n{}</div>", field.html);
@@ -369,6 +379,14 @@ impl Page {
 mod tests {
     use super::*;
 
+    fn settings() -> Settings {
+        Settings {
+            locale: nsf_core::Locale::us(),
+            now: Timedate::EMPTY,
+            user_name: String::new(),
+        }
+    }
+
     #[test]
     fn foreign_html_stays_in_its_frame() {
         let frame = closed_frame("</iframe><script>\"x\"</script>");
@@ -414,7 +432,7 @@ mod tests {
         // Next to the test program: security software may keep it out of %TEMP%.
         let exe = std::env::current_exe()?;
         let dir = exe.with_file_name(format!("nsf-lens-pages-{}", std::process::id()));
-        let summary = write_pages(&db, None, true, &dir)?;
+        let summary = write_pages(&db, None, true, &settings(), &dir)?;
         assert_eq!(
             (summary.pages, summary.files, summary.incomplete),
             (1, 2, 0)
@@ -431,7 +449,7 @@ mod tests {
         assert_eq!(std::fs::read(saved.join("index.html"))?, b"two");
         std::fs::remove_dir_all(&dir)?;
 
-        let summary = write_pages(&db, None, false, &dir)?;
+        let summary = write_pages(&db, None, false, &settings(), &dir)?;
         assert_eq!((summary.pages, summary.files), (1, 0));
         assert!(!dir.join("files").exists());
         std::fs::remove_dir_all(&dir)?;
@@ -456,7 +474,7 @@ mod tests {
 
         let exe = std::env::current_exe()?;
         let dir = exe.with_file_name(format!("nsf-lens-overview-{}", std::process::id()));
-        write_pages(&db, None, false, &dir)?;
+        write_pages(&db, None, false, &settings(), &dir)?;
         let index = std::fs::read_to_string(dir.join("index.html"))?;
         std::fs::remove_dir_all(&dir)?;
         let line = |date: &str, id: u32, title: &str| {

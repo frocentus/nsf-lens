@@ -60,7 +60,8 @@ Reading:
 - Formulas in Notes with other regional settings than German ones, and in other languages.
 - Views that several users see differently, such as private ones, and views with reader fields on a server.
 - Calculated views whose formulas depend on the current time.
-- Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates.
+- Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates. For
+  sections with a hidden title, this HTML is the only evidence.
 
 Writing:
 
@@ -88,8 +89,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Calculate views of documents that are in no folder, and views with Unicode sorting (`$CollationType` `@UCA`), unique
   keys, a partial hierarchy of responses (second flags word of `$ViewFormat`, `0x0020`) or lists that are sorted in pairs.
   Read the stored index of a partial hierarchy.
-- Calculate the formulas of documents in the command line program: those that hide paragraphs, compute text or titles, or
-  belong to buttons.
+- Run the formulas of buttons, and those that hide fields and paragraphs of forms.
 - Functions that need the client, the server or other documents, such as `@DbLookup`, `@Prompt`, `@Command`,
   `@Environment` or `@UserRoles`. Programs that use the library can supply them (`FormulaDocument`).
 - Other functions without a calculation: `@Abstract`, `@Certificate`, `@DocLength`, `@GetProfileField`, `@Password`,

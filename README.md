@@ -176,8 +176,8 @@ started as a port of the Java engine in [domcouch](https://github.com/frocentus/
 ## Limitations
 
 - Encrypted databases and contents are detected but not decrypted.
-- The command line program calculates formulas only for views, and not for all of them. Forms, access rights and signatures
-  are not evaluated.
+- The command line program calculates formulas only for views and HTML pages, and not all of them. Forms, access rights and
+  signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
 - Forms, views and agents can only be taken from another database. An existing access control list or icon cannot be changed.

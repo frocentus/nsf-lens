@@ -22,7 +22,7 @@ fn exercise(db: &nsf_core::Database) {
             let _ = db.read_file_object(&file);
         }
         let _ = db.rich_text(&note);
-        let _ = db.rich_text_html(&note, &|_| None);
+        let _ = db.rich_text_html(&note, Some(&settings), &|_| None);
         if let Ok(Some(index)) = db.view_index(&note) {
             for sorting in 0..index.sortings {
                 let _ = index.rows(sorting);

@@ -7,13 +7,19 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::cd::{begin_link, href_target, image_ext, note_link, walk_cd, CdRecord, LinkTarget};
+use crate::cd::{
+    begin_link, href_formula, href_target, image_ext, note_link, walk_cd, CdRecord, LinkTarget,
+};
+use crate::formula::{Function, Value};
 use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
+use crate::{Formula, FormulaDocument, Settings};
 
 const PARAGRAPH: u16 = 0x81;
 const STYLE_REFERENCE: u16 = 0x83;
 const STYLE_DEFINITION: u16 = 0xFF82;
+/// The formula that hides the paragraphs of a style.
+const STYLE_FORMULA: u16 = 0xFFBB;
 const TEXT: u16 = 0xFF85;
 const FONT_TABLE: u16 = 0xFF8B;
 const COLOR: u16 = 0xD2;
@@ -29,6 +35,9 @@ const HOTSPOT: u16 = 0xFFAD;
 const HOTSPOT_END: u16 = 0xAE;
 const OLD_HOTSPOT: u16 = 0xFFA9;
 const OLD_HOTSPOT_END: u16 = 0xAA;
+/// Links to an address, which have no hotspot if a formula computes it.
+const LINK: u16 = 0xFF7E;
+const LINK_END: u16 = 0x7F;
 const NOTE_LINK: u16 = 0xFF91;
 const NOTE_LINK_IDS: u16 = 0xFF92;
 const HREF: u16 = 0xFFF6;
@@ -90,6 +99,9 @@ pub struct RichTextHtml {
     pub html: String,
     /// Bytes that are not valid records; the field is incomplete if not 0.
     pub unread_bytes: usize,
+    /// Why formulas could not be calculated, each reason once. Paragraphs that
+    /// they may hide are shown, and a remark stands for a computed text.
+    pub uncalculated: Vec<String>,
 }
 
 /// Escape text for HTML, also inside of quoted attributes. Characters that HTML
@@ -176,10 +188,46 @@ pub(crate) struct Context<'a> {
     pub fonts: &'a HashMap<u8, String>,
     /// The address to use instead of the usual one, if there is one.
     pub resolve: &'a dyn Fn(Reference<'_>) -> Option<String>,
+    /// Without it, formulas are not calculated.
+    pub formulas: Option<Formulas<'a>>,
 }
 
-/// The items of one field as HTML, and the number of unread bytes.
-pub(crate) fn render(values: &[&[u8]], context: &Context<'_>) -> (String, usize) {
+/// The document that the formulas are calculated for.
+#[derive(Clone, Copy)]
+pub(crate) struct Formulas<'a> {
+    pub document: &'a dyn FormulaDocument,
+    pub settings: &'a Settings,
+}
+
+impl Formulas<'_> {
+    fn value(&self, compiled: &[u8]) -> Result<Value, String> {
+        let formula = Formula::from_compiled(compiled);
+        let formula = formula.map_err(|_| "a formula cannot be read".to_owned())?;
+        let result = formula.evaluate(self, self.settings);
+        Ok(result.map_err(|e| e.to_string())?.value)
+    }
+
+    fn text(&self, compiled: &[u8]) -> Result<String, String> {
+        Ok(self.value(compiled)?.displayed(&self.settings.locale))
+    }
+}
+
+/// The pages show what readers see in the Notes client.
+impl FormulaDocument for Formulas<'_> {
+    fn item(&self, name: &str) -> Option<Value> {
+        self.document.item(name)
+    }
+
+    fn function(&self, function: Function, arguments: &[Value]) -> Option<Value> {
+        match (function.name()?, arguments) {
+            ("ClientType", []) => Some(Value::text("Notes")),
+            _ => self.document.function(function, arguments),
+        }
+    }
+}
+
+/// The items of one field as HTML.
+pub(crate) fn render(name: &str, values: &[&[u8]], context: &Context<'_>) -> RichTextHtml {
     let walks: Vec<_> = values.iter().map(|value| walk_cd(value)).collect();
     let unread = walks.iter().map(|w| w.unread).sum();
     let records: Vec<_> = walks.into_iter().flat_map(|w| w.records).collect();
@@ -187,17 +235,25 @@ pub(crate) fn render(values: &[&[u8]], context: &Context<'_>) -> (String, usize)
         records: &records,
         context,
         styles: HashMap::new(),
+        conditions: HashMap::new(),
         style: Style::default(),
         stack: vec![Container::new(Kind::Root)],
         paragraph: None,
         wraps: Vec::new(),
         hotspots: Vec::new(),
+        uncalculated: Vec::new(),
     };
     let mut at = 0;
     while at < records.len() {
         at = renderer.record(at);
     }
-    (renderer.finish(), unread)
+    let uncalculated = std::mem::take(&mut renderer.uncalculated);
+    RichTextHtml {
+        item_name: name.to_owned(),
+        html: renderer.finish(),
+        unread_bytes: unread,
+        uncalculated,
+    }
 }
 
 /// A paragraph style.
@@ -211,6 +267,8 @@ struct Style {
     first_line: u16,
     flags: u16,
     flags2: u16,
+    /// The result of the formula that hides it.
+    hidden_by_formula: bool,
 }
 
 impl Style {
@@ -228,6 +286,7 @@ impl Style {
             first_line: at(14),
             flags: at(58),
             flags2: at(64),
+            hidden_by_formula: false,
         }
     }
 
@@ -255,7 +314,11 @@ impl Style {
 
     /// Hidden from readers or from the Notes client.
     fn hidden(&self) -> bool {
-        self.flags & 0x8010 != 0
+        self.flags & 0x8010 != 0 || self.hidden_by_formula
+    }
+
+    fn has_formula(&self) -> bool {
+        self.flags & 0x0800 != 0
     }
 }
 
@@ -280,6 +343,8 @@ struct Cell {
     color: Option<String>,
     label: Option<String>,
     html: String,
+    /// It has only hidden contents.
+    hidden: bool,
 }
 
 impl Cell {
@@ -309,6 +374,7 @@ impl Cell {
             color: COLORS.get(usize::from(number)).map(|c| (*c).to_owned()),
             label: None,
             html: String::new(),
+            hidden: false,
         })
     }
 
@@ -340,6 +406,9 @@ enum Kind {
 struct Container {
     kind: Kind,
     html: String,
+    /// Does it have contents that are visible, and some that are hidden?
+    visible: bool,
+    hidden: bool,
     /// The list that has begun, and its indentation.
     list: Option<(List, u16)>,
     /// Last number of the numbered lists by indentation.
@@ -351,6 +420,8 @@ impl Container {
         Self {
             kind,
             html: String::new(),
+            visible: false,
+            hidden: false,
             list: None,
             numbers: Vec::new(),
         }
@@ -401,6 +472,11 @@ enum Hotspot {
     File(bool),
     /// `true` as soon as its title was found.
     Section(bool),
+    /// A computed text; the text inside of it only has the font.
+    Computed,
+    /// A link that ends with a record of its own. `true` if it has an element
+    /// in `wraps`.
+    Link(bool),
     Other,
 }
 
@@ -408,11 +484,14 @@ struct Renderer<'a> {
     records: &'a [CdRecord<'a>],
     context: &'a Context<'a>,
     styles: HashMap<u16, Style>,
+    /// The formulas that hide the paragraphs of a style.
+    conditions: HashMap<u16, &'a [u8]>,
     style: Style,
     stack: Vec<Container>,
     paragraph: Option<Paragraph>,
     wraps: Vec<Wrap>,
     hotspots: Vec<Hotspot>,
+    uncalculated: Vec<String>,
 }
 
 impl Renderer<'_> {
@@ -429,9 +508,16 @@ impl Renderer<'_> {
                 self.styles.insert(u16_at(body, 0), Style::parse(body));
             }
             STYLE_REFERENCE if body.len() >= 2 => {
-                let style = self.styles.get(&u16_at(body, 0));
+                let number = u16_at(body, 0);
+                self.calculate_style(number);
+                let style = self.styles.get(&number);
                 self.style = style.cloned().unwrap_or_default();
             }
+            // The number of the style, 8 bytes, and the formula.
+            STYLE_FORMULA if body.len() > 10 => {
+                self.conditions.insert(u16_at(body, 0), &body[10..]);
+            }
+            TEXT if self.hotspots.last() == Some(&Hotspot::Computed) => {}
             TEXT if body.len() >= 4 => {
                 let text = decode_lmbcs(&body[4..]);
                 if !text.is_empty() {
@@ -452,6 +538,12 @@ impl Renderer<'_> {
             }
             HOTSPOT | OLD_HOTSPOT => self.begin_hotspot(at),
             HOTSPOT_END | OLD_HOTSPOT_END => self.end_hotspot(),
+            LINK => self.begin_computed_link(at),
+            LINK_END => {
+                if let Some(Hotspot::Link(_)) = self.hotspots.last() {
+                    self.end_hotspot();
+                }
+            }
             SECTION_TITLE => self.section_title(at),
             NOTE_LINK | NOTE_LINK_IDS if !self.belongs_to_hotspot(at) => {
                 if let Some(link) = note_link(&record, self.context.targets) {
@@ -488,6 +580,39 @@ impl Renderer<'_> {
             _ => {}
         }
         at + 1
+    }
+
+    /// Calculate the formula of a style when it is used for the first time.
+    fn calculate_style(&mut self, number: u16) {
+        let style = self.styles.get(&number).filter(|s| s.has_formula());
+        let (Some(_), Some(formulas)) = (style, self.context.formulas) else {
+            return;
+        };
+        let Some(condition) = self.conditions.remove(&number) else {
+            return;
+        };
+        let hidden = formulas.value(condition).map(|value| value.is_true());
+        let hidden = self.calculated(hidden).unwrap_or(false);
+        if let Some(style) = self.styles.get_mut(&number) {
+            style.hidden_by_formula = hidden;
+        }
+    }
+
+    /// Keep the reason why there is no result.
+    fn calculated<T>(&mut self, result: Result<T, String>) -> Option<T> {
+        result
+            .map_err(|reason| {
+                if !self.uncalculated.contains(&reason) {
+                    self.uncalculated.push(reason);
+                }
+            })
+            .ok()
+    }
+
+    /// The text that a formula computes, if formulas are calculated.
+    fn computed(&mut self, formula: &[u8]) -> Option<String> {
+        let formulas = self.context.formulas?;
+        self.calculated(formulas.text(formula))
     }
 
     /// The color record that follows a record within `distance` records.
@@ -587,6 +712,7 @@ impl Renderer<'_> {
         for wrap in self.wraps.iter().rev() {
             paragraph.html.push_str(wrap.end);
         }
+        let hidden = self.style.hidden();
         let style = &self.style;
         let base = match self.cell_ref() {
             Some(cell) => cell.left,
@@ -644,13 +770,22 @@ impl Renderer<'_> {
         if style.flags2 & 0x4000 != 0 {
             attributes.push_str(" dir=\"rtl\"");
         }
-        if style.hidden() {
+        if hidden {
             attributes.push_str(" hidden");
         }
         if !css.is_empty() {
             let _ = write!(attributes, " style=\"{}\"", css.trim_end_matches(';'));
         }
         let container = self.stack.last_mut().expect("the root stays");
+        if hidden {
+            // It does not count, and a list goes on after it.
+            container.hidden = true;
+            let tag = container.list.map_or("div", |_| "li");
+            let html = &paragraph.html;
+            let _ = writeln!(container.html, "<{tag}{attributes}>{html}</{tag}>");
+            return;
+        }
+        container.visible = true;
         match list {
             Some(list) => {
                 if container.list != Some((list, indent)) {
@@ -781,14 +916,26 @@ impl Renderer<'_> {
         let hotspot = match kind {
             1 | 22 if !is_formula => {
                 let text = decode_lmbcs(until_nul(data.unwrap_or_default()));
-                let begin = format!("<span class=\"popup\" title=\"{}\">", escape_html(&text));
-                self.begin_wrap(begin, "</span>");
-                Hotspot::Wrapped
+                self.begin_pop_up(&text)
             }
-            1 if flags & 0x0004_0000 != 0 => {
-                self.missing("computed text");
-                Hotspot::Other
-            }
+            1 if flags & 0x0004_0000 != 0 => match self.computed(data.unwrap_or_default()) {
+                Some(text) => {
+                    let (font, color) = self.font_inside(at);
+                    if !text.is_empty() {
+                        let html = self.styled(&text, &font, color);
+                        self.inline(&html);
+                    }
+                    Hotspot::Computed
+                }
+                None => {
+                    self.missing("computed text");
+                    Hotspot::Other
+                }
+            },
+            1 | 22 => match self.computed(data.unwrap_or_default()) {
+                Some(text) => self.begin_pop_up(&text),
+                None => Hotspot::Other,
+            },
             4 => {
                 let name = decode_lmbcs(until_nul(data.unwrap_or_default()));
                 let address = (self.context.resolve)(Reference::File(&name));
@@ -805,9 +952,44 @@ impl Renderer<'_> {
         self.hotspots.push(hotspot);
     }
 
+    fn begin_pop_up(&mut self, text: &str) -> Hotspot {
+        let begin = format!("<span class=\"popup\" title=\"{}\">", escape_html(text));
+        self.begin_wrap(begin, "</span>");
+        Hotspot::Wrapped
+    }
+
+    /// The font and color of the first text inside of a hotspot.
+    fn font_inside(&self, at: usize) -> ([u8; 4], Option<&[u8]>) {
+        let ends = [HOTSPOT, OLD_HOTSPOT, HOTSPOT_END, OLD_HOTSPOT_END];
+        let range = at + 1..self.records.len();
+        let mut range = range.take_while(|&i| !ends.contains(&self.records[i].signature));
+        let text = range.find_map(|i| {
+            let record = &self.records[i];
+            let font = record.body.get(..4).filter(|_| record.signature == TEXT)?;
+            Some(([font[0], font[1], font[2], font[3]], self.color_after(i, 1)))
+        });
+        text.unwrap_or(([1, 0, 0, 10], None))
+    }
+
+    /// A link with a formula for its address. Other links have a hotspot too,
+    /// which begins them.
+    fn begin_computed_link(&mut self, at: usize) {
+        let href = self.records.get(at + 1).filter(|r| r.signature == HREF);
+        let Some(formula) = href.and_then(|r| href_formula(r.body)) else {
+            return;
+        };
+        let url = self.computed(formula).filter(|url| !url.trim().is_empty());
+        let url = url.filter(|_| self.wraps.len() < MAX_WRAPS);
+        if let Some(url) = &url {
+            let begin = self.link_element(&LinkTarget::Url { url: url.clone() });
+            self.begin_wrap(begin, "</a>");
+        }
+        self.hotspots.push(Hotspot::Link(url.is_some()));
+    }
+
     fn end_hotspot(&mut self) {
         match self.hotspots.pop() {
-            Some(Hotspot::Wrapped | Hotspot::File(true)) => {
+            Some(Hotspot::Wrapped | Hotspot::File(true) | Hotspot::Link(true)) => {
                 if let (Some(wrap), Some(paragraph)) = (self.wraps.pop(), &mut self.paragraph) {
                     paragraph.html.push_str(wrap.end);
                 }
@@ -838,14 +1020,23 @@ impl Renderer<'_> {
         if body.len() < 8 || self.stack.len() >= MAX_DEPTH {
             return;
         }
-        *titled = true;
+        // Notes shows the contents of a section with a hidden title without it.
+        let hidden = self.style.hidden();
+        *titled = !hidden;
         let flags = u32_at(body, 0);
         let start = if flags & 0x0400_0000 != 0 { 10 } else { 8 };
-        let title = match body.get(start..) {
-            Some(title) if flags & 0x2000 == 0 => decode_lmbcs(until_nul(title)),
-            _ => "[computed title]".to_owned(),
+        let title = body.get(start..).unwrap_or_default();
+        let title = match flags & 0x2000 != 0 {
+            false => decode_lmbcs(until_nul(title)),
+            true => self
+                .computed(title)
+                .unwrap_or_else(|| "[computed title]".to_owned()),
         };
         let title = self.styled(&title, &body[4..8], self.color_after(at, 1));
+        if hidden {
+            self.inline(&title);
+            return;
+        }
         // Expanded as it was saved, or always when reading.
         let open = if flags & 0x12 != 0 { " open" } else { "" };
         self.end_paragraph(false);
@@ -1006,14 +1197,20 @@ impl Renderer<'_> {
         match (ended.kind, &mut parent.kind) {
             (Kind::Cell(mut cell), Kind::Table(table)) => {
                 cell.html = ended.html;
+                cell.hidden = ended.hidden && !ended.visible;
                 table.cells.push(cell);
             }
             (Kind::Table(table), _) => {
                 parent.end_list();
+                match table.is_hidden() {
+                    true => parent.hidden = true,
+                    false => parent.visible = true,
+                }
                 parent.html.push_str(&table.render());
             }
             (Kind::Section(begin), _) => {
                 parent.end_list();
+                parent.visible = true;
                 let _ = writeln!(parent.html, "{begin}{}</details>", ended.html);
             }
             _ => parent.html.push_str(&ended.html),
@@ -1032,6 +1229,16 @@ impl Renderer<'_> {
 }
 
 impl Table {
+    /// Notes does not show a row if there is nothing to see in any of its cells.
+    fn hides_row(&self, row: usize) -> bool {
+        let mut cells = self.cells.iter().filter(|c| c.row == row).peekable();
+        cells.peek().is_some() && cells.all(|c| c.hidden)
+    }
+
+    fn is_hidden(&self) -> bool {
+        !self.cells.is_empty() && self.cells.iter().all(|c| c.hidden)
+    }
+
     fn render(&self) -> String {
         let columns = self.cells.iter().map(|c| c.column + 1).max().unwrap_or(0);
         let rows = self.cells.iter().map(|c| c.row + 1).max().unwrap_or(0);
@@ -1042,9 +1249,10 @@ impl Table {
         if let Some(color) = &self.border_color {
             css.push(format!("border-color:{color}"));
         }
+        let hidden = if self.is_hidden() { " hidden" } else { "" };
         let mut out = match css.is_empty() {
-            true => "<table>".to_owned(),
-            false => format!("<table style=\"{}\">", css.join(";")),
+            true => format!("<table{hidden}>"),
+            false => format!("<table{hidden} style=\"{}\">", css.join(";")),
         };
         out.push_str("<colgroup>");
         for column in 0..columns {
@@ -1079,7 +1287,10 @@ impl Table {
             }
         }
         for row in 0..rows {
-            out.push_str("<tr>");
+            out.push_str(match self.hides_row(row) {
+                true => "<tr hidden>",
+                false => "<tr>",
+            });
             for column in 0..columns {
                 if let Some(cell) = shown.get(&(row, column)) {
                     cell.render(cell.row + 1 - row, cell.column + 1 - column, &mut out);
@@ -1243,6 +1454,41 @@ mod tests {
         word(if kind == 22 { OLD_HOTSPOT } else { HOTSPOT }, &body)
     }
 
+    /// A formula in its compiled form.
+    fn number(value: f64) -> Vec<u8> {
+        let expression = [&[0, 0][..], &value.to_le_bytes(), &[3, 0]].concat();
+        let mut formula = vec![18, 0, 0, 0, 16, 0];
+        formula.extend(expression);
+        formula
+    }
+
+    /// The definition of a paragraph style that a formula hides.
+    fn hide(id: u8, flags: u16, formula: &[u8]) -> Vec<u8> {
+        let condition = [&[id, 0, 0, 0, 0, 0, 0, 0, 0, 0], formula].concat();
+        [define(id, &[(58, flags)]), word(STYLE_FORMULA, &condition)].concat()
+    }
+
+    /// With the formulas calculated for a document without items.
+    fn calculated(records: &[Vec<u8>]) -> RichTextHtml {
+        let settings = Settings {
+            locale: crate::Locale::us(),
+            now: crate::Timedate::EMPTY,
+            user_name: String::new(),
+        };
+        let context = Context {
+            targets: &[],
+            fonts: &HashMap::new(),
+            resolve: &|_| None,
+            formulas: Some(Formulas {
+                document: &(),
+                settings: &settings,
+            }),
+        };
+        let mut out = render("Body", &[&records.concat()], &context);
+        out.html = out.html.replace('\n', "");
+        out
+    }
+
     fn html_with(records: &[Vec<u8>], targets: &[LinkTarget]) -> String {
         let fonts = HashMap::from([(5, "'Verdana',sans-serif".to_owned())]);
         let context = Context {
@@ -1255,8 +1501,9 @@ mod tests {
                 Reference::File(name) => (name == "a\"b.txt").then(|| format!("files/{name}")),
                 _ => None,
             },
+            formulas: None,
         };
-        render(&[&records.concat()], &context).0
+        render("Body", &[&records.concat()], &context).html
     }
 
     fn html(records: &[Vec<u8>]) -> String {
@@ -1347,6 +1594,121 @@ mod tests {
         }
         assert_eq!(html.matches("<ol").count(), html.matches("</ol>").count());
         assert_eq!(html.matches("<ul").count(), html.matches("</ul>").count());
+    }
+
+    #[test]
+    fn formulas_hide_paragraphs() {
+        let list = 0x1000;
+        let records = [
+            define(1, &[(58, list)]),
+            hide(2, list | 0x0800, &number(2.0)),
+            hide(3, 0x0800, &number(0.0)),
+            // The formula of a style without the flag has no effect.
+            hide(4, 0, &number(1.0)),
+            hide(5, 0x0800, &[1]),
+        ];
+        let mut all = records.to_vec();
+        for (id, content) in [(1, "a"), (2, "b"), (1, "c"), (3, "d"), (4, "e"), (5, "f")] {
+            all.extend([paragraph(), style(id), plain(content)]);
+        }
+        // Hidden paragraphs do not count.
+        let out = calculated(&all);
+        assert_eq!(
+            out.html,
+            "<ol style=\"list-style-type:decimal\"><li value=\"1\">a</li><li hidden>b</li>\
+             <li value=\"2\">c</li></ol><div>d</div><div>e</div><div>f</div>"
+        );
+        assert_eq!(out.uncalculated, ["a formula cannot be read"]);
+        assert!(!html(&all).contains("hidden"));
+    }
+
+    #[test]
+    fn rows_without_visible_contents_are_hidden() {
+        let mut records = vec![
+            define(1, &[]),
+            hide(2, 0x0800, &number(1.0)),
+            byte(0xA3, &[0; 14]),
+        ];
+        for (row, column, id) in [(0, 0, 1), (0, 1, 2), (1, 0, 2), (1, 1, 2)] {
+            records.push(cell(row, column, 0, 1, 1));
+            records.extend([paragraph(), style(id), plain("x")]);
+        }
+        records.push(byte(0xA5, &[]));
+        let html = calculated(&records).html;
+        let html = html.replace(" style=\"margin-left:72pt\"", "");
+        assert!(html.contains(
+            "<tr><td><div>x</div></td><td><div hidden>x</div></td></tr>\
+             <tr hidden><td><div hidden>x</div></td><td><div hidden>x</div></td></tr>"
+        ));
+        assert!(html.contains("<table>"));
+        // The first cell is the only one with something to see.
+        records[5] = style(2);
+        assert!(calculated(&records).html.contains("<table hidden>"));
+    }
+
+    #[test]
+    fn texts_titles_and_addresses_are_computed() {
+        let computed = |formula: &[u8]| {
+            let mut body = vec![1, 0, 0x18, 0, 4, 0, formula.len() as u8, 0];
+            body.extend(formula);
+            word(OLD_HOTSPOT, &body)
+        };
+        let records = [
+            paragraph(),
+            plain("a "),
+            computed(&number(1.5)),
+            text([1, 1, 2, 10], "placeholder"),
+            byte(0xAA, &[]),
+            plain(" b"),
+        ];
+        assert_eq!(
+            calculated(&records).html,
+            "<div>a <span style=\"font-weight:bold;color:#ff0000\">1.5</span> b</div>"
+        );
+        assert!(html(&records).contains("[computed text]"));
+
+        let mut title = 0x0400_2000u32.to_le_bytes().to_vec();
+        title.extend([1, 0, 0, 10, 0, 0]);
+        title.extend(number(7.0));
+        let records = [
+            hotspot(12, 0, b""),
+            word(SECTION_TITLE, &title),
+            plain("x"),
+            byte(0xAE, &[]),
+        ];
+        assert_eq!(
+            calculated(&records).html,
+            "<details><summary>7</summary><div>x</div></details>"
+        );
+        // With a hidden title, only the contents are left.
+        let hidden = [
+            &[hide(1, 0x0800, &number(1.0)), paragraph(), style(1)][..],
+            &records[..2],
+            &[paragraph(), style(0)],
+            &records[2..],
+        ];
+        assert_eq!(
+            calculated(&hidden.concat()).html,
+            "<div hidden>7</div><div>x</div>"
+        );
+
+        let formula = b"\x16\0\0\0\x14\0\x01\0\x09\0http://a/\0\x03\0";
+        let mut href = vec![1, 0, 0, 0, 1, 0, 0, 0, formula.len() as u8];
+        href.resize(22, 0);
+        href.extend(formula);
+        let records = [
+            paragraph(),
+            word(LINK, &[0; 8]),
+            word(HREF, &href),
+            plain("link"),
+            byte(LINK_END as u8, &[]),
+            plain("after"),
+        ];
+        assert_eq!(
+            calculated(&records).html,
+            "<div><a href=\"http://a/\">link</a>after</div>"
+        );
+        assert_eq!(html(&records), "<div>linkafter</div>");
     }
 
     #[test]
