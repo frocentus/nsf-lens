@@ -9,11 +9,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use nsf_core::{
-    escape_html, Database, FieldKind, ItemWalkStop, LinkTarget, ResolvedNote, UnreachedReason,
-    ITEM_SEALED, RICH_TEXT_CSS,
+    escape_html, Database, FieldKind, FileObject, ItemWalkStop, LinkTarget, MimeSource,
+    ResolvedNote, UnreachedReason, ITEM_SEALED, RICH_TEXT_CSS,
 };
 
-use crate::attachments::{self, message_text};
+use crate::{attachments, mail};
 
 const CSS: &str = "\
 body{font:10pt Helvetica,Arial,sans-serif;max-width:60em;margin:2em auto;padding:0 1em}\
@@ -101,7 +101,7 @@ fn file_name(note: &ResolvedNote) -> String {
 
 /// HTML from the database in a frame that may not run scripts, load anything
 /// or lead the page elsewhere. The policy of the page also applies inside.
-fn closed_frame(source: &str) -> String {
+pub fn closed_frame(source: &str) -> String {
     format!(
         "<iframe sandbox srcdoc=\"{}\"></iframe>",
         escape_html(source)
@@ -217,23 +217,35 @@ impl Page {
             );
         }
         let mime = db.mime_content(note);
-        if let Some((kind, text)) = message_text(db, &mime.entities) {
+        let message = mail::render(&mime.entities, &|part| {
+            db.read_mime_entity(part).map_err(|e| e.to_string())
+        });
+        if !message.html.is_empty() {
             body.push_str("<h2>Message</h2>\n");
-            let _ = match kind.as_str() {
-                "text/html" => writeln!(body, "{}", closed_frame(&text)),
-                _ => writeln!(body, "<pre>{}</pre>", escape_html(&text)),
-            };
+            body.push_str(&message.html);
         }
+        incomplete |= message.incomplete;
         if !mime.unreadable.is_empty() {
             incomplete = true;
             body.push_str("<p class=\"warning\">A part of the message could not be read.</p>\n");
         }
-        let files = db.file_objects(note);
+        // Large parts of a mail are stored as files, under a name of their own.
+        let is_part = |file: &FileObject| {
+            let mut sources = mime.entities.iter().map(|e| &e.source);
+            sources.any(|s| matches!(s, MimeSource::File(f) if f == file))
+        };
+        let files = db.file_objects(note).into_iter().filter(|f| !is_part(f));
+        let mut files: Vec<_> = files.map(|f| (f.name, Some(f.size as usize))).collect();
+        files.extend(message.files.iter().map(|&(at, size)| {
+            let name = attachments::part_name(&mime.entities[at], at + 1);
+            (name, size)
+        }));
         if !files.is_empty() {
             body.push_str("<h2>Attached files</h2>\n<ul>\n");
-            for file in files {
-                let name = escape_html(&file.name);
-                let _ = writeln!(body, "<li>{name} ({} bytes)</li>", file.size);
+            for (name, size) in files {
+                let name = escape_html(&name);
+                let size = size.map_or("not readable".into(), |n| format!("{n} bytes"));
+                let _ = writeln!(body, "<li>{name} ({size})</li>");
             }
             body.push_str("</ul>\n");
         }

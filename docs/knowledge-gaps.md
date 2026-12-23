@@ -49,6 +49,8 @@ Reading:
 - Versions other than ODS 20, 43, 52 and 55. For ODS 20 only two small templates were available.
 - Attachments moved out to DAOS.
 - Files written by Notes on other systems than Windows.
+- Forwarded mails inside of a mail (`message/rfc822`) as Notes stores them. The interface of Notes did not create such a
+  part, so only the tests of the project contain some.
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates.
 
 Writing:
@@ -74,7 +76,7 @@ These functions are missing. What the existing ones refuse is listed under
 
 - Decrypt contents; change encrypted documents and signed fields.
 - Evaluate formulas when reading, also those that hide paragraphs, compute text or titles, or belong to buttons.
-- Show old Notes bitmaps, tab stops, gradients and shadows, and the pictures of mails in the HTML pages.
+- Show old Notes bitmaps, tab stops, gradients and shadows in the HTML pages.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.

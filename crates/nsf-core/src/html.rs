@@ -898,23 +898,16 @@ impl Renderer<'_> {
             self.missing("incomplete picture");
             return next;
         }
-        let kind = match image_ext(u16_at(header, 0), &data) {
-            "gif" => "gif",
-            "jpg" => "jpeg",
-            "png" => "png",
-            "bmp" => "bmp",
-            "webp" => "webp",
-            _ => {
-                self.missing("picture in a format that browsers cannot show");
-                return next;
-            }
+        let Some(url) = picture_url(&data) else {
+            self.missing("picture in a format that browsers cannot show");
+            return next;
         };
         let pixels = |twips: u16| (f32::from(twips) / TWIPS_PER_PIXEL).round() as u32;
         let (width, height) = match size {
             Some((w, h)) if w > 0 && h > 0 => (pixels(w), pixels(h)),
             _ => (u16_at(header, 2).into(), u16_at(header, 4).into()),
         };
-        let mut html = format!("<img src=\"data:image/{kind};base64,{}\"", base64(&data));
+        let mut html = format!("<img src=\"{url}\"");
         if width > 0 && height > 0 {
             let _ = write!(html, " width=\"{width}\" height=\"{height}\"");
         }
@@ -1135,6 +1128,16 @@ fn points(twips: i32) -> String {
 
 fn until_nul(data: &[u8]) -> &[u8] {
     data.split(|&b| b == 0).next().unwrap_or_default()
+}
+
+/// A picture as an address that contains it. `None` if browsers cannot show it.
+pub fn picture_url(data: &[u8]) -> Option<String> {
+    let kind = match image_ext(0, data) {
+        "jpg" => "jpeg",
+        kind @ ("gif" | "png" | "bmp" | "webp") => kind,
+        _ => return None,
+    };
+    Some(format!("data:image/{kind};base64,{}", base64(data)))
 }
 
 /// Base64 with padding (RFC 4648).

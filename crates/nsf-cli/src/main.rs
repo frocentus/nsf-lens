@@ -11,6 +11,7 @@ use attachments::Selection;
 mod attachments;
 mod export;
 mod html;
+mod mail;
 
 #[derive(Debug, Parser)]
 #[command(

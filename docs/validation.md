@@ -49,6 +49,9 @@ The databases are not part of the repository. This page only contains counts.
 - Lists of all kinds, merged and colored cells, nested tables, sections, pop-ups, lines, marked text and exact colors were
   compared with the HTML or DXL of Notes in 16 documents made for it. Notes shows sections, tabs and boxes to check
   differently in its HTML.
+- Five pictures in three mails, made by Notes, are in the page byte by byte and at the right place: by content ID, by address
+  (`Content-Location`), as a background, without a reference, and one of 330 KB. In the browser, a script in a mail did not
+  run, and a picture from the internet was not loaded.
 - All 3,248 links between the pages of the client help lead to a page that exists.
 - Another 513 images are in items that the DXL comparison does not cover. Their records are byte-identical with Notes.
 - Known contents: 51 attached files from 0 bytes to 3 MB, 32 MIME parts, 20 mail texts in three character sets and ten rich
@@ -247,7 +250,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 181 tests pass, `clippy` has no warnings.
+- 185 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

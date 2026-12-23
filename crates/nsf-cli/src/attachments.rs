@@ -145,7 +145,7 @@ pub fn run(
 }
 
 /// The file name of a part, or one made from its position and type.
-fn part_name(entity: &MimeEntity, number: usize) -> String {
+pub fn part_name(entity: &MimeEntity, number: usize) -> String {
     entity.file_name.clone().unwrap_or_else(|| {
         let extension = match entity.content_type.as_str() {
             "text/plain" => "txt",
