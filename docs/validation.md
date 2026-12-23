@@ -133,18 +133,21 @@ notes had the same note ID, universal ID and items before and after. Three entri
 
 ## Copied design
 
-All forms, views, folders, shared fields and script libraries of three templates were copied into empty databases, once
-by Notes and once by `copy_design`:
+All forms, views, folders, agents, outlines, shared fields and script libraries of three templates were copied into empty
+databases, once by Notes and once by `copy_design`:
 
 | | `log.ntf` | `bookmark.ntf` | `mail145.ntf` |
 |---|---:|---:|---:|
-| elements | 348 | 644 | 1,170 |
-| items compared | 5,374 | 9,338 | 27,526 |
+| elements | 351 | 676 | 1,283 |
+| items compared | 5,410 | 9,857 | 29,816 |
 | differences | 0 | 0 | 0 |
 
 - Not compared are nine elements of `mail145.ntf`, which get a random universal ID in both cases, and the objects of
   folders, which `copy_design` leaves out.
 - Notes opens the copies and refreshes all their views. `nfixup` and `ncompact` report nothing.
+- Copied agents with a formula and with LotusScript run in Notes, and schedules can be switched on and off.
+- After `nfixup`, Notes finds all 20 agents and 15 hidden views of `bookmark.ntf` and all 99 agents and 98 hidden views of
+  `mail145.ntf` by every form of their names.
 - Sources with ODS 43 and ODS 20 work too.
 - Copied elements and the default view arrive in another replica.
 
@@ -156,13 +159,14 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 | | `log.ntf` | `bookmark.ntf` | `mail145.ntf` |
 |---|---:|---:|---:|
-| replaced | 241 | 432 | 792 |
-| unchanged | 107 | 212 | 378 |
+| replaced | 243 | 453 | 868 |
+| unchanged | 108 | 223 | 415 |
 
 - Note IDs, universal IDs, sequence numbers and values of these elements are the same as after the refresh by Notes, except
-  for [`$POID`](knowledge-gaps.md#seen-but-not-explained) in script libraries. The order of the fields differs in some
+  for [`$POID`](knowledge-gaps.md#seen-but-not-explained). The order of the fields differs in some
   elements, and so does the sequence number of `$Collection` and `$ViewContainer`.
-- In a small database, both leave the protected view and folder as they are.
+- In a small database, both leave the protected view and folder as they are, and also agents in which only the schedule
+  was switched on or off.
 - In databases with documents, filled folders and opened views, the folders keep their documents. Each of the 58 changed
   views has the number of entries that the new selection gives, the 85 other views and folders have as many as before.
   `nfixup` and `ncompact` report nothing.
@@ -197,7 +201,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 140 tests pass, `clippy` has no warnings.
+- 143 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

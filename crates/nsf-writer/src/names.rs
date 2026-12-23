@@ -90,7 +90,13 @@ fn encode_name(name: &str) -> Result<Vec<u8>> {
     if name.is_empty() || name.trim() != name {
         return Err(refuse(name, "is empty or has spaces around it"));
     }
-    if bytes.iter().any(|&b| b < 0x20 || b == 0x7F) || decode_lmbcs(&bytes) != name {
+    // Notes has a name for agents that ends with a zero byte, "$AssistAction_Ex",
+    // and copies it like that. Names with `$` only come from other databases.
+    let text = match bytes.split_last() {
+        Some((0, text)) if name.starts_with('$') => text,
+        _ => &bytes[..],
+    };
+    if text.iter().any(|&b| b < 0x20 || b == 0x7F) || decode_lmbcs(&bytes) != name {
         return Err(refuse(name, "has characters not supported in a new name"));
     }
     if bytes.len() > MAX_NAME {

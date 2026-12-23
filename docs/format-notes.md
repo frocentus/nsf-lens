@@ -28,6 +28,8 @@ All values are little-endian. `+N` is an offset within the structure being descr
 - Default elements (file offsets, `u32` note IDs): `0x148` + 4 × the number of the bit of the note class: `0x14C` "about"
   document, `0x150` form, `0x154` view, `0x158` icon, `0x15C` design collection, `0x160` access control list, `0x168`
   help. `0xAC` and `0x342` hold the newest modification time of a design element, `0x1C4` the ID of a list of user names.
+  Bit `0x02` of the byte at `0x2C5` is set until the database gets its first note of the class filter (agents, outlines,
+  script libraries, database script).
 
 ### An empty database
 
@@ -42,7 +44,7 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 | `0x3D8`, `0x3DA` | tables of the two indexes, RRV IDs `0x106` and `0x10A` |
 | `0x3E0` | RRV bucket for objects |
 | `0x3F0`, `0x400` | places for the two copies of the BDB; only the first is in use |
-| `0x410`, `0x450` | four pages each: universal ID index and index of user names |
+| `0x410`, `0x450` | four pages each: universal ID index and index of names |
 
 ## Superblock
 
@@ -54,8 +56,8 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
   mark or padding. Checksum: XOR over all `u32` of length and stream, the last word padded with
   zeros.
 - Information2 names four superblock slots; uninitialized slots are empty or filled with `AA`.
-  The newest copy is chosen by the (Julian day, centiseconds) of its TIMEDATE. Notes often
-  writes both copies with the same time; then the one with the higher `write_count` counts.
+  The copy with the highest `write_count` counts. Its TIMEDATE is no help: in a new database, the
+  older copy can have a time that is some hundredths of a second later.
 - Layout of the superblock body: summary map (14 bytes per map page, then 8192 bytes for the
   last page), non-summary map (8198, if present), one descriptor per bitmap (20), current copy
   of the data RRV bucket, last bitmap, `data_note_identifier_table`, log of changed notes,
@@ -112,7 +114,7 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 - New data RRV bucket: only created when the next document needs an ID and none is free. It
   starts with the first ID above all RRV buckets (documents and design notes share the range),
   names its predecessor at +2 and is stored in the body. The old one moves into the file with a
-  checksum; the BDB gets another RRV descriptor.
+  checksum; the BDB gets another RRV descriptor. The lowest bit of its position is set if the bucket belongs to objects.
 
 ## Times and counters in the file header
 
@@ -238,8 +240,10 @@ Extendible hashing in pages of 4096 bytes.
 - Databases with attachments have another index of this kind with keys of 4 instead of 16 bytes
   (head +4).
 - Profile documents are not in the index.
-- A second index of this kind (`AF 2F`, head `04 EE`) has user names as keys. Notes adds the name of the user who opens
-  the database, so **every database opened in Notes contains a name**, even an empty one.
+- A second index of this kind (`AF 2F`, head `04 EE`) has names as keys. Notes adds the name of the user who opens
+  the database, so **every database opened in Notes contains a name**, even an empty one. It also holds names and aliases
+  of forms, views, folders and agents, in lower case and for hidden elements without the brackets, each with note ID,
+  originator ID, `$Flags` and language. Notes uses it to find elements by name; `nfixup` and `ncompact` build it anew.
 
 ## Note header and items
 
@@ -320,14 +324,24 @@ Forms, views and other design elements are notes like documents, with these diff
   of a view), `$FolderObject` (type 9) and `$FolderIDTable` (type 10). A folder that Notes creates gets the last two with
   its first document.
 
+Agents are notes of the class filter with `f` in `$Flags`. Outlines have an `m`, the database script a `t`; there is one
+script per database.
+
+- `$AssistFlags` has an `E` if the agent is switched on. `$AssistVersion` is the time of the last change in the designer.
+- `$AssistRunInfo` refers to an object of type 8 with data of the last run, including its log: 131 bytes if the agent never
+  ran. In older agents, `$LeftToDo` refers to an object of type 3 with a table of the documents already processed.
+- When Notes runs an agent, it can create notes of the same class with `X` in `$Flags`. They hold data and are not design.
+- Agents imported as DXL have an item whose name ends with a zero byte (`$AssistAction_Ex`). Notes copies it like that.
+
 When Notes copies a design element, version, signature and values stay the same. Only the note flags `0x4204` remain;
 compressed values are unpacked. In a replica the universal ID stays; elsewhere its first 8 bytes become the database ID
 (`0x0A`), also in values of type 4. A database that Notes creates from a template has the universal IDs of the template.
 
 When Notes refreshes the design from a template, an element with the same universal ID is changed in its place: IDs,
 creation time and objects of its own such as `$Collection` stay, the sequence number goes up by 1, and the note flag
-`0x0002` is set. Elements with `P` in `$Flags` are left alone. For elements with another universal ID, see the
-[knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
+`0x0002` is set. Elements with `P` in `$Flags` are left alone, and so are agents with the same `$AssistVersion`, even
+if other items differ. A copied or replaced agent gets the objects of its source. For elements with another universal
+ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
 
 ### Access control list and icon
 

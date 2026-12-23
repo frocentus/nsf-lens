@@ -93,10 +93,10 @@ added with `create_document`, views and forms with `copy_design` from another da
 with `set_access`. As long as there is no view, the Notes client reports "Database is not fully initialized yet" and does
 not show the documents. In the library, the function is `create_database`.
 
-### Copy forms and views
+### Copy forms, views and agents
 
 ```powershell
-# All forms, views, folders and what belongs to them
+# All forms, views, folders, agents and what belongs to them
 cargo run --release -p nsf-writer --example copy_design -- source.nsf new.nsf template.ntf
 
 # Only these
@@ -104,11 +104,17 @@ cargo run --release -p nsf-writer --example copy_design -- source.nsf new.nsf te
 ```
 
 The result is `source.nsf` with the design of `template.ntf`, which can have an older format. Subforms, shared fields,
-pages, images and script libraries are copied too. Elements that others need have to be named as well if names are given.
-Notes builds the index of a view when it is opened, also for documents that were there before. In the library, the
-functions are `design_elements` and `copy_design`.
+pages, images, outlines, script libraries and the database script are copied too. Elements that others need have to be
+named as well if names are given. Notes builds the index of a view when it is opened, also for documents that were there
+before. In the library, the functions are `design_elements` and `copy_design`.
 
-### Replace forms and views
+**A scheduled agent that is switched on stays switched on in the copy.** As in Notes, an agent also takes along its
+signature, the log of its last run and the list of documents it has already processed.
+
+Notes finds a copied hidden element such as `(Lookup)` by its name with the brackets, but maybe not by `Lookup`. Running
+`nfixup` or `ncompact -c` once on the new file makes every name work.
+
+### Replace forms, views and agents
 
 With `--replace`, elements that the database has already get the new version:
 
@@ -118,6 +124,8 @@ cargo run --release -p nsf-writer --example copy_design -- --replace source.nsf 
 
 - An element is found by its universal ID, otherwise by its kind and title. If only the aliases differ, the name decides.
 - It stays the same note in the database. Documents in a folder stay there, and Notes rebuilds the index of a view.
+- An agent is replaced if its version (`$AssistVersion`) differs, as in Notes. The schedule is then switched on or off as
+  in the template, and the log of its last run comes from there too. With the same version it stays as it is.
 - Elements without a counterpart are added, equal ones stay unchanged. Elements that the template does not have are not
   removed.
 - Elements can be protected against such changes (`P` in `$Flags`; views and folders that a program created in Notes are).
@@ -255,19 +263,20 @@ The writer refuses with an error message what it cannot handle safely.
   are not copied.
 - **Design elements and profile documents** can neither be deleted nor get responses.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
-- **New databases** have no forms, views or access control list. Forms and views can only be copied from another
+- **New databases** have no forms, views, agents or access control list. Design elements can only be copied from another
   database. A title can have at most 96 bytes.
 - **Access control list and icon** can only be added to a database without them, not changed. The list has no
   signature, no administration server and no history. It can have 32,767 bytes (tested with
   747 names) and 75 roles of up to 15 characters.
-- **Copies of forms and views:** without `--replace`, an element is refused if the database already has one of the same
-  kind and title. Agents, the access control list, the database icon and the help documents are not copied. A default form
+- **Copies of design elements:** without `--replace`, an element is refused if the database already has one of the same
+  kind and title. The access control list, the database icon and the help documents are not copied. A default form
   or view of the database stays the default.
-- **Replaced forms and views:** if several elements of one kind have the same title, they are only replaced together, and
+- **Replaced design elements:** if several elements of one kind have the same title, they are only replaced together, and
   only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
-- **Copied folders** are empty. If a copied folder has an alias and was never opened, programs that use the Notes
-  interface may not find it by its short name ("A folder or view with this name already exists"). Opening it once, using
-  the whole title including the alias, or running `nfixup` helps.
+- **Copied folders** are empty.
+- **Names of copied elements:** the writer does not enter them in the index of names of the file. Until `nfixup` or
+  `ncompact -c` has run once, programs that use the Notes interface may not find hidden elements without their brackets,
+  or folders by the short form of a title with an alias ("A folder or view with this name already exists").
 
 The page [Verification](validation.md) shows how all this was checked. What is unknown, not checked or not implemented is
 listed under [knowledge gaps](knowledge-gaps.md).

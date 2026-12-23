@@ -321,6 +321,10 @@ mod tests {
             assert_eq!(pages(&image), before + usize::from(i >= 10));
         }
         let db = open(&image);
+        // Notes takes the new page for a damaged one if its kind is wrong.
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let new = names.rrv_buckets.last().unwrap();
+        assert_eq!(new.kind, nsf_core::RrvBucketKind::NonData);
         for (i, (name, data)) in (0..).zip(files(&db, id)) {
             assert_eq!((name, u32_of(&data, 0)), (format!("{i}.txt"), i));
         }

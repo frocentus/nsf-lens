@@ -239,12 +239,13 @@ pub struct SuperblockCopy {
     pub header: Superblock,
 }
 
-/// Select the current copy: the one with the latest time. Notes often writes both
-/// copies with the same time, and then the higher write count decides.
+/// Select the current copy: the one with the highest write count, as Notes does.
+/// The times are no help, because in a new database the older copy can have the
+/// later one.
 pub fn select_freshest(copies: &[SuperblockCopy]) -> Option<SuperblockCopy> {
     copies
         .iter()
-        .max_by_key(|c| (c.header.modification_time.sort_key(), c.header.write_count))
+        .max_by_key(|c| (c.header.write_count, c.header.modification_time.sort_key()))
         .copied()
 }
 
@@ -266,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn write_count_decides_between_copies_of_the_same_time() {
+    fn write_count_decides_between_copies() {
         let mut raw = vec![0u8; SUPERBLOCK_HEADER_LEN];
         raw[..2].copy_from_slice(&SUPERBLOCK_SIGNATURE);
         let copy = |slot, day: u32, write_count| {
@@ -283,7 +284,8 @@ mod tests {
         let day = 0x25_8ED5;
         assert_eq!(slot(&[copy(0, day, 41), copy(1, day, 39)]), Some(0));
         assert_eq!(slot(&[copy(0, day, 39), copy(1, day, 41)]), Some(1));
-        assert_eq!(slot(&[copy(0, day + 1, 3), copy(1, day, 41)]), Some(0));
+        assert_eq!(slot(&[copy(0, day + 1, 3), copy(1, day, 41)]), Some(1));
+        assert_eq!(slot(&[copy(0, day + 1, 41), copy(1, day, 41)]), Some(0));
         assert_eq!(slot(&[]), None);
     }
 

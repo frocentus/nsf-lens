@@ -352,7 +352,8 @@ impl Image<'_> {
         let (position, _) = self.new_rrv_bucket(old, first)?;
         put_u32(&mut self.bytes, HEADER_DATA_RRV_POSITION, position);
         let mut descriptor = [0u8; 8];
-        put_u32(&mut descriptor, 0, position);
+        // The lowest bit tells these from the pages with the IDs of documents.
+        put_u32(&mut descriptor, 0, position | 1);
         put_u32(&mut descriptor, 4, first);
         self.add_rrv_descriptor(&descriptor)?;
         Ok(first)

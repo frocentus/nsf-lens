@@ -61,7 +61,10 @@ const STUB: usize = 64;
 const FLAGS_DELETED: usize = 0x0003;
 const FLAG_DELETED: usize = 0x0001;
 const FLAG_HAS_RESPONSES: usize = 0x0040;
-const FILE_OBJECT: usize = 0;
+/// Kinds of objects that belong to a note: attached files, the documents that an
+/// agent has done, and what is known of its last run.
+pub(crate) const FILE_OBJECT: usize = 0;
+pub(crate) const ALL_OBJECTS: [usize; 3] = [FILE_OBJECT, 3, 8];
 const OBJECT_MODIFIED: usize = 38;
 /// XOR of the 32-bit words of all values. Every value begins with a new word.
 const OBJECT_CHECKSUM: usize = 58;
@@ -422,11 +425,16 @@ impl Record {
 
     /// IDs of the objects with the attached files.
     pub(crate) fn files(&self) -> Result<Vec<u32>> {
+        self.objects(&[FILE_OBJECT])
+    }
+
+    /// IDs of the objects, which have to be of these kinds.
+    pub(crate) fn objects(&self, kinds: &[usize]) -> Result<Vec<u32>> {
         let objects = self.items.iter().filter(|i| i.kind == FieldKind::Object);
         objects
             .map(|item| {
                 let descriptor = &item.value[if item.typed { 2 } else { 0 }..];
-                if descriptor.len() < 6 || u16_of(descriptor, 0) & 0x1FFF != FILE_OBJECT {
+                if descriptor.len() < 6 || !kinds.contains(&(u16_of(descriptor, 0) & 0x1FFF)) {
                     return Err(refuse("$FILE", "is an object of unknown type"));
                 }
                 Ok(u32_of(descriptor, 2))

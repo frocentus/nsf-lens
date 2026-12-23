@@ -1,4 +1,4 @@
-//! Copies forms, views and other design elements into a copy of a database.
+//! Copies forms, views, agents and other design elements into a copy of a database.
 //!
 //! `copy_design [--replace] <source.nsf> <new.nsf> <design.nsf> [name]...`
 //! Takes the elements with these names or aliases from `design.nsf`, which may

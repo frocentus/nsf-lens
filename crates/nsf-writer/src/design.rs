@@ -1,5 +1,5 @@
-//! Take over design elements from another database: forms, views and what
-//! belongs to them.
+//! Take over design elements from another database: forms, views, agents and
+//! what belongs to them.
 //!
 //! Design elements are notes like documents, but take their IDs from the range
 //! of the objects and are not in the list of documents. Notes copies them with
@@ -10,6 +10,14 @@
 //!
 //! An element that is replaced stays the same note: it keeps its IDs, its index
 //! and the documents in it, and gets a new version, as if it had been edited.
+//!
+//! Agents have an object with the time and the log of the last run, which Notes
+//! copies as well. A schedule is on or off in the copy as in the source. Notes
+//! only replaces an agent if its version differs, so that a schedule that was
+//! switched in the database stays as it is until there is a new version.
+//!
+//! The index of names, where Notes looks for elements first, gets no entries.
+//! It still finds them by their full title; `nfixup` completes the index.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -29,6 +37,7 @@ use crate::edit::{
 use crate::index::IdIndex;
 use crate::names::type_word;
 use crate::record::{Record, ORIGINATOR, ORIGINATOR_LEN};
+use crate::record::{ALL_OBJECTS, FILE_OBJECT};
 
 /// Newest modification of a design element, in two places.
 const HEADER_DESIGN_TIMES: [usize; 2] = [0xAC, 0x342];
@@ -36,6 +45,9 @@ const HEADER_DESIGN_TIMES: [usize; 2] = [0xAC, 0x342];
 const HEADER_DEFAULTS: usize = 0x14C;
 const HEADER_DATABASE_ID: Range<usize> = 0x0A..0x12;
 const HEADER_REPLICA_ID: Range<usize> = 0xB4..0xBC;
+/// Set as long as a database never had a note of the class [`NoteClass::FILTER`].
+const HEADER_NO_AGENTS: usize = 0x2C5;
+const NO_AGENTS: u8 = 0x02;
 const CLASS_DEFAULT: u16 = 0x8000;
 /// What a copy keeps of the note flags. `0x0004` stands for attached files.
 const KEPT_FLAGS: u16 = 0x4204;
@@ -51,9 +63,15 @@ const FLAGS_OF_KIND: &str = "UW#yi@GFXstmzk=K;g%[]{^,hV";
 const FLAGS_HIDDEN: &str = "nw123456789";
 const FLAGS_HIDDEN_CLIENT: &str = "nw";
 const FLAG_PROTECTED: char = 'P';
+/// Data that agents store for themselves, in notes of the same class.
+const FLAG_AGENT_DATA: char = 'X';
+/// A database has only one script of its own, whatever its title is.
+const FLAG_DATABASE_SCRIPT: char = 't';
 
 const TITLE: &str = "$TITLE";
 const FLAGS: &str = "$Flags";
+/// When an agent was changed, apart from switching its schedule on or off.
+const AGENT_VERSION: &str = "$AssistVersion";
 /// Objects that belong to one database: the index of a view and the documents
 /// in a folder. Notes creates them when they are needed, together with the
 /// entry of the folder in the superblock.
@@ -93,6 +111,24 @@ impl DesignElement {
         self.flags.contains(FLAG_PROTECTED)
     }
 
+    /// What tells the kinds of elements apart: note class and flags.
+    fn kind(&self) -> (u16, String) {
+        (
+            self.class.0 & !CLASS_DEFAULT,
+            self.flags_among(FLAGS_OF_KIND),
+        )
+    }
+
+    /// Title for comparisons.
+    fn key(&self) -> String {
+        if self.class.0 & !CLASS_DEFAULT == NoteClass::FILTER
+            && self.flags.contains(FLAG_DATABASE_SCRIPT)
+        {
+            return String::new();
+        }
+        self.title.trim().to_lowercase()
+    }
+
     fn flags_among(&self, of: &str) -> String {
         of.chars().filter(|&c| self.flags.contains(c)).collect()
     }
@@ -118,9 +154,10 @@ pub struct DesignUpdate {
 }
 
 /// The design elements of a database that can be copied: forms, views and
-/// everything stored as such (subforms, pages, folders, images, outlines, ...),
-/// shared fields and script libraries. Agents, the access control list, the
-/// database icon and the help documents are not among them.
+/// everything stored as such (subforms, pages, folders, images, ...), shared
+/// fields, agents, script libraries, outlines and the database script. The
+/// access control list, the database icon and the help documents are not among
+/// them.
 pub fn design_elements(db: &Database) -> Result<Vec<DesignElement>> {
     let Some(bdb) = db.bucket_descriptor_block()? else {
         return Ok(Vec::new());
@@ -152,7 +189,7 @@ fn element(db: &Database, bdb: &Bdb, note: &ResolvedNote) -> Option<DesignElemen
         })
     };
     let flags = text(FLAGS).unwrap_or_default();
-    if base == NoteClass::FILTER && !flags.contains(['s', 'h']) {
+    if base == NoteClass::FILTER && flags.contains(FLAG_AGENT_DATA) {
         return None;
     }
     Some(DesignElement {
@@ -178,13 +215,10 @@ pub fn copy_design(
     elements: &[u32],
     copied: Timedate,
 ) -> Result<Vec<u8>> {
-    let class = |e: &DesignElement| e.class.0 & !CLASS_DEFAULT;
-    let mut present = HashSet::new();
-    for e in design_elements(db)? {
-        present.insert((class(&e), e.flags, e.title.to_lowercase()));
-    }
+    let key = |e: &DesignElement| (e.kind(), e.flags_among(FLAGS_HIDDEN), e.key());
+    let present: HashSet<_> = design_elements(db)?.iter().map(key).collect();
     let update = transfer(db, source, elements, copied, |e| {
-        if present.contains(&(class(e), e.flags.clone(), e.title.to_lowercase())) {
+        if present.contains(&key(e)) {
             return Err(refuse(
                 &e.title,
                 "the database has a design element of this name",
@@ -202,6 +236,10 @@ pub fn copy_design(
 /// note ID and universal ID, and a folder keeps its documents. Notes builds the
 /// index of a replaced view again. Elements of `db` that the source does not
 /// have stay as they are.
+///
+/// An agent counts as unchanged if its `$AssistVersion` is the same. Otherwise
+/// whether its schedule is on and what is known of its last run come from the
+/// source, as in Notes.
 ///
 /// With `keep_protected`, elements of `db` stay if they are marked as protected
 /// against such changes.
@@ -267,10 +305,8 @@ impl Matches {
             references: HashMap::new(),
         };
         let mut taken = HashSet::new();
-        let base = |e: &DesignElement| (e.class.0 & !CLASS_DEFAULT, e.flags_among(FLAGS_OF_KIND));
-        let title = |e: &DesignElement| e.title.trim().to_lowercase();
         let name = |e: &DesignElement| {
-            let title = title(e);
+            let title = e.key();
             title.split('|').next().unwrap_or("").trim().to_owned()
         };
         type Key = ((u16, String), String, String, [u8; 16]);
@@ -284,9 +320,9 @@ impl Matches {
                     FLAGS_HIDDEN_CLIENT
                 });
                 match step {
-                    0 | 1 => Some((base(e), String::new(), String::new(), unid?)),
-                    2 | 3 => Some((base(e), hidden, title(e), [0; 16])),
-                    _ => Some((base(e), hidden, name(e), [0; 16])),
+                    0 | 1 => Some((e.kind(), String::new(), String::new(), unid?)),
+                    2 | 3 => Some((e.kind(), hidden, e.key(), [0; 16])),
+                    _ => Some((e.kind(), hidden, name(e), [0; 16])),
                 }
             };
             let mut groups: HashMap<Key, (Vec<u32>, Vec<usize>)> = HashMap::new();
@@ -453,6 +489,9 @@ fn transfer<'t>(
                 class &= !CLASS_DEFAULT;
             }
         }
+        if class & !CLASS_DEFAULT == NoteClass::FILTER {
+            image.bytes[HEADER_NO_AGENTS] &= !NO_AGENTS;
+        }
         let mut record = Record::copy(id, &originator, class, copy.flags, copied)?;
         copy.add_items(&mut image, source, &mut record, None, &mut numbers)?;
         insert(&mut image, &mut index, id, &originator, record)?;
@@ -511,9 +550,11 @@ fn replace(
     let note = note.ok_or_else(|| refuse("does not exist"))?;
     let mut record = Record::read(here.db, note, &copy.title)?;
     let kept = record.take_items(&LOCAL_OBJECTS);
-    let files = record.files()?;
+    let files = record.objects(&ALL_OBJECTS)?;
     if files.iter().any(|id| here.uses.get(id) != Some(&1)) {
-        return Err(refuse("shares an attached file with another note"));
+        return Err(refuse(
+            "shares an attached file or object with another note",
+        ));
     }
     for file in files {
         release_file(image, file)?;
@@ -598,6 +639,16 @@ fn copy_file(
     Ok((store_object(image, class, &contents)?, false))
 }
 
+/// Copy an object that is no file, for a note of this class.
+fn copy_object(image: &mut Image<'_>, source: &Database, id: u32, class: u16) -> Result<u32> {
+    let object = source.object_record(id);
+    let object = object.ok_or_else(|| refuse("object", "is missing or damaged"))?;
+    let mut object = object.to_vec();
+    let class = class & !CLASS_DEFAULT;
+    object[OBJECT_CLASS..OBJECT_CLASS + 2].copy_from_slice(&class.to_le_bytes());
+    put_object(image, &object, &[])
+}
+
 /// What is taken over from a note.
 struct Copy<'a> {
     title: String,
@@ -618,6 +669,8 @@ struct CopiedItem<'a> {
     /// Without the type.
     data: Vec<u8>,
     file: Option<FileObject>,
+    /// ID in the source of an object that is no file.
+    object: Option<u32>,
 }
 
 impl<'a> Copy<'a> {
@@ -655,6 +708,13 @@ impl<'a> Copy<'a> {
         let Some(old) = old else {
             return false;
         };
+        fn version<'c>(copy: &'c Copy<'_>) -> Option<&'c [u8]> {
+            let item = copy.items.iter().find(|i| i.name == AGENT_VERSION);
+            item.map(|i| &i.data[..])
+        }
+        if let (Some(mine), Some(other)) = (version(self), version(&old)) {
+            return mine == other;
+        }
         let same = |a: &CopiedItem<'_>, b: &CopiedItem<'_>| {
             (a.name, a.word, a.flags, a.duplicate) == (b.name, b.word, b.flags, b.duplicate)
                 && match (&a.file, &b.file) {
@@ -666,6 +726,14 @@ impl<'a> Copy<'a> {
                                 (source.read_file_object(x), db.read_file_object(y)),
                                 (Ok(x), Ok(y)) if x == y
                             )
+                    }
+                    (None, None) if a.object.is_some() => {
+                        let object = |db: &Database, id: Option<u32>| {
+                            // The class at the start may differ.
+                            let object = db.object_record(id?)?.get(OBJECT_CLASS + 2..)?;
+                            Some(object.to_vec())
+                        };
+                        b.object.is_some() && object(source, a.object) == object(db, b.object)
                     }
                     (None, None) => a.data == b.data,
                     _ => false,
@@ -705,6 +773,11 @@ impl<'a> Copy<'a> {
                     let encoding = u16_of(&data, 10) & !0x000F;
                     put_u16(&mut data, 10, encoding, "file")?;
                 }
+            }
+            if let Some(object) = item.object {
+                let object = copy_object(image, source, object, self.class);
+                let object = object.map_err(|e| refuse(&self.title, format!("{}: {e}", item.name)));
+                put_u32(&mut data, 2, object?);
             }
             // Objects always have their type in the value.
             let (value, flag) = if same_type && item.word != type_word(FieldKind::Object) {
@@ -762,15 +835,22 @@ impl<'a> Copy<'a> {
             };
             let word = word.ok_or_else(|| refuse(format!("'{name}' is of unknown type")))?;
             let data = item.data().to_vec();
-            let mut file = None;
+            let (mut file, mut object) = (None, None);
             if word == type_word(FieldKind::Object) {
                 if LOCAL_OBJECTS.contains(&name) {
                     continue;
                 }
                 let value = [&word.to_le_bytes()[..], &data].concat();
-                file = FileObject::parse(&value, false)
-                    .filter(|f| f.object_type == 0 && data.len() >= 12);
-                if file.is_none() {
+                match data.get(..2).map(|kind| u16_of(kind, 0) & 0x1FFF) {
+                    Some(FILE_OBJECT) => {
+                        file = FileObject::parse(&value, false).filter(|_| data.len() >= 12);
+                    }
+                    Some(kind) if ALL_OBJECTS.contains(&kind) && data.len() >= 6 => {
+                        object = Some(u32_of(&data, 2));
+                    }
+                    _ => {}
+                }
+                if file.is_none() && object.is_none() {
                     return Err(refuse(format!("'{name}' is an object of unknown type")));
                 }
             }
@@ -789,6 +869,7 @@ impl<'a> Copy<'a> {
                 sequence: descriptor[7],
                 data,
                 file,
+                object,
             });
         }
         Ok(Self {
@@ -835,6 +916,12 @@ mod tests {
             let mut record = Record::copy(id, &originator, *class, 0x4000, TIME).unwrap();
             for ((_, kind, data), (name, _)) in items.iter().zip(names) {
                 let mut data = data.clone();
+                if data == RUN_DATA || data == DONE {
+                    let size = crate::attach::OBJECT_HEADER + data.len();
+                    let header = crate::attach::object_header(*class, size);
+                    let object = put_object(&mut image, &header, &data).unwrap();
+                    put_u32(&mut data, 2, object);
+                }
                 if data == FILE_NOTE {
                     let object = store_object(&mut image, *class, b"contents").unwrap();
                     put_u32(&mut data, 2, object);
@@ -883,9 +970,92 @@ mod tests {
             (NoteClass::FORM, form),
             (NoteClass::VIEW | CLASS_DEFAULT, view("Alle", "Y")),
             (NoteClass::VIEW, folder),
-            (NoteClass::FILTER, view("Agent", "f")),
+            (NoteClass::FILTER, view("Daten", "X")),
             (NoteClass::FILTER, view("Bibliothek", "s")),
         ])
+    }
+
+    /// The descriptor of an object that is no file.
+    const RUN_DATA: [u8; 8] = [8, 0, 0, 0, 0, 0, 0x65, 0x78];
+    const DONE: [u8; 6] = [3, 0, 0, 0, 0, 0];
+
+    fn agent(flags: &str, version: u8) -> (u16, Items) {
+        let mut items = view("Aufgabe", flags);
+        items.push(text(
+            "$AssistFlags",
+            if version % 2 == 0 { "s" } else { "Es" },
+        ));
+        items.push(("$AssistVersion", FieldKind::Time, vec![version; 8]));
+        items.push(("$AssistRunInfo", FieldKind::Object, RUN_DATA.to_vec()));
+        items.push(("$LeftToDo", FieldKind::Object, DONE.to_vec()));
+        items.push(text("$AssistAction_Ex\0", "a name with a zero byte"));
+        (NoteClass::FILTER, items)
+    }
+
+    /// Contents of the object of an item, without its header.
+    fn object<'a>(db: &'a Database, id: u32, name: &str) -> &'a [u8] {
+        let object = u32_of(&values(db, id, name)[0], 2);
+        let object = db.object_record(object).unwrap();
+        assert_eq!(u16_of(object, OBJECT_CLASS), usize::from(NoteClass::FILTER));
+        &object[crate::attach::OBJECT_HEADER..]
+    }
+
+    #[test]
+    fn agents_get_a_copy_with_their_objects() {
+        let outline = (NoteClass::FILTER, view("Gliederung", "m34"));
+        let source = database(&[agent("f3S", 1), outline]);
+        let target = open(&create_database("Ziel", LATER).unwrap());
+        assert_ne!(target.bytes()[HEADER_NO_AGENTS] & NO_AGENTS, 0);
+        let db = open(&copy_design(&target, &source, &ids(&source), LATER).unwrap());
+        assert_eq!(db.bytes()[HEADER_NO_AGENTS] & NO_AGENTS, 0);
+        let copies = design_elements(&db).unwrap();
+        assert_eq!(copies.len(), 2);
+        let id = copies[0].note_id;
+        assert_eq!(values(&db, id, "$AssistFlags"), [b"Es"]);
+        assert_eq!(object(&db, id, "$AssistRunInfo"), RUN_DATA);
+        assert_eq!(object(&db, id, "$LeftToDo"), DONE);
+        assert_eq!(values(&db, id, "$AssistAction_Ex\0").len(), 1);
+        // Another language makes no other agent.
+        let other = database(&[agent("fL3S", 3)]);
+        assert!(copy_design(&db, &other, &ids(&other), LATER).is_err());
+    }
+
+    #[test]
+    fn an_agent_is_replaced_if_its_version_differs() {
+        use DesignAction::{Replaced, Unchanged};
+        let target = database(&[agent("f3S", 1)]);
+        let id = ids(&target)[0];
+        let update = |mut new: (u16, Items)| {
+            // Switched on or off, but the version is the same.
+            new.1.push(text("$Neu", &"x".repeat(5000)));
+            let new = database(&[new]);
+            update_design(&target, &new, &ids(&new), false, LATER).unwrap()
+        };
+        let same = update(agent("fL3S", 1));
+        assert_eq!(same.elements, [(id, Unchanged)]);
+        let newer = update(agent("fL3S", 2));
+        assert_eq!(newer.elements, [(id, Replaced)]);
+        let db = open(&newer.image);
+        assert_eq!(values(&db, id, "$AssistFlags"), [b"s"]);
+        assert_eq!(object(&db, id, "$AssistRunInfo"), RUN_DATA);
+        // The old objects are gone.
+        for name in ["$AssistRunInfo", "$LeftToDo"] {
+            let old = u32_of(&values(&target, id, name)[0], 2);
+            assert!(db.object_record(old).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_database_has_one_script() {
+        let old = database(&[(NoteClass::FILTER, view("Database Script", "t34Q"))]);
+        let new = database(&[
+            (NoteClass::FORM, view("Kunde", "")),
+            (NoteClass::FILTER, view("Datenbankskript", "t34Q")),
+        ]);
+        let script = &ids(&new)[1..];
+        assert!(copy_design(&old, &new, script, LATER).is_err());
+        let update = update_design(&old, &new, script, false, LATER).unwrap();
+        assert_eq!(actions(&update), [DesignAction::Replaced]);
     }
 
     fn ids(db: &Database) -> Vec<u32> {
@@ -993,8 +1163,8 @@ mod tests {
         assert!(copy(&target, &[all[0], all[0]]).is_err(), "given twice");
         assert!(copy(&target, &[0x8F6]).is_err(), "no such note");
         let notes = source.enumerate_notes().unwrap().notes;
-        let agent = notes.iter().find(|n| !all.contains(&n.rrv_identifier));
-        assert!(copy(&target, &[agent.unwrap().rrv_identifier]).is_err());
+        let data = notes.iter().find(|n| !all.contains(&n.rrv_identifier));
+        assert!(copy(&target, &[data.unwrap().rrv_identifier]).is_err());
 
         let once = Database::open(&copy(&target, &all).unwrap()).unwrap();
         assert!(copy(&once, &all[..1]).is_err(), "the same title");
@@ -1134,7 +1304,7 @@ mod tests {
         use DesignAction::{Added, Replaced};
         // The databases have different IDs in common; a number says which note
         // it is. Here every element of the new one has a number of its own.
-        let filler = || (NoteClass::FILTER, view("Agent", "f"));
+        let filler = || (NoteClass::FILTER, view("Daten", "X"));
         let old = database(&[
             (NoteClass::FORM, view("A", "")),
             (NoteClass::FORM, view("B", "Cn")),
@@ -1173,7 +1343,17 @@ mod tests {
 
     #[test]
     fn a_damaged_source_does_not_panic() {
-        let source = source();
+        let mut notes = vec![agent("f3S", 1), agent("fL3", 2)];
+        notes[1].1[0] = text("$TITLE", "Andere");
+        notes.push((NoteClass::FORM, {
+            let mut form = view("Kunde", "");
+            let reference = [&[1, 0][..], &[0x5A; 8], &2u64.to_le_bytes()].concat();
+            form.push(("$Verweis", FieldKind::NoteRefList, reference));
+            form.push(("$FILE", FieldKind::Object, FILE_NOTE.to_vec()));
+            form
+        }));
+        notes.push((NoteClass::VIEW, view("Alle", "Y")));
+        let source = database(&notes);
         let target = Database::open(&create_database("Ziel", LATER).unwrap()).unwrap();
         let notes = source.enumerate_notes().unwrap().notes;
         let bytes = source.bytes();
