@@ -96,6 +96,10 @@ Further checks:
 - **Views** show the new values, no deleted documents, and the same hierarchy of responses as in a file written by Notes.
 - **Dates:** `@Year`, `@Hour`, `@Adjust`, `@Date`, comparisons, searching and sorting by date work.
 - **Rich text:** bold, italic, underlined, struck through, and sizes from 10 to 250 points appear in DXL as written.
+- **Removed files:** for a link between text, a field with only the link, a field of several items and files without a
+  link, the remaining rich text records and `$FILE` items are the ones that Notes leaves. Notes extracts the other files and
+  a replaced one unchanged, adds and removes more, and replicates the removal; `nfixup` and `ncompact` report nothing.
+  All 20 files in the documents of App-A and App-B can be removed, each with its link.
 - **Attached files:** Notes extracts files of 0 bytes to 20 MB correctly, and 600 files in three documents. The objects
   of ten files are byte-identical with those that Notes stores for the same files.
 - **Deleting:** in 16 cases the deletion stubs, lists, IDs, free pages and counters are the same as after deleting in
@@ -223,7 +227,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 152 tests pass, `clippy` has no warnings.
+- 154 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - Copying design from randomly damaged sources, 400 rounds: no crash.

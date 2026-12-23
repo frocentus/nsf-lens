@@ -57,7 +57,7 @@ Writing:
   database without an access control list or with a list that has no signature.
 - **Very large databases:** the largest one had 12,210 documents. The writer supports 512 directory entries in the index
   of universal IDs; how many documents fit into them was not measured.
-- **Signed documents:** whether Notes still accepts the signature after a file was attached.
+- **Signed documents:** whether Notes still accepts the signature after a file was attached or removed.
 - **Full-text index** and **unread marks** after changes.
 - **Databases with a raised limit for summary data** (16 MB according to HCL). The writer keeps to the lower limits.
 - **Expired notes in the trash:** when and how Notes removes them.
@@ -74,7 +74,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Decrypt contents; change encrypted documents and signed fields.
 - Evaluate formulas, text styles, links and sections when reading.
 - Write images, tables, links and colors in rich text; write MIME contents.
-- Compress attachments; remove single attachments.
+- Compress attachments; remove attachments from MIME documents.
 - Move notes to the trash, restore them, delete design elements in the trash.
 - Create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.

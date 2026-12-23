@@ -24,7 +24,7 @@ mod record;
 mod richtext;
 pub mod template;
 pub use acl::{set_access_control_list, AccessControlList, AccessLevel, AclEntry, EntryKind};
-pub use attach::{attach_file, NewFile};
+pub use attach::{attach_file, remove_file, NewFile};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{

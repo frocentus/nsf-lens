@@ -22,7 +22,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Bring the whole design to the state of a template
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text
-- Attach files
+- Attach files and remove them
 - Delete documents, including the deletion stubs for replication
 
 ODS is the version of the file format; `nsf-lens inspect` shows it.

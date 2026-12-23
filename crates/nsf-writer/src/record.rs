@@ -7,14 +7,20 @@
 //! Both kinds of values are in the order of the descriptors.
 
 use nsf_core::{
-    Bdb, Database, FieldKind, ItemWalkStop, ResolvedNote, Result, Timedate, ITEM_COMPRESSED,
-    ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
+    decode_lmbcs, walk_cd, Bdb, Database, FieldKind, ItemWalkStop, ResolvedNote, Result, Timedate,
+    ITEM_COMPRESSED, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
 use crate::edit::{put_time, put_u16, put_u32, refuse, u16_of, u32_of, Encoded, Image};
 use crate::names::type_word;
 use crate::pages::{xor_words, PAGE};
 use crate::richtext::{ITEM, MAX_ITEMS, PARAGRAPH};
+
+/// Records of rich text, as [`walk_cd`] reports them.
+const TEXT: u16 = 0xFF85;
+const LINK: u16 = 0xFFA9;
+const LINK_END: u16 = 0x00AA;
+const LINK_TO_FILE: usize = 4;
 
 const NOTE_HEADER: usize = 100;
 const ID: usize = 6;
@@ -542,9 +548,17 @@ impl Record {
     /// Append a `$FILE` item; `name` is the number of that name.
     pub(crate) fn add_file(&mut self, name: u16, descriptor: &[u8]) -> Result<()> {
         let same = |i: &Item| i.name == name;
-        let count = self.items.iter().filter(|i| same(i)).count();
-        let duplicate = u8::try_from(count)
-            .map_err(|_| refuse("$FILE", "the note has too many attached files"))?;
+        // After a file was removed there can be gaps. Notes does not fill them.
+        let used = |n: u8| self.items.iter().any(|i| same(i) && i.duplicate == n);
+        let highest = self.items.iter().filter(|i| same(i)).map(|i| i.duplicate);
+        let duplicate = match highest.max() {
+            None => Some(0),
+            Some(last) => last
+                .checked_add(1)
+                .or_else(|| (0..=u8::MAX).find(|&n| !used(n))),
+        };
+        let duplicate =
+            duplicate.ok_or_else(|| refuse("$FILE", "the note has too many attached files"))?;
         let mut flags = ITEM_SUMMARY | ITEM_SEAL;
         if !self.has(|name| name == "$Signature") {
             flags |= ITEM_SIGN;
@@ -569,6 +583,109 @@ impl Record {
 
     /// Append records to an existing rich text field, as a new paragraph unless the
     /// field is empty.
+    /// Remove the item of an attached file, and return the ID of its object.
+    pub(crate) fn remove_file(&mut self, name: &[u8]) -> Result<u32> {
+        let refuse = |detail: &str| refuse("$FILE", detail);
+        if self.items.iter().any(|i| i.kind == FieldKind::MimePart) {
+            return Err(refuse("the document consists of MIME parts"));
+        }
+        let mut found = (0..self.items.len())
+            .filter(|&at| file_name(&self.items[at]).is_some_and(|n| same_name(n, name)));
+        let at = found.next();
+        let at = at.ok_or_else(|| refuse("the document has no file of this name"))?;
+        if found.next().is_some() {
+            return Err(refuse("the document has several files of this name"));
+        }
+        if self.items[at].flags & ITEM_SIGN != 0 && self.has(|name| name == "$Signature") {
+            return Err(refuse("the file is signed"));
+        }
+        let object = u32_of(&self.items.remove(at).value, 4);
+        if self.objects(&ALL_OBJECTS)?.contains(&object) {
+            return Err(refuse("the file belongs to several fields"));
+        }
+        if !self.items.iter().any(|i| file_name(i).is_some()) {
+            let flags = u16_of(&self.header, NOTE_FLAGS) & !FLAG_FILES;
+            put_u16(&mut self.header, NOTE_FLAGS, flags, "flags")?;
+        }
+        Ok(object)
+    }
+
+    /// Remove the links to a file from all rich text, with the icon and the name
+    /// that they show. A field that has nothing else is removed, as in Notes.
+    pub(crate) fn remove_links(&mut self, file: &[u8]) -> Result<()> {
+        let rich = |i: &Item| i.kind == FieldKind::RichText;
+        let name = [file, &[0]].concat();
+        let mut fields: Vec<u16> = Vec::new();
+        for item in self.items.iter().filter(|i| rich(i)) {
+            if !fields.contains(&item.name) {
+                fields.push(item.name);
+            }
+        }
+        for number in fields {
+            let names = self.names.as_ref();
+            let field = names.and_then(|n| n.name(number)).unwrap_or("*").to_owned();
+            let signed = self.has(|name| name == "$Signature");
+            let ours = |i: &Item| rich(i) && i.name == number;
+            // Links inside of the link that is being removed; it can go on in
+            // the next item.
+            let mut open: Option<usize> = None;
+            let mut changed = false;
+            for item in self.items.iter_mut().filter(|i| ours(i)) {
+                if item.flags & (ITEM_SEALED | ITEM_COMPRESSED | ITEM_PLACEHOLDER) != 0 {
+                    return Err(refuse(&field, "is encrypted, compressed or a placeholder"));
+                }
+                let start = if item.typed { 2 } else { 0 };
+                let walk = walk_cd(&item.value[start..]);
+                if walk.unread != 0 {
+                    return Err(refuse(&field, "is not completely readable"));
+                }
+                let mut kept = item.value[..start].to_vec();
+                let mut at = start;
+                for record in &walk.records {
+                    let end = at + record.bytes.len().next_multiple_of(2);
+                    let bytes = &item.value[at..end.min(item.value.len())];
+                    at = end;
+                    match (open, record.signature) {
+                        (None, LINK) if links_to(record.body, file) => open = Some(0),
+                        (None, signature) => {
+                            // Text and links to other files can contain the name.
+                            let other = signature == LINK
+                                && record.body.starts_with(&[LINK_TO_FILE as u8, 0]);
+                            let mut parts = record.body.windows(name.len());
+                            if signature != TEXT && !other && parts.any(|w| w == name) {
+                                return Err(refuse(&field, "uses the file in an unknown way"));
+                            }
+                            kept.extend_from_slice(bytes);
+                        }
+                        (Some(inner), LINK) => open = Some(inner + 1),
+                        (Some(inner), LINK_END) => open = inner.checked_sub(1),
+                        (Some(_), _) => {}
+                    }
+                }
+                if kept.len() == item.value.len() {
+                    continue;
+                }
+                if item.flags & ITEM_SIGN != 0 && signed {
+                    return Err(refuse(&field, "is signed"));
+                }
+                item.value = kept;
+                item.sequence = self.sequence.unwrap_or(item.sequence);
+                self.non_summary_changed |= !item.summary;
+                changed = true;
+            }
+            if open.is_some() {
+                return Err(refuse(&field, "has a link without an end"));
+            }
+            if changed {
+                self.items
+                    .retain(|i| !ours(i) || i.value.len() > if i.typed { 2 } else { 0 });
+                let items = self.items.iter_mut().filter(|i| ours(i));
+                items.zip(0..).for_each(|(i, n)| i.duplicate = n);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn append_rich_text(&mut self, field: &str, records: &[u8]) -> Result<()> {
         let names = self.names.as_ref();
         let named = |i: &Item| names.and_then(|n| n.name(i.name)) == Some(field);
@@ -763,6 +880,31 @@ impl Record {
         put_u32(&mut out, 2, size);
         Ok(out)
     }
+}
+
+/// Upper and lower case do not matter in the names of attached files.
+pub(crate) fn same_name(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len()
+        && (a == b || decode_lmbcs(a).to_lowercase() == decode_lmbcs(b).to_lowercase())
+}
+
+/// The name of the attached file that an item describes: type word, type of the
+/// object and its ID, then the length of the name.
+fn file_name(item: &Item) -> Option<&[u8]> {
+    let value = &item.value;
+    let file = item.kind == FieldKind::Object
+        && item.typed
+        && value.len() >= 38
+        && u16_of(value, 2) & 0x1FFF == FILE_OBJECT;
+    value
+        .get(38..38 + u16_of(value.get(8..10)?, 0))
+        .filter(|_| file)
+}
+
+/// Is this the beginning of a link to an attached file?
+fn links_to(body: &[u8], file: &[u8]) -> bool {
+    let name = body.get(8..).and_then(|n| n.split(|&b| b == 0).next());
+    body.len() >= 8 && u16_of(body, 0) == LINK_TO_FILE && name.is_some_and(|n| same_name(n, file))
 }
 
 fn shared_bucket() -> nsf_core::Error {

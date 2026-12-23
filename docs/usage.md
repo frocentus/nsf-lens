@@ -242,6 +242,19 @@ cargo run --release -p nsf-writer --example attach_file -- source.nsf new.nsf 8F
 `nsf-lens images` lists this icon as an image of the document. With `-` instead of a field name they appear below
 the document.
 
+### Remove attached files
+
+```powershell
+cargo run --release -p nsf-writer --example remove_file -- source.nsf new.nsf 8F6 invoice.pdf photo.jpg
+```
+
+The links to the files in rich text go with them, including icon and name. A paragraph that contained only the link stays
+as an empty line, and a rich text field that contained nothing else is removed, as in Notes. To replace a file, remove
+it and attach the new version. Its link is then at the end of the field.
+
+The contents of a removed file can stay in unused parts of the new database until Notes compacts it.
+Encrypted documents, documents in MIME format, signed files and rich text that cannot be read completely are refused.
+
 ### Delete documents
 
 ```powershell
@@ -288,8 +301,7 @@ The writer refuses with an error message what it cannot handle safely.
   Western European characters.
 - **Field type:** it stays the same when a field is changed. A date therefore cannot become a list of dates.
 - **Dates** before 1753 are refused.
-- **Attachments** are not compressed, and a file name can only occur once per document. Single attachments
-  cannot be removed.
+- **Attachments** are not compressed, and a file name can only occur once per document.
 - **Responses:** an existing document cannot be turned into a response later. Fields of the parent document
   are not copied.
 - **Design elements** cannot get responses. **Profile documents** can neither be deleted nor get responses.

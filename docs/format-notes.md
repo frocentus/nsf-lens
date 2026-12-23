@@ -519,6 +519,12 @@ name as text. The graphic record `99 00` is required: without it the Notes clien
 attachment and inserts an icon itself. A GIF picture (`7D 00`, `7C 00`) as the icon works as well, and even a graphic record
 without a picture. Without a link, Notes shows the file below the document.
 
+**Removing a file:** the `$FILE` item goes, the RRV entry of the object becomes `7FFFFFFF 00000000`, and its pages are
+free. The other `$FILE` items keep their numbers among items of the same name; a new file gets the highest number
+plus 1. With the last file the note flag `0x0004` goes. If the file is removed through its rich text field, Notes also
+removes everything from the hotspot record to its `AA 02`, but no paragraph record before or after it, and a field that is
+then empty. If it is removed through the document, the link stays.
+
 **Huffman:** `u32` sum of all original bytes, then blocks of a `u16` table size, the tree (`i16` pairs) and
 code bits, most significant bit first. Node `n` has the entries `2n` (bit 1) and `2n+1` (bit 0); `-m` leads to
 node `m`, 0–255 is a byte, 256 ends the block. The next block starts at the byte boundary.

@@ -151,7 +151,12 @@ fn remove_from_trash(image: &mut Image<'_>, id: u32) -> Result<()> {
     Ok(())
 }
 
-fn shares_files(db: &Database, notes: &[ResolvedNote], owner: u32, files: &[u32]) -> Result<bool> {
+pub(crate) fn shares_files(
+    db: &Database,
+    notes: &[ResolvedNote],
+    owner: u32,
+    files: &[u32],
+) -> Result<bool> {
     let names = db.bucket_descriptor_block()?;
     let mut others = notes.iter().filter(|n| n.rrv_identifier != owner);
     Ok(others.any(|n| {

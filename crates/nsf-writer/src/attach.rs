@@ -1,4 +1,4 @@
-//! Attach files to documents.
+//! Attach files to documents, and remove them.
 //!
 //! The bytes of a file are an object with pages and an ID of its own. The note
 //! refers to it with a `$FILE` item, and its rich text may name the file where
@@ -7,15 +7,16 @@
 
 use sha1::{Digest, Sha1};
 
-use nsf_core::{Database, Error, FieldKind, NoteClass, Result, Timedate};
+use nsf_core::{Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate};
 
 use crate::create::take_data_id;
+use crate::delete::{release_file, shares_files};
 use crate::edit::{
     check_version, encode_text, find_note, put_time, put_u16, put_u32, refuse, store, with_zone,
     Encoded, Image,
 };
 use crate::pages::PAGE;
-use crate::record::Record;
+use crate::record::{same_name, Record};
 use crate::richtext::file_reference;
 
 const FILE: &str = "$FILE";
@@ -65,17 +66,8 @@ pub fn attach_file(
         return Err(refuse(FILE, "the file is larger than 2 GB"));
     }
     let modified = modified.map(|t| with_zone(db, t));
-    let note = find_note(db, note_id, FILE)?;
-    if note.header.note_class != NoteClass(1) || note.header.is_likely_deletion_stub() {
-        return Err(refuse(FILE, format!("note {note_id:X} is not a document")));
-    }
-    let mut record = Record::read(db, &note, FILE)?;
-    record.check_not_in_trash(FILE)?;
-    if record.has(|name| name == "$Seal") {
-        return Err(refuse(FILE, "the document is encrypted"));
-    }
-    let lower = |name: &[u8]| nsf_core::decode_lmbcs(name).to_lowercase();
-    if record.file_names().iter().any(|n| lower(n) == lower(&name)) {
+    let (note, mut record) = read_document(db, note_id)?;
+    if record.file_names().iter().any(|n| same_name(n, &name)) {
         return Err(refuse(FILE, "the document has a file of this name"));
     }
 
@@ -108,6 +100,51 @@ pub fn attach_file(
         }
     }
     store(image, &note, record)
+}
+
+/// Remove an attached file from a document, with its links in rich text.
+///
+/// Upper and lower case do not matter in `name`. As in Notes, a rich text field
+/// that contains nothing but the link is removed as well. `modified` works as in
+/// [`crate::set_field`]. The contents of the file may stay in unused parts of
+/// the database until Notes compacts it.
+///
+/// Returns an error, and never a partial result, if the document has no file or
+/// several files of this name, if it is encrypted or a MIME message, or if its
+/// rich text cannot be read completely. Only ODS 55 is supported.
+pub fn remove_file(
+    db: &Database,
+    note_id: u32,
+    name: &str,
+    modified: Option<Timedate>,
+) -> Result<Vec<u8>> {
+    check_version(db, "attachment")?;
+    let name = encode_text(FILE, name)?;
+    let modified = modified.map(|t| with_zone(db, t));
+    let (note, mut record) = read_document(db, note_id)?;
+    record.touch(modified);
+    let object = record.remove_file(&name)?;
+    record.remove_links(&name)?;
+    if shares_files(db, &db.enumerate_notes()?.notes, note_id, &[object])? {
+        return Err(refuse(FILE, "the file belongs to another note as well"));
+    }
+    let mut image = Image::new(db, modified)?;
+    release_file(&mut image, object)?;
+    store(image, &note, record)
+}
+
+/// A document whose files can be changed.
+fn read_document(db: &Database, note_id: u32) -> Result<(ResolvedNote, Record)> {
+    let note = find_note(db, note_id, FILE)?;
+    if note.header.note_class != NoteClass(1) || note.header.is_likely_deletion_stub() {
+        return Err(refuse(FILE, format!("note {note_id:X} is not a document")));
+    }
+    let record = Record::read(db, &note, FILE)?;
+    record.check_not_in_trash(FILE)?;
+    if record.has(|name| name == "$Seal") {
+        return Err(refuse(FILE, "the document is encrypted"));
+    }
+    Ok((note, record))
 }
 
 fn encode_file_name(name: &str) -> Result<Vec<u8>> {
@@ -170,7 +207,7 @@ mod tests {
     use crate::edit::u32_of;
     use crate::template::{embedded_seed_bytes, empty_seed_bytes};
     use crate::{add_field, create_document, delete_document, set_field, FieldValue};
-    use nsf_core::{FileCompression, ResolvedNote};
+    use nsf_core::FileCompression;
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -303,6 +340,93 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_file_leaves_no_link_and_no_pages() {
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let start = open(&image);
+        let value = FieldValue::RichText(&["vorher".into()]);
+        let mut image = add_field(&start, id, "Body", value, Some(TIME)).unwrap();
+        let empty = open(&image);
+        for (name, field) in [("a.txt", "Body"), ("ba.txt", "Body"), ("c.txt", "TextE")] {
+            let new = file(name, name.as_bytes());
+            image = attach_file(&open(&image), id, new, Some(field), Some(TIME)).unwrap();
+        }
+        let db = open(&image);
+        let numbers = |db: &Database| -> Vec<u8> {
+            let record = db.note_record(&note(db, id)).unwrap().to_vec();
+            let items = db.note_items(&note(db, id)).len();
+            let descriptors = record[100..].chunks_exact(8).take(items);
+            // Only files are both summary and object, 47 or 48 bytes long.
+            let files = descriptors.filter(|d| d[2] == 7 && d[4] >= 43 && d[5] == 0);
+            files.map(|d| d[6]).collect()
+        };
+        assert_eq!(numbers(&db), [0, 1, 2]);
+
+        // The case of the name does not matter, and similar names stay.
+        let one = open(&remove_file(&db, id, "A.TXT", Some(TIME)).unwrap());
+        assert_eq!(text(&one, id), "vorher\n\nba.txtc.txt");
+        let left =
+            |db: &Database| -> Vec<String> { files(db, id).into_iter().map(|f| f.0).collect() };
+        assert_eq!(left(&one), ["ba.txt", "c.txt"]);
+        assert_eq!(note(&one, id).header.status_flags & 4, 4);
+        assert!(remove_file(&one, id, "a.txt", Some(TIME)).is_err());
+        // New files get a new number.
+        let new = file("d.txt", b"d");
+        let more = attach_file(&one, id, new, None, Some(TIME)).unwrap();
+        assert_eq!(numbers(&open(&more)), [1, 2, 3]);
+
+        // A field with nothing but the link goes with it.
+        let two = open(&remove_file(&one, id, "c.txt", Some(TIME)).unwrap());
+        assert_eq!(db.rich_text(&note(&db, id)).len(), 2);
+        assert_eq!(two.rich_text(&note(&two, id)).len(), 1);
+        let none = open(&remove_file(&two, id, "ba.txt", Some(TIME)).unwrap());
+        assert_eq!(left(&none), [""; 0]);
+        assert_eq!(note(&none, id).header.status_flags & 4, 0);
+        assert_eq!(text(&none, id), "vorher\n\n");
+        // The text stays on the page of its own that it got with the links.
+        assert_eq!(free_pages(&none) + 1, free_pages(&empty));
+        let deleted = delete_document(&none, id, TIME).unwrap();
+        assert_eq!(free_pages(&open(&deleted)), free_pages(&start));
+    }
+
+    #[test]
+    fn a_link_can_continue_in_the_next_item() {
+        let (image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let link = file_reference(b"a.txt");
+        let first = walk_length(&link);
+        let long = [&link[..], &file_reference(b"b.txt")].concat();
+        let cases = [
+            (vec![&link[..first], &link[first..]], Some("")),
+            (vec![&long[..first], &long[first..]], Some("b.txt")),
+            (vec![&link[..first]], None),
+            (vec![&link[..first + 3]], None),
+        ];
+        for (parts, expected) in cases {
+            let new = attach_file(&open(&image), id, file("a.txt", b"a"), None, None).unwrap();
+            let db = open(&new);
+            let mut copy = Image::new(&db, None).unwrap();
+            let mut record = Record::read(&db, &note(&db, id), FILE).unwrap();
+            let value = Encoded {
+                kind: FieldKind::RichText,
+                summary: Some(false),
+                values: parts.iter().map(|p| p.to_vec()).collect(),
+            };
+            let (number, same) = copy.name_numbers(&[("Body", value.kind)]).unwrap()[0];
+            record.add_value("Body", number, same, value).unwrap();
+            let bytes = record.write(&mut copy).unwrap();
+            copy.store_record(id, &bytes).unwrap();
+            let db = open(&copy.finish().unwrap());
+            let after = remove_file(&db, id, "a.txt", Some(TIME));
+            let after = after.ok().map(|raw| text(&open(&raw), id));
+            assert_eq!(after.as_deref(), expected);
+        }
+    }
+
+    /// Length of the first record.
+    fn walk_length(records: &[u8]) -> usize {
+        nsf_core::walk_cd(records).records[0].bytes.len()
+    }
+
+    #[test]
     fn an_empty_database_and_full_pages_of_ids_work() {
         let (mut image, id) = with_document(&empty_seed_bytes().unwrap());
         // Objects without a note, until few IDs of the page are left.
@@ -365,7 +489,12 @@ mod tests {
         for field in ["Form", "$FILE", "", "$Neu"] {
             assert!(attach_file(&db, id, file("b", b""), Some(field), None).is_err());
         }
+        for name in ["", "b", "Ä", "Ä.txt\0"] {
+            assert!(remove_file(&db, id, name, None).is_err(), "{name}");
+        }
         for n in db.enumerate_notes().unwrap().notes {
+            let result = remove_file(&db, n.rrv_identifier, "ä.txt", None);
+            assert_eq!(result.is_ok(), n.rrv_identifier == id);
             let result = attach_file(&db, n.rrv_identifier, file("b", b""), None, None);
             assert_eq!(result.is_ok(), n.header.note_class == NoteClass(1));
         }
@@ -385,6 +514,7 @@ mod tests {
             raw[[0x10, start, table][i % 3] + i / 3] ^= 1 << (i % 8) | 0x80;
             if let Ok(db) = Database::open(&raw) {
                 let _ = attach_file(&db, id, file("b", b"2"), Some("Body"), None);
+                let _ = remove_file(&db, id, "a", None);
             }
         }
     }
