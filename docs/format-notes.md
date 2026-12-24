@@ -642,7 +642,19 @@ permuted operators such as `*+` have the priority of the plain ones, `**` and `*
 - Days before 14 September 1752 are in the Julian calendar.
 - Differences of times come from the stored values in UTC, comparisons from the local ones.
 - The highest bit of a TIMEDATE says that its zone has summer time. Whether it applies on that day follows from the rules
-  of the computer.
+  of the computer. In Central Europe, Notes ends summer time one hour too early: times between 1:00 and 2:00 on that day in
+  October are already standard time.
+
+**Date constants** are read when the formula is saved, and the result is stored. `[Tomorrow]` therefore always means the same
+day afterwards. Notes reads a constant from left to right:
+
+- It can contain a date, a clock time, `AM` or `PM` and a time zone, in any order. The first word that is none of these ends
+  the constant, and the rest is ignored: `[1.2.2020 abc]` is valid. Names of months are such words, too.
+- A date is `Today`, `Yesterday`, `Tomorrow` (also in German) or two or three numbers with the same separator, a period, `/`
+  or `-`. Without a year it is this year.
+- In a range such as `[1.2.2020 10:00 - 11:00]`, one side can lack the day or the time and takes it from the other. The
+  earlier moment comes first.
+- Not all time zones have a name here: `ZE1` or `ZW5` are ignored like other unknown words.
 
 ## Rich text / CD stream
 

@@ -104,6 +104,7 @@ impl<'a> Writer<'a> {
                 let text = format!("[{}]", self.locale.entry(*time));
                 self.token(&text, space);
             }
+            Expr::RelativeTime(text) => self.token(&format!("[{text}]"), space),
             Expr::Keyword(keyword) => {
                 let text = match keyword.name() {
                     Some(name) => format!("[{name}]"),

@@ -341,20 +341,20 @@ impl Zone {
             let day = julian_from_civil(year, month, from);
             day + (6 - day.rem_euclid(7)).rem_euclid(7)
         };
-        // Both changes in local standard time.
-        let (start, end) = match self.summer_time {
+        let (first, last) = match self.summer_time {
             SummerTime::Never => return standard,
-            SummerTime::Europe => (
-                sunday(3, 25) * TICKS_PER_DAY + HOUR + standard,
-                sunday(10, 25) * TICKS_PER_DAY + HOUR + standard,
-            ),
-            SummerTime::NorthAmerica => (
-                sunday(3, 8) * TICKS_PER_DAY + 2 * HOUR,
-                sunday(11, 1) * TICKS_PER_DAY + HOUR,
-            ),
+            SummerTime::Europe => (sunday(3, 25), sunday(10, 25)),
+            SummerTime::NorthAmerica => (sunday(3, 8), sunday(11, 1)),
         };
-        let moment = if local { moment } else { moment + standard };
-        match (start..end).contains(&moment) {
+        // Notes changes the clock at 2:00 in spring, whatever the zone, and in
+        // autumn one hour too early in Europe. The hour that does not exist or
+        // exists twice belongs to standard time.
+        let (moment, start) = match local {
+            true => (moment, 3 * HOUR),
+            false => (moment + standard, 2 * HOUR),
+        };
+        let summer = first * TICKS_PER_DAY + start..last * TICKS_PER_DAY + HOUR;
+        match summer.contains(&moment) {
             true => standard + HOUR,
             false => standard,
         }
@@ -381,53 +381,6 @@ impl Zone {
 }
 
 impl Locale {
-    /// The content of a date constant such as `[24.12.2024 18:00]`.
-    pub(super) fn parse_constant(&self, text: &str) -> Option<TimeEntry> {
-        if let Some((from, to)) = text.split_once(" - ") {
-            let part = |text: &str| self.parse_moment(text.trim());
-            return Some(TimeEntry::Range(part(from)?, part(to)?));
-        }
-        self.parse_moment(text).map(TimeEntry::One)
-    }
-
-    fn parse_moment(&self, text: &str) -> Option<Timedate> {
-        let mut local = Local::EMPTY;
-        let mut afternoon = None;
-        let mut zone = self.zone;
-        for part in text.split_whitespace() {
-            match part.to_ascii_uppercase().as_str() {
-                "AM" => afternoon = Some(false),
-                "PM" => afternoon = Some(true),
-                name if self.zone_named(name).is_some() => zone = self.zone_named(name)?,
-                _ if part.contains(self.time_separator) && local.ticks.is_none() => {
-                    local.ticks = Some(self.parse_clock(part)?);
-                }
-                _ if local.day.is_none() => local.day = Some(self.parse_date(part)?),
-                _ => return None,
-            }
-        }
-        if let Some(afternoon) = afternoon {
-            local.ticks = Some(with_half_of_day(local.ticks?, afternoon));
-        }
-        let complete = local.day.is_some() && local.ticks.is_some();
-        // A time without a day has no zone.
-        let valid = complete || local != Local::EMPTY && zone == self.zone;
-        valid.then(|| local.timedate(zone))
-    }
-
-    fn parse_clock(&self, text: &str) -> Option<i64> {
-        // Notes ignores fractions of a second.
-        let text = text.split(self.decimal).next()?;
-        let mut parts = text.split(self.time_separator);
-        let hour = number_below(parts.next()?, 24)?;
-        let minute = number_below(parts.next()?, 60)?;
-        let second = parts
-            .next()
-            .map_or(Some(0), |text| number_below(text, 60))?;
-        let seconds = i64::from((hour * 60 + minute) * 60 + second);
-        parts.next().is_none().then_some(seconds * 100)
-    }
-
     /// The time zone with a name such as `EDT` or `ZE3B`. Summer time follows
     /// the rules of the local zone, as in Notes.
     fn zone_named(&self, name: &str) -> Option<Zone> {
@@ -459,26 +412,25 @@ impl Locale {
         })
     }
 
-    fn parse_date(&self, text: &str) -> Option<i64> {
-        let parts: Vec<&str> = text.split(self.date_separator).collect();
-        let [a, b, c] = parts[..] else {
-            return None;
+    /// The time zone that a date constant means. Notes knows some of the names
+    /// only there, and others only in texts.
+    pub(super) fn zone_of_constant(&self, name: &str) -> Option<Zone> {
+        const NAMES: [&str; 23] = [
+            "ZE2", "ZE3", "ZE4", "ZE5", "ZE6", "ZE7", "ZE8", "ZE9", "ZE10", "ZE11", "ZE12", "ZE3B",
+            "ZE4B", "ZE5B", "ZE6B", "ZE9B", "ZE10B", "ZE11B", "ZW1", "ZW2", "ZW3", "ZW12", "ZW9B",
+        ];
+        let zone = |minutes_east, summer_time| Zone {
+            minutes_east,
+            summer_time,
         };
-        let (year, month, day) = match self.date_order {
-            DateOrder::MonthDayYear => (c, a, b),
-            DateOrder::DayMonthYear => (c, b, a),
-            DateOrder::YearMonthDay => (a, b, c),
-        };
-        let digits = year.len();
-        let year = match (digits, number_below(year, 10_000)?) {
-            (1 | 2, year @ 0..=49) => 2000 + year,
-            (1 | 2, year) => 1900 + year,
-            (3 | 4, year) => year,
-            _ => return None,
-        };
-        let month = number_below(month, 13)?;
-        let day = number_below(day, 32)?;
-        valid_day(year.into(), month.into(), day.into())
+        match name.to_ascii_uppercase().as_str() {
+            "GDT" => Some(zone(0, self.zone.summer_time)),
+            "ZE5C" => Some(zone(345, SummerTime::Never)),
+            "ZE12C" => Some(zone(765, SummerTime::Never)),
+            "" => None,
+            name if name.starts_with('Z') && !NAMES.contains(&name) => None,
+            name => self.zone_named(name),
+        }
     }
 }
 

@@ -95,8 +95,6 @@ These functions are missing. What the existing ones refuse is listed under
 - Other functions without a calculation: `@Abstract`, `@Certificate`, `@DocLength`, `@GetProfileField`, `@Password`,
   `@Version`, the ones for the hierarchy and position in a view (`@AllDescendants`, `@DocLevel`), and some parts of `@Name`
   such as `[ToField]`. The library reports each function that it does not support.
-- Read a constant with words or without a year, such as `[Tomorrow]` or `[1.2]`, from source text. Compiled formulas contain
-  the date.
 - Show old Notes bitmaps, tab stops, gradients and shadows in the HTML pages.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.

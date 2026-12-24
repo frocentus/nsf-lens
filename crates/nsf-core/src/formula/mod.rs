@@ -7,6 +7,7 @@
 
 mod collate;
 mod compiled;
+mod constants;
 mod document;
 mod evaluate;
 mod functions;
@@ -100,6 +101,9 @@ pub enum Expr {
     Number(f64),
     Text(String),
     Time(TimeEntry),
+    /// A constant such as `[Tomorrow]` or `[1.2]`, without its brackets. It
+    /// counts from the day on which the formula is calculated.
+    RelativeTime(String),
     Keyword(Keyword),
     Variable(String),
     /// An expression in parentheses.

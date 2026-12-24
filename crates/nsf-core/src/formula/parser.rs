@@ -7,6 +7,8 @@ use super::{
     StatementKind, Target, Unary, MAX_DEPTH, OPERATORS,
 };
 
+use crate::Timedate;
+
 /// Why a text is not a formula, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {
@@ -23,6 +25,12 @@ impl fmt::Display for SyntaxError {
 }
 
 impl std::error::Error for SyntaxError {}
+
+/// 29 February 2000. Constants without a year are checked with it.
+const LEAP_DAY: Timedate = Timedate {
+    inner_0: 0,
+    inner_1: 2_451_604,
+};
 
 type Parsed<T> = Result<T, SyntaxError>;
 
@@ -466,8 +474,9 @@ impl Parser<'_> {
         let content = content.trim();
         let value = match Keyword::from_name(content) {
             Some(keyword) => Expr::Keyword(keyword),
-            None => match self.locale.parse_constant(content) {
-                Some(time) => Expr::Time(time),
+            None => match self.locale.parse_constant(content, LEAP_DAY) {
+                Some(constant) if constant.relative => Expr::RelativeTime(content.to_owned()),
+                Some(constant) => Expr::Time(constant.time),
                 None => return self.error("unknown keyword or date"),
             },
         };

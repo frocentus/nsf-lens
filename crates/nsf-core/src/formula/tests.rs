@@ -192,6 +192,120 @@ fn errors_spread_as_in_notes() {
     assert_eq!(result("@Left(\"abc\"; 1 / 0)"), "\"\"");
 }
 
+/// Constants as Notes compiled them on 24 December 2026, with German settings.
+#[test]
+fn date_constants_are_read_as_in_notes() {
+    let cases = [
+        ("Heute", "00258ED7:FFFFFFFF"),
+        ("GMTTomorrow", "00258ED8:FFFFFFFF"),
+        ("Yesterday 10:30", "C1258ED6:00342F60"),
+        ("10:30 Morgen", "C1258ED8:00342F60"),
+        ("Heute x 10:30", "00258ED7:FFFFFFFF"),
+        ("Heut", "refused"),
+        ("abc Heute", "refused"),
+        ("1.2", "00258D91:FFFFFFFF"),
+        ("1-2", "00258D91:FFFFFFFF"),
+        ("1/2", "00258D91:FFFFFFFF"),
+        ("1.2 10:30", "C1258D91:00342F60"),
+        ("1.2 - 3.2", "00258D91:FFFFFFFF - 00258D93:FFFFFFFF"),
+        ("1.2-3/4", "00258D91:FFFFFFFF - 00258DCE:FFFFFFFF"),
+        ("1.2.3.4", "00258D91:FFFFFFFF"),
+        ("1.2.3.4.5", "refused"),
+        ("1.2.", "refused"),
+        ("1.13", "refused"),
+        ("2.13.2020", "refused"),
+        ("1.2.20", "00258501:FFFFFFFF"),
+        ("1.2.99", "0025670B:FFFFFFFF"),
+        ("1.2.0002", "001A45DC:FFFFFFFF"),
+        ("1 2 2020", "refused"),
+        ("1. 2. 2020", "refused"),
+        ("1 Jan 2020", "refused"),
+        ("10:30 1 Jan 2020", "FFFFFFFF:0039ADA0"),
+        ("1.2.2020 (abc)", "00258501:FFFFFFFF"),
+        ("1.2.2020x", "refused"),
+        ("1.2.2020, 10:30", "00258501:FFFFFFFF"),
+        ("1.2.2020 10.30", "00258501:FFFFFFFF"),
+        ("1.2.2020 24:00", "refused"),
+        ("1.2.2020 x:", "refused"),
+        ("10:30 x.", "refused"),
+        ("10:30PM", "FFFFFFFF:007B98A0"),
+        ("PM 10:30", "FFFFFFFF:007B98A0"),
+        ("10:30 AM", "FFFFFFFF:0039ADA0"),
+        ("13:00 PM", "refused"),
+        ("0:30 PM", "refused"),
+        ("1.2.2020 PM", "refused"),
+        ("10:30Z", "refused"),
+        ("10:30:15:55", "FFFFFFFF:0039B3B3"),
+        ("1:59:60:0", "FFFFFFFF:000AFC80"),
+        ("10:30 GMT", "FFFFFFFF:003F2BE0"),
+        ("GMTHeute 10:30", "00258ED7:0039ADA0"),
+        ("1.7.2020 10:30 GDT", "80258598:00342F60"),
+        ("1.7.2020 10:30 ZE2", "42258598:002EB120"),
+        ("1.7.2020 10:30 ZW5", "C1258598:002EB120"),
+        ("1.7.2020 10:30 ZE5C", "75258598:001A17B0"),
+        ("1.2.2020 10:30 GMT.", "C1258501:00342F60"),
+        (
+            "3.2.2020 - 1.2.2020",
+            "00258501:FFFFFFFF - 00258503:FFFFFFFF",
+        ),
+        ("11:30 - 10:30", "FFFFFFFF:003F2BE0 - FFFFFFFF:0039ADA0"),
+        ("1.2.2020 - ", "refused"),
+        ("1.2.2020 - 7:15", "refused"),
+        ("10:30 - Morgen", "refused"),
+        (
+            "1.2.2020 - 3.2.2020 10:30",
+            "41258501:00342F60 - C1258503:00342F60",
+        ),
+        (
+            "1.7.2020 10:30 - 1.2.2021",
+            "C1258598:002EB120 - C125866F:00342F60",
+        ),
+        (
+            "1.2.2020 10:30 GMT - 1.7.2021",
+            "00258501:0039ADA0 - 00258705:0039ADA0",
+        ),
+        (
+            "1.7.2020 11:30 - 10:30",
+            "C1258598:002EB120 - C1258598:00342F60",
+        ),
+        (
+            "7:15 EST - 1.7.2020 10:30 EDT",
+            "85258598:004FA6A0 - 85258598:005EC1D0",
+        ),
+        ("29.3.2020 2:15", "C125853A:0006DDD0"),
+        ("29.3.2020 3:00", "C125853A:00057E40"),
+        ("25.10.2020 0:59", "C125860B:007E4050"),
+        ("25.10.2020 1:00", "C125860C:00000000"),
+    ];
+    let settings = Settings {
+        now: Timedate::from_iso8601("2026-12-24T10:00:00Z").unwrap(),
+        locale: Locale::german(),
+        user_name: String::new(),
+    };
+    let show = |time: Timedate| format!("{:08X}:{:08X}", time.inner_1, time.inner_0);
+    for (text, expected) in cases {
+        let source = format!("[{text}]");
+        let found = match Formula::parse(&source, &settings.locale) {
+            Err(_) => "refused".to_owned(),
+            Ok(formula) => match formula.evaluate(&(), &settings).unwrap().value {
+                Value::Time(times) => match times[0] {
+                    TimeEntry::One(time) => show(time),
+                    TimeEntry::Range(a, b) => format!("{} - {}", show(a), show(b)),
+                },
+                other => format!("{other:?}"),
+            },
+        };
+        assert_eq!(found, expected, "{source}");
+    }
+    // A constant without a year keeps its text, and may fail in other years.
+    let formula = Formula::parse("[29.2]", &settings.locale).unwrap();
+    assert_eq!(formula.source(&settings.locale), "[29.2]");
+    let value = formula.evaluate(&(), &settings).unwrap().value;
+    assert_eq!(value, Value::Error(FormulaError::NOT_A_TIME));
+    assert!(Formula::parse("[1.2]", &Locale::us()).is_err());
+    assert!(Formula::parse("[2/13]", &Locale::us()).is_ok());
+}
+
 #[test]
 fn syntax_errors_tell_the_place() {
     let error = |source: &str| {

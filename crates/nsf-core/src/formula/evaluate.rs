@@ -258,6 +258,14 @@ impl Evaluator<'_> {
             Expr::Number(number) => Value::number(*number),
             Expr::Text(text) => Value::text(text.clone()),
             Expr::Time(time) => Value::Time(vec![*time]),
+            Expr::RelativeTime(text) => {
+                let settings = self.settings;
+                match settings.locale.parse_constant(text, settings.now) {
+                    Some(constant) => Value::Time(vec![constant.time]),
+                    // Such as `[29.2]` in most years.
+                    None => Value::Error(FormulaError::NOT_A_TIME),
+                }
+            }
             // Functions look at their keywords themselves.
             Expr::Keyword(_) => Value::Error(FormulaError::INCORRECT_TYPE),
             Expr::Variable(name) => readable(self.find(name))?,
