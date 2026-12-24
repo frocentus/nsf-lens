@@ -995,7 +995,9 @@ paragraph follows.
   by a merged cell, `0x10` = gradient from top to bottom, with `0x40` from left to right, `0x20` = contents in the middle,
   `0x80` = at the bottom. The borders are in the order left, right,
   top, bottom.
-- The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns.
+- The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns, and
+  its left edge is the one of the first column that it covers. The covered cells stay in the table with an empty text: those
+  in the last row have the flag 4, those above it the flag 8.
 - The exact color of a cell, `D3 08`, follows its contents and is structured like `D2 08`. `FB FF` has the color of the
   borders at offset 28 of its contents, which applies with the flag `0x20`.
 - Colors of the whole table: the flags of `A3 0E` tell which cells have the first of the two colors in `FB FF` (3 bytes at
@@ -1008,7 +1010,11 @@ paragraph follows.
   for a shadow, `u16` width of the shadow, `u16` inner and `u16` outer distance for each side, color (6 bytes). All sizes
   are in pixels.
 - Label of a row, or of a tab: `E3 FF`, 128 bytes with the text.
-- A table inside of a table has the records `CF`, `D0` and `D1` instead of `A3`, `A4` and `A5`.
+- A table inside of a table has the records `CF`, `D0` and `D1` instead of `A3`, `A4` and `A5`. Its left margin and the edges
+  of its cells count from the edge of the window, as in the outer table. A text, if only an empty one, comes before it in
+  the cell. The paragraph style in front of it has the edges of the table as its margins and the flags `86 01`, then 4
+  zeros, `54 85`, 12 zeros, `01 00 00 00 04 00 00 00`. Without them, the DXL export gives the right edge as a margin. In the
+  templates of Notes, up to 7 tables are inside of each other.
 
 ## Attachments
 

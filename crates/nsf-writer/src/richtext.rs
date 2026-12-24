@@ -69,9 +69,14 @@ const MAX_SECTIONS: usize = 20;
 const PARAGRAPH_STYLE: [u8; 2] = [0x82, 0xFF];
 const PARAGRAPH_REFERENCE: [u8; 2] = [0x83, 4];
 const TABLE_PREFIX: [u8; 2] = [0xFB, 0xFF];
-const TABLE: [u8; 2] = [0xA3, 14];
-const TABLE_CELL: [u8; 2] = [0xA4, 18];
-const TABLE_END: [u8; 6] = [0xA5, 6, 0, 0, 0, 0];
+/// Begin, cell and end of a table, and of one inside of another.
+const TABLE: [[u8; 2]; 3] = [[0xA3, 14], [0xA4, 18], [0xA5, 6]];
+const INNER_TABLE: [[u8; 2]; 3] = [[0xCF, 14], [0xD0, 18], [0xD1, 6]];
+/// In a cell that another one covers, which goes on to the right or below.
+const COVERED_RIGHT: u8 = 4;
+const COVERED_BELOW: u8 = 8;
+/// Tables inside of each other. Seven were seen in templates of Notes.
+const MAX_TABLES: usize = 8;
 /// Limits of Notes.
 const MAX_ROWS: usize = 255;
 const MAX_COLUMNS: usize = 64;
@@ -83,6 +88,7 @@ const TABLE_SHARES: u32 = 28_800;
 /// Space between the edges of a cell and its text.
 const CELL_LEFT: u16 = 15;
 const CELL_RIGHT: u16 = 20;
+const MIN_COLUMN: u16 = 80;
 /// The icon in links to files, drawn for this project.
 const ICON: &[u8] = include_bytes!("../templates/attachment.gif");
 const ICON_SIDE: u16 = 32;
@@ -189,11 +195,32 @@ pub struct Table<'a> {
     /// Relative widths of the columns, one number each. Empty for equal ones.
     pub widths: &'a [u16],
     /// The cells of each row, all rows with the same number of them. A cell can
-    /// have anything but another table.
+    /// have anything, up to 8 tables inside of each other.
     pub rows: &'a [&'a [&'a [RichTextPart<'a>]]],
     /// The background of each cell as red, green and blue, in rows like the
     /// cells. Empty if no cell has one.
     pub colors: &'a [&'a [Option<[u8; 3]>]],
+    /// Cells that are merged into one.
+    pub merged: &'a [MergedCells],
+}
+
+/// A rectangle of cells in a table that are one cell. Contents and color are
+/// those of its first cell, at the top left; the others have to be empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergedCells {
+    /// Row and column of the first cell, counted from 0.
+    pub row: usize,
+    pub column: usize,
+    /// How many rows and columns the cell covers.
+    pub rows: usize,
+    pub columns: usize,
+}
+
+impl MergedCells {
+    fn contains(&self, row: usize, column: usize) -> bool {
+        (self.row..self.row + self.rows).contains(&row)
+            && (self.column..self.column + self.columns).contains(&column)
+    }
 }
 
 /// A part of the text that the reader can open and close. It starts a new
@@ -207,8 +234,7 @@ pub struct Section<'a> {
     pub color: Option<[u8; 3]>,
     /// Is it open when the document is opened?
     pub expanded: bool,
-    /// Anything, up to 20 sections inside of each other. In the cell of a
-    /// table, the section cannot have a table.
+    /// Anything, up to 20 sections inside of each other.
     pub parts: &'a [RichTextPart<'a>],
 }
 
@@ -242,7 +268,8 @@ pub(crate) fn encode_rich_text(field: &str, parts: &[RichTextPart<'_>]) -> Resul
         styles: 0,
         style: 0,
         sections: 0,
-        in_table: false,
+        tables: 0,
+        room: (TABLE_LEFT as u16, (TABLE_LEFT + TABLE_WIDTH) as u16),
     };
     for part in parts {
         out.part(part)?;
@@ -290,7 +317,9 @@ struct Records<'a> {
     style: u16,
     /// Sections around the current place.
     sections: usize,
-    in_table: bool,
+    /// Tables around the current place, and the edges for the next one.
+    tables: usize,
+    room: (u16, u16),
 }
 
 impl Records<'_> {
@@ -313,9 +342,6 @@ impl Records<'_> {
             RichTextPart::Text(run) => self.text(run),
             RichTextPart::Link(link) => self.link(link),
             RichTextPart::Picture(picture) => self.picture(picture),
-            RichTextPart::Table(_) if self.in_table => {
-                Err(refuse(self.field, "a table inside a table"))
-            }
             RichTextPart::Table(table) => self.table(table),
             RichTextPart::Section(section) => self.section(section),
         }
@@ -556,12 +582,16 @@ impl Records<'_> {
         if table.rows.iter().any(|row| row.len() != columns) {
             return Err(refuse(self.field, "rows of a table differ in length"));
         }
+        if self.tables == MAX_TABLES {
+            return Err(refuse(self.field, "too many tables inside of each other"));
+        }
         let colors = table.colors;
         let fits = colors.len() == rows && colors.iter().all(|row| row.len() == columns);
         if !colors.is_empty() && !fits {
             let detail = "a table needs an entry for the color of each cell, or none";
             return Err(refuse(self.field, detail));
         }
+        self.check_merged(table, rows, columns)?;
         let equal = vec![1; columns];
         let widths = match table.widths {
             [] => &equal[..],
@@ -572,30 +602,58 @@ impl Records<'_> {
             let detail = "a table needs a width for each column, at least 1% of all";
             return Err(refuse(self.field, detail));
         }
-        let mut edges = vec![TABLE_LEFT as u16];
+        let (left, right) = self.room;
+        let mut edges = vec![left];
         let mut sum = 0;
         for &w in widths {
             sum += u32::from(w);
             // Fits: `sum` is at most 64 times a 16-bit number.
-            let offset = u64::from(TABLE_WIDTH) * u64::from(sum) / u64::from(total);
-            edges.push(TABLE_LEFT as u16 + offset as u16);
+            let offset = u64::from(right - left) * u64::from(sum) / u64::from(total);
+            edges.push(left + offset as u16);
         }
-        let first_style = self.styles + 1;
-        let new = self.styles.checked_add(1 + columns as u16);
-        self.styles = new.ok_or_else(|| refuse(self.field, "too many tables"))?;
+        if edges.windows(2).any(|e| e[1] - e[0] < MIN_COLUMN) {
+            let detail = "a table inside of another one has too many columns for its cell";
+            return Err(refuse(self.field, detail));
+        }
+        // One style for the table, one for each column, and one for each cell
+        // that covers several columns.
+        let wide = table.merged.iter().filter(|m| m.columns > 1).count();
+        let first_style = self.styles.checked_add(1);
+        let new = self.styles.checked_add((1 + columns + wide) as u16);
+        let (Some(first_style), Some(new)) = (first_style, new) else {
+            return Err(refuse(self.field, "too many tables"));
+        };
+        self.styles = new;
+        let mut wide_style = first_style + columns as u16;
 
-        let margins = (TABLE_LEFT as u16, 0);
-        let mut style = paragraph_style(first_style, margins, 0x0100);
-        // Further flags and margins, as in the tables that Notes creates.
-        style.truncate(64);
-        style.extend([0x14, 4, 0xA0, 5, 0, 0, 0xA0, 5, 0, 0, 0, 0, 0x64, 0]);
+        let inside = self.tables > 0;
+        let [begin, cell_record, end] = if inside { INNER_TABLE } else { TABLE };
+        let around = (self.style, self.room);
+        let style = if inside {
+            // As in the templates of Notes, there is text before the table.
+            self.fill_paragraph();
+            let mut style = paragraph_style(first_style, self.room, 0x0186);
+            // Most inner tables in the templates of Notes have these flags.
+            // Without them Notes takes the right edge for a margin.
+            style.truncate(64);
+            style.extend([0x54, 0x85]);
+            style.resize(78, 0);
+            style.extend([1, 0, 0, 0, 4, 0, 0, 0]);
+            style
+        } else {
+            let mut style = paragraph_style(first_style, (left, 0), 0x0100);
+            // Further flags and margins, as in the tables that Notes creates.
+            style.truncate(64);
+            style.extend([0x14, 4, 0xA0, 5, 0, 0, 0xA0, 5, 0, 0, 0, 0, 0x64, 0]);
+            style
+        };
         let mut prefix = 1u32.to_le_bytes().to_vec(); // width by columns
         prefix.extend([rows as u8, columns as u8]);
         prefix.extend([0; 14]);
         prefix.extend([0xC0, 0xC0, 0xC0, 0, 0x80, 0x80, 0x80, 0, 1]);
         prefix.resize(40, 0);
-        let mut begin = TABLE.to_vec();
-        for value in [TABLE_LEFT as u16, 20, 20, 0, 0, 3] {
+        let mut begin = begin.to_vec();
+        for value in [left, 20, 20, 0, 0, 3] {
             begin.extend(value.to_le_bytes());
         }
         self.push(&[
@@ -605,48 +663,114 @@ impl Records<'_> {
             &word_record(TABLE_PREFIX, &prefix),
             &begin,
         ]);
-        let around = std::mem::replace(&mut self.in_table, true);
-        for (r, row) in table.rows.iter().enumerate() {
-            for (c, cell) in row.iter().enumerate() {
-                let (left, right) = (edges[c], edges[c + 1]);
+        self.tables += 1;
+        let mut defined = vec![false; columns];
+        for r in 0..rows {
+            for c in 0..columns {
+                let merged = table.merged.iter().find(|m| m.contains(r, c));
+                // Notes keeps the contents of merged cells in the last one.
+                let first = merged.map_or((r, c), |m| (m.row, m.column));
+                let goes_right = merged.is_some_and(|m| c + 1 < m.column + m.columns);
+                let goes_below = merged.is_some_and(|m| r + 1 < m.row + m.rows);
+                let shown = merged.filter(|_| !goes_right && !goes_below);
+                let left = edges[shown.map_or(c, |m| m.column)];
+                let right = edges[c + 1];
                 let share = u64::from(TABLE_SHARES) * u64::from(widths[c]) / u64::from(total);
-                let mut record = TABLE_CELL.to_vec();
+                let mut record = cell_record.to_vec();
                 record.extend([r as u8, c as u8]);
                 for value in [left, right, share as u16] {
                     record.extend(value.to_le_bytes());
                 }
-                let color = colors.get(r).and_then(|row| row[c]);
+                let color = colors.get(first.0).and_then(|row| row[first.1]);
                 let number = color.map_or(0, nearest_color);
-                // Single lines on all sides, one row high and one column wide.
-                let flags = 2 | u8::from(color.is_some());
-                record.extend([0x55, flags, 0x11, 0x11, 1, 1, number, 0]);
-                let style = first_style + 1 + c as u16;
+                let mut flags = 2 | u8::from(color.is_some());
+                if goes_below {
+                    flags |= COVERED_BELOW;
+                } else if goes_right {
+                    flags |= COVERED_RIGHT;
+                }
+                // Single lines on all sides.
+                record.extend([0x55, flags, 0x11, 0x11]);
+                let (high, broad) = shown.map_or((1, 1), |m| (m.rows, m.columns));
+                record.extend([high as u8, broad as u8, number, 0]);
+                // A table in the cell goes up to its right edge.
+                self.room = (left + CELL_LEFT, right);
+                let define = if broad > 1 {
+                    wide_style += 1;
+                    self.style = wide_style;
+                    true
+                } else {
+                    self.style = first_style + 1 + c as u16;
+                    !std::mem::replace(&mut defined[c], true)
+                };
                 let mut definition = Vec::new();
-                if r == 0 {
+                if define {
                     let margins = (left + CELL_LEFT, right - CELL_RIGHT);
-                    let body = paragraph_style(style, margins, 0x0106);
+                    let body = paragraph_style(self.style, margins, 0x0106);
                     definition = word_record(PARAGRAPH_STYLE, &body);
                 }
-                self.push(&[&record, &PARAGRAPH, &definition, &style_reference(style)]);
-                self.style = style;
-                let blank =
-                    |p: &RichTextPart| matches!(p, RichTextPart::Text(t) if t.text.is_empty());
-                if cell.iter().all(blank) {
-                    self.push(&[&no_text()]);
-                }
-                for part in *cell {
+                let reference = style_reference(self.style);
+                self.push(&[&record, &PARAGRAPH, &definition, &reference]);
+                let cell = match goes_right || goes_below {
+                    true => &[],
+                    false => table.rows[first.0][first.1],
+                };
+                for part in cell {
                     self.part(part)?;
                 }
+                // The last paragraph has text, if only an empty one.
+                self.fill_paragraph();
                 if let Some(color) = color {
                     self.push(&[&color_record(CELL_COLOR, COLOR_GIVEN, color)]);
                 }
             }
         }
-        self.in_table = around;
-        self.style = 0;
-        self.push(&[&TABLE_END, &PARAGRAPH, &style_reference(0)]);
+        self.tables -= 1;
+        (self.style, self.room) = around;
+        let end = [&end[..], &[0; 4]].concat();
+        self.push(&[&end, &PARAGRAPH, &style_reference(self.style)]);
         Ok(())
     }
+
+    /// Add an empty text if a paragraph has only begun.
+    fn fill_paragraph(&mut self) {
+        let last = self.items.last().expect("there is an item");
+        if last.ends_with(&style_reference(self.style)) {
+            self.push(&[&no_text()]);
+        }
+    }
+
+    fn check_merged(&self, table: &Table<'_>, rows: usize, columns: usize) -> Result<()> {
+        let mut covered = vec![false; rows * columns];
+        for m in table.merged {
+            let fits = |start: usize, count: usize, all: usize| {
+                count > 0 && start.checked_add(count).is_some_and(|end| end <= all)
+            };
+            let inside = fits(m.row, m.rows, rows) && fits(m.column, m.columns, columns);
+            if !inside || m.rows * m.columns < 2 {
+                let detail = "merged cells have to be at least two, all of them in the table";
+                return Err(refuse(self.field, detail));
+            }
+            for r in m.row..m.row + m.rows {
+                for c in m.column..m.column + m.columns {
+                    if std::mem::replace(&mut covered[r * columns + c], true) {
+                        return Err(refuse(self.field, "a cell is merged twice"));
+                    }
+                    if (r, c) != (m.row, m.column) && !is_blank(table.rows[r][c]) {
+                        let detail = "of merged cells, only the first one can have contents";
+                        return Err(refuse(self.field, detail));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Is there nothing to see in a cell?
+fn is_blank(cell: &[RichTextPart<'_>]) -> bool {
+    let empty = |p: &RichTextPart<'_>| matches!(p, RichTextPart::Text(t) if t.text.is_empty());
+    cell.iter().all(empty)
 }
 
 /// A record with a 16-bit length.
@@ -1198,12 +1322,13 @@ mod tests {
         let read = parse_rich_text("Body", &[&items[0]]);
         assert_eq!(read.unread_bytes, 0);
 
-        // No table inside of a table, also not in a section.
+        // A table in a section in a cell is an inner one.
         let table = Table {
             rows: &[&[&outer]],
             ..Table::default()
         };
-        assert!(encode_rich_text("Body", &[RichTextPart::Table(table)]).is_err());
+        let items = encode_rich_text("Body", &[RichTextPart::Table(table)]).unwrap();
+        assert_eq!(count(&items[0], 0xCF), 1);
         for title in ["", "a\nb"] {
             let section = RichTextPart::Section(section(title, &[], true));
             assert!(encode_rich_text("Body", &[section]).is_err());
@@ -1222,6 +1347,133 @@ mod tests {
         }
         assert!(nested(MAX_SECTIONS, &[]));
         assert!(!nested(MAX_SECTIONS + 1, &[]));
+    }
+
+    /// The bodies of the records with this signature.
+    fn records(bytes: &[u8], signature: u16) -> Vec<String> {
+        let walk = nsf_core::walk_cd(bytes);
+        let all = walk.records.iter().filter(|r| r.signature == signature);
+        all.map(|r| hex(r.body)).collect()
+    }
+
+    fn count(bytes: &[u8], signature: u16) -> usize {
+        records(bytes, signature).len()
+    }
+
+    #[test]
+    fn merged_cells_are_the_ones_notes_writes() {
+        let merged = |row, column, rows, columns| MergedCells {
+            row,
+            column,
+            rows,
+            columns,
+        };
+        let [a, b, c]: [[RichTextPart; 1]; 3] = [["a".into()], ["b".into()], ["c".into()]];
+        let rows: &[&[&[RichTextPart]]] = &[&[&a, &b, &c], &[&a, &c, &[]], &[&b, &[], &[]]];
+        let table = |merged| {
+            let table = Table {
+                rows,
+                merged,
+                ..Table::default()
+            };
+            encode_rich_text("Body", &[RichTextPart::Table(table)])
+        };
+        let block = [merged(1, 1, 2, 2)];
+        let items = table(&block).unwrap();
+        let cells = records(&items[0], 0xA4);
+        assert_eq!(cells[4], "0101e010201c8025550a111101010000");
+        assert_eq!(cells[5], "0102201c60278025550a111101010000");
+        assert_eq!(cells[7], "0201e010201c80255506111101010000");
+        // The last one has the contents and reaches from the first column on.
+        assert_eq!(cells[8], "0202e010602780255502111102020000");
+        let read = parse_rich_text("Body", &[&items[0]]);
+        assert_eq!(read.unread_bytes, 0);
+        assert_eq!(read.text, "a\tb\tc\na\t\t\nb\t\tc\n");
+        // It has a style of its own with the margins of all its columns.
+        let styles = records(&items[0], 0xFF82);
+        assert_eq!(styles.len(), 5);
+        assert!(styles[4].starts_with("05000000000000000000ef104c27ef10"));
+
+        for bad in [
+            &[merged(1, 1, 2, 3)][..],
+            &[merged(1, 1, 1, 1)],
+            &[merged(1, 1, 0, 2)],
+            &[merged(usize::MAX, 1, 2, 2)],
+            // Contents in a cell that is not the first one.
+            &[merged(0, 0, 1, 2)],
+            &[merged(1, 1, 2, 2), merged(1, 2, 2, 1)],
+        ] {
+            assert!(table(bad).is_err());
+        }
+
+        // All the cells have the color of the first one.
+        let table = Table {
+            rows: &[&[&a, &[]]],
+            colors: &[&[Some([255, 128, 0]), None]],
+            merged: &[merged(0, 0, 1, 2)],
+            ..Table::default()
+        };
+        let items = encode_rich_text("Body", &[RichTextPart::Table(table)]).unwrap();
+        assert_eq!(records(&items[0], 0xD3), ["0100ff800000"; 2]);
+    }
+
+    #[test]
+    fn inner_tables_are_the_ones_notes_writes() {
+        fn table<'a>(rows: &'a [&'a [&'a [RichTextPart<'a>]]]) -> RichTextPart<'a> {
+            RichTextPart::Table(Table {
+                rows,
+                ..Table::default()
+            })
+        }
+        let [i1, i2, a]: [[RichTextPart; 1]; 3] = [["i1".into()], ["i2".into()], ["a".into()]];
+        let inner: &[&[&[RichTextPart]]] = &[&[&i1, &i2]];
+        let cell = ["vor".into(), table(inner), "nach".into()];
+        let items = encode_rich_text("Body", &[table(&[&[&a, &cell]])]).unwrap();
+        let bytes = &items[0];
+        assert_eq!(count(bytes, 0xA3), 1);
+        // From 15 twips inside the cell up to its right edge.
+        assert_eq!(records(bytes, 0xCF), ["8f1614001400000000000300"]);
+        assert_eq!(
+            records(bytes, 0xD0),
+            [
+                "00008f16f71e40385502111101010000",
+                "0001f71e602740385502111101010000"
+            ]
+        );
+        assert_eq!(records(bytes, 0xD1), ["00000000"]);
+        // The text after it has the style of the cell again.
+        let styles = records(bytes, 0x83).concat();
+        assert_eq!(styles, "01000200030004000500060003000000");
+        let read = parse_rich_text("Body", &[bytes]);
+        assert_eq!(read.unread_bytes, 0);
+
+        // A cell with only a table begins and ends with an empty text.
+        let only = [table(inner)];
+        let items = encode_rich_text("Body", &[table(&[&[&only]])]).unwrap();
+        assert_eq!(count(&items[0], 0xFF85), 4);
+
+        fn deep(depth: usize, part: RichTextPart<'_>) -> bool {
+            if depth == 0 {
+                return encode_rich_text("Body", &[part]).is_ok();
+            }
+            let cell = [part];
+            let table = Table {
+                rows: &[&[&cell]],
+                ..Table::default()
+            };
+            deep(depth - 1, RichTextPart::Table(table))
+        }
+        assert!(deep(MAX_TABLES, "x".into()));
+        assert!(!deep(MAX_TABLES + 1, "x".into()));
+
+        // 64 columns do not fit into a cell of a table with 64 columns.
+        let wide = [&a[..]; MAX_COLUMNS];
+        let wide_rows = [&wide[..]];
+        let wide = [table(&wide_rows)];
+        assert!(encode_rich_text("Body", &wide).is_ok());
+        let mut row = [&a[..]; MAX_COLUMNS];
+        row[0] = &wide;
+        assert!(encode_rich_text("Body", &[table(&[&row])]).is_err());
     }
 
     #[test]
@@ -1244,13 +1496,11 @@ mod tests {
         let line = format!("{}\n", [text.as_str(); 5].join("\t"));
         assert_eq!(read.text, line.repeat(MAX_ROWS));
 
-        let nested = [table(&rows[..1])];
         let wide = [cell; 65];
         for bad in [
             &[][..],
             &[&[][..]],
             &[&row[..], &row[..4]],
-            &[&[&nested[..]][..]],
             &[&wide[..]],
             &vec![&row[..]; 256],
         ] {

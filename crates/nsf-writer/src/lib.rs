@@ -40,7 +40,8 @@ pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};
 pub use richtext::{
-    Highlight, Link, LinkTarget, Picture, RichTextPart, Section, Table, TextRun, TextStyle,
+    Highlight, Link, LinkTarget, MergedCells, Picture, RichTextPart, Section, Table, TextRun,
+    TextStyle,
 };
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};

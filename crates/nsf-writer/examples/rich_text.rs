@@ -10,6 +10,8 @@
 //! - `picture=<file>`: a GIF, JPEG or PNG file. `picture=<width>x<height>|<file>`
 //!   shows it in this size, in pixels.
 //! - `table=a|b;c|d`: a table; `;` separates rows and `|` cells.
+//! - `merged=a|<;^|d`: a table with merged cells. A cell with only `<` belongs to
+//!   the one to its left, a cell with only `^` to the one above.
 //!
 //! The field is replaced if the document has it, and added if not. The source is
 //! only read and an existing output file is never overwritten.
@@ -17,8 +19,8 @@
 use std::io::Write as _;
 
 use nsf_writer::{
-    add_field, set_field, FieldValue, Link, LinkTarget, Picture, RichTextPart, Section, Table,
-    TextRun, TextStyle,
+    add_field, set_field, FieldValue, Link, LinkTarget, MergedCells, Picture, RichTextPart,
+    Section, Table, TextRun, TextStyle,
 };
 
 /// A part with everything that has to be read or looked up for it.
@@ -29,7 +31,44 @@ enum Part {
     Url(String, String),
     Document(String, String),
     Picture(Vec<u8>, Option<(u16, u16)>),
-    Table(Vec<Vec<Vec<RichTextPart<'static>>>>),
+    Table(Vec<Vec<Vec<RichTextPart<'static>>>>, Vec<MergedCells>),
+}
+
+/// The merged cells of a table, whose marks `<` and `^` are removed.
+fn merge(rows: &mut [Vec<&str>]) -> Result<Vec<MergedCells>, &'static str> {
+    let mut merged = Vec::new();
+    for row in 0..rows.len() {
+        for column in 0..rows[row].len() {
+            let is_mark = |cell: &str| cell == "<" || cell == "^";
+            if is_mark(rows[row][column]) {
+                return Err("< and ^ need a cell to the left or above that they belong to");
+            }
+            let right = rows[row][column + 1..].iter();
+            let columns = 1 + right.take_while(|c| **c == "<").count();
+            let below = rows[row + 1..].iter();
+            let is_below = |r: &&Vec<&str>| r.get(column).is_some_and(|c| *c == "^");
+            let height = 1 + below.take_while(is_below).count();
+            for (r, cells) in rows[row..row + height].iter_mut().enumerate() {
+                for (c, cell) in cells.iter_mut().skip(column).take(columns).enumerate() {
+                    if (r, c) != (0, 0) && !is_mark(cell) {
+                        return Err("merged cells have to form a rectangle");
+                    }
+                    if (r, c) != (0, 0) {
+                        *cell = "";
+                    }
+                }
+            }
+            if height * columns > 1 {
+                merged.push(MergedCells {
+                    row,
+                    column,
+                    rows: height,
+                    columns,
+                });
+            }
+        }
+    }
+    Ok(merged)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -73,11 +112,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             }
             ("picture", None) => Part::Picture(std::fs::read(value)?, None),
-            ("table", _) => {
+            ("table" | "merged", _) => {
                 // The program ends right after using the texts.
                 let value: &'static str = Box::leak(value.to_owned().into_boxed_str());
-                let cells = |row: &'static str| row.split('|').map(|c| vec![c.into()]).collect();
-                Part::Table(value.split(';').map(cells).collect())
+                let rows = value.split(';').map(|row| row.split('|').collect());
+                let mut rows: Vec<Vec<&str>> = rows.collect();
+                let merged = match kind {
+                    "merged" => merge(&mut rows)?,
+                    _ => Vec::new(),
+                };
+                let cells = |row: Vec<&'static str>| row.iter().map(|&c| vec![c.into()]).collect();
+                Part::Table(rows.into_iter().map(cells).collect(), merged)
             }
             _ => return Err(format!("unknown part {part}").into()),
         });
@@ -86,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rows: Vec<Vec<Vec<&[RichTextPart]>>> = read
         .iter()
         .map(|part| match part {
-            Part::Table(rows) => rows
+            Part::Table(rows, _) => rows
                 .iter()
                 .map(|row| row.iter().map(Vec::as_slice).collect())
                 .collect(),
@@ -132,8 +177,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 size: *size,
                 description: "",
             }),
-            Part::Table(_) => RichTextPart::Table(Table {
+            Part::Table(_, merged) => RichTextPart::Table(Table {
                 rows,
+                merged,
                 ..Table::default()
             }),
         })
