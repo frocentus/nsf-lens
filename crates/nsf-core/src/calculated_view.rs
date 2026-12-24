@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use crate::formula::{evaluate_columns, unknown_character, Collation, Column};
 use crate::note::HIDDEN;
 use crate::reader::u16_at;
+use crate::row_codes::add_category_codes;
 use crate::view::{show_totals, view_format, Totals, ViewFormat, MAX_LEVELS};
 use crate::{
     decode_lmbcs, encode_lmbcs, Database, Error, EvaluationError, FieldKind, Formula,
@@ -1321,6 +1322,8 @@ impl Builder<'_> {
             for (column, value) in &group.values {
                 values[*column] = value.as_ref().and_then(stored);
             }
+            let own = group.values.last().map_or(0, |(column, _)| *column);
+            add_category_codes(self.columns, own, &mut values);
             let totals = [&totals(group), &totals(&groups[parent]), &all];
             self.show_totals(totals, &mut values);
             add(&mut open, at, &position);

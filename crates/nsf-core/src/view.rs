@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::reader::{slice, u16_at, u32_at};
+use crate::row_codes::add_category_codes;
 use crate::{decode_lmbcs, Database, Error, Formula, NoteItem, ResolvedNote, Result, Timedate};
 
 /// In the table of pages (object of `$ViewContainer`), behind the object header.
@@ -844,10 +845,20 @@ impl ViewIndex {
             Some(at) => stored[at].clone(),
             None => column.constant.clone().filter(|_| is_document),
         };
+        let mut values: Vec<_> = self.columns.iter().map(value).collect();
+        if !is_document {
+            // The key has the columns up to that of the category.
+            let last = usize::from(u16_of(&leaf.key, 6)?).checked_sub(1);
+            let own = self
+                .columns
+                .iter()
+                .position(|c| c.position.is_some() && c.position == last);
+            add_category_codes(&self.columns, own.unwrap_or(0), &mut values);
+        }
         Ok(ViewRow {
             position,
             entry,
-            values: self.columns.iter().map(value).collect(),
+            values,
         })
     }
 
