@@ -466,6 +466,7 @@ object ID 0 means that there is no index. The following applies to version `0x03
 | `0x93`, `0x97` | references to the trees by note ID and of the responses |
 | `0x9F`, `0xA7` | time of the last update |
 | `0xAF`, `0xBB` | 8 bytes each from `0xB4` and `0xC0` of the file header |
+| `0xC9`, `0xCF` | language: `de` at `0xCF` with `DE 02` at `0xC9` in German Notes, or `en` with zeros. Notes accepts an index with another one |
 | `0xF7` | time after which Notes removes the index if nobody uses it: 45 days after the last use, or the number of hours after `/P=` in `$Index` |
 | `0x103` | `u32` checksum: sum of all bytes from `0x73` to the end of the ID table, with 0 for this field and the flag |
 | `0x119` | `u16` flags; `0x01`: the view has a document that is a conflict, `0x02`: always set, `0x08`: views of design elements, `0x10`: responses in a hierarchy, `0x20`: view of documents |
@@ -486,6 +487,8 @@ object ID 0 means that there is no index. The following applies to version `0x03
 - The ID table lists the documents of the view: `04 00 00 00`, `u16` number of documents, `u16` number of runs, `41`, 9 zero
   bytes. Each run of IDs with the distance 4 has `u8` its length minus 1 and `u32` the first ID.
 - The index is up to date if the time at `0x9F` is not before that of the newest document in the file header (`0x88`).
+- The view has the empty item `$FormulaTV` if its selection or a column contains `@Now`, `@Today`, `@Yesterday` or
+  `@Tomorrow`. Notes builds the index of such a view anew each time it is opened. `@TextToTime("Today")` does not count.
 - The names have `$Conflict`, `$REF` (only for hierarchical views) and `$C1$` at the end. Columns with a constant are not
   stored.
 - `$ViewFormat` has the design: flags at +6, 32 bytes per column from +10, then name, title, formula and constant of each.

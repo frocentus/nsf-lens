@@ -186,6 +186,9 @@ pub struct ViewIndex {
     pub updated: Timedate,
     /// Was a document or the view itself changed after the last update?
     pub outdated: bool,
+    /// Does a formula of the view use the current date or time? Notes then
+    /// builds the rows anew each time it opens the view.
+    pub uses_time: bool,
     /// Can there be rows for parents that are not in the database?
     partial: bool,
     /// Names of the columns in the records, with those that Notes adds.
@@ -297,6 +300,7 @@ impl Database {
             trees: trees(collection)?,
             updated,
             outdated: view_changed || updated.sort_key() < newest.sort_key(),
+            uses_time: item("$FormulaTV").is_some(),
             stored_columns: names,
             pages: read_pages(self.bytes(), table)?,
         }))
@@ -970,6 +974,7 @@ mod tests {
             trees: vec![Some(0)],
             updated: Timedate::default(),
             outdated: false,
+            uses_time: false,
             pages: vec![page(objects), value_page(shared)],
         }
     }

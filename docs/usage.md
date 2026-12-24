@@ -60,7 +60,8 @@ The view is given by its name, an alias or its note ID.
 
 - `views` shows for each view the number of rows, or `no stored index` if Notes has not opened it in this file.
 - If documents or the view were changed after the last update, `views` shows `may be outdated`, and `view` prints a
-  warning. Rows can then be missing or outdated; `--calculate` shows the current ones.
+  warning. Rows can then be missing or outdated; `--calculate` shows the current ones. The same applies to views with
+  `@Now`, `@Today`, `@Yesterday` or `@Tomorrow` in a formula, whose rows change with the time.
 - The output has a line for each row, with tabs between the columns: position, note ID and values. Categories have no note
   ID, the last row of a view with totals is marked `total`. Responses have positions below their document, such as `2.1`.
   `missing` marks the place of a parent that is not in the database; it has responses below it, but no values.
@@ -410,6 +411,9 @@ document is changed.
 
 - If there is no index, or one for another version of the design, a new one is created.
 - Sortings that Notes only builds when somebody uses them for the first time are left out until then, as in Notes.
+- Notes builds the index of a view with the current date or time in a formula anew each time it is opened. An index that is
+  written for it is out of date at once, so there is little use in it. Such views are possible, but better avoided in the
+  design of an application.
 - In a new database, Notes still updates all indexes once: when it lists the views for the first time, it adds notes of its
   own to the database.
 - The example uses the regional settings of the United States and no user name. This matters for formulas that turn

@@ -17,7 +17,7 @@ pub struct Listed {
     /// Name and aliases, separated by `|`.
     title: String,
     is_folder: bool,
-    /// Number of rows, and is the index outdated? `None` without an index.
+    /// Number of rows, and can they be outdated? `None` without an index.
     index: Result<Option<(usize, bool)>, String>,
 }
 
@@ -26,7 +26,8 @@ pub fn list(db: &Database) -> Result<Vec<Listed>, String> {
     let views = views(db)?.into_iter().map(|(note, title)| {
         let index = db.view_index(&note).and_then(|index| {
             let Some(index) = index else { return Ok(None) };
-            Ok(Some((index.rows(0)?.len(), index.outdated)))
+            let outdated = index.outdated || index.uses_time;
+            Ok(Some((index.rows(0)?.len(), outdated)))
         });
         let bdb = db.bucket_descriptor_block().ok().flatten();
         let flags = field_value(db, bdb.as_ref(), &note, "$Flags");
@@ -81,8 +82,8 @@ pub struct Rows {
     hierarchical: bool,
     columns: Vec<ViewColumn>,
     rows: Vec<nsf_core::ViewRow>,
-    /// The time of the last update and whether something changed later. `None`
-    /// for calculated rows.
+    /// The time of the last update and whether rows can be outdated. `None` for
+    /// calculated rows.
     stored: Option<(Timedate, bool)>,
     warnings: Vec<String>,
 }
@@ -120,10 +121,15 @@ fn stored(
     title: String,
     sorting: u16,
 ) -> Result<Rows, String> {
-    let outdated = index.outdated.then(|| {
+    let reason = match (index.outdated, index.uses_time) {
+        (true, _) => Some("documents or the view were changed later"),
+        (false, true) => Some("the view depends on the current date or time"),
+        (false, false) => None,
+    };
+    let outdated = reason.map(|reason| {
         format!(
-            "the index is from {}, and documents or the view were changed later; rows can be \
-             missing or outdated; --calculate shows the current ones of a view",
+            "the index is from {}, and {reason}; rows can be missing or outdated; --calculate \
+             shows the current ones of a view",
             fmt_time(index.updated)
         )
     });
@@ -135,7 +141,7 @@ fn stored(
         hierarchical: index.hierarchical,
         columns: index.columns.clone(),
         rows: index.rows(sorting).map_err(|e| e.to_string())?,
-        stored: Some((index.updated, index.outdated)),
+        stored: Some((index.updated, reason.is_some())),
         warnings: outdated.into_iter().collect(),
     })
 }

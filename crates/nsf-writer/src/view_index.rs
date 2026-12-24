@@ -1540,6 +1540,16 @@ mod tests {
     /// A database with a view of all documents, which has no index yet.
     /// `second` is a further sorting.
     fn database_with(columns: &[Column], hierarchical: bool, second: &[Column]) -> (Vec<u8>, u32) {
+        database_of(columns, hierarchical, second, false)
+    }
+
+    /// `uses_time`: the view has the mark of those with the current time.
+    fn database_of(
+        columns: &[Column],
+        hierarchical: bool,
+        second: &[Column],
+        uses_time: bool,
+    ) -> (Vec<u8>, u32) {
         let raw = create_database("Views", TIME).unwrap();
         let db = open(&raw);
         let mut image = Image::new(&db, Some(TIME)).unwrap();
@@ -1571,6 +1581,9 @@ mod tests {
         ];
         if !second.is_empty() {
             items.push(("$Collation1", FieldKind::Text, collation(second)));
+        }
+        if uses_time {
+            items.push(("$FormulaTV", FieldKind::Text, Vec::new()));
         }
         let fields: Vec<_> = items.iter().map(|i| (i.0, type_word(i.1))).collect();
         let numbers = image.typed_name_numbers(&fields).unwrap();
@@ -1986,6 +1999,16 @@ mod tests {
         let used = update(&more, view);
         assert_eq!(built(&used), [true, true, false]);
         assert_eq!(rows(&used, view).len(), 3);
+    }
+
+    #[test]
+    fn views_with_the_current_time_are_marked() {
+        for uses_time in [false, true] {
+            let (raw, view) = database_of(&COLUMNS, true, &[], uses_time);
+            let db = open(&update(&raw, view));
+            let index = db.view_index(&note(&db, view)).unwrap().unwrap();
+            assert_eq!((index.outdated, index.uses_time), (false, uses_time));
+        }
     }
 
     #[test]
