@@ -519,15 +519,20 @@ fn transfer<'t>(
         done[*place].0 = id;
     }
     if !copies.is_empty() {
-        for place in HEADER_DESIGN_TIMES {
-            advance_time(&mut image.bytes, place, copied)?;
-        }
-        invalidate_names(&mut image)?;
+        design_changed(&mut image, copied)?;
     }
     Ok(DesignUpdate {
         image: image.finish()?,
         elements: done,
     })
+}
+
+/// Note in the database that its design has changed.
+pub(crate) fn design_changed(image: &mut Image<'_>, time: Timedate) -> Result<()> {
+    for place in HEADER_DESIGN_TIMES {
+        advance_time(&mut image.bytes, place, time)?;
+    }
+    invalidate_names(image)
 }
 
 /// What is needed to replace notes of the database.
@@ -701,12 +706,14 @@ fn replace(
     index.update(image, &record[ORIGINATOR..ORIGINATOR + ORIGINATOR_LEN], id)
 }
 
-/// Add a design note that is made here. The items have a name, a type, flags
-/// and a value.
+/// A name, a type, flags and a value.
+pub(crate) type OwnItem<'a> = (&'a str, u16, u16, Vec<u8>);
+
+/// Add a design note that is made here.
 pub(crate) fn insert_own_note(
     image: &mut Image<'_>,
     class: u16,
-    items: &[(&str, u16, u16, Vec<u8>)],
+    items: &[OwnItem<'_>],
     created: Timedate,
 ) -> Result<u32> {
     let mut index = IdIndex::locate(image)?;
@@ -714,27 +721,40 @@ pub(crate) fn insert_own_note(
     originator[..16].copy_from_slice(&new_universal_id(image, &index, created)?);
     put_u32(&mut originator, 16, 1);
     put_time(&mut originator, 20, created);
-    let fields: Vec<_> = items.iter().map(|i| (i.0, i.1)).collect();
-    // The table of names stays as it is if there are no new ones.
-    let numbers = if fields.is_empty() {
-        Vec::new()
-    } else {
-        image.typed_name_numbers(&fields)?
-    };
     let id = take_data_id(image)?;
     let mut record = Record::copy(id, &originator, class, 0, created)?;
-    for ((name, word, flags, data), (number, same_type)) in items.iter().zip(numbers) {
+    add_own_items(image, &mut record, items, 1)?;
+    insert(image, &mut index, id, &originator, record)?;
+    Ok(id)
+}
+
+/// Append items to a note. Items of the same name are numbered.
+pub(crate) fn add_own_items(
+    image: &mut Image<'_>,
+    record: &mut Record,
+    items: &[OwnItem<'_>],
+    sequence: u8,
+) -> Result<()> {
+    // The table of names stays as it is if there are no new ones.
+    if items.is_empty() {
+        return Ok(());
+    }
+    let fields: Vec<_> = items.iter().map(|i| (i.0, i.1)).collect();
+    let numbers = image.typed_name_numbers(&fields)?;
+    for (i, (name, word, flags, data)) in items.iter().enumerate() {
+        let (number, same_type) = numbers[i];
+        let same_name = items[..i].iter().filter(|other| other.0 == *name).count();
+        let duplicate = u8::try_from(same_name).map_err(|_| refuse(name, "occurs too often"))?;
         let (value, flag) = if same_type {
             (data.clone(), ITEM_NO_TYPE_WORD)
         } else {
             ([&word.to_le_bytes()[..], data].concat(), 0)
         };
         record
-            .add_raw(number, flags | flag, 0, 1, value)
+            .add_raw(number, flags | flag, duplicate, sequence, value)
             .ok_or_else(|| refuse(name, "is too long"))?;
     }
-    insert(image, &mut index, id, &originator, record)?;
-    Ok(id)
+    Ok(())
 }
 
 fn insert(

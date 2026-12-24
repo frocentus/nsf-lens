@@ -182,7 +182,7 @@ started as a port of the Java engine in [domcouch](https://github.com/frocentus/
   signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
-- Forms, views and agents can only be taken from another database. An existing access control list or icon cannot be changed.
+- Forms, views and agents can only be taken from another database.
 
 The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and
 [writing](docs/usage.md#limits-when-writing).

@@ -2,15 +2,18 @@
 //!
 //! The classic icon has 32 x 32 pixels in 16 colors, some of which can be
 //! transparent. It is a field of a note of its own, together with the title.
+//! Newer versions of Notes prefer an image resource with the name `$DBIcon`.
 
-use nsf_core::{Database, Result, Timedate, ITEM_SUMMARY};
+use nsf_core::{Database, NoteClass, Result, Timedate, ITEM_SUMMARY};
 
-use crate::design::insert_own_note;
+use crate::design::{add_own_items, design_changed, design_elements, insert_own_note, OwnItem};
 use crate::edit::{
-    advance_time, check_version, find_note, put_u32, store, u32_of, with_zone, Image,
+    advance_time, check_version, find_note, put_u32, refuse, store, store_in, u32_of, with_zone,
+    Image,
 };
 use crate::new::{HEADER_TITLE, MAX_TITLE};
 use crate::record::Record;
+use crate::richtext::encode_image_resource;
 
 const HEADER_NOTE: usize = 0x158;
 const HEADER_DESIGN_TIME: usize = 0xAC;
@@ -19,6 +22,26 @@ const ICON: &str = "IconBitmap";
 const TYPE_TEXT: u16 = 0x0500;
 const TYPE_ICON: u16 = 0x0006;
 const SIZE: usize = 32;
+
+const LARGE_ICON: &str = "$DBIcon";
+const IMAGE_DATA: &str = "$ImageData";
+/// What describes the picture itself.
+const IMAGE_ITEMS: [&str; 6] = [
+    IMAGE_DATA,
+    "$FileSize",
+    "$MimeType",
+    "$FileModDT",
+    "$ImageNames",
+    "$Signature",
+];
+/// Hidden from old versions, an image (`i`), and not shown in lists: the flags
+/// that the icons in the templates of Notes have.
+const IMAGE_FLAGS: &str = "34Ci~Q";
+/// The version of Designer that the icons in those templates name.
+const DESIGNER_VERSION: &str = "8.5.3";
+const TYPE_NUMBER: u16 = 0x0300;
+const TYPE_RICH_TEXT: u16 = 0x0001;
+const ITEM_SIGN: u16 = 0x0001;
 
 /// The colors a pixel can have, as red, green and blue, in the order of Notes.
 /// It is not the order of Windows.
@@ -83,6 +106,66 @@ pub fn set_icon(db: &Database, icon: &Icon, created: Timedate) -> Result<Vec<u8>
     ];
     let note = insert_own_note(&mut image, NOTE_CLASS, &items, created)?;
     put_u32(&mut image.bytes, HEADER_NOTE, note);
+    image.finish()
+}
+
+/// Give a database a larger icon, instead of the one that it may have.
+///
+/// `picture` is the contents of a PNG, GIF or JPEG file. Notes shows it from
+/// version 12.0.1 on, best with 64 x 64 pixels. Older versions show the one
+/// of [`set_icon`], which stays as it is.
+///
+/// Returns an error, and never a partial result, if this is no such picture or
+/// if the database has several larger icons. Only ODS 55 can be written.
+pub fn set_large_icon(db: &Database, picture: &[u8], created: Timedate) -> Result<Vec<u8>> {
+    check_version(db, "database icon")?;
+    let (data, kind) = encode_image_resource(LARGE_ICON, picture)?;
+    let signed = ITEM_SUMMARY | ITEM_SIGN;
+    let number = |n: f64| n.to_le_bytes().to_vec();
+    let size = number(picture.len() as f64);
+    let mut items: Vec<OwnItem<'_>> = vec![("$FileSize", TYPE_NUMBER, signed, size)];
+    items.extend(
+        data.into_iter()
+            .map(|d| (IMAGE_DATA, TYPE_RICH_TEXT, ITEM_SIGN, d)),
+    );
+    items.push(("$MimeType", TYPE_TEXT, signed, kind.into()));
+
+    let created = with_zone(db, created);
+    let mut image = Image::new(db, Some(created))?;
+    let mut present = design_elements(db)?.into_iter().filter(|e| {
+        e.class == NoteClass(NoteClass::FORM) && e.flags.contains('i') && e.is_named(LARGE_ICON)
+    });
+    match (present.next(), present.next()) {
+        (Some(_), Some(_)) => return Err(refuse(LARGE_ICON, "several images have this name")),
+        (Some(old), None) => {
+            let note = find_note(db, old.note_id, LARGE_ICON)?;
+            let mut record = Record::read(db, &note, LARGE_ICON)?;
+            record.take_items(&IMAGE_ITEMS);
+            record.count_version(created);
+            let sequence = record.sequence_number();
+            add_own_items(&mut image, &mut record, &items, sequence)?;
+            store_in(&mut image, &note, record)?;
+        }
+        _ => {
+            let mut all: Vec<OwnItem<'_>> = vec![
+                ("$TITLE", TYPE_TEXT, ITEM_SUMMARY, LARGE_ICON.into()),
+                ("$Flags", TYPE_TEXT, ITEM_SUMMARY, IMAGE_FLAGS.into()),
+                // One picture, not several for the states of a button.
+                ("$ImagesWide", TYPE_NUMBER, signed, number(1.0)),
+                ("$ImagesHigh", TYPE_NUMBER, signed, number(1.0)),
+                ("$ImagesColorize", TYPE_NUMBER, signed, number(0.0)),
+                (
+                    "$DesignerVersion",
+                    TYPE_TEXT,
+                    signed,
+                    DESIGNER_VERSION.into(),
+                ),
+            ];
+            all.extend(items);
+            insert_own_note(&mut image, NoteClass::FORM, &all, created)?;
+        }
+    }
+    design_changed(&mut image, created)?;
     image.finish()
 }
 
@@ -157,6 +240,80 @@ mod tests {
             (14, [128, 128, 128]),
         ] {
             assert_eq!(nearest(Some(color)), number);
+        }
+    }
+
+    /// The beginning of a picture with 64 x 64 pixels, filled up to a length.
+    fn picture(start: &[u8], len: usize) -> Vec<u8> {
+        let mut data = start.to_vec();
+        data.resize(len, 7);
+        data
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0DIHDR\0\0\0\x40\0\0\0\x40";
+    const GIF: &[u8] = b"GIF89a\x40\0\x40\0";
+
+    /// The larger icon: note ID, version, and items with their names.
+    fn large(db: &Database) -> (u32, u32, Vec<(String, Vec<u8>)>) {
+        let elements = design_elements(db).unwrap();
+        let mut found = elements.iter().filter(|e| e.is_named(LARGE_ICON));
+        let element = found.next().unwrap();
+        assert!(found.next().is_none());
+        let note = find_note(db, element.note_id, "*").unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let items = db.note_items(&note).into_iter();
+        let items = items.map(|i| {
+            let name = names.name(i.name_id).unwrap().to_string();
+            (name, i.data().to_vec())
+        });
+        (
+            element.note_id,
+            note.header.sequence_number,
+            items.collect(),
+        )
+    }
+
+    #[test]
+    fn a_database_gets_a_larger_icon_and_another_one() {
+        let raw = create_database("Test", TIME).unwrap();
+        let first = picture(PNG, 35_001);
+        let raw = set_large_icon(&Database::open(&raw).unwrap(), &first, TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let (id, version, items) = large(&db);
+        assert_eq!(version, 1);
+        let value = |name: &str| &items.iter().find(|i| i.0 == name).unwrap().1;
+        assert_eq!(value("$Flags"), b"34Ci~Q");
+        assert_eq!(value("$MimeType"), b"image/png");
+        assert_eq!(value("$FileSize")[..], 35_001f64.to_le_bytes());
+        let data: Vec<_> = items.iter().filter(|i| i.0 == IMAGE_DATA).collect();
+        assert_eq!(data.len(), 2);
+        // As Notes writes it: version 2, declared as JPEG without a size, a flag.
+        let mut start = vec![0x99, 0, 28, 0, 0, 0];
+        start.extend([0; 18]);
+        start.extend([2, 0, 0, 0, 0x7D, 0, 28, 0, 0, 0, 2, 0, 0, 0, 0, 0]);
+        start.extend(35_001u32.to_le_bytes());
+        start.extend([4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        start.extend([0x7C, 0, 0x0A, 0x28, 0, 0, 0, 0x28, 0, 0x28]);
+        assert_eq!(data[0].1[..start.len()], start);
+        assert_eq!(data[0].1.len(), 56 + 3 * 10_250);
+        assert_eq!(data[1].1.len(), 10 + 35_001 - 3 * 10_240 + 1);
+
+        let raw = set_large_icon(&db, &picture(GIF, 100), TIME).unwrap();
+        let (same, version, items) = large(&Database::open(&raw).unwrap());
+        assert_eq!((same, version), (id, 2));
+        let data: Vec<_> = items.iter().filter(|i| i.0 == IMAGE_DATA).collect();
+        assert_eq!(data.len(), 1);
+        assert_eq!((data[0].1[34], data[0].1[48]), (1, 0));
+        assert!(items.iter().any(|i| i.1 == b"image/gif"));
+        assert_eq!(items.len(), 9);
+    }
+
+    #[test]
+    fn other_files_are_no_larger_icon() {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        for data in [&b""[..], b"BM", &PNG[..20], b"GIF89a\0\0\0\0"] {
+            assert!(set_large_icon(&db, data, TIME).is_err());
         }
     }
 

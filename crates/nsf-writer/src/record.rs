@@ -191,6 +191,7 @@ impl Record {
         value: Vec<u8>,
     ) -> Option<()> {
         u16::try_from(value.len()).ok()?;
+        self.non_summary_changed |= flags & ITEM_SUMMARY == 0;
         self.items.push(Item {
             name,
             flags,
@@ -352,9 +353,14 @@ impl Record {
         self.sequence = Some(sequence as u8);
     }
 
+    /// The version of this note as items have it.
+    pub(crate) fn sequence_number(&self) -> u8 {
+        u32_of(&self.header, SEQUENCE) as u8
+    }
+
     /// Let further changes belong to the last change of this note.
     pub(crate) fn continue_change(&mut self) {
-        self.sequence = Some(u32_of(&self.header, SEQUENCE) as u8);
+        self.sequence = Some(self.sequence_number());
     }
 
     /// Set flags of the item that was added last.
@@ -412,7 +418,7 @@ impl Record {
         put_u16(&mut self.header, NOTE_FLAGS, flags, "flags")?;
         self.items.clear();
         self.non_summary_changed = true;
-        Ok(u32_of(&self.header, SEQUENCE) as u8)
+        Ok(self.sequence_number())
     }
 
     /// ID of the note that lists this one as a response.

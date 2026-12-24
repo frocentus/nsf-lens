@@ -281,7 +281,16 @@ cargo run --release -p nsf-writer --example set_icon -- source.nsf new.nsf icon.
 
 The picture is an uncompressed BMP file with 32 × 32 pixels and 24 bits per pixel. Magenta (255, 0, 255) becomes
 transparent, every other color the nearest of the 16 colors of the format. It replaces the present icon, but not the larger
-one that newer versions of Notes can have as well. The library function is `set_icon`.
+one. The library function is `set_icon`.
+
+```powershell
+cargo run --release -p nsf-writer --example set_large_icon -- source.nsf new.nsf icon.png
+```
+
+Notes shows this larger icon from version 12.0.1 on; older versions show the one of `set_icon`. The picture is a PNG, GIF
+or JPEG file, best with 64 × 64 pixels; Notes scales a larger one down. A larger icon that the database already has is
+replaced and is then no longer signed. If there are several, the program refuses to change them. The library function is
+`set_large_icon`.
 
 ### Change or add a field
 

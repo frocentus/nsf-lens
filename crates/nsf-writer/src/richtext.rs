@@ -15,8 +15,12 @@ const HOTSPOT_FILE: u16 = 4;
 /// Begin of a run, no border.
 const HOTSPOT_FLAGS: u32 = 0x0009;
 const GRAPHIC: [u8; 2] = [0x99, 0x00];
+/// Position of the version: 1 in rich text, 2 in image resources.
+const GRAPHIC_VERSION: usize = 24;
 const IMAGE_HEADER: [u8; 2] = [0x7D, 0x00];
 const IMAGE_SEGMENT: [u8; 2] = [0x7C, 0x00];
+/// Position of the flags in the header.
+const IMAGE_FLAGS: usize = 20;
 const IMAGE_GIF: u16 = 1;
 const IMAGE_JPEG: u16 = 2;
 /// Notes declares PNG pictures as bitmaps and adds a record with the real type.
@@ -247,6 +251,33 @@ pub(crate) fn encode_rich_text(field: &str, parts: &[RichTextPart<'_>]) -> Resul
         return Err(refuse(field, "rich text is too long (about 7 MB)"));
     }
     Ok(out.items)
+}
+
+/// The contents of an image resource, in items, and the type of the picture.
+///
+/// Unlike in rich text, Notes declares a PNG picture as JPEG here, with a flag
+/// and no further record, and gives no size.
+pub(crate) fn encode_image_resource(
+    field: &str,
+    data: &[u8],
+) -> Result<(Vec<Vec<u8>>, &'static str)> {
+    let (kind, flags, name) = match picture_kind(data) {
+        Some((IMAGE_GIF, ..)) => (IMAGE_GIF, 0, "image/gif"),
+        Some((IMAGE_JPEG, ..)) => (IMAGE_JPEG, 0, "image/jpeg"),
+        Some(_) => (IMAGE_JPEG, 1, "image/png"),
+        None => return Err(refuse(field, "this is not a GIF, JPEG or PNG picture")),
+    };
+    let segments: Vec<Vec<u8>> = data.chunks(SEGMENT).map(segment_record).collect();
+    let mut header = image_header(kind, 0, 0, data.len(), segments.len());
+    header[IMAGE_FLAGS] = flags;
+    let mut items: Vec<Vec<u8>> = segments.chunks(3).map(|s| s.concat()).collect();
+    if items.len() > MAX_ITEMS {
+        return Err(refuse(field, "the picture is too long (about 7 MB)"));
+    }
+    let mut graphic = graphic(None);
+    graphic[GRAPHIC_VERSION] = 2;
+    items[0].splice(..0, [graphic, header].concat());
+    Ok((items, name))
 }
 
 /// The records of a field, in items.

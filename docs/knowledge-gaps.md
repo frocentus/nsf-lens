@@ -130,7 +130,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Write merged cells, nested tables and gradients in rich text; write MIME contents.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
-- Write the larger icon of newer versions.
+- Replace the larger icon (`$DBIcon`) if a database has several images of this name.
 - The history of the access control list if the regional settings have the year first: the form of the date is not known.
   After a role is deleted, Notes also writes lines for entries that did not have it; the writer does not.
 - Write formats other than ODS 55. This is a decision: Notes converts older databases

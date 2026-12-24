@@ -275,9 +275,10 @@ Extendible hashing in pages of 4096 bytes.
   missing in a document that was changed before, Notes gives all items the previous sequence number at the next change.
   `0x0400` means that the last change added and removed no item.
 - `$UpdatedBy` (text list, item flag `0x0040`) has the names of the users who saved the note, oldest first. Notes compares
-  only the last entry, with upper and lower case, and adds the name if it differs. The same name can therefore occur several times.
-  `$Revisions` is missing in a new document. Each change adds the time of the change before it; a single time has the type
-  `0x0400`, several have `0x0401`. Notes keeps the last 499 times and puts both fields behind all others.
+  only the last entry, with upper and lower case, and adds the name if it differs. The same name can therefore occur
+  several times. `$Revisions` is missing in a new document. Each change adds the time of the change before it; a single
+  time has the type `0x0400`, several have `0x0401`. Notes keeps the last 499 times and puts both fields behind all
+  others.
 - The database properties that limit these entries are the numbers `$UpdatedByLimit` and `$RevisionsLimit` in the icon
   note; 0 means no limit. Notes drops the oldest entries, names only when it adds one.
 - Profile documents have the field `$Name` with `$profile_`, the length of the name in bytes as three digits, the name,
@@ -422,6 +423,13 @@ The icon is the item `IconBitmap` (type `0x0006`, 646 bytes) in a note of the cl
 title from the file header. After `02 20 20` and three more bytes (`01 00 00` in new databases) come 128 bytes with one
 bit per pixel, 1 for transparent, and 512 bytes with four bits per pixel. The rows go from bottom to top. Colors: 0 black,
 1 white, 2 red, 3 green, 4 blue, 5 magenta, 6 yellow, 7 cyan, 8 to 13 the dark versions of 2 to 7, 14 gray, 15 light gray.
+
+Notes 12.0.1 and newer show a larger icon instead, if there is one. It is an image resource: a note of the class `0x0004`
+with the `$TITLE` `$DBIcon` and the `$Flags` `34Ci~Q`. `$ImageData` has the picture as rich text records: `99 00` with the
+version 2 at +24 (1 in rich text), the header `7D 00`, and the segments `7C 00` with up to 10,240 bytes each, three in an
+item. In image resources the header gives no width and height. A PNG picture is declared as JPEG (2) there and has a 1 at
++20, without a further record. `$ImagesWide`, `$ImagesHigh` (both 1), `$ImagesColorize` (0), `$FileSize` and `$MimeType`
+describe the picture.
 
 ### Response documents
 

@@ -36,7 +36,7 @@ pub use design::{
     DesignElement, DesignUpdate,
 };
 pub use edit::{add_field, set_field, FieldValue};
-pub use icon::{set_icon, Icon, ICON_COLORS};
+pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};
 pub use richtext::{
