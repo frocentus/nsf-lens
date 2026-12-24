@@ -698,6 +698,7 @@ columns to its left by name, but not the variables of other formulas.
 | `@DocSiblings` | rows of the same level below the same parent, with the row itself |
 | `@DocChildren`, `@DocDescendants` | number of rows directly below, or of all documents below; the arguments are the texts for 0, 1, 2 and so on, the last one also for all larger numbers, with the number for each `%` |
 | `@IsExpandable` | `-`, an empty text with one argument, or the second argument |
+| `@WhichFolders` | an empty text in all databases examined, even if the document is in folders |
 | `@IsCategory` | in the row of a category `*` or the first argument, otherwise an empty text or the second argument |
 
 - If the value of a column with a code is a constant, it is not in the index. Notes also shows it in the rows of categories

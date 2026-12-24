@@ -50,6 +50,7 @@ The databases are not part of the repository. This page only contains counts.
 | column values and totals in these rows | 136,460 of 136,460 |
 | rows of 33 calculated views of documents that are in no folder, in 5 databases | 728 of 728 |
 | functions about the place of a row (`@DocNumber`, `@DocChildren` and others) in seven views, compared with the Notes client: all values that it shows, also for categories | 756 of 756 |
+| `@WhichFolders` in 8 views of 5 local databases, compared with the Notes client: empty in all rows | 209 of 209 |
 | children, siblings, descendants and level of 3,009 documents, calculated from their positions | 12,036 of 12,036 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
 | selection, columns and their formulas in the design of 188 views, compared with the interface of Notes | same in 160 selections and 1,379 columns, except for two formulas that Notes does not return |

@@ -14,8 +14,8 @@ const TEXT_LIST: [u8; 2] = 0x0501u16.to_le_bytes();
 /// Replace the codes for `@DocNumber`, `@DocChildren` and similar functions by
 /// the texts that Notes shows, with all rows expanded.
 ///
-/// `rows` must be all rows of one sorting. Codes for `@WhichFolders` stay as they
-/// are.
+/// `rows` must be all rows of one sorting. The text for `@WhichFolders` is empty,
+/// as in Notes for local databases, even if the document is in folders.
 pub fn replace_row_codes(rows: &mut [ViewRow]) {
     let has_code = |v: &ViewValue| v.as_bytes().contains(&START);
     if !rows.iter().any(|r| r.values.iter().flatten().any(has_code)) {
@@ -140,6 +140,7 @@ impl Place<'_> {
 
     fn shown(&self, code: u8, arguments: &[&[u8]]) -> Option<Vec<u8>> {
         match (code, arguments) {
+            (b'$', []) => Some(Vec::new()),
             (b'A', _) => number(self.position, arguments),
             (b'B', []) => Some(self.siblings.to_string().into()),
             (b'C', _) => amount(self.children, arguments),
@@ -261,6 +262,7 @@ mod tests {
             ("\u{7f}D3;1=-;1=1;3=%/%\u{a0}", ["5/5", "3/3", "2/2"]),
             ("\u{7f}C4;1=a;1=b;1=c;1=d\u{a0}", ["c", "b", "c"]),
             ("\u{7f}I0\u{a0}", ["*", "", ""]),
+            ("[\u{7f}$0\u{a0}]", ["[]", "[]", "[]"]),
             ("\u{7f}G0\u{a0}", ["-", "-", "-"]),
             ("\u{7f}G1;3=yes\u{a0}", ["", "", ""]),
             ("\u{7f}I2;3=yes;2=no\u{a0}", ["yes", "no", "no"]),
@@ -281,7 +283,7 @@ mod tests {
             "\u{7f}A0",
             "\u{7f}A1;9=-\u{a0}",
             "\u{7f}A1;99999999999999999999=-\u{a0}",
-            "\u{7f}$0\u{a0}",
+            "\u{7f}$1;1=x\u{a0}",
             "\u{7f}G3;0=;0=;0=\u{a0}",
         ] {
             assert_eq!(shown(text), [text; 3]);
