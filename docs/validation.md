@@ -50,7 +50,7 @@ The databases are not part of the repository. This page only contains counts.
 | column values and totals in these rows | 136,460 of 136,460 |
 | rows of 33 calculated views of documents that are in no folder, in 5 databases | 728 of 728 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
-| results of formulas (`NSFComputeEvaluate`) | 23,190 of 23,361 |
+| results of formulas (`NSFComputeEvaluate`) | 23,191 of 23,361 |
 | date constants in formulas, in German notation, valid and invalid ones | 2,940 of 2,940 |
 | `@Name` with 93 unusual names | 1,003 of 1,028 |
 | functions about a document, for 179 documents | 5,419 of 5,545 |
@@ -90,7 +90,7 @@ The databases are not part of the repository. This page only contains counts.
   several sortings, documents in several categories and no documents at all. The rows of Notes were read with
   `NIFReadEntries` in copies. The columns that Notes adds itself were not compared, nor
   those with a constant, for which Notes returns no value.
-- Of the formulas with another result, 110 contain a function that is not supported, and 61 give another value. Of these,
+- Of the formulas with another result, 109 contain a function that is not supported, and 61 give another value. Of these,
   35 are numbers from 10<sup>15</sup> on and most others sort equal elements. Not one of the formulas with extreme numbers
   (68,000) led to a crash.
 - The 126 differences in functions about a document are from mails, which Notes converts when it opens them: it then has other
@@ -313,7 +313,7 @@ A second run took the indexes away from the views and let the writer create them
 | new database with 28 copied design elements and 80 documents, 19 indexes created | same rows as after a complete rebuild; Notes uses the indexes without a change when it opens each view by its name |
 | four views with another selection since their index was built | same rows as after a complete rebuild, no change by Notes |
 | creating compared with updating in eight databases | same contents |
-| mail template of Notes with 144 messages, compared with the 88 indexes that Notes builds, 73 of them created by the writer | same sortings are built, same contents except for empty values of `@UserName` and the order of two Chinese or Japanese texts; Notes changes one of the created indexes |
+| mail template of Notes with 144 messages, compared with the 89 indexes that Notes builds, 74 of them created by the writer | same sortings are built, same contents except for empty values of `@UserName` and the order of two Chinese or Japanese texts; Notes changes one of the created indexes |
 | six sortings of two views in it that Notes built later with `ResortView` | read in the same order as Notes returns; after an update by the writer, Notes leaves both indexes unchanged, and only the two Chinese or Japanese texts change places |
 | copying, replacing or refreshing the design of three databases with `--index`, 19 indexes created | same rows as after a complete rebuild, no change by Notes to these indexes |
 
@@ -345,7 +345,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 265 tests pass, `clippy` has no warnings.
+- 266 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

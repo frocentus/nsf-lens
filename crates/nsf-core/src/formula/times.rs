@@ -135,6 +135,20 @@ impl Call<'_> {
                 let times = times.times()?.into_iter();
                 Ok(Value::Number(times.map(number).collect()))
             }
+            ("GetCurrentTimeZone", []) => {
+                let known = KNOWN_ZONES.iter().find(|known| known.zone == zone);
+                let known = known.ok_or(Problem::Unsupported)?;
+                Ok(Value::text(known.text()))
+            }
+            // Other formats return a name in the language of Notes.
+            ("TimeZoneToText", [zones, format]) if format.first_text()?.starts_with(['S', 's']) => {
+                let short = |text: &String| {
+                    let known = KNOWN_ZONES.iter().find(|known| known.is_text(text));
+                    Ok(known.ok_or(Problem::Unsupported)?.short())
+                };
+                let short: Result<_, Problem> = zones.texts()?.iter().map(short).collect();
+                Ok(Value::Text(short?))
+            }
             ("Adjust", [times, changes @ ..]) if changes.len() == 6 => {
                 let mut n = [0; 6];
                 for (n, value) in n.iter_mut().zip(changes) {
@@ -427,6 +441,55 @@ fn zone_number(minutes_east: i32, summer: bool) -> f64 {
     match minutes_east > 0 {
         true => -number,
         false => number,
+    }
+}
+
+/// A time zone in the list of Windows.
+struct KnownZone {
+    zone: Zone,
+    /// The rule for summer time in the text that Notes uses for a zone.
+    rule: &'static str,
+    /// Position in the list of Windows 11. Other versions have other lists.
+    number: u16,
+    name: &'static str,
+}
+
+/// Several zones of Windows can have the same times. For Central European Time,
+/// this is the one of Germany and Austria.
+const KNOWN_ZONES: [KnownZone; 2] = [
+    KnownZone {
+        zone: Zone::UTC,
+        rule: "Z=0$DO=0",
+        number: 125,
+        name: "UTC",
+    },
+    KnownZone {
+        zone: Zone::CENTRAL_EUROPE,
+        rule: "Z=-1$DO=1$DL=3 -1 1 10 -1 1",
+        number: 137,
+        name: "W. Europe",
+    },
+];
+
+impl KnownZone {
+    fn text(&self) -> String {
+        format!("{}$ZX={}$ZN={}", self.rule, self.number, self.name)
+    }
+
+    /// Does a text mean this zone? The number depends on the computer.
+    fn is_text(&self, text: &str) -> bool {
+        let rest = text.strip_prefix(self.rule);
+        let rest = rest.and_then(|rest| rest.strip_prefix("$ZX="));
+        let parts = rest.and_then(|rest| rest.split_once("$ZN="));
+        parts.is_some_and(|(number, name)| number.parse::<u16>().is_ok() && name == self.name)
+    }
+
+    /// Standard time, even in summer.
+    fn short(&self) -> String {
+        let minutes = self.zone.minutes_east;
+        let sign = if minutes > 0 { '+' } else { '-' };
+        let minutes = minutes.abs();
+        format!("GMT{sign}{:02}:{:02}", minutes / 60, minutes % 60)
     }
 }
 

@@ -2387,3 +2387,7 @@ n:=0;@While(n<5;n:=n+1);n	5
 @Name([Canonicalize];"CN=a+UID=5/O=x")	"CN=a+UID=5/O=x"
 @Name([CN];"CN=a+UID=5/O=x")	"a+UID=5"
 @Name([O];"CN=a+UID=5/O=x")	"x"
+@GetCurrentTimeZone	"Z=-1$DO=1$DL=3 -1 1 10 -1 1$ZX=137$ZN=W. Europe"
+@TimeZoneToText(@GetCurrentTimeZone; "S")	"GMT+01:00"
+@TimeZoneToText("Z=0$DO=0$ZX=216$ZN=UTC"; "s")	"GMT-00:00"
+@TimeZoneToText("Z=0$DO=0$ZX=216$ZN=UTC" : "Z=-1$DO=1$DL=3 -1 1 10 -1 1$ZX=137$ZN=W. Europe"; "SX")	"GMT-00:00" : "GMT+01:00"

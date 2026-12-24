@@ -747,6 +747,13 @@ permuted operators such as `*+` have the priority of the plain ones, `**` and `*
 - `@Keywords` looks for whole words between `? . , ! ; : [ ] { } < > ( )` and spaces. With other separators as third
   argument, it does not find a word at the start of the text. An empty third argument finds parts of words, too.
 - `@Version` is `505` in Notes 14.5.1, and `@Platform` is `Windows/64`.
+- `@GetCurrentTimeZone` returns `Z=-1$DO=1$DL=3 -1 1 10 -1 1$ZX=137$ZN=W. Europe` for Germany and Austria: `Z` is the
+  standard time as in `@Zone`, `DO` is 1 with summer time, and `DL` has month, week (-1 for the last) and day of the week
+  (1 for Sunday) of its start and end. `ZN` is the key of the zone in the registry of Windows without `Standard Time`,
+  `ZX` its position there. That differs between versions of Windows: a template of Notes has 224 for the same zone.
+- `@TimeZoneToText` with the format `S` returns the standard time of such a text, even in summer: `GMT+01:00`, or
+  `GMT-00:00` for UTC. If the computer does not know the zone, Notes returns that of the computer without an error. With
+  other formats, the result is the name in the language of the user.
 - `@Adjust` adds days, hours, minutes and seconds first, and then years and months. If the month is too short, the result is
   its last day.
 - Days before 14 September 1752 are in the Julian calendar.

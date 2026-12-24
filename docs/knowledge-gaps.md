@@ -65,6 +65,8 @@ Reading:
 - Forwarded mails inside of a mail (`message/rfc822`) as Notes stores them. The interface of Notes did not create such a
   part, so only the tests of the project contain some.
 - Formulas in Notes with other regional settings than German ones, and in other languages.
+- `@GetCurrentTimeZone` on a computer that is set to UTC. The library returns the text that follows from the list of time
+  zones in Windows 11.
 - Views that several users see differently, such as private ones, and views with reader fields on a server.
 - Calculated views whose formulas depend on the current time.
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates. For
@@ -107,6 +109,8 @@ These functions are missing. What the existing ones refuse is listed under
 - Other functions without a calculation: `@Abstract`, `@Certificate`, `@Password`, `@Unique` without arguments, and those
   about the hierarchy in a view (`@AllDescendants`, `@DocLevel`) outside of view columns. The library reports each function
   that it does not support.
+- `@GetCurrentTimeZone` for other zones than UTC and that of Germany, and `@TimeZoneToText` for other zones or with other
+  formats than `S`.
 - In columns, functions about the place of a row, such as `@DocNumber` and `@DocChildren`, have the code that Notes stores
   ([format](format-notes.md#rows-of-a-view)). It is not replaced by the number when rows are printed.
 - Show right, centered and decimal tab stops, the borders of sections and the 3D shading of lines in the HTML pages. All tab

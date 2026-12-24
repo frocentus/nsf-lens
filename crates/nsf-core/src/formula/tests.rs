@@ -352,6 +352,18 @@ fn the_document_answers_what_formulas_cannot_know() {
     assert_eq!(result("@UserName"), r#""CN=Anna Berg/O=Acme""#);
 }
 
+/// Notes takes the zone of the computer if Windows does not know one.
+#[test]
+fn only_some_time_zones_are_known() {
+    let unsupported = "@TimeZoneToText is not supported";
+    for zone in ["", "Z=5", "Z=0$DO=0$ZX=$ZN=UTC", "Z=0$DO=0$ZX=216$ZN=GMT"] {
+        let source = format!("@TimeZoneToText(\"{zone}\"; \"S\")");
+        assert_eq!(result(&source), unsupported, "{zone}");
+    }
+    let name = "@TimeZoneToText(@GetCurrentTimeZone)";
+    assert_eq!(result(name), unsupported);
+}
+
 /// Universal IDs, rich text and objects are compared as a whole.
 #[test]
 fn values_of_other_types_can_be_compared() {
