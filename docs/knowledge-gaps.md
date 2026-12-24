@@ -87,8 +87,9 @@ These functions are missing. What the existing ones refuse is listed under
 - Decrypt contents; change encrypted documents and signed fields.
 - Update the index of a view in the file.
 - Calculate views of documents that are in no folder, and views with Unicode sorting (`$CollationType` `@UCA`), unique
-  keys, a partial hierarchy of responses (second flags word of `$ViewFormat`, `0x0020`) or lists that are sorted in pairs.
-  Read the stored index of a partial hierarchy.
+  keys or lists that are sorted in pairs.
+- Calculate a partial hierarchy with responses to a response whose own parent is not in the database. Whether Notes shows
+  them depends on the order in which the documents were saved; the exact rule is not known.
 - Run the formulas of buttons, and those that hide fields and paragraphs of forms.
 - Functions that need the client, the server or other documents, such as `@DbLookup`, `@Prompt`, `@Command`,
   `@Environment` or `@UserRoles`. Programs that use the library can supply them (`FormulaDocument`).

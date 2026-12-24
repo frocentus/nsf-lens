@@ -142,6 +142,14 @@ pub enum ViewEntry {
         unid: String,
     },
     Category,
+    /// Stands for the parent of the responses below it, which was deleted or is
+    /// not in this database. Only views with a partial hierarchy have such rows.
+    /// Notes counts them, but does not show them.
+    MissingParent {
+        /// Of the deletion stub, or of an empty note that Notes keeps instead.
+        note_id: u32,
+        unid: String,
+    },
     /// The last row of a view with totals.
     Total,
 }
@@ -168,6 +176,8 @@ pub struct ViewIndex {
     pub updated: Timedate,
     /// Was a document or the view itself changed after the last update?
     pub outdated: bool,
+    /// Can there be rows for parents that are not in the database?
+    partial: bool,
     /// Number of columns in the records, with those that Notes adds.
     stored_columns: usize,
     pages: Vec<Vec<u8>>,
@@ -238,9 +248,9 @@ impl Database {
         let names = column_names(collection)?;
         let format = item("$ViewFormat").map(|i| i.data().to_vec());
         let design = format.map(|f| view_format(&f)).transpose()?;
-        let (mut columns, hierarchical) = match design {
-            Some(design) => (design.columns, design.hierarchical),
-            None => (Vec::new(), names.iter().any(|n| n == "$REF")),
+        let (mut columns, hierarchical, partial) = match design {
+            Some(design) => (design.columns, design.hierarchical, design.partial),
+            None => (Vec::new(), names.iter().any(|n| n == "$REF"), false),
         };
         // Without a design of its own, the columns are those of the index.
         if columns.is_empty() {
@@ -272,6 +282,7 @@ impl Database {
         Ok(Some(ViewIndex {
             columns,
             hierarchical,
+            partial,
             sortings: u16_of(collection, COLLECTION_SORTINGS)?,
             updated,
             outdated: view_changed || updated.sort_key() < newest.sort_key(),
@@ -464,6 +475,35 @@ struct Leaf {
     below: u32,
     key: Vec<u8>,
     data: Vec<u8>,
+}
+
+fn unid(id: &[u8]) -> Result<String> {
+    let half = |at| Timedate::from_bytes(&id[at..at + 8]).map(|t| t.notes_hex_id());
+    Ok(half(0)? + &half(8)?)
+}
+
+/// Is it a row for a parent that is not there? It has nothing or an empty text in
+/// each column, and at least 16 columns even if the view has fewer. The column
+/// `$REF` of a document has another type.
+fn is_missing_parent(leaf: &Leaf, stored_columns: usize) -> bool {
+    // The number of columns, and how many of them the mask has.
+    let empty_columns = |record: &[u8]| -> Option<(usize, usize)> {
+        let size = usize::from(u16_of(record, 0).ok()?);
+        let columns = usize::from(u16_of(record, 2).ok()?);
+        let masked = (u32_of(record, 4).ok()? & 0xFF_FFFF).count_ones() as usize;
+        let count = masked + columns.saturating_sub(MASKED_COLUMNS);
+        let mut sizes = record.get(8..8 + 2 * count)?.chunks_exact(2);
+        let mut values = record.get(8 + 2 * count..size)?.chunks_exact(2);
+        let empty = sizes.all(|s| matches!(s, [0 | 2, 0])) && values.all(|v| v == [0, 5]);
+        empty.then_some((columns, masked))
+    };
+    let key = empty_columns(leaf.key.get(4..).unwrap_or_default());
+    let Some(((_, key), (columns, data))) = key.zip(empty_columns(&leaf.data)) else {
+        return false;
+    };
+    // The first number if the parent was deleted when it was in the view.
+    let expected = [stored_columns, stored_columns.saturating_sub(1).max(16)];
+    expected.contains(&columns) && key + data == columns.min(MASKED_COLUMNS)
 }
 
 impl ViewIndex {
@@ -661,16 +701,26 @@ impl ViewIndex {
 
     fn row(&self, leaf: &Leaf, position: Vec<u32>) -> Result<ViewRow> {
         let note_id = u32_of(&leaf.key, 0)?;
+        if self.partial && is_missing_parent(leaf, self.stored_columns) {
+            let id = part(&leaf.data, u16_of(&leaf.data, 0)?.into(), 16)?;
+            return Ok(ViewRow {
+                position,
+                entry: ViewEntry::MissingParent {
+                    note_id,
+                    unid: unid(id)?,
+                },
+                values: vec![None; self.columns.len()],
+            });
+        }
         let mut stored = vec![None; self.stored_columns];
         let data_size = self.record(&leaf.data, &mut stored)?;
         self.record(&leaf.key[4..], &mut stored)?;
         let id = part(&leaf.data, data_size, 16)?;
         let is_document = note_id & CATEGORY == 0;
-        let half = |at| Timedate::from_bytes(&id[at..at + 8]).map(|t| t.notes_hex_id());
         let entry = match is_document {
             true => ViewEntry::Document {
                 note_id,
-                unid: half(0)? + &half(8)?,
+                unid: unid(id)?,
             },
             false => ViewEntry::Category,
         };
@@ -870,6 +920,7 @@ mod tests {
             stored_columns: columns.len(),
             columns,
             hierarchical: true,
+            partial: false,
             sortings: 1,
             updated: Timedate::default(),
             outdated: false,
@@ -887,6 +938,7 @@ mod tests {
             let entry = match row.entry {
                 ViewEntry::Document { note_id, unid } => format!("{note_id:X} {}", &unid[..2]),
                 ViewEntry::Category => "category".into(),
+                ViewEntry::MissingParent { note_id, .. } => format!("{note_id:X} missing"),
                 ViewEntry::Total => "total".into(),
             };
             let value = |v: &Option<ViewValue>| {
@@ -934,6 +986,40 @@ mod tests {
                 "2.1.1 12 00 -|response",
             ]
         );
+    }
+
+    #[test]
+    fn missing_parents_are_recognized() {
+        let empty = || Ok(vec![0, 5]);
+        let missing = |stored: usize| {
+            let columns = (stored - 1).max(16);
+            let mut data_columns: Vec<_> = (1..columns).map(|i| (i, empty())).collect();
+            data_columns[columns - 3].1 = Ok(Vec::new());
+            Leaf {
+                below: NOWHERE,
+                key: key(0x11, record(16, &[(0, empty())])),
+                data: data(record(columns, &data_columns), 0),
+            }
+        };
+        for stored in [5, 16, 17, 20, 24] {
+            assert!(is_missing_parent(&missing(stored), stored), "{stored}");
+        }
+        assert!(is_missing_parent(&missing(20), 19));
+        let mut document = missing(16);
+        let at = document.data.len() - 22;
+        document.data[at] = 2;
+        assert!(!is_missing_parent(&document, 16));
+        assert!(!is_missing_parent(&missing(20), 22));
+
+        let row = missing(5);
+        let objects = [
+            root(slot(1), 1, &[]),
+            leaf(&[(NOWHERE, row.key, row.data, NOWHERE)]),
+        ];
+        let mut index = index(vec![column("Subject", 0, None)], &objects, &[]);
+        assert!(index.rows(0).is_err());
+        index.partial = true;
+        assert_eq!(lines(&index), ["1 11 missing -"]);
     }
 
     #[test]

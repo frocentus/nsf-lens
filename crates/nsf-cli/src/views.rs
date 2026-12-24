@@ -183,6 +183,7 @@ impl Rows {
             out += &match &row.entry {
                 ViewEntry::Document { note_id, .. } => format!("\t0x{note_id:X}"),
                 ViewEntry::Category => "\t".into(),
+                ViewEntry::MissingParent { .. } => "\tmissing".into(),
                 ViewEntry::Total => "\ttotal".into(),
             };
             for &i in &shown {
@@ -199,6 +200,9 @@ impl Rows {
             let (kind, note_id, unid) = match &row.entry {
                 ViewEntry::Document { note_id, unid } => {
                     ("document", Some(format!("{note_id:X}")), Some(unid))
+                }
+                ViewEntry::MissingParent { note_id, unid } => {
+                    ("missing_parent", Some(format!("{note_id:X}")), Some(unid))
                 }
                 ViewEntry::Category => ("category", None, None),
                 ViewEntry::Total => ("total", None, None),

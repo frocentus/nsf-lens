@@ -495,6 +495,10 @@ for each of them and for every column from the 25th on. This is the size of the 
 bit 15 set it is the position of the value in page 1, counted from `0x58`, where a byte with its size comes first. A value
 starts with its type. The columns of the key take precedence over those of the data.
 
+**Missing parents.** The rows for them in a partial hierarchy have the empty text `00 05` or nothing in each column. Their
+records have at least 16 columns, or all but the last one if the view has more. In `$REF`, documents that are no response have
+the type `00 02` instead.
+
 **Totals.** Per column with a total, a sum as `f64`; for the average per document also the number of documents. Notes
 calculates averages and percentages from them when it shows the view, with 0 instead of a division by 0.
 
@@ -546,6 +550,16 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
 - They are repeated wherever their parent is shown, and totals do not count them.
 - `@AllChildren` and `@AllDescendants` return 0. If the selection contains one of them anywhere, the direct responses or all
   descendants of the selected documents are added.
+
+**Partial hierarchy.** With `0x0020` in the second flags word of `$ViewFormat` (+8; `showhierarchies` in DXL), a view with a
+hierarchy also shows responses whose parent is not in the database. In a view without hierarchy, the flag changes nothing.
+
+- The parent has a row of its own with the note ID of its deletion stub, or of the empty note that Notes creates for a parent
+  that never was there. It is a main document with an empty text in each column. Notes counts these rows, but does not show
+  them.
+- Responses to a document that exists and is not in the view are missing, as in other hierarchical views.
+- If the parent is deleted while the index exists, its row is only there if it was in the view before. The next complete
+  build of the index adds the others.
 
 **Column values.** A field with the name of the column takes precedence over the formula of the column. A formula can use the
 columns to its left by name, but not the variables of other formulas.

@@ -230,6 +230,8 @@ struct Line {
 struct Document {
     /// Position among all documents of the database.
     at: usize,
+    /// Is it only the place of a parent that is not in the database?
+    missing: bool,
     note_id: u32,
     unid: String,
     values: Vec<Option<Value>>,
@@ -482,9 +484,6 @@ impl Database {
             return Err(unsupported("it has no complete design"));
         };
         let format = view_format(&format)?;
-        if format.hierarchical && format.partial {
-            return Err(unsupported("it shows parts of its response hierarchy"));
-        }
         let names = (0..).map(|n| match n {
             0 => "$Collation".to_string(),
             n => format!("$Collation{n}"),
@@ -541,7 +540,7 @@ impl Database {
 
         let descendants = selection.calls(ALL_DESCENDANTS);
         let responses = descendants || selection.calls(ALL_CHILDREN);
-        let parents = match design.format.hierarchical || responses {
+        let mut parents = match design.format.hierarchical || responses {
             true => self.parents(&visible),
             false => Vec::new(),
         };
@@ -575,12 +574,16 @@ impl Database {
         let documents = documents.filter_map(|(at, (note, values))| {
             Some(Document {
                 at,
+                missing: false,
                 note_id: note.rrv_identifier,
                 unid: note.header.unid_hex(),
                 values: values?,
             })
         });
-        let documents = documents.collect();
+        let mut documents: Vec<Document> = documents.collect();
+        if design.format.hierarchical && design.format.partial {
+            self.add_missing_parents(&visible, &mut parents, &mut documents)?;
+        }
         let mut incomplete = columns.incomplete;
         incomplete.sort_by_key(|(column, _)| *column);
         Ok(Selected {
@@ -588,6 +591,62 @@ impl Database {
             parents,
             incomplete,
         })
+    }
+}
+
+impl Database {
+    /// In a partial hierarchy, responses whose parent is not in the database are
+    /// below a row for it. Those whose parent is only not selected are missing.
+    fn add_missing_parents(
+        &self,
+        visible: &[&ResolvedNote],
+        parents: &mut Vec<Parent>,
+        documents: &mut Vec<Document>,
+    ) -> Result<()> {
+        let is_orphan = |d: &&Document| parents[d.at] == Parent::Missing;
+        let orphans: Vec<usize> = documents.iter().filter(is_orphan).map(|d| d.at).collect();
+        if orphans.is_empty() {
+            return Ok(());
+        }
+        // Whether Notes shows responses to such responses depends on the order in
+        // which it processes the documents.
+        let below = |d: &Document| matches!(parents[d.at], Parent::Known(p) if parents[p] == Parent::Missing);
+        if documents.iter().any(below) {
+            return Err(unsupported(
+                "it has responses to responses whose parent is not in the database",
+            ));
+        }
+        let all = self.enumerate_notes()?.notes;
+        // Notes keeps an empty note in place of a parent that never was there.
+        let all = all.iter().filter(|n| !self.note_items(n).is_empty());
+        let all: HashSet<String> = all.map(|n| n.header.unid_hex()).collect();
+        let mut added: HashMap<String, usize> = HashMap::new();
+        let columns = documents[0].values.len();
+        for at in orphans {
+            let unid = self.parent_unid(visible[at]).unwrap_or_default();
+            if let Some(parent) = added.get(&unid) {
+                parents[at] = Parent::Known(*parent);
+                continue;
+            }
+            let note_id = visible[at].header.parent_note_identifier.unwrap_or(0);
+            if note_id == 0 || all.contains(&unid) {
+                return Err(unsupported(
+                    "it has responses to documents that are not in views",
+                ));
+            }
+            let parent = parents.len();
+            parents.push(Parent::None);
+            parents[at] = Parent::Known(parent);
+            added.insert(unid.clone(), parent);
+            documents.push(Document {
+                at: parent,
+                missing: true,
+                note_id,
+                unid,
+                values: vec![Some(Value::text("")); columns],
+            });
+        }
+        Ok(())
     }
 }
 
@@ -801,10 +860,14 @@ impl Builder<'_> {
                 Some(constant) => Some(constant.clone()),
                 None => value.as_ref().and_then(stored),
             });
-            let shown = shown.collect();
-            let entry = ViewEntry::Document {
-                note_id: document.note_id,
-                unid: document.unid.clone(),
+            let mut shown: Vec<Option<ViewValue>> = shown.collect();
+            let (note_id, unid) = (document.note_id, document.unid.clone());
+            let entry = match document.missing {
+                true => {
+                    shown.fill(None);
+                    ViewEntry::MissingParent { note_id, unid }
+                }
+                false => ViewEntry::Document { note_id, unid },
             };
             let responses = self.responses.get(&at).map_or(&[][..], |r| r);
             open.extend(below(&position, responses));
@@ -1077,6 +1140,7 @@ mod tests {
             .enumerate()
             .map(|(at, values)| Document {
                 at,
+                missing: false,
                 note_id: at as u32 + 1,
                 unid: String::new(),
                 values: values.into_iter().map(Some).collect(),
@@ -1102,6 +1166,7 @@ mod tests {
             let entry = match row.entry {
                 ViewEntry::Document { note_id, .. } => note_id.to_string(),
                 ViewEntry::Category => "category".into(),
+                ViewEntry::MissingParent { .. } => "missing".into(),
                 ViewEntry::Total => "total".into(),
             };
             let value = |value: &Option<ViewValue>| match value {
@@ -1320,6 +1385,7 @@ mod tests {
             locale: &Locale::us(),
             documents: &[Document {
                 at: 0,
+                missing: false,
                 note_id: 1,
                 unid: String::new(),
                 values,

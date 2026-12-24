@@ -43,6 +43,7 @@ The databases are not part of the repository. This page only contains counts.
 | rows of 114 views and folders in 15 databases: position, note ID, universal ID | 45,345 of 45,345 |
 | column values in these rows, byte by byte | 117,271 of 117,271 |
 | totals in these views, of all five kinds | 97 of 97 |
+| rows of 214 views in 6 databases made for it, most with a partial hierarchy: position and note ID | 2,564 of 2,564 |
 | rows of 380 calculated views, with position and note ID | 392,429 of 392,429 |
 | column values and totals in these rows | 1,761,510 of 1,761,513 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
@@ -298,7 +299,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 227 tests pass, `clippy` has no warnings.
+- 228 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

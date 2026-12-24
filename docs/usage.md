@@ -63,6 +63,7 @@ The view is given by its name, an alias or its note ID.
   warning. Rows can then be missing or outdated; `--calculate` shows the current ones.
 - The output has a line for each row, with tabs between the columns: position, note ID and values. Categories have no note
   ID, the last row of a view with totals is marked `total`. Responses have positions below their document, such as `2.1`.
+  `missing` marks the place of a parent that is not in the database; it has responses below it, but no values.
 - `--sorting` chooses one of the sortings that users get by clicking a column title; 0 is the normal one.
 - `--region` (`us` or `german`) says how calculated formulas convert numbers and times, and `--user` which name `@UserName`
   returns. Notes takes both from the user who opens the view. Without them, the American form, UTC and an empty name are used.
@@ -383,10 +384,10 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
   American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
-- **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have, nor for views with a
-  partial hierarchy of responses. The program cannot update them.
-- **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, columns with unique keys, a
-  partial hierarchy, and functions such as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up to
+- **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have. The program
+  cannot update them.
+- **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, columns with unique keys, some
+  partial hierarchies, and functions such as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up to
   4,000,000 rows.
 - **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views,
   HTML pages and by the library. Whoever can read the file therefore also sees documents with reader fields.
