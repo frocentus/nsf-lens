@@ -744,10 +744,11 @@ day afterwards. Notes reads a constant from left to right:
 - Typefaces: 0 Times, 1 Helvetica, 4 Courier. From 5 on, the number is looked up in the field `$Fonts`: record `8B FF`,
   `u16` count, then 34 bytes each: number, family, name filled up with zeros.
 - Colors by number: 0 black, 1 white, 2 red, 3 green, 4 blue, 5 magenta, 6 yellow, 7 cyan, 8 to 13 the same from red on but
-  dark, 14 gray, 15 light gray.
-- Exact color: `D2 08` after the text it belongs to: `u16` flags, red, green, blue, 0. Flags: 1 = color given, 4 = none,
-  8 = color of the system; `0x8000`, `0x4000` and `0x2000` mark the text in yellow, pink or blue. With `0x10`, a second
-  color with the same structure follows, for a gradient.
+  dark, 14 gray, 15 light gray. The others up to 239 are in [colors.rs](../crates/nsf-core/src/colors.rs). Next to an exact
+  color, Notes stores the number of the most similar one.
+- Exact color: `D2 08` after the text it belongs to, both enclosed by `DD 06` and `DE 06`: `u16` flags, red, green, blue,
+  0. Flags: 1 = color given, 4 = none, 8 = color of the system; `0x8000`, `0x4000` and `0x2000` mark the text in yellow,
+  pink or blue. With `0x10`, a second color with the same structure follows, for a gradient.
 - Shadow: `C3 FF` in front of the text it belongs to, 4 bytes like the font of a text, with these bits in the attributes:
   `0x80` shadow, `0x90` embossed, `0xA0` engraved.
 
@@ -771,8 +772,10 @@ day afterwards. Notes reads a constant from left to right:
 ### Sections, pop-ups and lines
 
 - Section: `AD FF` with type 12, title `AC FF` (`u32` flags, 2 = expanded; FONTID; with the flag `0x04000000` a `u16`
-  color; title with a zero byte, or a compiled formula with the flag `0x2000`), the contents, `AE 02`. Sections can be
-  nested. If the paragraph with the title is hidden, Notes shows the contents without a section.
+  color; title with a zero byte, or a compiled formula with the flag `0x2000`), the exact color of the line in `D2 08`,
+  the contents, `AE 02`. The upper 4 bits of the flags are the kind of the border, 1 = single line. The title and the
+  contents are paragraphs of their own. Sections can be nested. If the paragraph with the title is hidden, Notes shows the
+  contents without a section.
 - Pop-up: `A9 FF` with type 22 or 1 and the text to show, the visible text, `AA 02`. With the flag `0x0010` or
   `0x00040000` it is a formula.
 - Computed text: `A9 FF` with type 1, the flag `0x00040000` and the compiled formula, an empty text whose font and color

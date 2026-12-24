@@ -1,8 +1,8 @@
 //! Rich text as Notes stores it: a sequence of text records with a font each
 //! and paragraph marks between them, spread over items of at most 32 KB. Links,
-//! pictures and tables are further records in this sequence.
+//! pictures, tables and sections are further records in this sequence.
 
-use nsf_core::Result;
+use nsf_core::{nearest_color, Result};
 
 use crate::edit::{encode_text, refuse};
 
@@ -44,8 +44,23 @@ const DOCUMENT_LINK: [u8; 2] = [0x92, 0xFF];
 const LINK_FONT: [u8; 4] = [1, 4, 4, 10];
 /// The exact color of the text before it, here blue.
 const LINK_COLOR: [u8; 8] = [0xD2, 8, 1, 0, 0, 0, 0xFF, 0];
+const COLOR: [u8; 2] = [0xD2, 8];
+const CELL_COLOR: [u8; 2] = [0xD3, 8];
+/// In a color: it is given, or left to the system.
+const COLOR_GIVEN: u16 = 1;
+const COLOR_DEFAULT: u16 = 9;
 /// Longest address of a link, in bytes.
 const MAX_ADDRESS: usize = 2000;
+
+const SECTION_TYPE: u16 = 12;
+const SECTION_TITLE: [u8; 2] = [0xAC, 0xFF];
+/// A single line as the border, and the number of its color.
+const SECTION_FLAGS: u32 = 0x1400_0000;
+const SECTION_EXPANDED: u32 = 2;
+/// The color that Notes takes if none is given.
+const SECTION_COLOR: [u8; 3] = [0, 0x80, 0x80];
+/// Sections inside of sections.
+const MAX_SECTIONS: usize = 20;
 
 const PARAGRAPH_STYLE: [u8; 2] = [0x82, 0xFF];
 const PARAGRAPH_REFERENCE: [u8; 2] = [0x83, 4];
@@ -85,6 +100,17 @@ pub struct TextStyle {
     pub strikethrough: bool,
     /// Font size in points, from 1 to 250.
     pub size: u8,
+    /// Red, green and blue; black if not given.
+    pub color: Option<[u8; 3]>,
+    pub highlight: Option<Highlight>,
+}
+
+/// The colors that Notes has to mark text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Highlight {
+    Yellow,
+    Pink,
+    Blue,
 }
 
 impl Default for TextStyle {
@@ -96,6 +122,8 @@ impl Default for TextStyle {
             underline: false,
             strikethrough: false,
             size: 10,
+            color: None,
+            highlight: None,
         }
     }
 }
@@ -152,13 +180,32 @@ pub struct Picture<'a> {
 
 /// A table with simple borders that is as wide as the window. It starts a new
 /// paragraph, and so does what follows it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Table<'a> {
     /// Relative widths of the columns, one number each. Empty for equal ones.
     pub widths: &'a [u16],
     /// The cells of each row, all rows with the same number of them. A cell can
     /// have anything but another table.
     pub rows: &'a [&'a [&'a [RichTextPart<'a>]]],
+    /// The background of each cell as red, green and blue, in rows like the
+    /// cells. Empty if no cell has one.
+    pub colors: &'a [&'a [Option<[u8; 3]>]],
+}
+
+/// A part of the text that the reader can open and close. It starts a new
+/// paragraph, and so does what follows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Section<'a> {
+    /// One line of up to 5,000 characters, without a highlight. Notes knows 240
+    /// colors for it and takes the most similar one.
+    pub title: TextRun<'a>,
+    /// Color of the line at the title as red, green and blue.
+    pub color: Option<[u8; 3]>,
+    /// Is it open when the document is opened?
+    pub expanded: bool,
+    /// Anything, up to 20 sections inside of each other. In the cell of a
+    /// table, the section cannot have a table.
+    pub parts: &'a [RichTextPart<'a>],
 }
 
 /// A piece of rich text.
@@ -168,6 +215,7 @@ pub enum RichTextPart<'a> {
     Link(Link<'a>),
     Picture(Picture<'a>),
     Table(Table<'a>),
+    Section(Section<'a>),
 }
 
 impl<'a> From<TextRun<'a>> for RichTextPart<'a> {
@@ -188,12 +236,12 @@ pub(crate) fn encode_rich_text(field: &str, parts: &[RichTextPart<'_>]) -> Resul
         field,
         items: vec![Vec::new()],
         styles: 0,
+        style: 0,
+        sections: 0,
+        in_table: false,
     };
     for part in parts {
-        match part {
-            RichTextPart::Table(table) => out.table(table)?,
-            part => out.inline(part)?,
-        }
+        out.part(part)?;
     }
     if out.items.len() > MAX_ITEMS {
         return Err(refuse(field, "rich text is too long (about 7 MB)"));
@@ -207,6 +255,11 @@ struct Records<'a> {
     items: Vec<Vec<u8>>,
     /// Number of paragraph styles defined so far; they are numbered from 1.
     styles: u16,
+    /// The style of the current paragraph.
+    style: u16,
+    /// Sections around the current place.
+    sections: usize,
+    in_table: bool,
 }
 
 impl Records<'_> {
@@ -224,37 +277,116 @@ impl Records<'_> {
         }
     }
 
-    /// Anything but a table.
-    fn inline(&mut self, part: &RichTextPart<'_>) -> Result<()> {
+    fn part(&mut self, part: &RichTextPart<'_>) -> Result<()> {
         match part {
             RichTextPart::Text(run) => self.text(run),
             RichTextPart::Link(link) => self.link(link),
             RichTextPart::Picture(picture) => self.picture(picture),
-            RichTextPart::Table(_) => Err(refuse(self.field, "a table inside a table")),
+            RichTextPart::Table(_) if self.in_table => {
+                Err(refuse(self.field, "a table inside a table"))
+            }
+            RichTextPart::Table(table) => self.table(table),
+            RichTextPart::Section(section) => self.section(section),
         }
     }
 
-    fn text(&mut self, run: &TextRun<'_>) -> Result<()> {
-        let TextStyle { size, .. } = run.style;
+    /// The font of a text: Helvetica, attributes, number of the color, size.
+    fn font(&self, style: &TextStyle) -> Result<[u8; 4]> {
+        let size = style.size;
         if !(1..=250).contains(&size) {
             let detail = format!("font size {size} is not supported");
             return Err(refuse(self.field, detail));
         }
-        let attributes = u8::from(run.style.bold)
-            | u8::from(run.style.italic) << 1
-            | u8::from(run.style.underline) << 2
-            | u8::from(run.style.strikethrough) << 3;
+        let attributes = u8::from(style.bold)
+            | u8::from(style.italic) << 1
+            | u8::from(style.underline) << 2
+            | u8::from(style.strikethrough) << 3;
+        Ok([1, attributes, style.color.map_or(0, nearest_color), size])
+    }
+
+    fn text(&mut self, run: &TextRun<'_>) -> Result<()> {
+        let font = self.font(&run.style)?;
+        let highlight = match run.style.highlight {
+            None => 0,
+            Some(Highlight::Yellow) => 0x8000,
+            Some(Highlight::Pink) => 0x4000,
+            Some(Highlight::Blue) => 0x2000,
+        };
+        let color = match (run.style.color, highlight) {
+            (None, 0) => None,
+            (None, _) => Some(color_record(COLOR, COLOR_DEFAULT | highlight, [0; 3])),
+            (Some(rgb), _) => Some(color_record(COLOR, COLOR_GIVEN | highlight, rgb)),
+        };
         let text = run.text.replace("\r\n", "\n");
         for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
                 self.push(&[&PARAGRAPH]);
             }
             for piece in pieces(line) {
-                let font = [1, attributes, 0, size]; // Helvetica, black
-                let text = encode_text(self.field, piece)?;
-                self.push(&[&text_record(font, &text)]);
+                let text = text_record(font, &encode_text(self.field, piece)?);
+                match &color {
+                    None => self.push(&[&text]),
+                    Some(color) => {
+                        self.push(&[&mark(BEGIN, TEXT), &text, color, &mark(END, TEXT)]);
+                    }
+                }
             }
         }
+        Ok(())
+    }
+
+    fn section(&mut self, section: &Section<'_>) -> Result<()> {
+        let title = section.title.text;
+        let line = !title.is_empty() && !title.contains(char::is_control);
+        if !line || pieces(title).len() > 1 || section.title.style.highlight.is_some() {
+            let detail = "the title of a section has to be one line of up to 5,000 characters \
+                          without a highlight";
+            return Err(refuse(self.field, detail));
+        }
+        if self.sections == MAX_SECTIONS {
+            return Err(refuse(self.field, "too many sections inside of each other"));
+        }
+        let color = section.color.unwrap_or(SECTION_COLOR);
+        let expanded = if section.expanded {
+            SECTION_EXPANDED
+        } else {
+            0
+        };
+        let mut begin = SECTION_TYPE.to_le_bytes().to_vec();
+        begin.extend(LINK_FLAGS.to_le_bytes());
+        begin.extend([0; 2]);
+        let mut bar = (SECTION_FLAGS | expanded).to_le_bytes().to_vec();
+        bar.extend(self.font(&section.title.style)?);
+        bar.extend(u16::from(nearest_color(color)).to_le_bytes());
+        bar.extend(encode_text(self.field, title)?);
+        bar.push(0);
+        let paragraph = style_reference(self.style);
+        self.push(&[
+            &PARAGRAPH,
+            &paragraph,
+            &no_text(),
+            &mark(BEGIN, LINK),
+            &word_record(LINK, &begin),
+            &mark(BEGIN, SECTION_TITLE),
+            &word_record(SECTION_TITLE, &bar),
+            &color_record(COLOR, COLOR_GIVEN, color),
+            &mark(END, SECTION_TITLE),
+            &no_text(),
+            &PARAGRAPH,
+            &paragraph,
+        ]);
+        self.sections += 1;
+        for part in section.parts {
+            self.part(part)?;
+        }
+        self.sections -= 1;
+        self.push(&[
+            &LINK_END,
+            &mark(END, [LINK_END[0], 0]),
+            &no_text(),
+            &PARAGRAPH,
+            &paragraph,
+        ]);
         Ok(())
     }
 
@@ -393,6 +525,12 @@ impl Records<'_> {
         if table.rows.iter().any(|row| row.len() != columns) {
             return Err(refuse(self.field, "rows of a table differ in length"));
         }
+        let colors = table.colors;
+        let fits = colors.len() == rows && colors.iter().all(|row| row.len() == columns);
+        if !colors.is_empty() && !fits {
+            let detail = "a table needs an entry for the color of each cell, or none";
+            return Err(refuse(self.field, detail));
+        }
         let equal = vec![1; columns];
         let widths = match table.widths {
             [] => &equal[..],
@@ -436,6 +574,7 @@ impl Records<'_> {
             &word_record(TABLE_PREFIX, &prefix),
             &begin,
         ]);
+        let around = std::mem::replace(&mut self.in_table, true);
         for (r, row) in table.rows.iter().enumerate() {
             for (c, cell) in row.iter().enumerate() {
                 let (left, right) = (edges[c], edges[c + 1]);
@@ -445,8 +584,11 @@ impl Records<'_> {
                 for value in [left, right, share as u16] {
                     record.extend(value.to_le_bytes());
                 }
+                let color = colors.get(r).and_then(|row| row[c]);
+                let number = color.map_or(0, nearest_color);
                 // Single lines on all sides, one row high and one column wide.
-                record.extend([0x55, 2, 0x11, 0x11, 1, 1, 0, 0]);
+                let flags = 2 | u8::from(color.is_some());
+                record.extend([0x55, flags, 0x11, 0x11, 1, 1, number, 0]);
                 let style = first_style + 1 + c as u16;
                 let mut definition = Vec::new();
                 if r == 0 {
@@ -455,16 +597,22 @@ impl Records<'_> {
                     definition = word_record(PARAGRAPH_STYLE, &body);
                 }
                 self.push(&[&record, &PARAGRAPH, &definition, &style_reference(style)]);
+                self.style = style;
                 let blank =
                     |p: &RichTextPart| matches!(p, RichTextPart::Text(t) if t.text.is_empty());
                 if cell.iter().all(blank) {
                     self.push(&[&no_text()]);
                 }
                 for part in *cell {
-                    self.inline(part)?;
+                    self.part(part)?;
+                }
+                if let Some(color) = color {
+                    self.push(&[&color_record(CELL_COLOR, COLOR_GIVEN, color)]);
                 }
             }
         }
+        self.in_table = around;
+        self.style = 0;
         self.push(&[&TABLE_END, &PARAGRAPH, &style_reference(0)]);
         Ok(())
     }
@@ -484,6 +632,11 @@ fn text_record(font: [u8; 4], text: &[u8]) -> Vec<u8> {
 /// The empty text that Notes puts around pictures and links.
 fn no_text() -> Vec<u8> {
     text_record([1, 0, 0, TextStyle::default().size], &[])
+}
+
+fn color_record(signature: [u8; 2], flags: u16, [red, green, blue]: [u8; 3]) -> Vec<u8> {
+    let [low, high] = flags.to_le_bytes();
+    [&signature[..], &[low, high, red, green, blue, 0]].concat()
 }
 
 /// Begin or end of a group of records.
@@ -860,6 +1013,7 @@ mod tests {
             RichTextPart::Table(Table {
                 widths,
                 rows: &rows,
+                ..Table::default()
             })
         };
         let parts = ["vor".into(), table(&[]), "nach".into(), table(&[1, 2, 1])];
@@ -912,13 +1066,145 @@ mod tests {
         assert_eq!(bodies(0xA5), ["00000000", "00000000"]);
     }
 
+    fn run(text: &str, style: TextStyle) -> RichTextPart<'_> {
+        TextRun { text, style }.into()
+    }
+
+    #[test]
+    fn colors_are_the_ones_notes_writes() {
+        let style = |color, highlight| TextStyle {
+            color,
+            highlight,
+            ..Default::default()
+        };
+        let group = |font: &str, text: &str, color: &str| {
+            format!("dd06000085ff85ff0900{font}{text}00d208{color}de06000085ff")
+        };
+        let orange = Some([0xFF, 0x80, 0]);
+        assert_eq!(
+            hex(&encode(run("a", style(orange, None)))),
+            group("0100720a", "61", "0100ff800000")
+        );
+        assert_eq!(
+            hex(&encode(run("a", style(orange, Some(Highlight::Pink))))),
+            group("0100720a", "61", "0140ff800000")
+        );
+        assert_eq!(
+            hex(&encode(run("a", style(None, Some(Highlight::Yellow))))),
+            group("0100000a", "61", "098000000000")
+        );
+
+        let cell: &[RichTextPart] = &["c".into()];
+        let row = [cell, cell];
+        let rows = [&row[..]];
+        let table = |colors| Table {
+            rows: &rows,
+            colors,
+            ..Table::default()
+        };
+        let colors = [&[orange, None][..]];
+        let bytes = encode(RichTextPart::Table(table(&colors)));
+        let records = nsf_core::walk_cd(&bytes).records;
+        let bodies = |signature| {
+            let records = records.iter().filter(move |r| r.signature == signature);
+            records.map(|r| hex(r.body)).collect::<Vec<_>>()
+        };
+        assert!(bodies(0xA4)[0].ends_with("5503111101017200"));
+        assert!(bodies(0xA4)[1].ends_with("5502111101010000"));
+        assert_eq!(bodies(0xD3), ["0100ff800000"]);
+        for wrong in [&[&[orange][..]][..], &[&[None, None], &[None, None]]] {
+            let table = [RichTextPart::Table(table(wrong))];
+            assert!(encode_rich_text("Body", &table).is_err());
+        }
+    }
+
+    #[test]
+    fn sections_are_the_ones_notes_writes() {
+        let section = |text, parts, expanded| Section {
+            title: TextRun {
+                text,
+                style: TextStyle::default(),
+            },
+            color: None,
+            expanded,
+            parts,
+        };
+        let parts = ["in".into()];
+        let bytes = encode(RichTextPart::Section(section("Plain", &parts, false)));
+        // The same as the DXL import creates, but for the style.
+        let empty = "85ff08000100000a";
+        let paragraph = "810283040000";
+        assert_eq!(
+            hex(&bytes),
+            [
+                paragraph,
+                empty,
+                "dd060000adffadff0c000c00080000000000dd060000acff",
+                "acff1400000000140100000a0d00506c61696e00d2080100008080 00de060000acff",
+                empty,
+                paragraph,
+                "85ff0a000100000a696e",
+                "ae02de060000ae00",
+                empty,
+                paragraph,
+            ]
+            .concat()
+            .replace(' ', "")
+        );
+
+        // Text after a section in a cell keeps the style of the cell.
+        let table = Table {
+            rows: &[&[&[RichTextPart::Section(section("s", &parts, true))]]],
+            ..Table::default()
+        };
+        let inside = [RichTextPart::Table(table)];
+        let outer = [RichTextPart::Section(section("o", &inside, true))];
+        let items = encode_rich_text("Body", &outer).unwrap();
+        let records = nsf_core::walk_cd(&items[0]).records;
+        let styles = records.iter().filter(|r| r.signature == 0x83);
+        let styles: Vec<u8> = styles.map(|r| r.body[0]).collect();
+        assert_eq!(styles, [0, 0, 1, 2, 2, 2, 2, 0, 0]);
+        let read = parse_rich_text("Body", &[&items[0]]);
+        assert_eq!(read.unread_bytes, 0);
+
+        // No table inside of a table, also not in a section.
+        let table = Table {
+            rows: &[&[&outer]],
+            ..Table::default()
+        };
+        assert!(encode_rich_text("Body", &[RichTextPart::Table(table)]).is_err());
+        for title in ["", "a\nb"] {
+            let section = RichTextPart::Section(section(title, &[], true));
+            assert!(encode_rich_text("Body", &[section]).is_err());
+        }
+        fn nested(depth: usize, parts: &[RichTextPart<'_>]) -> bool {
+            if depth == 0 {
+                return encode_rich_text("Body", parts).is_ok();
+            }
+            let section = Section {
+                title: "x".into(),
+                color: None,
+                expanded: false,
+                parts,
+            };
+            nested(depth - 1, &[RichTextPart::Section(section)])
+        }
+        assert!(nested(MAX_SECTIONS, &[]));
+        assert!(!nested(MAX_SECTIONS + 1, &[]));
+    }
+
     #[test]
     fn large_tables_go_on_in_the_next_item() {
         let text = "Zelle ".repeat(20);
         let cell: &[RichTextPart] = &[text.as_str().into()];
         let row = [cell; 5];
         let rows = vec![&row[..]; MAX_ROWS];
-        let table = |rows| RichTextPart::Table(Table { widths: &[], rows });
+        let table = |rows| {
+            RichTextPart::Table(Table {
+                rows,
+                ..Table::default()
+            })
+        };
         let items = encode_rich_text("Body", &[table(&rows)]).unwrap();
         assert!(items.len() > 5 && items.iter().all(|i| i.len() <= ITEM));
         let values: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
@@ -941,7 +1227,11 @@ mod tests {
         }
         for widths in [&[1, 1][..], &[1, 1, 1, 1, 400], &[0; 5]] {
             let rows = &rows[..1];
-            let table = RichTextPart::Table(Table { widths, rows });
+            let table = RichTextPart::Table(Table {
+                widths,
+                rows,
+                ..Table::default()
+            });
             assert!(encode_rich_text("Body", &[table]).is_err());
         }
     }
@@ -961,8 +1251,8 @@ mod tests {
             link(LinkTarget::Url("https://example.com/ü"), "Größe"),
             link(document(Some(view)), "Dokument"),
             RichTextPart::Table(Table {
-                widths: &[],
                 rows: &[&[&cell[..]]],
+                ..Table::default()
             }),
         ];
         let items = encode_rich_text("Body", &parts).unwrap();

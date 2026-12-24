@@ -170,6 +170,10 @@ Further checks:
   addresses, targets, sizes and cells are as written and the pictures are byte for byte the same, up to a JPEG of 4.6 MB and a
   table of 255 × 64 cells. Links to documents lead to the right one. Notes can add text to these fields and rows to a
   table; `nfixup` reports nothing, and nothing changes after `ncompact`.
+- **Color numbers:** the pages show all 256 numbers in the color that the DXL export of Notes gives.
+- **Colors and sections:** the records are the ones that the DXL import of Notes writes. In the DXL export, colors, marked
+  text, cells, titles and contents are as written, also sections inside of each other, in cells and around a table, and
+  300 in one field. Notes can add text and sections; `nfixup` and `ncompact` report nothing.
 - **Removed files:** for a link between text, a field with only the link, a field of several items and files without a
   link, the remaining rich text records and `$FILE` items are the ones that Notes leaves. Notes extracts the other files and
   a replaced one unchanged, adds and removes more, and replicates the removal; `nfixup` and `ncompact` report nothing.
@@ -307,7 +311,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 242 tests pass, `clippy` has no warnings.
+- 245 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

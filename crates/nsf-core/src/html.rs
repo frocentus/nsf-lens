@@ -11,6 +11,7 @@ use crate::bitmap::{read_bitmap, BitmapError};
 use crate::cd::{
     begin_link, href_formula, href_target, image_ext, note_link, walk_cd, CdRecord, LinkTarget,
 };
+use crate::colors::color_by_number;
 use crate::formula::{Function, Value};
 use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
@@ -69,12 +70,6 @@ const SMALLEST_INDENT: u16 = 100;
 const MAX_DEPTH: usize = 40;
 /// Notes does not nest links; more open ones come from damaged data.
 const MAX_WRAPS: usize = 4;
-
-/// The colors with a number of their own in Notes.
-const COLORS: [&str; 16] = [
-    "#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ff00ff", "#ffff00", "#00ffff",
-    "#800000", "#008000", "#000080", "#800080", "#808000", "#008080", "#808080", "#c0c0c0",
-];
 
 /// The style sheet that goes with the output of [`crate::Database::rich_text_html`].
 pub const RICH_TEXT_CSS: &str = "\
@@ -404,7 +399,7 @@ impl Cell {
             flags,
             rows: span(12),
             columns: span(13),
-            color: COLORS.get(usize::from(number)).map(|c| (*c).to_owned()),
+            color: numbered_color(number),
             label: None,
             html: String::new(),
             hidden: false,
@@ -713,10 +708,10 @@ impl Renderer<'_> {
         if !matches!(font[3], 0 | 10) {
             property("font-size", &format!("{}pt", font[3]));
         }
-        let number = COLORS.get(usize::from(font[2])).filter(|_| font[2] != 0);
+        let number = numbered_color(font[2].into()).filter(|_| font[2] != 0);
         let exact = color.and_then(rgb);
-        if let Some(color) = exact.as_deref().or(number.copied()) {
-            property("color", color);
+        if let Some(color) = exact.or(number) {
+            property("color", &color);
         }
         // Text can be marked with one of three colors.
         match color.filter(|c| c.len() >= 2).map_or(0, |c| u16_at(c, 0)) & 0xE000 {
@@ -935,7 +930,7 @@ impl Renderer<'_> {
             false => points(i32::from(width)),
         };
         let color = self.color_after(at, 2).and_then(|value| fill(value, ""));
-        let color = color.unwrap_or_else(|| COLORS[14].to_owned());
+        let color = color.unwrap_or_else(|| "#808080".to_owned());
         let height = (f32::from(height) / TWIPS_PER_PIXEL).round().max(1.0);
         let css = format!("width:{width};height:{height}px;background:{color};border:0;margin:0");
         self.inline(&format!("<hr style=\"{css}\">"));
@@ -1522,6 +1517,10 @@ fn rgb(value: &[u8]) -> Option<String> {
     exact.then(|| hex_color(&value[2..5]))
 }
 
+fn numbered_color(number: u16) -> Option<String> {
+    color_by_number(number).map(|rgb| hex_color(&rgb))
+}
+
 fn hex_color(rgb: &[u8]) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
 }
@@ -1551,7 +1550,7 @@ fn frame(border: &[u8], shadow: bool) -> Vec<String> {
     let mut distance = 0;
     if let Some(style) = style.and_then(|s| styles.get(s)).filter(|_| width > 0) {
         let color = border.get(38..).and_then(rgb);
-        let color = color.unwrap_or_else(|| COLORS[0].to_owned());
+        let color = color.unwrap_or_else(|| "#000000".to_owned());
         css.push(format!("outline:{width}px {style} {color}"));
         css.push(format!("outline-offset:{inside}px"));
         distance = u32::from(width) + u32::from(inside);

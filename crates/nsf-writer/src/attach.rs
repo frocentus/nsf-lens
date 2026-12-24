@@ -356,7 +356,10 @@ mod tests {
         });
         let cells: [&[RichTextPart]; 2] = [&[link], &[picture]];
         let rows = &[&cells[..], &cells[..]];
-        let table = RichTextPart::Table(Table { widths: &[], rows });
+        let table = RichTextPart::Table(Table {
+            rows,
+            ..Table::default()
+        });
         let parts = [link, picture, table];
         let value = FieldValue::RichText(&parts);
         let image = add_field(&open(&image), id, "Body", value, Some(TIME)).unwrap();

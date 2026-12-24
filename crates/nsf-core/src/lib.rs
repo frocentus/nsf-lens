@@ -15,6 +15,7 @@ mod bitmap;
 mod bucket;
 mod calculated_view;
 mod cd;
+mod colors;
 mod cx;
 mod database;
 mod error;
@@ -40,6 +41,7 @@ pub use cd::{
     parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, Link,
     LinkTarget, RichText,
 };
+pub use colors::{color_by_number, nearest_color};
 pub use cx::{
     compress_cx, compress_cx_chain, compress_cx_chain_literals, compress_cx_literals,
     decompress_cx, decompress_cx_chain,

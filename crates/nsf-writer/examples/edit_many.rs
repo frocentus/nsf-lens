@@ -100,6 +100,7 @@ impl Rich {
                     underline: random.below(4) == 0,
                     strikethrough: random.below(5) == 0,
                     size: 8 + random.below(20) as u8,
+                    ..TextStyle::default()
                 })
                 .collect(),
         }

@@ -1,8 +1,10 @@
-//! Writes text, links, pictures and tables into a rich text field of a copy.
+//! Writes text, links, pictures, tables and sections into a rich text field of a copy.
 //!
 //! `rich_text <source.nsf> <new.nsf> <note-id-hex> <field> <part>...`
 //! Parts, which follow each other in the field:
 //! - `text=...`: text; a line break in it starts a new paragraph.
+//! - `color=<RRGGBB>|<text>`: text in a color.
+//! - `section=<title>|<text>`: a section that is closed at first.
 //! - `url=<address>|<text>`: link to an address.
 //! - `doc=<note-id-hex>|<text>`: link to a document of the same database.
 //! - `picture=<file>`: a GIF, JPEG or PNG file. `picture=<width>x<height>|<file>`
@@ -15,12 +17,15 @@
 use std::io::Write as _;
 
 use nsf_writer::{
-    add_field, set_field, FieldValue, Link, LinkTarget, Picture, RichTextPart, Table,
+    add_field, set_field, FieldValue, Link, LinkTarget, Picture, RichTextPart, Section, Table,
+    TextRun, TextStyle,
 };
 
 /// A part with everything that has to be read or looked up for it.
 enum Part {
     Text(String),
+    Color([u8; 3], String),
+    Section(String, [RichTextPart<'static>; 1]),
     Url(String, String),
     Document(String, String),
     Picture(Vec<u8>, Option<(u16, u16)>),
@@ -44,6 +49,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pair = value.split_once('|');
         read.push(match (kind, pair) {
             ("text", _) => Part::Text(value.to_owned()),
+            ("color", Some((color, text))) if color.len() == 6 => {
+                let [_, rgb @ ..] = u32::from_str_radix(color, 16)?.to_be_bytes();
+                Part::Color(rgb, text.to_owned())
+            }
+            ("section", Some((title, text))) => {
+                // The program ends right after using the text.
+                let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
+                Part::Section(title.to_owned(), [text.into()])
+            }
             ("url", Some((url, text))) => Part::Url(url.to_owned(), text.to_owned()),
             ("doc", Some((target, text))) => {
                 let target = id(target)?;
@@ -88,6 +102,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .zip(&rows)
         .map(|(part, rows)| match part {
             Part::Text(text) => text.as_str().into(),
+            Part::Color(color, text) => RichTextPart::Text(TextRun {
+                text,
+                style: TextStyle {
+                    color: Some(*color),
+                    ..TextStyle::default()
+                },
+            }),
+            Part::Section(title, parts) => RichTextPart::Section(Section {
+                title: title.as_str().into(),
+                color: None,
+                expanded: false,
+                parts,
+            }),
             Part::Url(url, text) => RichTextPart::Link(Link {
                 target: LinkTarget::Url(url),
                 text,
@@ -105,7 +132,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 size: *size,
                 description: "",
             }),
-            Part::Table(_) => RichTextPart::Table(Table { widths: &[], rows }),
+            Part::Table(_) => RichTextPart::Table(Table {
+                rows,
+                ..Table::default()
+            }),
         })
         .collect();
 

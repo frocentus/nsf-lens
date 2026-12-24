@@ -36,7 +36,9 @@ pub use edit::{add_field, set_field, FieldValue};
 pub use icon::{set_icon, Icon, ICON_COLORS};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};
-pub use richtext::{Link, LinkTarget, Picture, RichTextPart, Table, TextRun, TextStyle};
+pub use richtext::{
+    Highlight, Link, LinkTarget, Picture, RichTextPart, Section, Table, TextRun, TextStyle,
+};
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
 

@@ -106,7 +106,7 @@ These functions are missing. What the existing ones refuse is listed under
   stops are treated as left ones.
 - Show old Notes bitmaps with 16 bits per pixel, and drawings (Windows metafiles and others) without a bitmap. No such bitmap
   was found, and Notes does not export one that was made as a test.
-- Write colors, sections, merged cells and nested tables in rich text; write MIME contents.
+- Write merged cells, nested tables and gradients in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
