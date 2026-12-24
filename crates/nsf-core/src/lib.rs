@@ -19,6 +19,7 @@ mod cd;
 mod colors;
 mod cx;
 mod database;
+mod eml;
 mod error;
 mod formula;
 mod header;
@@ -57,6 +58,7 @@ pub use database::{
     ContainerStatus, Database, Enumeration, Inspection, ResolvedNote, WithheldEntry,
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
+pub use eml::Mail;
 pub use error::{Error, Result};
 pub use formula::{
     DateOrder, Evaluation, EvaluationError, Expr, Formula, FormulaDocument, FormulaError, Function,

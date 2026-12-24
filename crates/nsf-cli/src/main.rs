@@ -12,6 +12,7 @@ use attachments::Selection;
 
 mod access;
 mod attachments;
+mod eml;
 mod export;
 mod html;
 mod mail;
@@ -170,6 +171,22 @@ enum Command {
         /// Save the attached files too, in the folder `files`, and link them.
         #[arg(long)]
         attachments: bool,
+        #[command(flatten)]
+        reader: Reader,
+    },
+    /// Write mails as `.eml` files, which other mail programs can open.
+    ///
+    /// Mails from the internet are written as they were received. The text of
+    /// those written in Notes becomes HTML. Exits with an error when something
+    /// is missing in a mail.
+    Mails {
+        path: PathBuf,
+        /// Directory for the files. It must be new or empty.
+        output: PathBuf,
+        /// Only this note, also if it is no mail: RRV identifier, decimal or
+        /// 0x-prefixed hex.
+        #[arg(long)]
+        note: Option<String>,
         #[command(flatten)]
         reader: Reader,
     },
@@ -732,6 +749,29 @@ fn run(cli: Cli) -> Result<(), String> {
             if summary.incomplete > 0 {
                 return Err(format!(
                     "{} of them could not be read completely",
+                    summary.incomplete
+                ));
+            }
+            Ok(())
+        }
+        Command::Mails {
+            path,
+            output,
+            note,
+            reader,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let note = note.as_deref().map(parse_id).transpose()?;
+            let summary = eml::write_mails(&db, note, &reader.settings()?, &output)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("wrote {} mail(s) to {}", summary.mails, output.display());
+            if summary.others > 0 {
+                println!("left out {} document(s) that are no mails", summary.others);
+            }
+            if summary.incomplete > 0 {
+                return Err(format!(
+                    "something is missing in {} of them",
                     summary.incomplete
                 ));
             }

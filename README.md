@@ -14,6 +14,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Print rich text and MIME mails as text, with the targets of links
 - Write documents as HTML pages, with fonts, colors, lists, tables, pictures and links
 - Save attachments, images and MIME parts
+- Write mails as `.eml` files, which other mail programs can open
 - Export documents as JSON
 - Show the rows of views and folders as Notes last stored them, or calculate the current rows of a view
 - Show the access control list

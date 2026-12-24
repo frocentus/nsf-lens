@@ -319,6 +319,16 @@ impl<'a> NoteItem<'a> {
         }
     }
 
+    /// Name and original line of a header field, without the value in the form
+    /// of Notes.
+    pub(crate) fn rfc822_line(&self) -> Option<(&[u8], &[u8])> {
+        self.as_rfc822()?;
+        let v = self.data();
+        let rest = &v[14 + usize::from(u16_at(v, 6))..];
+        let name = &rest[..usize::from(u16_at(v, 8))];
+        (!name.is_empty()).then_some((name, rest))
+    }
+
     pub fn is_printable_text(&self) -> bool {
         let v = self.data();
         !v.is_empty()

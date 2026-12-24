@@ -209,6 +209,16 @@ Further checks:
 - **Imported mails in Notes:** Notes reads the same contents (size and SHA-256) as this library from 205 of 206 parts of 125
   mails; the library does not decode the one in `x-uuencode`. Converted to rich text, 116 mails have the same text and files
   as Notes' own version, apart from the differences above. `nfixup` and `ncompact` report nothing.
+- **Exported mails:** the 122 mails above were written as `.eml` files again. In 111 of them, all header fields and the
+  decoded contents of all parts are the same as in the original. The others lack what Notes does not keep, mainly repeated
+  header fields and dates that cannot be read, or have containers without parts. From 52 documents that Notes itself had made of
+  such mails, Notes and `nsf-lens` write the same header fields and parts, except that Notes adds a missing `Date` or
+  `MIME-Version` and two lines of its own. When Notes imports the 16 usual mails from the written files, it creates the same
+  documents as from the originals.
+- **Signed and encrypted mails:** two mails with an S/MIME signature are byte-identical after the import, by Notes or by the
+  library, and the export; OpenSSL confirms the signatures. An encrypted one can still be decrypted.
+- **Exported rich text:** 1,418 documents of 18 databases were written as mails, 760 of them with HTML. The mail reader of
+  Python finds no defect in them, and each of the 127 pictures in the texts is there.
 - **Field names without a type:** in a copy of the mail template, of whose names 1,289 have no type yet, documents from the
   writer and from Notes set the same types for the same mails. The mail view of Notes then shows sender and subject of both.
 - **Files of MIME messages:** in 11 messages, among them nested and forwarded ones, the parts, headers and files that Notes
@@ -402,7 +412,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 316 tests pass, `clippy` has no warnings.
+- 328 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
@@ -437,6 +447,7 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 | LMBCS | `lmbcs_check`, `scripts/lmbcs-oracle.ps1`, `scripts/lmbcs-strings-oracle.ps1` |
 | attached files, MIME parts, images | `nsf-lens attachments`, `mime`, `images` with `scripts/attachments-oracle.ps1`, `mime-oracle.ps1`, `images-oracle.ps1` |
 | rich text | `richtext_dump`, `scripts/richtext-oracle.ps1` |
+| mails as `.eml` files | `nsf-lens mails`, `scripts/eml-oracle.ps1` |
 | writing | `scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`, `edit_sample` |
 
 Names without a path are examples in `crates/*/examples`. The first lines of each tool explain how to use it. The rules for

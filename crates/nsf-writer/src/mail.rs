@@ -240,8 +240,14 @@ fn trim(bytes: &[u8]) -> &[u8] {
 
 /// The position after the line that begins or continues at `at`.
 fn next_line(bytes: &[u8], at: usize) -> usize {
-    let end = bytes[at..].windows(2).position(|w| w == b"\r\n");
-    end.map_or(bytes.len(), |end| at + end + 2)
+    let end = bytes[at..].iter().position(|&b| b == b'\n');
+    end.map_or(bytes.len(), |end| at + end + 1)
+}
+
+/// Without the line end, which is only a line feed in some mails.
+fn without_line_end(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
 }
 
 /// A header field of the mail or of a part.
@@ -273,12 +279,12 @@ fn split_headers(bytes: &[u8]) -> (Headers<'_>, &[u8]) {
     let mut at = 0;
     let mut separated = false;
     while at < bytes.len() {
-        if bytes[at..].starts_with(b"\r\n") {
-            at += 2;
+        let mut end = next_line(bytes, at);
+        if matches!(&bytes[at..end], b"\r\n" | b"\n") {
+            at = end;
             separated = true;
             break;
         }
-        let mut end = next_line(bytes, at);
         while matches!(bytes.get(end), Some(b' ' | b'\t')) {
             end = next_line(bytes, end);
         }
@@ -293,7 +299,7 @@ fn split_headers(bytes: &[u8]) -> (Headers<'_>, &[u8]) {
         let value = &line[colon + 1..];
         fields.push(Header {
             name,
-            value: value.strip_suffix(b"\r\n").unwrap_or(value),
+            value: without_line_end(value),
             line,
         });
         at = end;
@@ -341,7 +347,7 @@ fn header_fields(
         match out.iter().position(same) {
             Some(at) if several => out[at].values.push(value),
             Some(_) if REPEATED.iter().any(|name| header.is(name)) => {
-                let line = header.line.strip_suffix(b"\r\n").unwrap_or(header.line);
+                let line = without_line_end(header.line);
                 repeated.push(encode_lmbcs(
                     &String::from_utf8_lossy(line).replace('\0', ""),
                 ));
@@ -833,7 +839,7 @@ fn header_block(headers: &Headers<'_>, signed: bool, encoding: Option<&str>) -> 
     let mut out = Vec::new();
     for line in &lines {
         out.extend_from_slice(line);
-        if !line.ends_with(b"\r\n") {
+        if !line.ends_with(b"\n") {
             out.extend(b"\r\n");
         }
     }
@@ -925,7 +931,7 @@ fn split_container<'a>(body: &'a [u8], boundary: &[u8]) -> Container<'a> {
         let next = next_line(body, at);
         if let Some(rest) = body[at..next].strip_prefix(&mark[..]) {
             // The line end can already belong to the line before.
-            let from = if at >= start + 2 { at - 2 } else { at };
+            let from = start + without_line_end(&body[start..at]).len();
             if rest.starts_with(b"--") {
                 finish(&mut out, line, &body[start..from]);
                 let end = at + mark.len() + 2;
@@ -1210,5 +1216,106 @@ mod tests {
         assert!(import_mail(&db, nested.replace('\n', "\r\n").as_bytes(), &[], NOW).is_err());
         let body = [("body", FieldValue::Text("x"))];
         assert!(import_mail(&db, b"Subject: x\r\n\r\nx", &body, NOW).is_err());
+    }
+
+    /// The mail after an import and an export.
+    fn exported(mail: &str) -> String {
+        let (image, id) = import(mail);
+        let db = Database::open(&image).unwrap();
+        let note = note(&db, id);
+        assert!(db.is_mail(&note));
+        let mail = db.mail(&note, None);
+        assert_eq!(mail.problems, [""; 0]);
+        String::from_utf8(mail.data).unwrap().replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn an_exported_mail_is_the_imported_one() {
+        let start = "Received: from a; Tue, 22 Dec 2026 10:00:01 +0100\n\
+            From: =?UTF-8?Q?J=C3=B6rg?= <j@example>\n\
+            To: Eva <e@example>,\n \"M, Max\" <m@example>\n\
+            Subject: =?ISO-8859-1?Q?Gr=FC=DFe?=\n\
+            Date: Tue, 22 Dec 2026 10:00:00 +0100\n\
+            MIME-Version: 1.0\n";
+        let long = "SGFsbG8gV2VsdCE=\n".repeat(5000);
+        let bodies = [
+            "\nText\n".to_owned(),
+            "\nno end of the line".to_owned(),
+            "Content-Type: multipart/mixed; boundary=a\n\nbefore\n--a\n\
+             Content-Type: message/rfc822\n\nSubject: inner\n\
+             Content-Type: multipart/alternative; boundary=b\n\n\
+             --b\n\nx\n--b\nContent-Type: text/html\n\ny\n--b--\n\
+             --a\nContent-Type: text/plain\n\nlast\n--a--\nafter\n"
+                .to_owned(),
+            // Nothing in a signed message may change, also not in its files.
+            format!(
+                "Content-Type: multipart/signed; boundary=a\n\n--a\n\
+                 content-type:  application/pdf; name=\"x.pdf\"\n\
+                 Content-Transfer-Encoding: base64\n\n{long}\n--a\n\
+                 Content-Type: application/pkcs7-signature; name=\"smime.p7s\"\n\
+                 Content-Transfer-Encoding: base64\n\nAAAA\n--a--\n"
+            ),
+        ];
+        for body in bodies {
+            let mail = format!("{start}{body}");
+            assert_eq!(exported(&mail), mail);
+        }
+        assert_eq!(exported("\nonly text\n"), "\nonly text\n");
+    }
+
+    #[test]
+    fn decoded_files_are_encoded_again() {
+        let mail = exported(
+            "Subject: x\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=a\n\n\
+             --a\nContent-Type: application/pdf; name=\"x.pdf\"\n\
+             Content-Transfer-Encoding: quoted-printable\n\
+             Content-Disposition: attachment\n\nab=00c\n--a--\n",
+        );
+        assert!(
+            mail.contains("Content-Transfer-Encoding: base64\n"),
+            "{mail}"
+        );
+        assert!(mail.contains("\n\nYWIAYw==\n--a--\n"), "{mail}");
+    }
+
+    #[test]
+    fn mixed_line_ends() {
+        let mail = "Subject: x\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n\
+            --a\nContent-Type: text/html\n\nabc\n--a--\n";
+        let db = Database::open(&empty_seed_bytes().unwrap()).unwrap();
+        let new = import_mail(&db, mail.as_bytes(), &[], NOW).unwrap();
+        let db = Database::open(&new.image).unwrap();
+        let content = db.mime_content(&note(&db, new.note_id));
+        let body = content.entities.iter().find(|e| e.kind == MimeKind::Body);
+        let body = body.unwrap();
+        assert_eq!(body.content_type, "text/html");
+        assert_eq!(db.read_mime_entity(body).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn a_document_written_in_notes_as_a_mail() {
+        let db = Database::open(&empty_seed_bytes().unwrap()).unwrap();
+        let fields = [
+            ("Form", FieldValue::Text("Memo")),
+            ("From", FieldValue::Text("CN=Eva Muster/O=Acme")),
+            ("SendTo", FieldValue::Text("a@example")),
+            ("Subject", FieldValue::Text("Grüße")),
+            ("Body", FieldValue::Text("Zeile 1\nZeile 2")),
+        ];
+        let new = crate::create_document(&db, &fields, NOW).unwrap();
+        let db = Database::open(&new.image).unwrap();
+        let note = note(&db, new.note_id);
+        assert!(db.is_mail(&note));
+        let mail = String::from_utf8(db.mail(&note, None).data).unwrap();
+        for part in [
+            "From: \"Eva Muster/Acme\"\r\n",
+            "To: a@example\r\n",
+            "Subject: =?UTF-8?B?R3LDvMOfZQ==?=\r\n",
+            "\r\nDate: ",
+            "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n",
+            "base64\r\n\r\nWmVpbGUgMQ0KWmVpbGUgMg==\r\n",
+        ] {
+            assert!(mail.contains(part), "{part:?} in {mail}");
+        }
     }
 }

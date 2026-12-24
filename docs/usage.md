@@ -25,9 +25,10 @@ the [README](../README.md).
 | `attachments <file>` | list or save attached files |
 | `images <file>` | list or save images from rich text |
 | `mime <file>` | list or save the parts of MIME mails |
+| `mails <file> <folder>` | write mails as `.eml` files for other mail programs |
 
-`nsf-lens <command> --help` shows all options. All commands except `fields`, `export` and `html` accept
-`--json`; `export` always writes JSON.
+`nsf-lens <command> --help` shows all options. All commands except `fields`, `export`, `html` and
+`mails` accept `--json`; `export` always writes JSON.
 
 **Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
 `0x8FA`; without `0x` the number is decimal.
@@ -145,6 +146,31 @@ nsf-lens mime mail.nsf --extract mails
 - `--note` selects a single note, `--documents-only` only documents.
 - `mime` saves texts in their original character set. `show` and `export` convert them to UTF-8.
 - If something cannot be read, the command ends with an error.
+
+### Save mails for other mail programs
+
+```powershell
+nsf-lens mails mail.nsf mails
+nsf-lens mails mail.nsf letter --note 0x8FA
+```
+
+This writes a file `<note-id>.eml` for each mail that is not deleted and not in the trash. The folder must be new or empty.
+Other documents are left out and counted. `--note` writes only this document, also if it is no mail. If it has no `Body`, the
+first field with rich text is taken.
+
+- A mail from the internet is written as it was received, with everything that Notes kept of it: the header fields, the
+  texts, pictures and attached files. Signatures stay valid. Files that Notes stored decoded are encoded again.
+- For a mail that was written in Notes, the header is made from its fields: sender, recipients, subject, dates, importance
+  and message ID. Without a date in `PostedDate`, it is the time of the last change. A name such as `Eva Muster/Acme` gets the
+  internet address if Notes stored it in the mail. Without one, other programs show the name but cannot answer.
+- Its rich text becomes HTML as with [`html`](#write-html-pages), with the pictures and the attached files.
+  Paragraphs that Notes hides are left out. `--region` and `--user` are for the formulas in the text.
+- `Bcc` is written too if the document has it.
+- Fields that a mail does not have, such as categories and folders, are not written.
+- If something is missing in a mail, for example because it is encrypted by Notes, the command says so for each mail and ends
+  with an error. The rest of the mail is written.
+
+In the library, the function is `Database::mail`.
 
 ## Writing with `nsf-writer`
 

@@ -17,13 +17,13 @@ use crate::reader::{u16_at, u32_at};
 
 const PART_HEADER_LEN: usize = 20;
 const PART_VERSION: u16 = 2;
-const BODY_IN_DBOBJECT: u32 = 0x0000_0004;
+pub(crate) const BODY_IN_DBOBJECT: u32 = 0x0000_0004;
 const SHARED_DBOBJECT: u32 = 8;
 
-const PART_PROLOG: u8 = 1;
-const PART_BODY: u8 = 2;
-const PART_EPILOG: u8 = 3;
-const PART_MESSAGE: u8 = 5;
+pub(crate) const PART_PROLOG: u8 = 1;
+pub(crate) const PART_BODY: u8 = 2;
+pub(crate) const PART_EPILOG: u8 = 3;
+pub(crate) const PART_MESSAGE: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,10 +142,12 @@ pub struct MimeContent {
 /// One `MIME_PART` value without its type word.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MimePart<'a> {
-    flags: u32,
-    part_type: u8,
-    headers: &'a [u8],
-    data: &'a [u8],
+    pub(crate) flags: u32,
+    pub(crate) part_type: u8,
+    /// The boundary with its line ends.
+    pub(crate) boundary: &'a [u8],
+    pub(crate) headers: &'a [u8],
+    pub(crate) data: &'a [u8],
 }
 
 impl<'a> MimePart<'a> {
@@ -159,9 +161,11 @@ impl<'a> MimePart<'a> {
         let content = value
             .get(PART_HEADER_LEN..PART_HEADER_LEN + usize::from(u16_at(value, 8)))
             .ok_or("shorter than declared")?;
-        let after_boundary = content
-            .get(usize::from(u16_at(value, 10))..)
-            .ok_or("boundary exceeds the part")?;
+        let boundary_len = usize::from(u16_at(value, 10));
+        if boundary_len > content.len() {
+            return Err("boundary exceeds the part");
+        }
+        let (boundary, after_boundary) = content.split_at(boundary_len);
         let headers_len = usize::from(u16_at(value, 12));
         if headers_len > after_boundary.len() {
             return Err("headers exceed the part");
@@ -170,6 +174,7 @@ impl<'a> MimePart<'a> {
         Ok(Self {
             flags: u32_at(value, 2),
             part_type: value[6],
+            boundary,
             headers,
             data,
         })
