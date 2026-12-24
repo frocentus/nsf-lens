@@ -97,6 +97,8 @@ pub struct NoteHeader {
 /// Flag of a deleted note.
 const NOTE_DELETED: u16 = 0x0001;
 const NOTE_IN_TRASH: u16 = 0x8000;
+/// Set in the status of profile documents, which are in no view.
+pub(crate) const HIDDEN: u16 = 0x0040;
 
 impl NoteHeader {
     pub fn parse_modern(bytes: &[u8]) -> Result<Self> {

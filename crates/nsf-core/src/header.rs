@@ -1,5 +1,6 @@
 //! File header, DBINFO core and the `Information2` extension.
 
+use crate::lmbcs::decode_lmbcs;
 use crate::reader::{slice, u16_at, u32_at};
 use crate::time::Timedate;
 use crate::{Error, Result};
@@ -70,6 +71,23 @@ pub struct DbHeader {
     pub allocation_granularity: u16,
     pub extension_granularity: u32,
     pub file_size_256: u32,
+}
+
+/// Where the title begins, with the categories and the names of the templates
+/// behind line ends. Unused bytes are 0.
+const TITLE: std::ops::Range<usize> = 0xC8..0x148;
+const REPLICA_ID: usize = 0xB4;
+
+/// The title of the database.
+pub(crate) fn title(file: &[u8]) -> String {
+    let title = file.get(TITLE).unwrap_or_default();
+    let end = title.iter().position(|b| matches!(b, 0 | b'\n' | b'\r'));
+    decode_lmbcs(&title[..end.unwrap_or(title.len())])
+}
+
+/// The ID that all replicas of the database share.
+pub(crate) fn replica_id(file: &[u8]) -> Option<Timedate> {
+    Timedate::from_bytes(file.get(REPLICA_ID..REPLICA_ID + 8)?).ok()
 }
 
 impl DbHeader {

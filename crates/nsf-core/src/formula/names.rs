@@ -56,7 +56,8 @@ impl<'a> Name<'a> {
 
     fn labelled(texts: &[&'a str]) -> Self {
         let mut parts: Vec<(&str, &str)> = Vec::new();
-        let mut valid = true;
+        // A plus sign would join several labels in one part.
+        let mut valid = !texts.iter().any(|t| t.contains('+'));
         for text in texts.iter().filter(|t| !t.is_empty()) {
             let previous = parts.last().map(|p| p.0);
             let (label, value) = match (label(text), previous) {
@@ -233,11 +234,17 @@ fn convert(action: &str, text: &str) -> Option<String> {
             }
             None => text.to_string(),
         },
+        "TOFIELD" | "TOAT" => text.to_string(),
         "LP" => local.to_string(),
         "PHRASE" => address.map_or("", |a| a.0).to_string(),
         "ADDRESS821" => address.map_or("", |a| a.1).to_string(),
         _ => return None,
     })
+}
+
+/// The name without its labels, or the text if it is no hierarchical name.
+pub(super) fn abbreviate(text: &str) -> String {
+    convert("ABBREVIATE", text).unwrap_or_else(|| text.to_string())
 }
 
 impl Call<'_> {

@@ -1,7 +1,7 @@
 //! Top-level read-only database view and the RRV → bucket/slot → note walk.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use crate::attachment::{decode_payload, object_payload, AttachmentError, FileObject};
@@ -13,9 +13,9 @@ use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
     ItemWalkStop, NoteItem, ITEM_COMPRESSED, ITEM_PLACEHOLDER, ITEM_SEALED,
 };
-use crate::lmbcs::try_decode_lmbcs;
+use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
 use crate::mime::{decode_transfer, Collector, MimeContent, MimeEntity, MimeError, MimePart};
-use crate::note::NoteHeader;
+use crate::note::{NoteHeader, HIDDEN};
 use crate::reader::{slice, u16_at, u32_at};
 use crate::rrv::{LegacyRrvBucket, RrvBucketHeader, RrvIter, RrvLocation};
 use crate::superblock::{
@@ -50,6 +50,8 @@ pub struct Database {
     bytes: Vec<u8>,
     header: DbHeader,
     bdb_cache: OnceLock<std::result::Result<Option<Bdb>, Error>>,
+    /// Profile documents by the text in their field `$Name`.
+    profiles: OnceLock<HashMap<String, ResolvedNote>>,
     /// RRV identifier → byte offset of records that have their own pages.
     file_positions: OnceLock<BTreeMap<u32, u64>>,
     /// File offsets of the non-summary buckets in the order of their numbers.
@@ -316,6 +318,7 @@ impl Database {
             bytes: bytes.to_vec(),
             header,
             bdb_cache: OnceLock::new(),
+            profiles: OnceLock::new(),
             file_positions: OnceLock::new(),
             non_summary_buckets: Vec::new(),
         };
@@ -544,6 +547,33 @@ impl Database {
             .as_ref()
             .ok()
             .and_then(Option::as_ref)
+    }
+
+    pub(crate) fn profiles(&self) -> &HashMap<String, ResolvedNote> {
+        self.profiles.get_or_init(|| {
+            let notes = self.enumerate_notes().map(|n| n.notes);
+            let notes = notes.unwrap_or_default().into_iter();
+            let notes = notes.filter(|n| n.header.status_flags & HIDDEN != 0);
+            let named = notes.filter_map(|note| {
+                let items = self.note_items(&note);
+                let bdb = self.cached_bdb()?;
+                let name = items.iter().find(|i| bdb.name(i.name_id) == Some("$Name"));
+                Some((decode_lmbcs(name?.data()).to_lowercase(), note))
+            });
+            named.collect()
+        })
+    }
+
+    /// The title of the database, as Notes shows it.
+    pub fn title(&self) -> String {
+        crate::header::title(&self.bytes)
+    }
+
+    /// The ID that all replicas of the database share, such as
+    /// `C1258EAE:005C2B08`.
+    pub fn replica_id(&self) -> Option<String> {
+        let id = crate::header::replica_id(&self.bytes)?;
+        Some(format!("{:08X}:{:08X}", id.inner_1, id.inner_0))
     }
 
     fn load_bucket_descriptor_block(&self) -> Result<Option<Bdb>> {

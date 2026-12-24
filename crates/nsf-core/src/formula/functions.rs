@@ -2,6 +2,7 @@
 
 use super::collate::Collation;
 use super::evaluate::{checked, compare_entries, Settings};
+use super::names::abbreviate;
 use super::value::{pairs, single, FormulaError, Outcome, Problem, Value};
 use super::Formula;
 use crate::Timedate;
@@ -54,6 +55,11 @@ impl Call<'_> {
             }
             ("Failure", [value]) => Ok(value.clone()),
             ("UserName", []) => Ok(Value::text(self.settings.user_name.clone())),
+            ("V3UserName", []) => Ok(Value::text(abbreviate(&self.settings.user_name))),
+            ("Nothing" | "UrlQueryString", []) => Ok(Value::text("")),
+            // The answers of Notes 14.5.1 under Windows.
+            ("Version", []) => Ok(Value::text("505")),
+            ("Platform", []) if self.keywords.is_empty() => Ok(Value::text("Windows/64")),
             // Notes knows the names of these but does not calculate them.
             ("BitAnd" | "BitOr" | "BitXor" | "BitNot" | "BitShift", _) => {
                 Err(FormulaError::NOT_IMPLEMENTED.into())

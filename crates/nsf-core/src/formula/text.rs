@@ -1,5 +1,7 @@
 //! Functions for texts.
 
+use std::collections::HashSet;
+
 use super::collate::{base_letter, single_case};
 use super::functions::Call;
 use super::value::{FormulaError, Outcome, Problem, Value, MAX_SIZE};
@@ -365,6 +367,7 @@ impl Call<'_> {
                 Ok(Value::text(list.join(separator)))
             }
             ("Explode", 1..=4) => self.explode(),
+            ("Keywords", 2 | 3) => self.known_words(),
             ("URLEncode" | "URLDecode", 2) => {
                 let set = self.values[0].first_text()?;
                 if !set.eq_ignore_ascii_case("UTF-8") {
@@ -378,6 +381,30 @@ impl Call<'_> {
             }
             _ => Err(Problem::Unsupported),
         }
+    }
+
+    /// The words of a list that occur in texts, in the order of the list.
+    fn known_words(&self) -> Outcome {
+        let texts = self.values[0].texts()?;
+        let separators = match self.values.get(2) {
+            Some(separators) => Some(separators.first_text()?),
+            None => None,
+        };
+        let mut found = HashSet::new();
+        let words = self.values[1].texts()?;
+        for text in texts {
+            match separators {
+                Some("") => found.extend(words.iter().filter(|w| text.contains(&***w)).cloned()),
+                // With separators of its own, a word must have one before it.
+                Some(set) => found.extend(text.split(|c| set.contains(c)).skip(1).map(Into::into)),
+                None => found.extend(
+                    text.split(|c| "?.,!;:[]{}<>() ".contains(c))
+                        .map(Into::into),
+                ),
+            }
+        }
+        let words = words.iter().filter(|w| !w.is_empty() && found.contains(*w));
+        Ok(Value::Text(words.cloned().collect()).settle())
     }
 
     fn explode(&self) -> Outcome {

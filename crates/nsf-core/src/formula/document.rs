@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 
+use super::names::abbreviate;
 use super::value::Value;
 use super::{FormulaDocument, FormulaError, Function};
+use crate::item::ITEM_AUTHORS;
+use crate::lmbcs::encode_lmbcs;
 use crate::{
     Database, FieldKind, FileObject, NoteItem, ResolvedNote, Rfc822Value, TimeEntry, Timedate,
     ITEM_NO_TYPE_WORD,
@@ -44,9 +47,64 @@ impl Database {
     }
 }
 
+/// Set in the status of documents from which replication left out attachments
+/// and large rich text.
+const TRUNCATED: u16 = 0x0010;
+
 impl NoteDocument<'_> {
     pub(crate) fn is_empty(&self) -> bool {
         self.names.is_empty()
+    }
+
+    fn is_truncated(&self) -> bool {
+        self.note.header.status_flags & TRUNCATED != 0
+    }
+
+    /// The size of all values with two bytes each for the type, and of the
+    /// attached files.
+    fn length(&self) -> f64 {
+        let items = self.database.note_fields_walk(self.note).items;
+        let size = |item: &NoteItem| match item.type_flags & ITEM_NO_TYPE_WORD {
+            0 => item.value.len(),
+            _ => 2 + item.value.len(),
+        };
+        let values: usize = items.iter().map(size).sum();
+        let files = self.database.file_objects(self.note);
+        let files: u64 = files.iter().map(|f| u64::from(f.size)).sum();
+        values as f64 + files as f64
+    }
+
+    /// The names of the first field of the type Authors that has any, or else
+    /// of the sender or of those who saved the document.
+    fn authors(&self) -> Option<Value> {
+        let names = |item: &NoteItem<'_>, kind| match item_value(item, kind)? {
+            Value::Text(list) if list.iter().any(|n| !n.is_empty()) => Some(list),
+            _ => None,
+        };
+        let bdb = self.database.cached_bdb()?;
+        let items = self.database.note_fields_walk(self.note).items;
+        let mut authors = items.iter().filter(|i| i.type_flags & ITEM_AUTHORS != 0);
+        let named = |name: &str| self.items.get(name).and_then(|(i, kind)| names(i, *kind));
+        let list = authors
+            .find_map(|i| names(i, bdb.field_kind(i.name_id)))
+            .or_else(|| named("from"))
+            .or_else(|| named("$updatedby"))
+            .unwrap_or_default();
+        Some(Value::Text(list.iter().map(|n| abbreviate(n)).collect()).settle())
+    }
+}
+
+impl Database {
+    /// The field of the profile document of a form, or of a form and a user.
+    fn profile_field(&self, form: &str, field: &str, user: &str) -> Option<Value> {
+        let form = form.to_lowercase();
+        let name = format!(
+            "$profile_{:03}{form}_{}",
+            encode_lmbcs(&form).len(),
+            user.to_lowercase()
+        );
+        let id = self.profiles().get(&name)?;
+        self.formula_document(id).item(field)
     }
 }
 
@@ -115,6 +173,27 @@ impl FormulaDocument for NoteDocument<'_> {
             ("NoteID", []) => Value::text(format!("NT{:08X}", header.rrv_identifier)),
             ("IsResponseDoc", []) => Value::truth(self.database.parent_unid(self.note).is_some()),
             ("IsNewDoc", []) => Value::truth(false),
+            ("ModifiedInThisFile", []) => Value::time(header.modification_time),
+            ("DocLength", []) => Value::number(self.length()),
+            ("Author", []) => self.authors()?,
+            ("IsDocTruncated", []) => Value::truth(self.is_truncated()),
+            ("DocOmittedLength", []) => match self.item("$DocBytesTruncated") {
+                Some(length @ Value::Number(_)) if self.is_truncated() => length,
+                _ => Value::number(0.0),
+            },
+            ("DbTitle", []) => Value::text(self.database.title()),
+            ("ReplicaID", []) => Value::text(self.database.replica_id()?),
+            ("GetProfileField", [Value::Text(form), Value::Text(field), user @ ..]) => {
+                let user = match user {
+                    [] => "",
+                    [Value::Text(user)] => user.first()?,
+                    _ => return None,
+                };
+                let value = self
+                    .database
+                    .profile_field(form.first()?, field.first()?, user);
+                value.unwrap_or_else(|| Value::text(""))
+            }
             ("DocFields", []) => Value::Text(self.names.clone()).settle(),
             ("DocumentUniqueID" | "InheritedDocumentUniqueID", []) => {
                 Value::universal_id(&header.unid_hex())?

@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::formula::{evaluate_columns, Collation, Column};
+use crate::note::HIDDEN;
 use crate::reader::u16_at;
 use crate::view::{show_totals, view_format, Totals, ViewFormat, MAX_LEVELS};
 use crate::{
@@ -171,9 +172,6 @@ fn time_key(entry: &TimeEntry) -> [u32; 4] {
     }
 }
 
-/// Set in the status of profile documents, which are in no view.
-const HIDDEN: u16 = 0x0040;
-
 /// The elements of a list without repetitions.
 fn elements(value: Option<&Value>, collation: Collation) -> Vec<(Key, Option<Value>)> {
     let list: Vec<Option<Value>> = match value {
@@ -247,21 +245,59 @@ struct Group {
     sums: Vec<f64>,
 }
 
-/// In formulas of views, these functions are 0. That the selection uses them is
-/// what adds responses.
-struct ViewDocument<'a>(NoteDocument<'a>);
+/// A document as the formulas of a view see it.
+struct ViewDocument<'a> {
+    document: NoteDocument<'a>,
+    /// The name of the view and its aliases.
+    title: &'a [String],
+}
 
 impl FormulaDocument for ViewDocument<'_> {
     fn item(&self, name: &str) -> Option<Value> {
-        self.0.item(name)
+        self.document.item(name)
     }
 
     fn function(&self, function: Function, arguments: &[Value]) -> Option<Value> {
-        match (function.name()?, arguments) {
-            (ALL_CHILDREN | ALL_DESCENDANTS, []) => Some(Value::number(0.0)),
-            _ => self.0.function(function, arguments),
-        }
+        let name = function.name()?;
+        Some(match (name, arguments) {
+            // That the selection uses them is what adds responses.
+            (ALL_CHILDREN | ALL_DESCENDANTS | "Responses", []) => Value::number(0.0),
+            ("ViewTitle", []) => Value::Text(self.title.to_vec()),
+            // Views do not read profile documents.
+            ("GetProfileField", _) => Value::text(""),
+            _ => match PLACEHOLDERS.iter().find(|p| p.0 == name) {
+                Some((_, code)) => placeholder(code, arguments)?,
+                None => self.document.function(function, arguments)?,
+            },
+        })
     }
+}
+
+/// Functions whose result depends on the place of the row. The value of the
+/// column has a code in their place, which Notes replaces when it shows the row.
+const PLACEHOLDERS: [(&str, &str); 9] = [
+    ("DocNumber", "A"),
+    ("DocSiblings", "B"),
+    ("DocChildren", "C"),
+    ("DocDescendants", "D"),
+    ("IsExpandable", "G"),
+    ("DocLevel", "H"),
+    ("IsCategory", "I"),
+    ("DocParentNumber", "J"),
+    ("WhichFolders", "$"),
+];
+
+fn placeholder(code: &str, arguments: &[Value]) -> Option<Value> {
+    let mut text = format!("\u{7f}{code}{}", arguments.len());
+    for argument in arguments {
+        let Value::Text(argument) = argument else {
+            return None;
+        };
+        let argument = argument.first()?;
+        let length = encode_lmbcs(argument).len();
+        text += &format!(";{length}={argument}");
+    }
+    Some(Value::text(text + "\u{a0}"))
 }
 
 const ALL_CHILDREN: &str = "AllChildren";
@@ -269,6 +305,8 @@ const ALL_DESCENDANTS: &str = "AllDescendants";
 
 /// The items of a view note that matter here.
 struct Design {
+    /// The name of the view and its aliases.
+    title: Vec<String>,
     /// Does it show the documents in the trash instead of the others?
     trash: bool,
     format: ViewFormat,
@@ -371,10 +409,10 @@ impl Database {
                 detail: format!("the view has {sortings}, counted from 0"),
             });
         }
-        let columns = design.format.columns;
+        let columns = &design.format.columns;
         let hierarchical = design.format.hierarchical;
         let sorted = match design.collations.get(usize::from(sorting)) {
-            Some(collation) => sorted_columns(collation, &columns)?,
+            Some(collation) => sorted_columns(collation, columns)?,
             None => Vec::new(),
         };
         if design.unicode && !sorted.is_empty() {
@@ -387,7 +425,7 @@ impl Database {
             documents,
             parents,
             incomplete,
-        } = self.selected(notes, &design.selection, &columns, hierarchical, settings)?;
+        } = self.selected(notes, &design, settings)?;
         let missing = |s: &Sorted| incomplete.iter().find(|(column, _)| *column == s.column);
         if let Some((column, error)) = sorted.iter().find_map(missing) {
             let name = &columns[*column].name;
@@ -395,7 +433,7 @@ impl Database {
         }
 
         let mut builder = Builder {
-            columns: &columns,
+            columns,
             sorted: &sorted,
             incomplete: &incomplete,
             locale: &settings.locale,
@@ -411,7 +449,7 @@ impl Database {
         builder.build(&main)?;
         let rows = builder.rows;
         Ok(CalculatedView {
-            columns,
+            columns: design.format.columns,
             hierarchical,
             sortings,
             rows,
@@ -451,7 +489,9 @@ impl Database {
             0 => "$Collation".to_string(),
             n => format!("$Collation{n}"),
         });
+        let title = text("$TITLE");
         Ok(Design {
+            title: title.split('|').map(String::from).collect(),
             trash: flags.contains('l'),
             format,
             selection: Formula::from_compiled(&selection)?,
@@ -476,18 +516,20 @@ impl Database {
     fn selected<'a>(
         &'a self,
         notes: impl Iterator<Item = &'a ResolvedNote>,
-        selection: &Formula,
-        columns: &[ViewColumn],
-        hierarchical: bool,
+        design: &Design,
         settings: &Settings,
     ) -> Result<Selected> {
-        let mut columns = ColumnValues::new(columns, settings)?;
+        let selection = &design.selection;
+        let mut columns = ColumnValues::new(&design.format.columns, settings)?;
         let mut visible = Vec::new();
         let mut values = Vec::new();
         for note in notes {
-            let document = ViewDocument(self.formula_document(note));
+            let document = ViewDocument {
+                document: self.formula_document(note),
+                title: &design.title,
+            };
             // Notes does not show a note without any fields.
-            if document.0.is_empty() {
+            if document.document.is_empty() {
                 continue;
             }
             let result = selection.evaluate(&document, settings);
@@ -499,7 +541,7 @@ impl Database {
 
         let descendants = selection.calls(ALL_DESCENDANTS);
         let responses = descendants || selection.calls(ALL_CHILDREN);
-        let parents = match hierarchical || responses {
+        let parents = match design.format.hierarchical || responses {
             true => self.parents(&visible),
             false => Vec::new(),
         };
@@ -517,8 +559,11 @@ impl Database {
                     if values[child].is_some() {
                         continue;
                     }
-                    let document = self.formula_document(visible[child]);
-                    values[child] = Some(columns.of(&ViewDocument(document)));
+                    let document = ViewDocument {
+                        document: self.formula_document(visible[child]),
+                        title: &design.title,
+                    };
+                    values[child] = Some(columns.of(&document));
                     if descendants {
                         open.push(child);
                     }
@@ -1004,6 +1049,18 @@ mod tests {
 
     fn time(text: &str) -> Value {
         Value::time(Timedate::from_iso8601(text).unwrap())
+    }
+
+    #[test]
+    fn places_of_rows_are_codes() {
+        let code = |code, arguments: &[Value]| placeholder(code, arguments).unwrap();
+        assert_eq!(code("A", &[]), Value::text("\u{7f}A0\u{a0}"));
+        let arguments = [texts(&["none"]), texts(&["ö"])];
+        assert_eq!(
+            code("D", &arguments),
+            Value::text("\u{7f}D2;4=none;1=ö\u{a0}")
+        );
+        assert_eq!(placeholder("A", &[Value::number(1.0)]), None);
     }
 
     /// The rows of a view, as position, note ID and values. The documents get

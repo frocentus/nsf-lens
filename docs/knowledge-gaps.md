@@ -92,9 +92,11 @@ These functions are missing. What the existing ones refuse is listed under
 - Run the formulas of buttons, and those that hide fields and paragraphs of forms.
 - Functions that need the client, the server or other documents, such as `@DbLookup`, `@Prompt`, `@Command`,
   `@Environment` or `@UserRoles`. Programs that use the library can supply them (`FormulaDocument`).
-- Other functions without a calculation: `@Abstract`, `@Certificate`, `@DocLength`, `@GetProfileField`, `@Password`,
-  `@Version`, the ones for the hierarchy and position in a view (`@AllDescendants`, `@DocLevel`), and some parts of `@Name`
-  such as `[ToField]`. The library reports each function that it does not support.
+- Other functions without a calculation: `@Abstract`, `@Certificate`, `@Password`, `@Unique` without arguments, and those
+  about the hierarchy in a view (`@AllDescendants`, `@DocLevel`) outside of view columns. The library reports each function
+  that it does not support.
+- In columns, functions about the place of a row, such as `@DocNumber` and `@DocChildren`, have the code that Notes stores
+  ([format](format-notes.md#rows-of-a-view)). It is not replaced by the number when rows are printed.
 - Show old Notes bitmaps, tab stops, gradients and shadows in the HTML pages.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.
 - Compress attachments; remove attachments from MIME documents.

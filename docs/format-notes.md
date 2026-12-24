@@ -23,8 +23,9 @@ All values are little-endian. `+N` is an offset within the structure being descr
   `u32` (`trailer`) is 0 in all readable databases examined.
 - Further fields (file offsets): `0x0A` database ID, which is the creation time; `0x90` that time plus 30 days in new
   databases; `0xB4` replica ID, `0xBE` (`u16`) cutoff interval of the replication in days (90); `0xC8` title as LMBCS, in
-  an area of 128 bytes; `0x1AC` and `0x1B8` the RRV IDs of the tables of the two indexes; `0x208` time of the last check
-  for damage; `0x2EC` write count of the newest superblock.
+  an area of 128 bytes, followed by the categories and the names of the templates, each after a line break; `0x1AC` and
+  `0x1B8` the RRV IDs of the tables of the two indexes; `0x208` time of the last check for damage; `0x2EC` write count of
+  the newest superblock.
 - Default elements (file offsets, `u32` note IDs): `0x148` + 4 × the number of the bit of the note class: `0x14C` "about"
   document, `0x150` form, `0x154` view, `0x158` icon, `0x15C` design collection, `0x160` access control list, `0x168`
   help. `0xAC` and `0x342` hold the newest modification time of a design element, `0x1C4` the ID of a list of user names.
@@ -268,6 +269,10 @@ Extendible hashing in pages of 4096 bytes.
   `size` decides which header it is, not the slot length (slots can contain padding).
 - Times in the header: last change +42, last access +64, and +72 when the note came into this file. The creation is not
   there: Notes takes it from the field `$Created`, or else from the second half of the universal ID.
+- Status +38 (`u16`): `0x0001` deleted, `0x0010` shortened, `0x0040` in no view, `0x8000` in the trash. When Notes shortens a
+  document, it leaves out attachments and large rich text, and the field `$DocBytesTruncated` has the missing size.
+- Profile documents have the field `$Name` with `$profile_`, the length of the name in bytes as three digits, the name,
+  `_` and the user, in lower case: `$profile_004prof_cn=anna berg/o=acme`.
 - A descriptor (8 bytes): `name_id: u16`, `type_flags: u16`, `value_size: u16`, then the two bytes
   described above. The flag bits: `ITEM_SEAL=0x0002`, `ITEM_SUMMARY=0x0004`,
   `ITEM_NO_TYPE_WORD=0x0008`, `ITEM_PLACEHOLDER=0x0100`.
@@ -545,6 +550,18 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
 **Column values.** A field with the name of the column takes precedence over the formula of the column. A formula can use the
 columns to its left by name, but not the variables of other formulas.
 
+- `@GetProfileField` returns an empty text, and `@Responses` 0. `@ViewTitle` returns the name of the view and its aliases.
+- Functions about the place of the row return a code that Notes replaces when it shows the row: `7F`, a letter, the number
+  of arguments, for each argument `;`, its length, `=` and its text, and at the end a protected space.
+
+| Code | Function | Code | Function |
+|---|---|---|---|
+| `A` | `@DocNumber` | `G` | `@IsExpandable` |
+| `B` | `@DocSiblings` | `H` | `@DocLevel` |
+| `C` | `@DocChildren` | `I` | `@IsCategory` |
+| `D` | `@DocDescendants` | `J` | `@DocParentNumber` |
+| `$` | `@WhichFolders` | | |
+
 **Totals** count the first element of a list. A text counts if all of it is a number in the regional settings, and other
 values are 0. The average per document counts only documents with a number. A document in several categories counts in each.
 
@@ -637,6 +654,12 @@ permuted operators such as `*+` have the priority of the plain ones, `**` and `*
 - `SELECT @Error` selects all documents, and `@Error` hides a paragraph. Other errors, such as that of `"a"+1`, do not.
 - Universal IDs, rich text and objects can only be compared with their own kind. `!=` is then always true.
 - Permuted comparisons (`*=`) of times do not compare each with each, but pair by pair, for the elements on the left.
+- `@Author` returns the first field of the type Authors that is not empty, or else `From`, or else `$UpdatedBy`, as
+  abbreviated names.
+- `@DocLength` is the size of all values, with two bytes each for the type, and of the attached files.
+- `@Keywords` looks for whole words between `? . , ! ; : [ ] { } < > ( )` and spaces. With other separators as third
+  argument, it does not find a word at the start of the text. An empty third argument finds parts of words, too.
+- `@Version` is `505` in Notes 14.5.1, and `@Platform` is `Windows/64`.
 - `@Adjust` adds days, hours, minutes and seconds first, and then years and months. If the month is too short, the result is
   its last day.
 - Days before 14 September 1752 are in the Julian calendar.

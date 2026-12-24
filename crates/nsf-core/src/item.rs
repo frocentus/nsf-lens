@@ -16,6 +16,8 @@ pub const ITEM_SEAL: u16 = 0x0002;
 /// The value, or the object it points to, is encrypted. Not in the C API;
 /// observed on every item that Notes sealed and on no other.
 pub const ITEM_SEALED: u16 = 0x0010;
+/// A field of the type Authors.
+pub(crate) const ITEM_AUTHORS: u16 = 0x0020;
 /// The value is bare data of the UNK-declared kind instead of carrying a type word.
 pub const ITEM_NO_TYPE_WORD: u16 = 0x0008;
 pub const ITEM_PLACEHOLDER: u16 = 0x0100;

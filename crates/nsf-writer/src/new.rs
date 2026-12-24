@@ -444,4 +444,39 @@ mod tests {
         let db = Database::open(&image).unwrap();
         assert_eq!(db.enumerate_notes().unwrap().notes.len(), 300);
     }
+
+    #[test]
+    fn formulas_know_database_and_document() {
+        use nsf_core::{Formula, Locale, Settings};
+        let image = create_database("Größe", NOTES_TIME).unwrap();
+        let db = Database::open(&image).unwrap();
+        let fields = [
+            ("From", FieldValue::Text("CN=Anna Berg/O=Acme")),
+            ("Number", FieldValue::Number(1.0)),
+        ];
+        let image = create_document(&db, &fields, NOTES_TIME).unwrap().image;
+        let db = Database::open(&image).unwrap();
+        let note = &db.enumerate_notes().unwrap().notes[0];
+        let document = db.formula_document(note);
+        let settings = Settings {
+            locale: Locale::german(),
+            now: NOTES_TIME,
+            user_name: String::new(),
+        };
+        let size: usize = db.note_items(note).iter().map(|i| 2 + i.data().len()).sum();
+        let id = db.replica_id().unwrap();
+        for (formula, result) in [
+            ("@DbTitle", "Größe"),
+            ("@ReplicaID", &id),
+            ("@Author", "Anna Berg/Acme"),
+            ("@Text(@DocLength)", &size.to_string()),
+            ("@Text(@IsDocTruncated)", "0"),
+            ("@GetProfileField(\"Settings\"; \"Color\")", ""),
+        ] {
+            let parsed = Formula::parse(formula, &settings.locale).unwrap();
+            let value = parsed.evaluate(&document, &settings).unwrap().value;
+            assert_eq!(value, nsf_core::Value::text(result), "{formula}");
+        }
+        assert_eq!(id.len(), 17);
+    }
 }

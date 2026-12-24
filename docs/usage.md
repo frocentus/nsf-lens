@@ -386,7 +386,7 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have, nor for views with a
   partial hierarchy of responses. The program cannot update them.
 - **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, columns with unique keys, a
-  partial hierarchy, and functions such as `@Version` or `@DbLookup` are reported as not supported. A view can have up to
+  partial hierarchy, and functions such as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up to
   4,000,000 rows.
 - **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views,
   HTML pages and by the library. Whoever can read the file therefore also sees documents with reader fields.

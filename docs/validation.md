@@ -46,10 +46,12 @@ The databases are not part of the repository. This page only contains counts.
 | rows of 380 calculated views, with position and note ID | 392,429 of 392,429 |
 | column values and totals in these rows | 1,761,510 of 1,761,513 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
-| results of formulas (`NSFComputeEvaluate`) | 23,156 of 23,361 |
+| results of formulas (`NSFComputeEvaluate`) | 23,190 of 23,361 |
 | date constants in formulas, in German notation, valid and invalid ones | 2,940 of 2,940 |
 | `@Name` with 93 unusual names | 1,003 of 1,028 |
 | functions about a document, for 179 documents | 5,419 of 5,545 |
+| `@Author`, `@DocLength`, `@ModifiedInThisFile`, `@DbTitle`, `@ViewTitle` and others as columns, for 291 documents | 5,820 of 5,820 |
+| `@Keywords` | 119 of 119 |
 | column values calculated from the formulas of views | 176,916 of 177,285 |
 
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
@@ -79,12 +81,15 @@ The databases are not part of the repository. This page only contains counts.
   several sortings, documents in several categories and no documents at all. The rows of Notes were read with
   `NIFReadEntries` in copies. The columns that Notes adds itself were not compared, nor
   those with a constant, for which Notes returns no value.
-- Of the formulas with another result, 144 contain a function that is not supported, and 61 give another value. Of these, 35 are numbers from 10<sup>15</sup> on and most others sort equal elements. Not one of
-  the formulas with extreme numbers (68,000) led to a crash.
+- Of the formulas with another result, 110 contain a function that is not supported, and 61 give another value. Of these,
+  35 are numbers from 10<sup>15</sup> on and most others sort equal elements. Not one of the formulas with extreme numbers
+  (68,000) led to a crash.
 - The 126 differences in functions about a document are from mails, which Notes converts when it opens them: it then has other
   attachments and items.
 - The calculated column values are those of views that were up to date. In the 369 other cases, the column shows several
-  values as separate entries, and the stored value is one of those calculated. 668 values more need `@Version`.
+  values as separate entries, and the stored value is one of those calculated.
+- Profile fields, the codes for the place of a row, and documents that Notes had shortened (`OPEN_ABSTRACT`) were compared in
+  a database made for it.
 - Of the calculated views, most are from test databases with all kinds of sorting, categories, lists, responses and totals.
   The others are all views of 9 real databases that Notes had just built, except those listed under
   [knowledge gaps](knowledge-gaps.md#not-implemented). The largest one has 150,144 rows. The 3 other values are
@@ -293,7 +298,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 225 tests pass, `clippy` has no warnings.
+- 227 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
