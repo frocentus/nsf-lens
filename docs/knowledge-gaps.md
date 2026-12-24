@@ -25,7 +25,7 @@ This page lists what is not known about the format, what was not checked, and wh
 | Header of an attachment object | the values for uncompressed files and for LZ1 | the meaning of most fields | files are never compressed with Huffman |
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
-| Objects of views (`$Collection`, `$ViewContainer`) | rows, columns, sortings, totals, times, checksum and pages | some fields; how Notes changes single rows | an index can be read and written as a whole; the writer does not create or copy one |
+| Objects of views (`$Collection`, `$ViewContainer`) | rows, columns, sortings, totals, times, checksum and pages | some fields with the same value everywhere; how Notes changes single rows | an index is always written as a whole; Notes accepts that |
 | Index of a view in version `0x0072` (seen in `AgentRunner.nsf` and `defaultdesigns.ntf`) | trees start with `EE BB`; positions in `$Collection` differ | the layout of the nodes | reported as not supported |
 | Objects of folders (`$FolderObject`, `$FolderIDTable`) | their types | their contents | not copied; Notes creates them |
 
@@ -85,8 +85,7 @@ These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
 - Decrypt contents; change encrypted documents and signed fields.
-- Create the first index of a view, or a new one after its design was changed. Notes does this when it opens the view.
-- Update the index of a view with unique keys, or with a partial hierarchy in which parents are missing.
+- Write the index of a view with unique keys, or with a partial hierarchy in which parents are missing.
 - Calculate views with Unicode sorting (`$CollationType` `@UCA`), and views of documents that are in no folder with a partial
   hierarchy if parents are missing. It is not known whether private folders of other users count for such views.
 - Calculate views with unique keys that have responses in a hierarchy or documents with several keys. Notes shows other

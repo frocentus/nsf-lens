@@ -3,24 +3,28 @@
 //! An index consists of pages with B-trees, a table that says where the pages
 //! are, and an object with the state of the index. All trees are built anew from
 //! the calculated contents of the view. The pages keep their places as far as
-//! possible. Everything that comes from the design of the view stays as Notes
-//! wrote it, which is why there must be an index already.
+//! possible. If there is no index for the current design of the view, an empty
+//! one is stored first and then filled.
 //!
 //! See `docs/format-notes.md` for the layout.
 
 use std::collections::{HashMap, HashSet};
 
 use nsf_core::{
-    Database, Error, IndexDocument, IndexGroup, IndexRow, IndexSorting, IndexValues, Result,
-    Settings, Timedate, ViewContents, ViewIndex, ViewValue,
+    Database, Error, FieldKind, IndexDocument, IndexGroup, IndexRow, IndexSorting, IndexValues,
+    NoteClass, ResolvedNote, Result, Settings, Timedate, ViewContents, ViewIndex, ViewValue,
+    ITEM_SUMMARY,
 };
 
+use crate::attach::put_object;
 use crate::edit::{
-    advance_time, check_version, damaged, find_note, put_time, put_u16, put_u32, u16_of, u32_of,
-    with_zone, Image, HEADER_DOCUMENT_TIME,
+    advance_time, check_version, damaged, find_note, put_time, put_u16, put_u32, store, u16_of,
+    u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::view_pages;
+use crate::names::type_word;
 use crate::pages::PAGE;
+use crate::record::Record;
 
 const PAGE_SIZE: usize = 0x2000;
 const VALUE_PAGE_SIZE: usize = 0x8000;
@@ -62,10 +66,14 @@ const MAX_CATEGORIES: u32 = 0x00FF_FFFF / 4;
 const MASKED_COLUMNS: usize = 24;
 
 /// Offsets in the object of `$Collection`.
+const SORTINGS: usize = 0x7B;
 const SORTINGS_SIZE: usize = 0x7D;
 const FORMULA_SIZE: usize = 0x7F;
 const TOTALS_SIZE: usize = 0x81;
 const ID_TABLE_SIZE: usize = 0x87;
+/// Position of the names of the columns in the formula, then the class of the
+/// notes that the view shows.
+const NAMES: usize = 0x8B;
 const LAST_CATEGORY: usize = 0x8F;
 const NOTE_ID_SLOT: usize = 0x93;
 const RESPONSE_SLOT: usize = 0x97;
@@ -78,9 +86,18 @@ const DAYS: u32 = 45;
 const FLAGS: usize = 0x77;
 const HAS_CHECKSUM: u8 = 0x40;
 const CHECKSUM: usize = 0x103;
+const OPTIONS: usize = 0x119;
+/// The view has a document that is a conflict.
+const HAS_CONFLICT: u8 = 0x01;
 const VIEW_CHANGED: usize = 0x11B;
+/// The sum of all bytes of the formula of the view.
+const SELECTION_SUM: usize = 0x12B;
 const FORMULA: usize = 0x153;
+/// A table of note IDs without entries.
+const EMPTY_TABLE: [u8; 18] = [4, 0, 0, 0, 0, 0, 0, 0, 0x41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const OBJECT_HEADER: usize = 0x73;
+const OBJECT_TYPE: usize = 0x63;
+const STATE_HEAD: [u8; 11] = [0x1B, 0, 0, 0, 0, 0, 8, 0, 0, 0, 4];
 /// Such objects grow in steps of this size.
 const COLLECTION_STEP: usize = 0x400;
 
@@ -89,6 +106,21 @@ const TABLE_COUNT: usize = 0x10B;
 const TABLE_CAPACITY: usize = 0x10F;
 const TABLE_ENTRIES: usize = 0x113;
 const TABLE_ENTRY: usize = 12;
+const TABLE_HEAD: [u8; 11] = [0x1B, 0, 0, 0, 0, 0, 8, 0, 0, 0, 10];
+/// Values that are the same in all tables.
+const TABLE_CONSTANTS: usize = 0x93;
+const TABLE_VALUES: [u8; 13] = [0xDE, 0xFA, 0x10, 0, 0, 0x20, 0, 0x20, 1, 0, 0, 0, 1];
+const FIRST_CAPACITY: usize = 8;
+
+const COLLECTION: &str = "$Collection";
+const CONTAINER: &str = "$ViewContainer";
+/// The column that Notes adds to those of the formula.
+const ADDED: &[u8] = b"$C1$";
+const HEADER_REPLICA_ID: usize = 0xB4;
+const HEADER_TEMPLATE_TIME: usize = 0xC0;
+/// Flags in the design of a view.
+const NOT_HIERARCHICAL: u8 = 0x02;
+const PARTIAL: u8 = 0x20;
 /// How many entries a new table has more than it needs.
 const TABLE_STEP: usize = 16;
 
@@ -100,15 +132,16 @@ fn refuse(detail: impl Into<String>) -> Error {
 }
 
 /// Bring the stored index of a view up to date, as Notes does when it opens or
-/// refreshes the view. `updated` is the time of the update.
+/// refreshes the view. If the view has no index yet, or one for another version
+/// of its design, a new one is created. `updated` is the time of the update.
 ///
 /// The columns and the selection are calculated with `settings`. Neither the
-/// view note nor any document changes.
+/// design of the view nor any document changes.
 ///
-/// Returns an error, and never a partial result, if the view has no index yet,
-/// if its design was changed after the index was built (Notes builds it anew
-/// then), and for everything that [`Database::calculate_index`] cannot
-/// calculate, such as folders. Only ODS 55 is supported.
+/// Returns an error, and never a partial result, for everything that
+/// [`Database::calculate_index`] cannot calculate, such as folders, and for
+/// views that show responses in a hierarchy without their parents. Only ODS 55
+/// is supported.
 pub fn update_view_index(
     db: &Database,
     view: u32,
@@ -117,6 +150,10 @@ pub fn update_view_index(
 ) -> Result<Vec<u8>> {
     check_version(db, "view index")?;
     let note = find_note(db, view, "$Collection")?;
+    if !fits_design(db, &note)? {
+        let image = add_empty_index(db, &note)?;
+        return update_view_index(&Database::open(&image)?, view, settings, updated);
+    }
     let index = db.view_index(&note)?;
     let index = index.ok_or_else(|| refuse("the view has none yet"))?;
     let contents = db.calculate_index(&note, settings)?;
@@ -124,24 +161,11 @@ pub fn update_view_index(
         return Err(refuse("the design has other sortings"));
     }
 
-    let names = db.bucket_descriptor_block()?;
-    let items = db.note_items(&note);
-    let object = |name: &str| {
-        let names = names.as_ref()?;
-        let item = items.iter().find(|i| names.name(i.name_id) == Some(name))?;
-        let id = item.data().get(2..6)?;
-        Some(u32_of(id, 0))
-    };
-    let objects = object("$Collection").zip(object("$ViewContainer"));
+    let objects = objects(db, &note)?;
     let (collection, container) = objects.ok_or_else(|| refuse("the view has none yet"))?;
-
     let mut image = Image::new(db, None)?;
     let state = Object::find(&mut image, collection)?;
     let table = Object::find(&mut image, container)?;
-    let view_changed = Timedate::from_bytes(state.part(&image, VIEW_CHANGED, 8)?)?;
-    if view_changed.sort_key() != note.header.modification_time.sort_key() {
-        return Err(refuse("the design was changed after the index was built"));
-    }
     let slots = state.part(&image, NOTE_ID_SLOT, 8)?;
     let sortings = contents.sortings.len() as u32;
     let expected = [2 * sortings + 2, 2 * sortings].map(|slot| slot << 24);
@@ -161,6 +185,254 @@ pub fn update_view_index(
     let updated = std::cmp::max_by_key(updated, newest, Timedate::sort_key);
     store_state(&mut image, state, &contents, last_category, updated)?;
     image.finish()
+}
+
+/// The contents of an item.
+fn item(db: &Database, note: &ResolvedNote, name: &str) -> Result<Option<Vec<u8>>> {
+    let names = db.bucket_descriptor_block()?;
+    let is_wanted = |id| Some(names.as_ref()?.name(id)?.eq_ignore_ascii_case(name));
+    let items = db.note_items(note);
+    let item = items.iter().find(|i| is_wanted(i.name_id) == Some(true));
+    Ok(item.map(|i| i.data().to_vec()))
+}
+
+/// The IDs of the two objects of the index. `None` if the view has no index.
+fn objects(db: &Database, note: &ResolvedNote) -> Result<Option<(u32, u32)>> {
+    let object = |name| -> Result<Option<u32>> {
+        let descriptor = item(db, note, name)?;
+        let id = descriptor.and_then(|d| d.get(2..6).map(|id| u32_of(id, 0)));
+        Ok(id.filter(|id| *id != 0))
+    };
+    Ok(object(COLLECTION)?.zip(object(CONTAINER)?))
+}
+
+/// Has the view an index that was built for its current design?
+fn fits_design(db: &Database, note: &ResolvedNote) -> Result<bool> {
+    let Some((collection, _)) = objects(db, note)? else {
+        return Ok(false);
+    };
+    let state = db.object_record(collection);
+    let changed = state.and_then(|s| s.get(VIEW_CHANGED..VIEW_CHANGED + 8));
+    let changed = changed.ok_or_else(|| refuse("its object cannot be read"))?;
+    let changed = Timedate::from_bytes(changed)?;
+    Ok(changed.sort_key() == note.header.modification_time.sort_key())
+}
+
+/// Gives the view an index without rows for its current design.
+fn add_empty_index(db: &Database, note: &ResolvedNote) -> Result<Vec<u8>> {
+    let state = empty_state(db, note)?;
+    let mut image = Image::new(db, None)?;
+    if let Some((collection, _)) = objects(db, note)? {
+        // The version, before anything is replaced.
+        db.view_index(note)?;
+        Object::find(&mut image, collection)?.store(&mut image, state)?;
+        return image.finish();
+    }
+
+    let collection = put_object(&mut image, &state, &[])?;
+    let mut table = vec![0; TABLE_ENTRIES + FIRST_CAPACITY * TABLE_ENTRY];
+    let size = table.len() as u32;
+    table[..TABLE_HEAD.len()].copy_from_slice(&TABLE_HEAD);
+    table[OBJECT_TYPE..OBJECT_TYPE + 2].copy_from_slice(&[4, 0xC0]);
+    table[TABLE_CONSTANTS..][..TABLE_VALUES.len()].copy_from_slice(&TABLE_VALUES);
+    table[0x81] = 2;
+    for (at, value) in [
+        (2, size),
+        (TABLE_COUNT, 2),
+        (TABLE_CAPACITY, FIRST_CAPACITY as u32),
+    ] {
+        put_u32(&mut table, at, value);
+    }
+    for (number, size) in [PAGE_SIZE, VALUE_PAGE_SIZE].into_iter().enumerate() {
+        let start = image.allocate(size)?;
+        image.bytes[start..start + PAGE_HEADER].fill(0);
+        put_u32(&mut image.bytes, start, 0xFF00_0000 | number as u32);
+        put_u16(&mut image.bytes, start + 4, size, "page")?;
+        let entry = TABLE_ENTRIES + TABLE_ENTRY * number;
+        put_u32(&mut table, entry, (start / PAGE) as u32);
+    }
+    let container = put_object(&mut image, &table, &[])?;
+
+    let mut record = Record::read(db, note, COLLECTION)?;
+    record.take_items(&[COLLECTION, CONTAINER]);
+    let kind = FieldKind::Object;
+    let names = image.typed_name_numbers(&[COLLECTION, CONTAINER].map(|n| (n, type_word(kind))))?;
+    let objects = [([1, 0], collection), ([4, 0xC0], container)];
+    for ((number, _), (kind_of_object, id)) in names.into_iter().zip(objects) {
+        let value = [
+            &type_word(kind).to_le_bytes()[..],
+            &kind_of_object,
+            &id.to_le_bytes(),
+        ];
+        record
+            .add_raw(number, ITEM_SUMMARY, 0, 1, value.concat())
+            .ok_or_else(|| refuse("the view note is too large"))?;
+    }
+    record.mark_changed();
+    store(image, note, record)
+}
+
+/// The object that describes an index without rows.
+fn empty_state(db: &Database, note: &ResolvedNote) -> Result<Vec<u8>> {
+    let incomplete = || refuse("the view has no complete design");
+    let format = item(db, note, "$ViewFormat")?.ok_or_else(incomplete)?;
+    let head = format.get(..10).ok_or_else(incomplete)?;
+    if head[8] & PARTIAL != 0 {
+        return Err(refuse("it shows responses without their parents"));
+    }
+    let hierarchical = head[6] & NOT_HIERARCHICAL == 0;
+    let mut totals = Vec::new();
+    for column in 0..u16_of(head, 2) {
+        let kind = format.get(10 + 32 * column + 18);
+        totals.extend([kind.ok_or_else(incomplete)? >> 2 & 0x0F, 0]);
+    }
+    if totals.iter().all(|kind| *kind == 0) {
+        totals.clear();
+    }
+
+    let selection = item(db, note, "$Formula")?.ok_or_else(incomplete)?;
+    let (formula, names) = index_formula(&selection)?;
+    let mut collations = Vec::new();
+    loop {
+        let name = match collations.len() {
+            0 => "$Collation".to_string(),
+            n => format!("$Collation{n}"),
+        };
+        match item(db, note, &name)? {
+            Some(collation) => collations.push(collation),
+            None => break,
+        }
+    }
+    let count = collations.len().max(1);
+    let sortings = index_sortings(&collations)?;
+    let flags = item(db, note, "$Flags")?.unwrap_or_default();
+
+    let mut state = vec![0; FORMULA];
+    state[..STATE_HEAD.len()].copy_from_slice(&STATE_HEAD);
+    state[OBJECT_TYPE] = 1;
+    state[OBJECT_HEADER..OBJECT_HEADER + 4].copy_from_slice(&[0xCC, 0xCC, 0x72, 0x03]);
+    if flags.contains(&b'a') {
+        state[FLAGS] |= 0x20; // documents that are in no folder
+    }
+    state[FLAGS + 1] = if flags.contains(&b'l') { 0x48 } else { 0x40 };
+    for (at, value) in [
+        (SORTINGS, count),
+        (SORTINGS_SIZE, sortings.len()),
+        (FORMULA_SIZE, formula.len()),
+        (TOTALS_SIZE, totals.len()),
+        (ID_TABLE_SIZE, EMPTY_TABLE.len()),
+        (NAMES, names + 4),
+        (NAMES + 2, usize::from(NoteClass::DOCUMENT)),
+    ] {
+        put_u16(&mut state, at, value, "design")?;
+    }
+    put_u32(&mut state, NOTE_ID_SLOT, (2 * count as u32 + 2) << 24);
+    put_u32(&mut state, RESPONSE_SLOT, (2 * count as u32) << 24);
+    for (at, header) in [(0xAF, HEADER_REPLICA_ID), (0xBB, HEADER_TEMPLATE_TIME)] {
+        state[at..at + 8].copy_from_slice(&db.bytes()[header..header + 8]);
+    }
+    state[0xB7..0xB9].fill(0xFF);
+    state[0xC7..0xC9].copy_from_slice(&[0x2F, 0x03]);
+    state[0xCF..0xD1].copy_from_slice(b"en");
+    state[0x107] = 1;
+    state[0x117] = 0x0F;
+    state[OPTIONS] = if hierarchical { 0x32 } else { 0x22 };
+    let changed = note.header.modification_time;
+    put_time(&mut state, VIEW_CHANGED, changed);
+    let sum = selection.iter().map(|b| u32::from(*b)).sum();
+    put_u32(&mut state, SELECTION_SUM, sum);
+
+    state.extend(formula);
+    state.extend(sortings);
+    state.extend(totals);
+    state.extend(EMPTY_TABLE);
+    state.resize(state.len().max(OBJECT_HEADER + COLLECTION_STEP), 0);
+    let size = state.len() as u32;
+    put_u32(&mut state, 2, size);
+    Ok(state)
+}
+
+/// The formula of the view with one more stored column, `$C1$`, and the
+/// position of the part with the names of the columns.
+fn index_formula(selection: &[u8]) -> Result<(Vec<u8>, usize)> {
+    let unknown = || refuse("the formula of the view has an unknown layout");
+    let word = |at: usize| {
+        let bytes = selection.get(at..at + 2);
+        bytes.map(|b| u16_of(b, 0)).ok_or_else(unknown)
+    };
+    let mut at = 2;
+    while word(at)? != 5 {
+        at += word(at + 2)?.max(4);
+    }
+    let end = at + word(at + 2)?;
+    let count = word(at + 6)?;
+    let sizes = at + 8..at + 8 + 2 * count;
+    let mut text = 0;
+    for size in sizes.clone().step_by(2) {
+        text += word(size)?;
+    }
+    let text = sizes.end..sizes.end + text;
+    if word(0)? != selection.len() || text.end > end || end > selection.len() {
+        return Err(unknown());
+    }
+
+    let mut names = ((count + 1) as u16).to_le_bytes().to_vec();
+    names.extend(&selection[sizes]);
+    names.extend([ADDED.len() as u8, 0]);
+    names.extend(&selection[text]);
+    names.extend(ADDED);
+    let used = names.len() + 2;
+    names.resize(names.len().next_multiple_of(2), 0);
+    let mut formula = selection[..at].to_vec();
+    formula.extend([5, 0, 0, 0, 0, 0]);
+    put_u16(
+        &mut formula,
+        at + 2,
+        names.len() + 6,
+        "names of the columns",
+    )?;
+    put_u16(&mut formula, at + 4, used, "names of the columns")?;
+    formula.extend(names);
+    formula.extend(&selection[end..]);
+    let size = formula.len();
+    put_u16(&mut formula, 0, size, "formula")?;
+    Ok((formula, at))
+}
+
+/// The sortings of the view: first the size and the tree of each, then their
+/// contents, whose columns have one more byte each than in the view.
+fn index_sortings(collations: &[Vec<u8>]) -> Result<Vec<u8>> {
+    const HEAD: usize = 6;
+    const COLUMN: usize = 7;
+    let (mut sizes, mut contents) = (Vec::new(), Vec::new());
+    for collation in collations {
+        let unknown = || refuse("a sorting has an unknown layout");
+        let head = collation.get(..HEAD).ok_or_else(unknown)?;
+        let names = HEAD + COLUMN * u16_of(head, 2);
+        let columns = collation.get(HEAD..names).ok_or_else(unknown)?;
+        let start = contents.len();
+        contents.extend(head);
+        for column in columns.chunks(COLUMN) {
+            contents.extend(&column[..3]);
+            contents.push(0);
+            contents.extend(&column[3..]);
+        }
+        contents.extend(&collation[names..]);
+        sizes.push(contents.len() - start);
+    }
+    if sizes.is_empty() {
+        sizes.push(0);
+    }
+    let mut all = Vec::new();
+    for (number, size) in sizes.into_iter().enumerate() {
+        let mut entry = [0; 16];
+        put_u16(&mut entry, 0, size, "sorting")?;
+        entry[2] = 1;
+        put_u32(&mut entry, 4, (2 * number as u32) << 24);
+        all.extend(entry);
+    }
+    all.extend(contents);
+    Ok(all)
 }
 
 /// An object with its own pages in the file.
@@ -1007,7 +1279,7 @@ fn store_state(
     let start = FORMULA + sizes.iter().sum::<usize>();
     let old_table = u16_of(head, ID_TABLE_SIZE);
     let old = state.part(image, start, old_table)?;
-    if old.get(..4) != Some(&[4, 0, 0, 0]) {
+    if old.get(..4) != Some(&EMPTY_TABLE[..4]) {
         return Err(refuse("its table of note IDs has an unknown layout"));
     }
 
@@ -1038,6 +1310,8 @@ fn store_state(
     let mut new = state.part(image, 0, start)?.to_vec();
     put_u16(&mut new, ID_TABLE_SIZE, table.len(), "table of note IDs")?;
     put_u32(&mut new, LAST_CATEGORY, last_category);
+    let has_conflict = contents.documents.iter().any(|d| d.conflict.is_some());
+    new[OPTIONS] = new[OPTIONS] & !HAS_CONFLICT | u8::from(has_conflict);
     for at in UPDATED {
         put_time(&mut new, at, updated);
     }
@@ -1064,13 +1338,10 @@ fn store_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attach::{object_header, put_object};
     use crate::create::take_data_id;
     use crate::index::IdIndex;
-    use crate::names::type_word;
-    use crate::record::Record;
     use crate::{create_database, create_document, create_response, delete_document, FieldValue};
-    use nsf_core::{FieldKind, Locale, NoteClass, ResolvedNote, ViewEntry, ViewRow, ITEM_SUMMARY};
+    use nsf_core::{Locale, ViewEntry, ViewRow};
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -1080,8 +1351,6 @@ mod tests {
         inner_0: 6_100_000,
         inner_1: 2_470_000,
     };
-
-    const SORTINGS: usize = 0x7B;
 
     /// A column of the test view: its field, and flags and type of its sorting.
     type Column = (&'static str, Option<(u8, u8)>);
@@ -1148,7 +1417,7 @@ mod tests {
         database_with(columns, hierarchical, &[])
     }
 
-    /// A database with a view of all documents and its index, which is empty.
+    /// A database with a view of all documents, which has no index yet.
     /// `second` is a further sorting.
     fn database_with(columns: &[Column], hierarchical: bool, second: &[Column]) -> (Vec<u8>, u32) {
         let raw = create_database("Views", TIME).unwrap();
@@ -1158,7 +1427,6 @@ mod tests {
         let mut names: Vec<&str> = columns.iter().map(|c| c.0).collect();
         names.push("$Conflict");
         names.extend(hierarchical.then_some("$REF"));
-        names.push("$C1$");
         let mut part = (names.len() as u16).to_le_bytes().to_vec();
         for name in &names {
             part.extend((name.len() as u16).to_le_bytes());
@@ -1170,39 +1438,6 @@ mod tests {
         let size = formula.len() as u8;
         let formula = [&[size], &formula[1..]].concat();
 
-        let mut state = object_header(NoteClass::VIEW, 0).to_vec();
-        state.resize(FORMULA, 0);
-        state[OBJECT_HEADER..OBJECT_HEADER + 4].copy_from_slice(&[0xCC, 0xCC, 0x72, 3]);
-        let sortings = if second.is_empty() { 1 } else { 2 };
-        state[SORTINGS] = sortings;
-        state[FORMULA_SIZE] = formula.len() as u8;
-        state[ID_TABLE_SIZE] = 18;
-        state[NOTE_ID_SLOT + 3] = 2 * sortings + 2;
-        state[RESPONSE_SLOT + 3] = 2 * sortings;
-        put_time(&mut state, VIEW_CHANGED, TIME);
-        state.extend(&formula);
-        state.extend([4, 0, 0, 0, 0, 0, 0, 0, 0x41, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        state.resize(OBJECT_HEADER + COLLECTION_STEP, 0);
-        let size = state.len() as u32;
-        put_u32(&mut state, 2, size);
-        let state = put_object(&mut image, &state, &[]).unwrap();
-
-        let mut table = vec![0; TABLE_ENTRIES + 4 * TABLE_ENTRY];
-        let size = table.len() as u32;
-        table[0] = 0x1B;
-        for (at, value) in [(2, size), (TABLE_COUNT, 2), (TABLE_CAPACITY, 4)] {
-            put_u32(&mut table, at, value);
-        }
-        for (number, size) in [PAGE_SIZE, VALUE_PAGE_SIZE].into_iter().enumerate() {
-            let at = image.allocate(size).unwrap();
-            put_u32(&mut image.bytes, at, 0xFF00_0000 | number as u32);
-            put_u32(&mut image.bytes, at + 4, size as u32);
-            let entry = TABLE_ENTRIES + TABLE_ENTRY * number;
-            put_u32(&mut table, entry, (at / PAGE) as u32);
-        }
-        let table = put_object(&mut image, &table, &[]).unwrap();
-
-        let object = |kind: u8, id: u32| [&[kind, 0][..], &id.to_le_bytes()].concat();
         let mut items = vec![
             ("$TITLE", FieldKind::Text, b"Alle".to_vec()),
             ("$FormulaClass", FieldKind::Text, b"1".to_vec()),
@@ -1213,8 +1448,6 @@ mod tests {
                 view_format(columns, hierarchical),
             ),
             ("$Collation", FieldKind::Text, collation(columns)),
-            ("$Collection", FieldKind::Object, object(1, state)),
-            ("$ViewContainer", FieldKind::Object, object(4, table)),
         ];
         if !second.is_empty() {
             items.push(("$Collation1", FieldKind::Text, collation(second)));
@@ -1280,6 +1513,12 @@ mod tests {
         db.object_record(id).unwrap().to_vec()
     }
 
+    /// The place of the table with the note IDs in the state of an index.
+    fn id_table(state: &[u8]) -> usize {
+        let sizes = [FORMULA_SIZE, SORTINGS_SIZE, TOTALS_SIZE].map(|at| u16_of(state, at));
+        FORMULA + sizes.iter().sum::<usize>()
+    }
+
     fn add(raw: &[u8], parent: Option<u32>, fields: &[(&str, FieldValue)]) -> (Vec<u8>, u32) {
         let fields = [&[("Form", FieldValue::Text("T"))], fields].concat();
         let db = open(raw);
@@ -1307,8 +1546,12 @@ mod tests {
     #[test]
     fn an_empty_index_gets_all_rows() {
         let (raw, view) = database(&COLUMNS, true);
-        let empty = update(&raw, view);
-        assert_eq!(rows(&empty, view).len(), 1);
+        assert!(open(&raw)
+            .view_index(&note(&open(&raw), view))
+            .unwrap()
+            .is_none());
+        let raw = update(&raw, view);
+        assert_eq!(rows(&raw, view).len(), 1);
 
         let subject = |text| ("Subject", FieldValue::Text(text));
         let cats = ["B", "A\\x"];
@@ -1332,9 +1575,6 @@ mod tests {
         let (raw, second) = add(&raw, None, &fields);
         let (raw, answer) = add(&raw, Some(second), &[subject("re 2")]);
         let (raw, _) = add(&raw, Some(answer), &[subject("re re 2")]);
-        let old = open(&raw);
-        assert!(old.view_index(&note(&old, view)).unwrap().unwrap().outdated);
-
         let raw = update(&raw, view);
         let expected = [
             "1 A|2",
@@ -1364,8 +1604,7 @@ mod tests {
         let raw = update(&raw, view);
         assert_eq!(rows(&raw, view).len(), 8);
         let state = object(&raw, view, "$Collection");
-        let table = FORMULA + usize::from(state[FORMULA_SIZE]);
-        assert_eq!(u16_of(&state, table + 4), 4);
+        assert_eq!(u16_of(&state, id_table(&state) + 4), 4);
     }
 
     #[test]
@@ -1552,6 +1791,84 @@ mod tests {
     }
 
     #[test]
+    fn a_new_index_describes_the_design() {
+        let second = [("Num", Some((1, 0)))];
+        let (raw, view) = database_with(&COLUMNS, true, &second);
+        let before = open(&raw);
+        let state = object(&update(&raw, view), view, "$Collection");
+        let sizes = [FORMULA_SIZE, SORTINGS_SIZE, TOTALS_SIZE].map(|at| u16_of(&state, at));
+        let ends = [sizes[0], sizes[0] + sizes[1], sizes.iter().sum()].map(|n| FORMULA + n);
+        let formula = &state[FORMULA..ends[0]];
+        assert_eq!(formula[..12], [84, 0, 5, 0, 56, 0, 52, 0, 7, 0, 3, 0]);
+        assert_eq!(
+            formula[24..62],
+            *b"CatSubjectNumLong$Conflict$REF$C1$\x04\0\x04\0"
+        );
+        let sortings = &state[ends[0]..ends[1]];
+        assert_eq!(sortings[..8], [32, 0, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(sortings[16..24], [17, 0, 1, 0, 0, 0, 0, 2]);
+        assert_eq!(
+            sortings[32..][..14],
+            [0, 0, 2, 0, 0, 0x44, 0, 0x66, 7, 0, 0, 0, 3, 0]
+        );
+        assert_eq!(state[ends[1]..ends[2]], [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(state[OPTIONS], 0x32);
+
+        // The view note is the same but for the two objects.
+        let after = open(&update(&raw, view));
+        let [before, after] = [&before, &after].map(|db| note(db, view).header);
+        assert_eq!(
+            after.modification_time.sort_key(),
+            before.modification_time.sort_key()
+        );
+        assert_eq!(after.sequence_number, before.sequence_number);
+        assert_eq!(after.number_of_note_items, before.number_of_note_items + 2);
+    }
+
+    #[test]
+    fn a_new_design_gets_a_new_index() {
+        let (raw, view) = database(&COLUMNS, true);
+        let (raw, _) = add(&raw, None, &[("Subject", FieldValue::Text("a"))]);
+        let mut raw = update(&raw, view);
+        let state = object(&raw, view, "$Collection");
+        let place = |raw: &[u8], bytes: &[u8]| {
+            let mut places = raw.windows(bytes.len()).step_by(PAGE);
+            places.position(|w| w == bytes).unwrap() * PAGE
+        };
+        // An index for an older design, with other columns.
+        let at = place(&raw, &state);
+        raw[at + VIEW_CHANGED] ^= 1;
+        raw[at + FORMULA + 26] = b'x';
+        let used = free_pages(&raw);
+        let raw = update(&raw, view);
+        assert_eq!(object(&raw, view, "$Collection"), state);
+        assert_eq!(free_pages(&raw), used);
+        assert_eq!(rows(&raw, view).len(), 3);
+    }
+
+    #[test]
+    fn unknown_designs_are_refused() {
+        let formula = |bytes: &[u8]| index_formula(bytes).is_ok();
+        let good = [
+            &[40, 0, 5, 0, 12, 0, 8, 0, 1, 0, 2, 0, b'A', b'B'][..],
+            SELECTION,
+        ]
+        .concat();
+        assert_eq!(good.len(), 40);
+        assert!(formula(&good));
+        for (at, value) in [(0, 41), (2, 4), (4, 90), (4, 10), (8, 3), (10, 3)] {
+            let mut bad = good.clone();
+            bad[at] = value;
+            assert!(!formula(&bad), "{at} {value}");
+        }
+        assert!((0..good.len()).all(|end| !formula(&good[..end])));
+        let sorting = collation(&COLUMNS);
+        assert!(index_sortings(std::slice::from_ref(&sorting)).is_ok());
+        assert!(index_sortings(&[sorting[..15].to_vec()]).is_err());
+        assert!(index_sortings(&[vec![0; 5]]).is_err());
+    }
+
+    #[test]
     fn what_is_not_understood_is_refused() {
         let (raw, view) = database(&COLUMNS, true);
         let (raw, document) = add(&raw, None, &[("Subject", FieldValue::Text("a"))]);
@@ -1565,14 +1882,14 @@ mod tests {
             places.position(|w| w == object).unwrap() * PAGE
         };
         let (state, table) = (place("$Collection"), place("$ViewContainer"));
-        // Another version, sorting, tree or time of the design, and other pages.
+        let ids = id_table(&raw[state..]);
+        // Another version, sorting or tree, and other pages.
         for at in [
             state + OBJECT_HEADER + 2,
             state + SORTINGS,
             state + NOTE_ID_SLOT + 3,
             state + RESPONSE_SLOT + 3,
-            state + VIEW_CHANGED,
-            state + FORMULA + usize::from(raw[state + FORMULA_SIZE]),
+            state + ids,
             table + TABLE_COUNT,
             table + TABLE_CAPACITY,
         ] {

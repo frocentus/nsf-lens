@@ -181,7 +181,8 @@ cargo run --release -p nsf-writer --example copy_design -- source.nsf new.nsf te
 The result is `source.nsf` with the design of `template.ntf`, which can have an older format. Subforms, shared fields,
 pages, images, outlines, script libraries and the database script are copied too. Elements that others need have to be
 named as well if names are given. Notes builds the index of a view when it is opened, also for documents that were there
-before. In the library, the functions are `design_elements` and `copy_design`.
+before; the writer [can do this too](#update-the-index-of-a-view). In the library, the functions are `design_elements` and
+`copy_design`.
 
 **A scheduled agent that is switched on stays switched on in the copy.** As in Notes, an agent also takes along its
 signature, the log of its last run and the list of documents it has already processed.
@@ -389,11 +390,14 @@ cargo run --release -p nsf-writer --example update_view -- source.nsf new.nsf 14
 ```
 
 A view has an index in the file with its rows. After documents were changed, it is out of date until Notes opens the view.
+A view that was copied or replaced by the writer has no index yet.
 This command calculates the rows and stores them, for one or more views given by their note IDs (`views` shows them).
 Programs that read the stored rows then get the current ones, and Notes does not have to update the index itself. No
 document is changed.
 
-- Notes must have built the index once, and the design of the view must not have changed since then.
+- If there is no index, or one for another version of the design, a new one is created.
+- In a new database, Notes still updates all indexes once: when it lists the views for the first time, it adds notes of its
+  own to the database.
 - The example uses the regional settings of the United States and no user name. This matters for formulas that turn
   numbers or dates into text. In the library function `update_view_index`, both can be chosen.
 
@@ -458,7 +462,7 @@ The writer refuses with an error message what it cannot handle safely.
 - **Replaced design elements:** if several elements of one kind have the same title, they are only replaced together, and
   only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
 - **Copied folders** are empty.
-- **Index of a view:** the first one has to come from Notes. What cannot be calculated (see above) cannot be stored either.
+- **Index of a view:** what cannot be calculated (see above) cannot be stored either.
   Views with unique keys are refused, and so are those with responses in a hierarchy whose parents are missing, if they are
   shown. An index can have up to 65,535 documents.
 

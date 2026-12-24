@@ -455,23 +455,37 @@ object ID 0 means that there is no index. The following applies to version `0x03
 
 | `$Collection` | Meaning |
 |---|---|
-| `0x77` | flags; `0x40`: `0x103` has the checksum |
+| `0x77` | flags; `0x02`: partial hierarchy, `0x04`: folder, `0x08`: unique keys, `0x20`: documents in no folder, `0x40`: `0x103` has the checksum |
+| `0x78` | `40`, or `48` if the view shows the trash |
 | `0x7B` | `u16` number of sortings |
-| `0x7D`, `0x7F`, `0x81` | `u16` sizes of the sortings, of the parts at `0x153`, and of what describes the totals |
+| `0x7D`, `0x7F`, `0x81` | `u16` sizes of the sortings, of the formula at `0x153`, and of the kinds of totals |
 | `0x87` | `u16` size of the ID table |
+| `0x8B` | `u16` position of the part of type 5 in the formula, plus 4 |
+| `0x8D` | `u16` class of the notes from `$FormulaClass` |
 | `0x8F` | `u32` number of the last category |
 | `0x93`, `0x97` | references to the trees by note ID and of the responses |
 | `0x9F`, `0xA7` | time of the last update |
+| `0xAF`, `0xBB` | 8 bytes each from `0xB4` and `0xC0` of the file header |
 | `0xF7` | time after which Notes removes the index if nobody uses it, usually 45 days after the last use |
 | `0x103` | `u32` checksum: sum of all bytes from `0x73` to the end of the ID table, with 0 for this field and the flag |
+| `0x119` | `u16` flags; `0x01`: the view has a document that is a conflict, `0x02`: always set, `0x08`: views of design elements, `0x10`: responses in a hierarchy, `0x20`: view of documents |
 | `0x11B` | time of the last change of the view note, as in its header |
-| `0x153` | `u16` size, then parts with `u16` type and `u16` size. Type 5 has the names of the stored columns: at +6 `u16` count, `u16` sizes, names |
+| `0x12B` | `u32` sum of all bytes of `$Formula` |
+| `0x153` | the formula: `u16` size, then parts with `u16` type and `u16` size. Type 5 has the names of the stored columns: at +6 `u16` count, `u16` sizes, names |
 
 - Notes builds the index anew if the flag is set and the checksum is wrong.
+- The formula is `$Formula` with one more name, `$C1$`, at the end of the part of type 5. Then follow the sortings, the
+  kinds of totals and the ID table. The object has `0x473` bytes and grows in steps of `0x400`.
+- The sortings start with 16 bytes for each: `u16` size, `u16` 1, `u32` reference to its tree, zeros. Then come the contents
+  of `$Collation`, `$Collation1` and so on, with a zero byte after the kind of each entry. The size includes these bytes. A
+  view without `$Collation` has one sorting of size 0 here.
+- The kinds of totals are a `u16` per column of the view, 0 for none. They are missing if no column has a total.
+- With the first index, Notes adds the two items to the view note as summary items and sets bit `0x0002` in its status. The
+  time of the last change and the sequence number stay the same.
 - The ID table lists the documents of the view: `04 00 00 00`, `u16` number of documents, `u16` number of runs, `41`, 9 zero
   bytes. Each run of IDs with the distance 4 has `u8` its length minus 1 and `u32` the first ID.
 - The index is up to date if the time at `0x9F` is not before that of the newest document in the file header (`0x88`).
-- Notes adds the columns `$Conflict`, `$REF` (only for hierarchical views) and `$C1$`. Columns with a constant are not
+- The names have `$Conflict`, `$REF` (only for hierarchical views) and `$C1$` at the end. Columns with a constant are not
   stored.
 - `$ViewFormat` has the design: flags at +6, 32 bytes per column from +10, then name, title, formula and constant of each.
   Flag `0x0002` is set if responses are *not* shown in a hierarchy. Bits 2 to 5 at +18 of a column are its kind of total.

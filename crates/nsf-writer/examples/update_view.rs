@@ -1,4 +1,5 @@
-//! Brings the stored index of views up to date in a copy of a database.
+//! Creates the stored index of views or brings it up to date, in a copy of a
+//! database.
 //!
 //! `update_view <source.nsf> <new.nsf> <view-note-id-hex>...`
 //! The views are calculated with the regional settings of the United States. The

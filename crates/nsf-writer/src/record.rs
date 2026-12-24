@@ -355,6 +355,12 @@ impl Record {
         self.items.extend(items.into_iter().map(changed));
     }
 
+    /// Mark the note as changed in this file, as Notes does, without counting it
+    /// as a change of its contents.
+    pub(crate) fn mark_changed(&mut self) {
+        self.header[NOTE_FLAGS] |= FLAG_CHANGED as u8;
+    }
+
     /// Drop all items for others that follow, and return the sequence number of
     /// this change as items have it. `flags` replace the note flags in `mask`.
     pub(crate) fn renew(&mut self, flags: u16, mask: u16, time: Timedate) -> Result<u8> {

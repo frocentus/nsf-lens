@@ -304,6 +304,16 @@ lists, responses, totals and up to 8 sortings.
 | Notes changes, deletes and adds several hundred documents and updates a written index | same rows as calculated, except for one view with stale rows, which it also gets with its own index |
 | `nfixup` and `ncompact` | no messages |
 
+A second run took the indexes away from the views and let the writer create them again:
+
+| Check | Result |
+|---|---|
+| 156 created indexes in four databases, opened by Notes | it uses them without a change, except for the one view that it also updates in the original |
+| description of the design in the index, compared with that of Notes in 14 databases | same in all indexes that could be compared |
+| new database with 28 copied design elements and 80 documents, 19 indexes created | same rows as after a complete rebuild; Notes uses the indexes without a change when it opens each view by its name |
+| four views with another selection since their index was built | same rows as after a complete rebuild, no change by Notes |
+| creating compared with updating in eight databases | same contents |
+
 ## Access control list and icon
 
 | Check in Notes | Result |
@@ -332,12 +342,14 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 258 tests pass, `clippy` has no warnings.
+- 261 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
 - 6,000 updates of view indexes with damaged pages in four databases: no crash. Each one was refused or gave an index that
   can be read.
+- 8,000 indexes created for views with damaged designs in four databases: no crash. Each view was refused or got an index
+  that can be read.
 - Copying design from randomly damaged sources, 400 rounds: no crash.
 - Deleting all design elements in randomly damaged databases, 600 rounds: no crash.
 
