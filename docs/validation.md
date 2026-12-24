@@ -179,7 +179,7 @@ Further checks:
   table; `nfixup` reports nothing, and nothing changes after `ncompact`.
 - **Merged cells and tables in tables:** for ten tables, with cells merged in rows, columns and blocks, with colors, and with
   up to three tables inside of each other, the DXL export is the same as for the tables that the DXL import of Notes creates.
-  The records differ only in the edges and the distance between the cells. Notes can add text to these fields and to
+  The records differ only in the edges of the cells. Notes can add text to these fields and to
   eight tables inside of each other; `nfixup` and `ncompact` report nothing.
 - **Color numbers:** the pages show all 256 numbers in the color that the DXL export of Notes gives.
 - **Colors and sections:** the records are the ones that the DXL import of Notes writes. In the DXL export, colors, marked
@@ -372,6 +372,8 @@ The client checks more than the programming interface. A person looked at these 
 | forms, view and folder copied, documents, response and file from the writer | everything is correct |
 | larger icon as PNG, JPEG and GIF, and one replaced | the workspace shows the larger icon, not the small one; a picture with 128 × 128 pixels appears in the same size as the others |
 | icon with a field for each of the 16 colors | position, transparent corners and all colors are correct |
+| tables with cells merged over columns, rows and a block of both, with colors, also in inner tables and in a section | each one is shown as one cell with its color, with the text at the top left |
+| tables inside of tables, up to eight, with colors and in a section | everything is correct |
 
 ## Robustness
 

@@ -85,6 +85,9 @@ const TABLE_LEFT: u32 = 1440;
 const TABLE_WIDTH: u32 = 8640;
 /// The width of a table in the unit for the shares of its columns.
 const TABLE_SHARES: u32 = 28_800;
+/// Space between the cells, horizontally and vertically. With 20 in both
+/// directions, the client shows merged cells as separate ones.
+const CELL_SPACE: [u16; 2] = [40, 60];
 /// Space between the edges of a cell and its text.
 const CELL_LEFT: u16 = 15;
 const CELL_RIGHT: u16 = 20;
@@ -653,7 +656,7 @@ impl Records<'_> {
         prefix.extend([0xC0, 0xC0, 0xC0, 0, 0x80, 0x80, 0x80, 0, 1]);
         prefix.resize(40, 0);
         let mut begin = begin.to_vec();
-        for value in [left, 20, 20, 0, 0, 3] {
+        for value in [left, CELL_SPACE[0], CELL_SPACE[1], 0, 0, 3] {
             begin.extend(value.to_le_bytes());
         }
         self.push(&[
@@ -1211,7 +1214,7 @@ mod tests {
             bodies(0xFFFB)[0],
             format!("010000000203{}c0c0c0008080800001{}", zeros(14), zeros(11))
         );
-        assert_eq!(bodies(0xA3)[0], "a00514001400000000000300");
+        assert_eq!(bodies(0xA3)[0], "a00528003c00000000000300");
         let cells = bodies(0xA4);
         assert_eq!(cells[0], "0000a005e01080255502111101010000");
         assert_eq!(cells[5], "0102201c602780255502111101010000");
@@ -1432,7 +1435,7 @@ mod tests {
         let bytes = &items[0];
         assert_eq!(count(bytes, 0xA3), 1);
         // From 15 twips inside the cell up to its right edge.
-        assert_eq!(records(bytes, 0xCF), ["8f1614001400000000000300"]);
+        assert_eq!(records(bytes, 0xCF), ["8f1628003c00000000000300"]);
         assert_eq!(
             records(bytes, 0xD0),
             [

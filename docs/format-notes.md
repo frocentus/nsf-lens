@@ -1005,7 +1005,9 @@ paragraph follows.
   top, bottom.
 - The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns, and
   its left edge is the one of the first column that it covers. The covered cells stay in the table with an empty text: those
-  in the last row have the flag 4, those above it the flag 8.
+  in the last row have the flag 4, those above it the flag 8. The client only shows them as one cell if the space between
+  cells in `A3 0E` is large enough: 40 and 60 twips work, as in the tables of Notes; with 20 and 20 all cells of the grid
+  appear, with the contents in the last one.
 - The exact color of a cell, `D3 08`, follows its contents and is structured like `D2 08`. `FB FF` has the color of the
   borders at offset 28 of its contents, which applies with the flag `0x20`.
 - Colors of the whole table: the flags of `A3 0E` tell which cells have the first of the two colors in `FB FF` (3 bytes at
