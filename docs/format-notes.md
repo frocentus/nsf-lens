@@ -503,9 +503,10 @@ object ID 0 means that there is no index. The following applies to version `0x03
   `0x0F`.
 - A reference is a `u32`: page number in the lower 24 bits, slot in the upper 8. `FFFFFFFF` means none.
 
-**Trees.** Slot 2k of page 0 is the tree of the k-th sorting that is built. With n of them, slot 2n is a tree of the
-responses by the ID of their parent, slot 2n+2 one by note ID. The responses are in the order of sorting 0 in all
-sortings. A tree starts with `EB BB`:
+**Trees.** They are in page 0, and only the references say in which slot. In a new index, slot 2k is the tree of the k-th
+sorting that is built. With n of them, slot 2n is a tree of the responses by the ID of their parent, slot 2n+2 one by
+note ID. If Notes builds another sorting later, its tree gets a free slot, such as 1 or 10, and the others stay where they
+are. The responses are in the order of sorting 0 in all sortings. A tree starts with `EB BB`:
 
 | Tree | Meaning |
 |---|---|

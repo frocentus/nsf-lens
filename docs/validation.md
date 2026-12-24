@@ -314,6 +314,7 @@ A second run took the indexes away from the views and let the writer create them
 | four views with another selection since their index was built | same rows as after a complete rebuild, no change by Notes |
 | creating compared with updating in eight databases | same contents |
 | mail template of Notes with 144 messages, compared with the 88 indexes that Notes builds, 73 of them created by the writer | same sortings are built, same contents except for empty values of `@UserName` and the order of two Chinese or Japanese texts; Notes changes one of the created indexes |
+| six sortings of two views in it that Notes built later with `ResortView` | read in the same order as Notes returns; after an update by the writer, Notes leaves both indexes unchanged, and only the two Chinese or Japanese texts change places |
 | copying, replacing or refreshing the design of three databases with `--index`, 19 indexes created | same rows as after a complete rebuild, no change by Notes to these indexes |
 
 ## Access control list and icon
