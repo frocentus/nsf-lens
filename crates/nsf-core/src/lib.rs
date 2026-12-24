@@ -25,6 +25,7 @@ mod html;
 mod item;
 mod lmbcs;
 mod lmbcs_tables;
+mod lz1;
 mod mime;
 mod note;
 mod reader;
@@ -64,6 +65,7 @@ pub use item::{
     ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 pub use lmbcs::{decode_lmbcs, encode_lmbcs, try_decode_lmbcs};
+pub use lz1::compress_lz1;
 pub use mime::{MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};

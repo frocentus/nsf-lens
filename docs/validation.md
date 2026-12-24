@@ -179,7 +179,10 @@ Further checks:
   a replaced one unchanged, adds and removes more, and replicates the removal; `nfixup` and `ncompact` report nothing.
   All 20 files in the documents of App-A and App-B can be removed, each with its link.
 - **Attached files:** Notes extracts files of 0 bytes to 20 MB correctly, and 600 files in three documents. The objects
-  of ten files are byte-identical with those that Notes stores for the same files.
+  of ten uncompressed files are byte-identical with those that Notes stores for the same files.
+- **Compressed files:** Notes extracts 52 files of all kinds from 0 bytes to 25 MB unchanged, also after `nfixup`,
+  `ncompact` and changes to the document, and in a database without the option for LZ1. The same 28 files are compressed
+  as by Notes, and take 16 % less space.
 - **Deleting:** in 16 cases the deletion stubs, lists, IDs, free pages and counters are the same as after deleting in
   Notes.
 - **Trash:** in six cases, documents in the trash were deleted for good by Notes and by the writer, with and without
@@ -311,7 +314,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 245 tests pass, `clippy` has no warnings.
+- 248 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

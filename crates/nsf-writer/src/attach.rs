@@ -2,12 +2,14 @@
 //!
 //! The bytes of a file are an object with pages and an ID of its own. The note
 //! refers to it with a `$FILE` item, and its rich text may name the file where
-//! readers should find it. Files are stored without compression, which Notes
-//! allows for every file.
+//! readers should find it. Files are compressed with LZ1 if that makes them
+//! smaller.
 
 use sha1::{Digest, Sha1};
 
-use nsf_core::{Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate};
+use nsf_core::{
+    compress_lz1, Database, Error, FieldKind, NoteClass, ResolvedNote, Result, Timedate,
+};
 
 use crate::create::take_data_id;
 use crate::delete::{release_file, shares_files};
@@ -21,6 +23,8 @@ use crate::richtext::file_reference;
 
 const FILE: &str = "$FILE";
 const DESCRIPTOR: usize = 36;
+/// Compression type in the descriptor.
+const LZ1: usize = 2;
 const MAX_NAME: usize = 255;
 /// The object and its size have to fit into 31 bits.
 const MAX_FILE: usize = 0x7FFF_0000;
@@ -28,6 +32,8 @@ const MAX_FILE: usize = 0x7FFF_0000;
 pub(crate) const OBJECT_HEADER: usize = 115;
 pub(crate) const OBJECT_CLASS: usize = 6;
 pub(crate) const OBJECT_KIND: usize = 10;
+/// In the kind of an object: its data is compressed with LZ1.
+const OBJECT_LZ1: u8 = 0x10;
 const OBJECT_SEVERAL_PAGES: usize = 22;
 /// 40 hexadecimal digits SHA-1 and 8 of the length.
 const OBJECT_DIGEST: usize = 24;
@@ -73,8 +79,14 @@ pub fn attach_file(
 
     let mut image = Image::new(db, modified)?;
     record.touch(modified);
-    let object = store_object(&mut image, NoteClass::DOCUMENT, file.data)?;
+    let packed = compress_lz1(file.data);
     let mut descriptor = vec![0u8; DESCRIPTOR];
+    let object = if packed.len() < file.data.len() {
+        put_u16(&mut descriptor, 10, LZ1, "compression")?;
+        store_compressed(&mut image, NoteClass::DOCUMENT, &packed, file.data.len())?
+    } else {
+        store_object(&mut image, NoteClass::DOCUMENT, file.data)?
+    };
     put_u32(&mut descriptor, 2, object);
     put_u16(&mut descriptor, 6, name.len(), "file name")?;
     put_u32(&mut descriptor, 16, file.data.len() as u32);
@@ -162,12 +174,32 @@ fn encode_file_name(name: &str) -> Result<Vec<u8>> {
 /// Store the bytes of a file, which belongs to a note of this class, and return
 /// the ID of the object.
 pub(crate) fn store_object(image: &mut Image<'_>, class: u16, data: &[u8]) -> Result<u32> {
-    let size = OBJECT_HEADER + data.len();
-    let mut object = object_header(class, size);
-    object[OBJECT_KIND] = 0x80;
+    store_data(image, class, 0, data, data.len())
+}
+
+/// The same for bytes that are compressed with LZ1. `original` is the size of
+/// the file.
+fn store_compressed(
+    image: &mut Image<'_>,
+    class: u16,
+    data: &[u8],
+    original: usize,
+) -> Result<u32> {
+    store_data(image, class, OBJECT_LZ1, data, original)
+}
+
+fn store_data(
+    image: &mut Image<'_>,
+    class: u16,
+    kind: u8,
+    data: &[u8],
+    original: usize,
+) -> Result<u32> {
+    let mut object = object_header(class, OBJECT_HEADER + data.len());
+    object[OBJECT_KIND] = 0x80 | kind;
     if !data.is_empty() {
         object[OBJECT_KIND] |= 0x01;
-        object[OBJECT_SEVERAL_PAGES] = u8::from(size > PAGE);
+        object[OBJECT_SEVERAL_PAGES] = u8::from(OBJECT_HEADER + original > PAGE);
         let digest = format!("{:X}{:08X}", Sha1::digest(data), data.len());
         object[OBJECT_DIGEST..OBJECT_DIGEST + 48].copy_from_slice(digest.as_bytes());
         object[OBJECT_DIGEST_FLAG] = 0x08;
@@ -247,10 +279,7 @@ mod tests {
     fn files(db: &Database, id: u32) -> Vec<(String, Vec<u8>)> {
         let files = db.file_objects(&note(db, id)).into_iter();
         files
-            .map(|f| {
-                assert_eq!(f.compression, FileCompression::None);
-                (f.name.clone(), db.read_file_object(&f).unwrap())
-            })
+            .map(|f| (f.name.clone(), db.read_file_object(&f).unwrap()))
             .collect()
     }
 
@@ -273,7 +302,9 @@ mod tests {
             let db = open(&image);
             image = attach_file(&db, id, file(&name, &data), field, Some(TIME)).unwrap();
             let after = open(&image);
-            let pages = (OBJECT_HEADER + data.len()).div_ceil(PAGE) as u32;
+            let info = after.file_objects(&note(&after, id)).pop().unwrap();
+            let object = after.object_record(info.object_identifier).unwrap();
+            let pages = object.len().div_ceil(PAGE) as u32;
             // The rich text gets pages of its own once it is too long for the note.
             let long = |db: &Database| {
                 let note = note(db, id);
@@ -289,7 +320,6 @@ mod tests {
                 free_pages(&db) + long(&db),
                 free_pages(&after) + long(&after) + pages
             );
-            let info = after.file_objects(&note(&after, id)).pop().unwrap();
             assert_eq!((info.size, info.host_type), (size, 0));
             assert_eq!(
                 (info.created.inner_0, info.modified.inner_0),
@@ -510,13 +540,49 @@ mod tests {
     #[test]
     fn a_file_may_be_larger_than_one_bitmap() {
         let (image, id) = with_document(&embedded_seed_bytes().unwrap());
-        let data: Vec<u8> = (0..17_000_000u32).map(|n| (n / 251) as u8).collect();
+        // Bytes that cannot be compressed.
+        let mut state = 1u32;
+        let mut random = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) as u8
+        };
+        let data: Vec<u8> = (0..17_000_000).map(|_| random()).collect();
         let image = attach_file(&open(&image), id, file("groß", &data), None, None).unwrap();
         let small = file("klein", b"danach");
         let image = attach_file(&open(&image), id, small, None, None).unwrap();
         let found = files(&open(&image), id);
         assert!(found[0].1 == data);
         assert_eq!(found[1].1, b"danach");
+    }
+
+    #[test]
+    fn files_are_compressed_if_that_saves_space() {
+        let (mut image, id) = with_document(&embedded_seed_bytes().unwrap());
+        let text = b"All work and no play. ".repeat(1000);
+        let packed = compress_lz1(&text);
+        assert!(packed.len() < 500);
+        let same = [b'a'; 100];
+        for (name, data) in [("t", &text[..]), ("s", &same), ("r", b"q\x07-"), ("e", b"")] {
+            image = attach_file(&open(&image), id, file(name, data), None, None).unwrap();
+        }
+        let db = open(&image);
+        let found = db.file_objects(&note(&db, id));
+        let kinds: Vec<_> = found.iter().map(|f| f.compression).collect();
+        let (lz1, none) = (FileCompression::Lz1, FileCompression::None);
+        assert_eq!(kinds, [lz1, lz1, none, none]);
+        assert_eq!(found[0].size as usize, text.len());
+        let record = |at: usize| db.object_record(found[at].object_identifier).unwrap();
+        assert_eq!(record(0)[OBJECT_HEADER..], packed);
+        // Size, class, kind and the mark for several pages, as in files of Notes.
+        let size = u32_of(record(0), 2) as usize;
+        assert_eq!(size, OBJECT_HEADER + packed.len());
+        for (at, kind, several) in [(0, 0x91, 1), (1, 0x91, 0), (2, 0x81, 0), (3, 0x80, 0)] {
+            let header = record(at);
+            assert_eq!((header[6], header[10], header[22]), (1, kind, several));
+        }
+        let image = remove_file(&db, id, "t", None).unwrap();
+        let names: Vec<_> = files(&open(&image), id).into_iter().map(|f| f.0).collect();
+        assert_eq!(names, ["s", "r", "e"]);
     }
 
     #[test]

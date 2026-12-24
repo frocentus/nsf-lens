@@ -885,9 +885,9 @@ only means "seal along when encrypting" and is also set for every unencrypted at
 **Object record** (reached through the RRV entry as a file position): signature `0x001B` @0, total size `u32`
 @2, SHA-1 as 40 hexadecimal digits @24, length as 8 hexadecimal digits @64, data from @115. SHA-1 and length
 apply to the **stored**, that is possibly compressed, data. For empty files the field is zero. The other header
-fields of uncompressed files: the note class @6 (`u16`); `0x80` @10, with data `0x81`; 1
-@22 if the record is longer than a page; 8 @97 if there is data; `FF FF` @99; otherwise zero. Unlike summary
-buckets, these records have no nibble layer.
+fields: the note class @6 (`u16`); `0x80` @10, with data `0x81`, with LZ1 `0x91`; 1
+@22 if the record would be longer than a page without compression; 8 @97 if there is data; `FF FF` @99; otherwise
+zero. Unlike summary buckets, these records have no nibble layer.
 
 The record occupies whole consecutive pages, without alignment and also across 8 MB boundaries (observed up to
 20 MB). Its ID comes from an RRV bucket of its own: file offset `0x14` is its page, `0x18` the next ID, `0x1C`
@@ -917,7 +917,7 @@ code bits, most significant bit first. Node `n` has the entries `2n` (bit 1) and
 node `m`, 0–255 is a byte, 256 ends the block. The next block starts at the byte boundary.
 
 **LZ1:** sequence of chunks of a `u32` stored size, `u32` original size, `u16` flags (1 compressed, 2 unchanged,
-4 last chunk) and data. Chunks are independent, observed up to 16,385 original bytes. Codes, most significant bit first:
+4 last chunk) and data. Chunks are independent and have 16,384 original bytes. Codes, most significant bit first:
 
 | Bits | Meaning |
 |---|---|
@@ -927,7 +927,11 @@ node `m`, 0–255 is a byte, 256 ends the block. The next block starts at the by
 | `11111` + 12 | distance from 1921; twelve ones end the chunk |
 
 The length follows every distance: 4 bits `k`. 0–7 means `k + 2`; for 8–11, 4 bits follow for
-`10 + 16·(k−8)`, for 12–15, 8 bits follow for `74 + 256·(k−12)`.
+`10 + 16·(k−8)`, for 12–15, 8 bits follow for `74 + 256·(k−12)`. Repeated bytes can overlap the ones that they produce.
+
+What Notes writes: a short rest at the end belongs to the chunk before it (up to 419 bytes observed, 1,616 are a chunk of
+their own). A chunk is stored unchanged if compression saves less than about an eighth of it. The last byte of a chunk is
+always a single byte, and distances are at most 4,766.
 
 ## MIME and mail header fields
 

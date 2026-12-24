@@ -22,7 +22,7 @@ This page lists what is not known about the format, what was not checked, and wh
 | Field names with characters outside CP850 | they can be read | how Notes converts them to lower case for its hash table | the writer refuses them as new names |
 | `$ACLDigest` | 16 bytes, not MD5, SHA-1 or SHA-256 of the list or its parts | how it is computed | the writer leaves it out; Notes accepts that |
 | Bytes 3 to 5 of `IconBitmap` | differ between databases | their meaning | the writer always uses `01 00 00` |
-| Header of an attachment object | the values for uncompressed files | the meaning of most fields | files are stored without compression |
+| Header of an attachment object | the values for uncompressed files and for LZ1 | the meaning of most fields | files are never compressed with Huffman |
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
 | Objects of views (`$Collection`, `$ViewContainer`) | rows, columns, sortings, totals and time of the last update | other fields; how Notes changes an index | they can be read; the writer does not copy them, Notes creates them |
@@ -107,7 +107,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Show old Notes bitmaps with 16 bits per pixel, and drawings (Windows metafiles and others) without a bitmap. No such bitmap
   was found, and Notes does not export one that was made as a test.
 - Write merged cells, nested tables and gradients in rich text; write MIME contents.
-- Compress attachments; remove attachments from MIME documents.
+- Remove attachments from MIME documents.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
 - Change an existing access control list or icon; write the larger icon of newer versions.

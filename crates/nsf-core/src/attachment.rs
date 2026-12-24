@@ -280,9 +280,9 @@ fn decompress_huffman(raw: &[u8], expected: usize) -> Result<Vec<u8>, Attachment
 }
 
 const LZ1_CHUNK_HEADER_LEN: usize = 10;
-const LZ1_COMPRESSED: u16 = 1;
-const LZ1_STORED: u16 = 2;
-const LZ1_LAST: u16 = 4;
+pub(crate) const LZ1_COMPRESSED: u16 = 1;
+pub(crate) const LZ1_STORED: u16 = 2;
+pub(crate) const LZ1_LAST: u16 = 4;
 
 /// `COMPRESS_LZ1`: chunks of u32 stored size, u32 original size and u16 flags
 /// (1 compressed, 2 stored as is, 4 last chunk), each followed by its data.
@@ -290,7 +290,7 @@ const LZ1_LAST: u16 = 4;
 ///
 /// The format is not documented publicly. It was derived from files attached by
 /// Notes itself; `docs/format-notes.md` has the evidence.
-fn decompress_lz1(raw: &[u8]) -> Result<Vec<u8>, AttachmentError> {
+pub(crate) fn decompress_lz1(raw: &[u8]) -> Result<Vec<u8>, AttachmentError> {
     let mut out = Vec::new();
     let mut rest = raw;
     loop {
