@@ -162,7 +162,8 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 - The UNK text is preceded by a `u32` with the same length as in the header (+34). Both count
   **only the bytes of the names**, not the four prefix bytes.
 - New names are appended. A difference in case or in the value type does not create a new entry;
-  the type and class bytes are the type word of the first value.
+  the type and class bytes are the type word of the first value. For a name that so far only the design has, they are
+  zero, until a document gets a field of this name. If they stay zero, formulas in views find the field empty.
 - From 21 names on, a hash table follows the text, `u16` per slot, its size in the header at +42:
   number of the name starting at 1, 0 = free. Hash: name in lower case, as LMBCS split into `u32`
   (padded with zeros), XOR of these times `0x9E3779B1`. Slot = hash modulo size, or the next one
@@ -1101,14 +1102,22 @@ always a single byte, and distances are at most 4,766.
 - Items of the same name form the message in their order: a prolog per multipart, a body per leaf, an epilog to
   close it. An embedded message (type 5) is followed by its parts without an end of its own.
 - With flag 4 the data is only a file name; the contents are the `$FILE` of that name (for duplicates, for
-  example, `x.002.bin`) and already decoded. Notes stores long texts as `mime.txt`, `mime.htm` or `mime.dat`.
+  example, `x.002.bin`) and already decoded. Notes stores long texts as `mime.txt`, `mime.htm` or `mime.dat`. In signed
+  messages, and for S/MIME, the file has the contents as they were sent, with their transfer encoding.
 - Notes puts a part into a file if its boundary line, headers and data have 40,960 bytes or more together, and each
   attached file regardless of its size. Flags 4 and 8 are then both set. Pictures inside of the item are decoded as well:
   their transfer encoding is `binary`; that of a long text in a file is `8bit`.
 - The boundary line of the first part in a container is `--` and the boundary with a line end. Those of the others and of
   the epilog begin with a line end, which ends the contents of the part before. The line end after the epilog is its data.
-- In the `$FILE` item of a part, the value at +14 is 2 and the name has no zero byte at its end. At +8 it has `0x0900` for
-  texts and pictures of the message, and 0 for attached files.
+- In the `$FILE` item of a part, the value at +14 is 2, or 10 if the file is still encoded, and the name has no zero byte at its end. At +8 it has `0x0900` for
+  texts and pictures of the message, and 0 for attached files. `@Attachments`, `@AttachmentNames`, `@AttachmentLengths` and
+  `@AttachmentModifiedTimes` do not count files with `0x0900`.
+- From a mail, Notes puts a part into a file if it is marked as `attachment`, if it has a name and is not marked as `inline`,
+  or if it is too long. A part that is `inline` and has a name is decoded inside of the item. All others stay as sent.
+- Notes sorts the headers of a part: the transfer encoding, unknown ones, then `Content-Type`, `-Disposition`, `-MD5`,
+  `-Language`, `-Description`, `-ID`, `-Base` and `-Location`. In signed messages they keep their order.
+- Text before the first part is the data of the prolog, text after the last one that of the epilog. A part without headers
+  begins with an empty line. If the last boundary is missing, there is no epilog.
 - A document with a message has the text `1` in `$NoteHasNativeMIME` if it was created through COM, and `1.0` in
   `MIME_Version`.
 - When Notes converts a message to rich text, each picture of the HTML is also a file of the document; one without a name is
@@ -1118,6 +1127,16 @@ always a single byte, and distances are at most 4,766.
 - `TYPE_RFC822_TEXT` (`0x0502`), 14-byte header: `u16 14`, `u32 flags` (mask 7: 0 address, 1 date, 2 text; 0x10
   list), `u16` lengths of the Notes value +6, the name +8, the delimiter +10 and the original text +12. The
   Notes value (LMBCS, TIMEDATE or text list), name, delimiter and original follow.
+- Names of header fields: `-` becomes `_`, other special characters `$` and two hexadecimal digits. Known ones differ:
+  `To` `SendTo`, `Cc` `CopyTo`, `Bcc` `BlindCopyTo`, `Reply-To` `ReplyTo`, `Date` `PostedDate`, `Expiry-Date` `ExpireDate`,
+  `Reply-By` `ReplyDate`, `Message-ID` `$MessageID`, `X-Mailer` `$Mailer`, `X-Newsreader` `$Newsreader`, `X-Priority`
+  `DeliveryPriority`, `Sensitivity` `$KeepPrivate`, `Body` `$BodyHeader`; `List-…` keeps its `-`. Only known ones are in the
+  summary.
+- Of repeated header fields, Notes keeps all addresses and `Received`, and the last one of others. Of
+  `Authentication-Results`, `Received-SPF` and `DKIM-Signature` it keeps the first one, and the others as text in
+  `ExtraHeaders00001`.
+- A mail that is turned into a document has the text `1` in `$SMTPNotFromNotes`, and in `$NoteContainsIcal` if it has a
+  `text/calendar` part.
 - When encrypting, Notes replaces every MIME item with a `$SealData` item; the header fields stay readable.
 
 ## Encrypted databases

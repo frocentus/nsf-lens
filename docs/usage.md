@@ -499,6 +499,24 @@ This writes a message like that of a mail from the Internet into the field `Body
 Text files have to be in UTF-8. A message needs a text or HTML. Header fields such as the sender and the subject are not
 written; they are ordinary fields of the document. In the library, the value is `FieldValue::Mime`.
 
+### Import mails
+
+```powershell
+cargo run --release -p nsf-writer --example import_mail -- source.nsf new.nsf mails
+```
+
+`mails` is an `.eml` file or a folder with such files. Each becomes a document, as if Notes had received it:
+
+- The header fields become fields, for example `From`, `SendTo`, `CopyTo`, `Subject` and `PostedDate`. Others keep their
+  name with `_` instead of `-`, for example `X_Spam_Flag`.
+- `Body` has the message with its texts, pictures, attached files and forwarded messages. Signed and encrypted messages are
+  stored unchanged.
+- `DeliveredDate` is the time from the first `Received` line. Without it, Notes takes the mail for a sent one.
+- The form is `Memo`. More fields can follow, for example `Form=Mail` or `Categories=Import`.
+
+Files of the same name are numbered, for example `offer.002.pdf`. If a header field occurs several times, Notes keeps the last
+one of most of them, and so does the import. In the library, the function is `import_mail`.
+
 ## Limits when writing
 
 The writer refuses with an error message what it cannot handle safely.
@@ -517,6 +535,8 @@ The writer refuses with an error message what it cannot handle safely.
   around a table cannot be written.
 - **MIME messages** are also replaced as a whole, with the files that belong to them. A field with rich text cannot become
   one with a MIME message, or the other way round.
+- **Mails** can have header fields of up to about 32 KB, for example 700 recipients. Dates that cannot be read,
+  `X-Notes-Item`, `X-MIMETrack` and `X-KeepSent` are left out.
 - **Links** have an address of at most 2,000 bytes and a text of one line. **Tables** have at most 255 rows and 64 columns.
 - **Field names** must not start with `$` and can have at most 250 characters. New names can only contain
   Western European characters.

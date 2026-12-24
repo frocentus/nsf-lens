@@ -9,9 +9,7 @@
 use std::fmt;
 
 use encoding_rs::Encoding;
-use mailparse::{
-    parse_content_disposition, parse_content_type, parse_header, parse_headers, MailHeaderMap,
-};
+use mailparse::{parse_content_disposition, parse_content_type, parse_headers, MailHeaderMap};
 
 use crate::attachment::{AttachmentError, FileObject};
 use crate::lmbcs::decode_lmbcs;
@@ -273,7 +271,9 @@ impl<'a> Collector<'a> {
             .and_then(|d| d.params.get("filename"))
             .or_else(|| content_type.as_ref().and_then(|t| t.params.get("name")))
             .filter(|n| !n.is_empty())
-            .map(|n| decode_words(n));
+            // The standard forbids encoded words here, but many programs write
+            // file names this way.
+            .map(|n| decode_header_value(n.as_bytes()));
         if part.flags & (BODY_IN_DBOBJECT | SHARED_DBOBJECT) == SHARED_DBOBJECT {
             // No sample of this form; its data is not known to be the content.
             return Err("unsupported shared object");
@@ -312,19 +312,75 @@ impl<'a> Collector<'a> {
     }
 }
 
-/// Decode RFC 2047 words in a parameter. The standard forbids them there, but
-/// many mail programs write file names this way.
-fn decode_words(text: &str) -> String {
-    if !text.contains("=?") {
-        return text.into();
+/// Decode the value of a header field of a mail: joins its lines and replaces
+/// the encoded words of RFC 2047. Words that cannot be decoded are kept.
+pub fn decode_header_value(raw: &[u8]) -> String {
+    let text = match std::str::from_utf8(raw) {
+        Ok(text) => text.to_owned(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(raw).0.into_owned(),
+    };
+    let text = text.replace("\r\n", "");
+    let mut out = String::with_capacity(text.len());
+    // Bytes of the words so far. One character can be in two words.
+    let mut open: Option<(&'static Encoding, Vec<u8>)> = None;
+    let mut rest = &text[..];
+    while let Some(start) = rest.find("=?") {
+        let (before, word) = rest.split_at(start);
+        let Some((encoding, mut data, len)) = encoded_word(word) else {
+            close_words(&mut open, &mut out);
+            out.push_str(&rest[..start + 2]);
+            rest = &rest[start + 2..];
+            continue;
+        };
+        // Space between two words does not count.
+        let joined = open.is_some() && before.trim_matches([' ', '\t']).is_empty();
+        match &mut open {
+            Some((last, bytes)) if joined && *last == encoding => bytes.append(&mut data),
+            _ => {
+                close_words(&mut open, &mut out);
+                if !joined {
+                    out.push_str(before);
+                }
+                open = Some((encoding, data));
+            }
+        }
+        rest = &word[len..];
     }
-    parse_header(format!("X: {text}").as_bytes())
-        .map(|(header, _)| header.get_value())
-        .unwrap_or_else(|_| text.into())
+    close_words(&mut open, &mut out);
+    out.push_str(rest);
+    out
+}
+
+fn close_words(open: &mut Option<(&'static Encoding, Vec<u8>)>, out: &mut String) {
+    if let Some((encoding, bytes)) = open.take() {
+        out.push_str(&encoding.decode_without_bom_handling(&bytes).0);
+    }
+}
+
+/// The encoded word at the start of a text: its character set, bytes and length.
+fn encoded_word(text: &str) -> Option<(&'static Encoding, Vec<u8>, usize)> {
+    let mut parts = text.strip_prefix("=?")?.splitn(4, '?');
+    let (label, method, data) = (parts.next()?, parts.next()?, parts.next()?);
+    if !parts.next()?.starts_with('=') || data.contains(char::is_whitespace) {
+        return None;
+    }
+    // A language can follow the character set.
+    let charset = label.split('*').next()?;
+    let encoding = Encoding::for_label(charset.as_bytes())?;
+    let bytes = match method {
+        "b" | "B" => decode_transfer(Some("base64"), data.as_bytes()),
+        "q" | "Q" => {
+            let data = data.replace('_', "=20");
+            decode_transfer(Some("quoted-printable"), data.as_bytes())
+        }
+        _ => return None,
+    };
+    let len = "=?".len() + label.len() + 1 + method.len() + 1 + data.len() + "?=".len();
+    Some((encoding, bytes.ok()?, len))
 }
 
 /// Undo a Content-Transfer-Encoding.
-pub(crate) fn decode_transfer(encoding: Option<&str>, data: &[u8]) -> Result<Vec<u8>, MimeError> {
+pub fn decode_transfer(encoding: Option<&str>, data: &[u8]) -> Result<Vec<u8>, MimeError> {
     let encoding = encoding.unwrap_or("7bit");
     match encoding {
         "7bit" | "8bit" | "binary" => Ok(data.to_vec()),
@@ -365,6 +421,27 @@ mod tests {
             c.add(name, value);
         }
         c.content
+    }
+
+    #[test]
+    fn header_values_are_decoded() {
+        for (raw, value) in [
+            ("eine\r\n Zeile\r\n\tmehr", "eine Zeile\tmehr"),
+            ("=?UTF-8?Q?J=C3=B6rg_M?= x", "Jörg M x"),
+            ("a =?utf-8?B?w7w=?=\r\n =?UTF-8?b?w7Y=?= b", "a üö b"),
+            // A character in two words.
+            ("=?UTF-8?Q?=C3?= =?UTF-8?Q?=BC?=", "ü"),
+            ("=?iso-8859-1*de?Q?=FC?= =?UTF-8?Q?=C3=BC?=", "üü"),
+            (
+                "a =?x-new?Q?abc?= =?UTF-8?Q?b",
+                "a =?x-new?Q?abc?= =?UTF-8?Q?b",
+            ),
+            ("=? =?UTF-8?Q?a?=", "=? a"),
+            ("=?UTF-8?Q?=C3=BC?=.pdf", "ü.pdf"),
+        ] {
+            assert_eq!(decode_header_value(raw.as_bytes()), value);
+        }
+        assert_eq!(decode_header_value(b"Gr\xFC\xDFe"), "Grüße");
     }
 
     #[test]

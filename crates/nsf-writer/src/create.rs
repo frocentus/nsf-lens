@@ -66,7 +66,7 @@ pub fn create_document(
     fields: &[(&str, FieldValue<'_>)],
     created: Timedate,
 ) -> Result<Created> {
-    create(db, fields, None, created)
+    create(db, fields, Vec::new(), None, created)
 }
 
 /// Create a response to a document, which may be a response itself.
@@ -83,7 +83,7 @@ pub fn create_response(
     fields: &[(&str, FieldValue<'_>)],
     created: Timedate,
 ) -> Result<Created> {
-    create(db, fields, Some(parent), created)
+    create(db, fields, Vec::new(), Some(parent), created)
 }
 
 /// The document `id`, which is to get a response.
@@ -116,9 +116,12 @@ fn read_parent(db: &Database, id: u32) -> Result<(ResolvedNote, Record)> {
     Ok((note, record))
 }
 
-fn create(
+/// `more` has further fields as they are stored, also with names of Notes. The
+/// files of their parts are attached.
+pub(crate) fn create(
     db: &Database,
     fields: &[(&str, FieldValue<'_>)],
+    more: Vec<(String, Encoded)>,
     parent: Option<u32>,
     created: Timedate,
 ) -> Result<Created> {
@@ -137,6 +140,13 @@ fn create(
     let unid = new_universal_id(&image, &index, universal)?;
     let mut record = Record::new(id, &unid, created)?;
     add_fields(&mut record, &mut image, fields)?;
+    let kinds: Vec<_> = more.iter().map(|(f, e)| (f.as_str(), e.kind)).collect();
+    let names = image.all_name_numbers(&kinds)?;
+    for ((field, mut value), (name, same_type)) in more.into_iter().zip(names) {
+        let files = std::mem::take(&mut value.files);
+        record.add_value(&field, name, same_type, value)?;
+        crate::mime::attach_parts(&mut image, &mut record, files)?;
+    }
     if let Some(unid) = &reference {
         let (name, same_type) =
             image.all_name_numbers(&[(REFERENCE_FIELD, FieldKind::NoteRefList)])?[0];

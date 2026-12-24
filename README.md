@@ -26,6 +26,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Bring the whole design to the state of a template
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text with links, pictures and tables, MIME messages
+- Import mails from `.eml` files
 - Attach files and remove them
 - Delete documents, including the deletion stubs for replication
 - Move documents to the trash and restore them

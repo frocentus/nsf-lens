@@ -17,19 +17,19 @@ const PART_HEADER: usize = 20;
 const HAS_BOUNDARY: u32 = 1;
 const HAS_HEADERS: u32 = 2;
 /// Notes always sets both if the contents are in a file.
-const IN_FILE: u32 = 4 | 8;
-const PROLOG: u8 = 1;
-const BODY: u8 = 2;
-const EPILOG: u8 = 3;
+pub(crate) const IN_FILE: u32 = 4 | 8;
+pub(crate) const PROLOG: u8 = 1;
+pub(crate) const BODY: u8 = 2;
+pub(crate) const EPILOG: u8 = 3;
 
 /// From this size on, Notes keeps a part with its headers in a file.
-const MAX_PART: usize = 40_960;
+pub(crate) const MAX_PART: usize = 40_960;
 /// Where a file comes from, if it is not one that a user has attached.
-const HOST_STREAM: usize = 0x0900;
+pub(crate) const HOST_STREAM: usize = 0x0900;
 const DESCRIPTOR_HOST: usize = 8;
 const DESCRIPTOR_FLAGS: usize = 14;
 /// The file belongs to the contents of the document.
-const FILE_IN_DOCUMENT: usize = 2;
+pub(crate) const FILE_IN_DOCUMENT: usize = 2;
 /// Longest line of encoded text.
 const LINE: usize = 76;
 const MAX_CONTENT_ID: usize = 200;
@@ -61,11 +61,12 @@ pub struct MimeImage<'a> {
 /// A file with the contents of a part.
 pub(crate) struct PartFile {
     /// As it is stored.
-    name: Vec<u8>,
-    data: Vec<u8>,
-    host: usize,
+    pub(crate) name: Vec<u8>,
+    pub(crate) data: Vec<u8>,
+    pub(crate) host: usize,
+    pub(crate) flags: usize,
     /// Creation and last change, if known.
-    times: Option<(Timedate, Timedate)>,
+    pub(crate) times: Option<(Timedate, Timedate)>,
 }
 
 /// A part of the message, or a container with parts.
@@ -106,14 +107,19 @@ pub(crate) fn encode_mime(field: &str, message: &MimeMessage<'_>) -> Result<Enco
         files: Vec::new(),
     };
     out.node(root, String::new())?;
-    if out.items.len() > MAX_ITEMS {
+    encoded(field, out.items, out.files)
+}
+
+/// The value of a field with these parts.
+pub(crate) fn encoded(field: &str, items: Vec<Vec<u8>>, files: Vec<PartFile>) -> Result<Encoded> {
+    if items.len() > MAX_ITEMS {
         return Err(refuse(field, "the message has too many parts"));
     }
     Ok(Encoded {
         kind: FieldKind::MimePart,
         summary: Some(false),
-        values: out.items,
-        files: out.files,
+        values: items,
+        files,
     })
 }
 
@@ -239,6 +245,7 @@ fn attachment(file: &NewFile<'_>) -> Result<Node> {
             name,
             data: file.data.to_vec(),
             host: 0,
+            flags: FILE_IN_DOCUMENT,
             times: Some((file.created, file.modified)),
         }),
     })
@@ -304,6 +311,7 @@ impl Parts<'_> {
             name: name.clone(),
             data,
             host: HOST_STREAM,
+            flags: FILE_IN_DOCUMENT,
             times: None,
         })?;
         self.item(BODY, IN_FILE, line, &outside, &name)
@@ -318,22 +326,35 @@ impl Parts<'_> {
     }
 
     fn item(&mut self, kind: u8, flags: u32, line: &str, headers: &str, data: &[u8]) -> Result<()> {
-        let flag = |text: &str, flag| if text.is_empty() { 0 } else { flag };
-        let flags = flags | flag(line, HAS_BOUNDARY) | flag(headers, HAS_HEADERS);
-        let mut item = vec![0; PART_HEADER];
-        item[0] = 2; // version
-        item[2..6].copy_from_slice(&flags.to_le_bytes());
-        item[6] = kind;
-        let size = line.len() + headers.len() + data.len();
-        put_u16(&mut item, 8, size, "MIME part")?;
-        put_u16(&mut item, 10, line.len(), "MIME boundary")?;
-        put_u16(&mut item, 12, headers.len(), "MIME headers")?;
-        for bytes in [line.as_bytes(), headers.as_bytes(), data] {
-            item.extend_from_slice(bytes);
-        }
+        let item = part_item(kind, flags, line.as_bytes(), headers.as_bytes(), data)?;
         self.items.push(item);
         Ok(())
     }
+}
+
+/// The value of an item: a line with the boundary, headers with an empty line
+/// at the end, and data.
+pub(crate) fn part_item(
+    kind: u8,
+    flags: u32,
+    line: &[u8],
+    headers: &[u8],
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    let flag = |text: &[u8], flag| if text.is_empty() { 0 } else { flag };
+    let flags = flags | flag(line, HAS_BOUNDARY) | flag(headers, HAS_HEADERS);
+    let mut item = vec![0; PART_HEADER];
+    item[0] = 2; // version
+    item[2..6].copy_from_slice(&flags.to_le_bytes());
+    item[6] = kind;
+    let size = line.len() + headers.len() + data.len();
+    put_u16(&mut item, 8, size, "MIME part")?;
+    put_u16(&mut item, 10, line.len(), "MIME boundary")?;
+    put_u16(&mut item, 12, headers.len(), "MIME headers")?;
+    for bytes in [line, headers, data] {
+        item.extend_from_slice(bytes);
+    }
+    Ok(item)
 }
 
 /// `text` has the line ends of mails.
@@ -374,6 +395,32 @@ pub(crate) fn complete(
     record: &mut Record,
     files: Vec<PartFile>,
 ) -> Result<()> {
+    attach_parts(image, record, files)?;
+    for (field, value) in [("$NoteHasNativeMIME", "1"), ("MIME_Version", "1.0")] {
+        if record.has(|name| name.eq_ignore_ascii_case(field)) {
+            continue;
+        }
+        let (number, same_type) = image.all_name_numbers(&[(field, FieldKind::Text)])?[0];
+        record.add_value(field, number, same_type, text_value(value))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn text_value(text: &str) -> Encoded {
+    Encoded {
+        kind: FieldKind::Text,
+        summary: None,
+        values: vec![text.into()],
+        files: Vec::new(),
+    }
+}
+
+/// Attach the files of the parts.
+pub(crate) fn attach_parts(
+    image: &mut Image<'_>,
+    record: &mut Record,
+    files: Vec<PartFile>,
+) -> Result<()> {
     for file in files {
         if record.file_names().iter().any(|n| same_name(n, &file.name)) {
             return Err(refuse("$FILE", "the document has a file of this name"));
@@ -384,24 +431,11 @@ pub(crate) fn complete(
         let object = store_object(image, NoteClass::DOCUMENT, &file.data)?;
         let mut descriptor = file_descriptor(&file.name, file.data.len(), object, times)?;
         put_u16(&mut descriptor, DESCRIPTOR_HOST, file.host, "file")?;
-        put_u16(&mut descriptor, DESCRIPTOR_FLAGS, FILE_IN_DOCUMENT, "file")?;
+        put_u16(&mut descriptor, DESCRIPTOR_FLAGS, file.flags, "file")?;
         // Notes ends the name with a zero byte only for files in rich text.
         descriptor.pop();
         let (number, _) = image.all_name_numbers(&[("$FILE", FieldKind::Object)])?[0];
         record.add_file(number, &descriptor)?;
-    }
-    for (field, value) in [("$NoteHasNativeMIME", "1"), ("MIME_Version", "1.0")] {
-        if record.has(|name| name.eq_ignore_ascii_case(field)) {
-            continue;
-        }
-        let (number, same_type) = image.all_name_numbers(&[(field, FieldKind::Text)])?[0];
-        let value = Encoded {
-            kind: FieldKind::Text,
-            summary: None,
-            values: vec![value.into()],
-            files: Vec::new(),
-        };
-        record.add_value(field, number, same_type, value)?;
     }
     Ok(())
 }

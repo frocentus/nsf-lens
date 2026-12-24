@@ -17,6 +17,7 @@ pub mod design;
 pub mod edit;
 pub mod icon;
 mod index;
+pub mod mail;
 mod map;
 mod mime;
 mod names;
@@ -38,6 +39,7 @@ pub use design::{
 };
 pub use edit::{add_field, set_field, FieldValue};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
+pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};

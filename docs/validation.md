@@ -199,6 +199,18 @@ Further checks:
   gets 20 of these messages as mails, it creates byte-identical MIME items and `$FILE` items, except for the times and IDs of
   the files. Notes converts all of them to rich text and finds all files; for the seven that were compared, the records are the
   same as for its own version of the message. `nfixup` and `ncompact` report nothing.
+- **Imported mails:** Notes itself turned the same `.eml` files into documents, and the items of 122 mails were compared.
+  All 16 mails of the usual kinds are byte-identical, except for times and IDs of the files: text and HTML in several
+  character sets, attached files of up to 3 MB, nested containers and a forwarded message. The other 106 have rare or
+  damaged contents; 71 of them are identical, among them two signed ones, one with an S/MIME signature and two encrypted ones,
+  none with a real key. The others differ on purpose or in ways without effect: raw UTF-8 in names is read correctly, files
+  without a name get an ending that fits their type, American summer time is not one hour off, a mail without contents can
+  be opened, very long header fields are kept, and `DeliveredDate` is added.
+- **Imported mails in Notes:** Notes reads the same contents (size and SHA-256) as this library from 205 of 206 parts of 125
+  mails; the library does not decode the one in `x-uuencode`. Converted to rich text, 116 mails have the same text and files
+  as Notes' own version, apart from the differences above. `nfixup` and `ncompact` report nothing.
+- **Field names without a type:** in a copy of the mail template, of whose names 1,289 have no type yet, documents from the
+  writer and from Notes set the same types for the same mails. The mail view of Notes then shows sender and subject of both.
 - **Files of MIME messages:** in 11 messages, among them nested and forwarded ones, the parts, headers and files that Notes
   reads after a removal are the same as after `MIMEEntity.Remove`, except for the line in an empty container and the traces of
   the change. Notes replicates the removal, `nfixup` and `ncompact` report nothing, and 23 single removals leave all other
@@ -386,10 +398,11 @@ The client checks more than the programming interface. A person looked at these 
 | borders of 1 to 4 pixels around single cells and a merged one, lines only below the rows | everything is correct, also the lines that only one of two neighbors was given |
 | gradients downwards and to the right, also in a merged cell and an inner table | everything is correct |
 | MIME messages with text, HTML, both, pictures, files, 1,500 paragraphs, and one that was replaced | everything is correct; the HTML is shown if there is also a text, and an attached text file opens |
+| seven imported mails in a copy of the mail template: text, HTML, pictures, files, a forwarded message, twelve recipients, an old character set | everything is correct: the mails, and sender, subject, date and paper clip in the view |
 
 ## Robustness
 
-- 307 tests pass, `clippy` has no warnings.
+- 316 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

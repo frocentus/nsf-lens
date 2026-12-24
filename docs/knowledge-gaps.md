@@ -70,8 +70,6 @@ Reading:
 - Versions other than ODS 20, 43, 52 and 55. For ODS 20 only two small templates were available.
 - Attachments moved out to DAOS.
 - Files written by Notes on other systems than Windows.
-- Forwarded mails inside of a mail (`message/rfc822`) as Notes stores them. The interface of Notes did not create such a
-  part, so only the tests of the project contain some.
 - Formulas in Notes with other regional settings than German ones, and in other languages.
 - `@GetCurrentTimeZone` on a computer that is set to UTC. The library returns the text that follows from the list of time
   zones in Windows 11.
@@ -128,7 +126,8 @@ These functions are missing. What the existing ones refuse is listed under
 - Show old Notes bitmaps with 16 bits per pixel, and drawings (Windows metafiles and others) without a bitmap. No such bitmap
   was found, and Notes does not export one that was made as a test.
 - Write frames, pictures and colored lines of tables in rich text.
-- Write header fields of mails (sender, recipients, subject), and MIME messages with forwarded or signed messages in them.
+- Import mails with a signature that is valid. Signed messages were only tested with signatures that are not real ones.
+- Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.

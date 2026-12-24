@@ -47,6 +47,8 @@ impl Database {
     }
 }
 
+/// `host_type` of files with parts of a MIME message.
+const HOST_STREAM: u16 = 0x0900;
 /// Set in the status of documents from which replication left out attachments
 /// and large rich text.
 const TRUNCATED: u16 = 0x0010;
@@ -163,7 +165,10 @@ impl FormulaDocument for NoteDocument<'_> {
     fn function(&self, function: Function, arguments: &[Value]) -> Option<Value> {
         let header = &self.note.header;
         let files = |value: fn(&[FileObject]) -> Value| {
-            value(&self.database.file_objects(self.note)).settle()
+            let mut files = self.database.file_objects(self.note);
+            // Texts and pictures of a MIME message do not count.
+            files.retain(|f| f.host_type != HOST_STREAM);
+            value(&files).settle()
         };
         Some(match (function.name()?, arguments) {
             ("Created", []) => Value::time(self.database.created(self.note)?),

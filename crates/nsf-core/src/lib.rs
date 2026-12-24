@@ -72,7 +72,10 @@ pub use item::{
 };
 pub use lmbcs::{decode_lmbcs, encode_lmbcs, try_decode_lmbcs};
 pub use lz1::compress_lz1;
-pub use mime::{read_mime_part, MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};
+pub use mime::{
+    decode_header_value, decode_transfer, read_mime_part, MimeContent, MimeEntity, MimeError,
+    MimeKind, MimeSource,
+};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
 pub use row_codes::replace_row_codes;
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
