@@ -30,6 +30,7 @@ mod lz1;
 mod mime;
 mod note;
 mod reader;
+mod row_codes;
 mod rrv;
 mod superblock;
 mod time;
@@ -73,6 +74,7 @@ pub use lmbcs::{decode_lmbcs, encode_lmbcs, try_decode_lmbcs};
 pub use lz1::compress_lz1;
 pub use mime::{read_mime_part, MimeContent, MimeEntity, MimeError, MimeKind, MimeSource};
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
+pub use row_codes::replace_row_codes;
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{
     swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,

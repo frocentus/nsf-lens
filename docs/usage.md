@@ -75,6 +75,7 @@ The view is given by its name, an alias or its note ID.
   or a sorted column needs it, the view is not calculated.
 - `--design` shows the selection formula and, for each column, its name, title, order, other properties and formula instead
   of the rows. This also works for folders and for views that cannot be calculated.
+- Functions about the place of a row, such as `@DocNumber`, have the text that Notes shows if all rows are expanded.
 - Hidden columns are only in the output of `--json` and `--design`. `--json` also has the universal IDs, the time of the last
   update and, for each column, name, title and kind of total. Percentages are parts of 1. Values that the formula could
   not calculate are `null`. `calculated` tells where the rows come from, and `warnings` has the texts of the warnings.

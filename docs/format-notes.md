@@ -688,6 +688,22 @@ columns to its left by name, but not the variables of other formulas.
 | `D` | `@DocDescendants` | `J` | `@DocParentNumber` |
 | `$` | `@WhichFolders` | | |
 
+  Notes shows the following for documents, here with all rows expanded. Rows of categories count as well, except in
+  `@DocDescendants`:
+
+| Function | Text |
+|---|---|
+| `@DocNumber` | position of the row, such as `2.1.3`; the argument replaces the dots, and an empty one leaves only the last number |
+| `@DocParentNumber` | the same for the row above in the hierarchy |
+| `@DocLevel` | how many numbers the position has |
+| `@DocSiblings` | rows of the same level below the same parent, with the row itself |
+| `@DocChildren`, `@DocDescendants` | number of rows directly below, or of all documents below; the arguments are the texts for 0, for 1 and for more, with the number for each `%`; if some are missing, the last one is also for larger numbers |
+| `@IsExpandable` | `-`, an empty text with one argument, or the second argument |
+| `@IsCategory` | an empty text, or the second argument |
+
+- Calculations with the code itself use its characters: `@Length(@DocNumber)` is 4. An impossible calculation such as
+  `@TextToNumber(@DocChildren) + 1` is stored as an infinite number, and Notes shows `@ERROR`.
+
 **Totals** count the first element of a list. A text counts if all of it is a number in the regional settings, and other
 values are 0. The average per document counts only documents with a number. A document in several categories counts in each.
 

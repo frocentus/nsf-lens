@@ -2,8 +2,8 @@
 //! calculated ones.
 
 use nsf_core::{
-    Database, FieldKind, Formula, Locale, NoteClass, ResolvedNote, Timedate, ViewColumn,
-    ViewDesign, ViewEntry, ViewIndex, ViewTotal, ViewValue,
+    replace_row_codes, Database, FieldKind, Formula, Locale, NoteClass, ResolvedNote, Timedate,
+    ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewTotal, ViewValue,
 };
 use serde_json::{json, Value};
 
@@ -126,6 +126,8 @@ fn stored(
         (false, true) => Some("the view depends on the current date or time"),
         (false, false) => None,
     };
+    let mut rows = index.rows(sorting).map_err(|e| e.to_string())?;
+    replace_row_codes(&mut rows);
     let outdated = reason.map(|reason| {
         format!(
             "the index is from {}, and {reason}; rows can be missing or outdated; --calculate \
@@ -140,7 +142,7 @@ fn stored(
         sortings: index.sortings,
         hierarchical: index.hierarchical,
         columns: index.columns.clone(),
-        rows: index.rows(sorting).map_err(|e| e.to_string())?,
+        rows,
         stored: Some((index.updated, reason.is_some())),
         warnings: outdated.into_iter().collect(),
     })
@@ -155,7 +157,8 @@ fn calculated(
 ) -> Result<Rows, String> {
     let settings = reader.settings()?;
     let view = db.calculate_view(note, sorting, &settings);
-    let view = view.map_err(|e| e.to_string())?;
+    let mut view = view.map_err(|e| e.to_string())?;
+    replace_row_codes(&mut view.rows);
     let warnings = view.incomplete.iter().map(|(column, error)| {
         let name = &view.columns[*column].name;
         format!("column {name} is incomplete: {error}")
@@ -375,6 +378,9 @@ fn position(numbers: &[u32]) -> String {
     numbers.join(".")
 }
 
+/// High byte of the type of numbers and lists of numbers.
+const NUMBER_CLASS: u8 = 3;
+
 fn value_text(value: &ViewValue) -> String {
     if value.is_error() {
         return "(error)".into();
@@ -382,7 +388,13 @@ fn value_text(value: &ViewValue) -> String {
     if value.is_unavailable() {
         return String::new();
     }
-    value.item().render(FieldKind::Unknown)
+    let text = value.item().render(FieldKind::Unknown);
+    // Notes stores an infinite number, alone or in a list, for some impossible
+    // calculations, and shows an error.
+    if text == "inf" && value.as_bytes().get(1) == Some(&NUMBER_CLASS) {
+        return "(error)".into();
+    }
+    text
 }
 
 fn value_json(value: &ViewValue) -> Value {

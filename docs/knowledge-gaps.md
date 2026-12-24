@@ -120,8 +120,9 @@ These functions are missing. What the existing ones refuse is listed under
 - `@Now` with keywords, such as `[ServerTime]`.
 - `@GetCurrentTimeZone` for other zones than UTC and that of Germany, and `@TimeZoneToText` for other zones or with other
   formats than `S`.
-- In columns, functions about the place of a row, such as `@DocNumber` and `@DocChildren`, have the code that Notes stores
-  ([format](format-notes.md#rows-of-a-view)). It is not replaced by the number when rows are printed.
+- In columns, some functions about the place of a row have the code that Notes stores
+  ([format](format-notes.md#rows-of-a-view)) instead of the text that it shows: `@DocParentNumber` in rows at the top,
+  `@DocChildren` and `@DocDescendants` with more than three arguments, `@WhichFolders`, and all of them in category names.
 - Show right, centered and decimal tab stops, the borders of sections and the 3D shading of lines in the HTML pages. All tab
   stops are treated as left ones.
 - Show old Notes bitmaps with 16 bits per pixel, and drawings (Windows metafiles and others) without a bitmap. No such bitmap

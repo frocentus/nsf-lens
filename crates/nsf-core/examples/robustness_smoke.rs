@@ -31,7 +31,9 @@ fn exercise(db: &nsf_core::Database) {
         }
         if let Ok(Some(index)) = db.view_index(&note) {
             for sorting in 0..index.sortings {
-                let _ = index.rows(sorting);
+                if let Ok(mut rows) = index.rows(sorting) {
+                    nsf_core::replace_row_codes(&mut rows);
+                }
             }
         }
         // Each one reads all documents, so a few must do.
