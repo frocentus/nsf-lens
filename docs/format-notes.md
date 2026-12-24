@@ -596,13 +596,30 @@ and the names of the columns.
 - `0x01` reverses all of this. Documents with equal keys are always in ascending order of their note IDs.
 - Columns with a constant have no influence on the order.
 
+**Order of texts.** Without Unicode sorting, texts are compared character by character. Formulas such as `@Sort`,
+`@Compare` and `<` use the same order.
+
+- Western characters, those of group 1 and of CP850, have a fixed order: apostrophes, dashes, spaces, digits, letters,
+  symbols. Every letter is followed by its variants: `a`, `A`, `ª`, `á`, `Á` and so on. `š` and `Š` follow `S`.
+- `ä`, `ö`, `ü` and `ß` count as `ae`, `oe`, `ue` and `ss`. Some characters are equal, such as `'` and `’` or `-` and `–`.
+- All other characters come after them in the order of their codes in LMBCS: first the group, then the bytes behind it.
+  The order of Chinese and Japanese characters follows from that, and `ł` or `Ж` come after all symbols.
+- Without `0x40`, upper and lower case of the western letters are equal, and without `0x80` a letter and its variants.
+  Other characters are never equal: not `Ж` and `ж`, nor `ł` and `l`.
+- Behind a character of another group, the case of the letters from `A` to `Z` always counts, up to the next `c`, `l`, tab
+  or western character that is not in ASCII.
+- Only the first line of a text counts. Texts with the same first line are equal.
+
+`crates/nsf-core/src/formula/collate.rs` has the complete order.
+
 **Unicode sorting.** If the item `$CollationType` is `@UCA`, texts have the order of the Unicode Collation Algorithm with
 the table of Unicode 6.1. An example is the view `($Users)` in the mail template.
 
 - Spaces and punctuation count like letters. Nothing is changed for single languages: `ä` is an `a` with an accent.
 - The letters of the whole text are compared first, then all accents, then all cases. With `0x40` all three count, even
   without `0x80`; with `0x80` alone letters and accents; without both only the letters.
-- Characters without meaning, such as the soft hyphen, are ignored. Several accents on a letter are not put in order.
+- Characters without meaning, such as the soft hyphen, are ignored, and so are line breaks. Several accents on a letter
+  are not put in order.
 - Chinese characters are in the order of their numbers, those from U+3400 to U+4DB5 behind the others.
 - Characters without a weight come last, by their numbers. Among them are some that have a weight in Unicode 6.1: `™`,
   `№`, `①` and `Ⅳ`, for example.

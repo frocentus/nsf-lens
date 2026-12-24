@@ -84,7 +84,8 @@ impl Table {
     /// The weights of a text, or the first character whose order is not known.
     fn of(&self, text: &str) -> Result<Vec<Weights>, char> {
         let mut weights = Vec::new();
-        let mut rest = text.chars().peekable();
+        // A line break does not count.
+        let mut rest = text.chars().filter(|c| *c != '\n').peekable();
         while let Some(c) = rest.next() {
             let pair = rest.peek().map(|next| (c, Some(*next)));
             if let Some(found) = pair.and_then(|pair| self.weights.get(&pair)) {
@@ -247,6 +248,7 @@ mod tests {
         // The same letter in two ways, and characters without a meaning.
         assert!(same("a\u{301}", "\u{e1}", 3) && same("a\u{ad}b", "ab", 3));
         assert!(same("\u{438}\u{306}", "\u{439}", 3));
+        assert!(same("a\nb", "ab", 3));
     }
 
     #[test]

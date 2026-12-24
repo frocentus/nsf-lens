@@ -51,8 +51,12 @@ This page lists what is not known about the format, what was not checked, and wh
 - **Sorting without prefixes:** the C API has a flag that ignores prefixes if there is a list of them. It changed nothing
   in any test, not even with `Re:` in the mail template of Notes. It is not known where such a list could be defined. The
   calculation ignores the flag.
-- **Order of Chinese and Japanese characters** without Unicode sorting: Notes sorts some of them in another order than by
-  their Unicode numbers. The rule was not examined.
+- **Order of texts:** it was measured in German Notes only. Other languages can have another one.
+- **Letters behind another script:** if case does not matter, Notes contradicts itself for `Жa` and `Жä`: it says that
+  each of them is greater than the other one. The same happens with `Жa` and `Жá` if accents do not matter either. The
+  place of such texts in a view depends on how Notes built it. The calculation takes `ä` as `ae` and `á` as `a`.
+- **Line feeds:** some programs store the byte `0A` in a text instead of the line break `00`. Notes sorts it like a
+  character, the calculation like a line break.
 - **Columns with `@UserName`:** where the user name is empty, Notes stores a value without a type and the writer an empty
   text. Notes shows both in the same way.
 - **Formulas:** `@Sort` in Notes changes the order of equal elements in a way that was not found out. `@Text` with the

@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use super::collate::{base_letter, single_case};
 use super::functions::Call;
 use super::value::{FormulaError, Outcome, Problem, Value, MAX_SIZE};
 use crate::decode_lmbcs;
@@ -652,4 +651,34 @@ fn fits(pieces: &[Piece], text: &str, case_matters: bool) -> bool {
         reached = next;
     }
     reached[text.len()]
+}
+
+/// The letter without its accent. `ä`, `ö`, `ü` and `ß` count as two letters
+/// and do not appear here.
+fn base_letter(c: char) -> char {
+    let base = match c.to_lowercase().next().unwrap_or(c) {
+        'á' | 'à' | 'â' | 'å' | 'ã' | 'æ' | 'ª' => 'a',
+        'ç' => 'c',
+        'ð' => 'd',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' | 'ı' => 'i',
+        'ñ' => 'n',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ø' | 'º' => 'o',
+        'ú' | 'ù' | 'û' => 'u',
+        'ý' | 'ÿ' => 'y',
+        _ => return c,
+    };
+    match c.is_uppercase() {
+        true => base.to_ascii_uppercase(),
+        false => base,
+    }
+}
+
+/// Changes the case of a character unless that takes several characters.
+fn single_case<I: Iterator<Item = char>>(c: char, change: fn(char) -> I) -> char {
+    let mut changed = change(c);
+    match (changed.next(), changed.next()) {
+        (Some(changed), None) => changed,
+        _ => c,
+    }
 }
