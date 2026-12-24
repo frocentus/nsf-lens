@@ -24,6 +24,8 @@ const SUPPORTED_ODS: u32 = 55;
 const BUCKET_DATA: usize = 68;
 /// Modification time of the newest document.
 pub(crate) const HEADER_DOCUMENT_TIME: usize = 0x88;
+const HEADER_DESIGN_TIME: usize = 0xAC;
+const TICKS_PER_DAY: u32 = 8_640_000;
 const MAX_SLOTS: usize = 0x7FF;
 /// Notes refuses to store longer values, counted with their type word.
 const MAX_VALUE: usize = 0x7FFF;
@@ -102,6 +104,11 @@ pub(crate) fn advance_time(b: &mut [u8], at: usize, time: Timedate) -> Result<()
         put_time(b, at, time);
     }
     Ok(())
+}
+
+/// Note the time of a change in a place that has the newest one.
+pub(crate) fn mark_time(b: &mut [u8], at: usize, change: Timedate) -> Result<()> {
+    advance_time(b, at, tick(change))
 }
 
 pub(crate) fn encode_text(field: &str, text: &str) -> Result<Vec<u8>> {
@@ -233,10 +240,47 @@ pub(crate) fn with_zone(db: &Database, time: Timedate) -> Timedate {
     }
 }
 
+/// The time of a change: the given one, unless the database already has that
+/// or a later one. Then it is the next free time, even if that is in the
+/// future. Notes does the same, as every change needs a time of its own.
+///
+/// This is the sequence time. As the modification time, notes and all places
+/// with the newest one get the next time after it: replication skips a change
+/// that is not later than the last one it has seen by that time.
+pub(crate) fn next_time(db: &Database, time: Timedate) -> Result<Timedate> {
+    let time = with_zone(db, time);
+    let mut free = time;
+    for at in [HEADER_DOCUMENT_TIME, HEADER_DESIGN_TIME] {
+        let used = db.bytes().get(at..at + 8);
+        let used = Timedate::from_bytes(used.ok_or_else(|| damaged(at, "file", "too short"))?)?;
+        // There is no time yet if nothing of the kind was changed.
+        if used.iso8601().is_some() && used.sort_key() >= free.sort_key() {
+            free = tick(used);
+        }
+    }
+    let superblock = db.freshest_superblock()?;
+    let saved = superblock.map(|s| s.header.modification_time);
+    let later = saved.filter(|t| t.iso8601().is_some() && t.sort_key() > free.sort_key());
+    Ok(later.unwrap_or(free))
+}
+
+/// The next time that can be stored, 1/100 of a second later.
+pub(crate) fn tick(time: Timedate) -> Timedate {
+    let (inner_0, day) = match time.inner_0.saturating_add(1) {
+        TICKS_PER_DAY => (0, 1),
+        ticks => (ticks, 0),
+    };
+    Timedate {
+        inner_0,
+        inner_1: time.inner_1.wrapping_add(day),
+    }
+}
+
 /// Replace the value of one item of one note.
 ///
-/// With `modified` the note also gets a new sequence number and the given time
-/// as its modification time, as after saving it in Notes. The time also goes
+/// With `modified` the note also gets a new sequence number and the given time,
+/// as after saving it in Notes. As every change needs a time of its own, it is a
+/// later one if the database already has this time. The time also goes
 /// into its bucket, the bucket map and the file header, where views look for
 /// changes, and the note into the log of changed notes and the universal ID
 /// index. Without it only the value changes, and views keep showing the old one.
@@ -258,7 +302,7 @@ pub fn set_field(
 ) -> Result<Vec<u8>> {
     check_version(db, "field edit")?;
     let value = encode_value(field, value)?;
-    let modified = modified.map(|t| with_zone(db, t));
+    let modified = modified.map(|t| next_time(db, t)).transpose()?;
     let note = find_note(db, rrv_identifier, field)?;
     let mut record = Record::read(db, &note, field)?;
     record.check_not_in_trash(field)?;
@@ -284,7 +328,7 @@ pub fn add_field(
 ) -> Result<Vec<u8>> {
     check_version(db, "field edit")?;
     let value = encode_value(field, value)?;
-    let modified = modified.map(|t| with_zone(db, t));
+    let modified = modified.map(|t| next_time(db, t)).transpose()?;
     let note = find_note(db, rrv_identifier, field)?;
     let mut record = Record::read(db, &note, field)?;
     record.check_not_in_trash(field)?;
@@ -319,7 +363,7 @@ pub(crate) fn store_in(image: &mut Image<'_>, note: &ResolvedNote, record: Recor
     image.store_record(note.rrv_identifier, record)?;
     if let Some(time) = image.modified {
         if note.header.note_class == NoteClass(1) {
-            advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
+            mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
         }
         image.log_change(record, false, parent.as_ref())?;
         IdIndex::locate(image)?.update(image, &record[10..38], note.rrv_identifier)?;
@@ -388,6 +432,12 @@ impl<'a> Image<'a> {
             modified,
             block_copy: None,
         })
+    }
+
+    /// Give the next note that is changed a time of its own.
+    pub(crate) fn tick(&mut self) -> Option<Timedate> {
+        self.modified = self.modified.map(tick);
+        self.modified
     }
 
     fn bucket_layout(&self, bucket: usize) -> Result<Layout> {
@@ -712,6 +762,14 @@ impl<'a> Image<'a> {
 
     /// Write the superblock back into its place.
     fn write_superblock(&mut self) -> Result<()> {
+        if let Some(time) = self.modified {
+            // The next change continues here.
+            let next = tick(tick(time));
+            let saved = &mut self.superblock.header.modification_time;
+            if saved.iso8601().is_none() || saved.sort_key() < next.sort_key() {
+                *saved = next;
+            }
+        }
         let start = self.superblock.file_offset as usize;
         let room = self.db.info2()?.superblocks[self.superblock.slot].size_bytes as usize;
         let block = crate::container::serialize_superblock(&self.superblock.header, &self.body)?;
@@ -828,6 +886,55 @@ mod tests {
     }
 
     #[test]
+    fn every_change_gets_a_time_of_its_own() {
+        let set = |raw: &[u8], time| {
+            let db = Database::open(raw).unwrap();
+            let new = set_field(&db, NOTE, "TextA", FieldValue::Text("x"), Some(time)).unwrap();
+            let db = Database::open(&new).unwrap();
+            let header = note(&db).header;
+            let used = Timedate::from_bytes(&new[HEADER_DOCUMENT_TIME..][..8]).unwrap();
+            assert_eq!(header.modification_time, used);
+            assert_eq!(tick(header.sequence_time), used);
+            let saved = db.freshest_superblock().unwrap().unwrap();
+            assert_eq!(saved.header.modification_time, tick(used));
+            let sequence = header.sequence_time.sort_key();
+            (new, sequence)
+        };
+        let (day, ticks) = (TIME.inner_1, TICKS_PER_DAY - 3);
+        let time = |ticks| Timedate {
+            inner_0: ticks,
+            inner_1: day,
+        };
+        let key = |ticks, day| {
+            let time = Timedate {
+                inner_0: ticks,
+                inner_1: day,
+            };
+            time.sort_key()
+        };
+        let (first, used) = set(&embedded_seed_bytes().unwrap(), time(ticks));
+        assert_eq!(used, key(ticks, day));
+        // The same time again, and one before it when the day is over.
+        let (second, used) = set(&first, time(ticks));
+        assert_eq!(used, key(ticks + 2, day));
+        let (mut third, used) = set(&second, time(5));
+        assert_eq!(used, key(1, day + 1));
+        // The design has the same clock.
+        let design = Timedate {
+            inner_0: 7,
+            inner_1: day + 2,
+        };
+        put_time(&mut third, HEADER_DESIGN_TIME, design);
+        let (fourth, used) = set(&third, time(5));
+        assert_eq!(used, key(8, day + 2));
+        let later = Timedate {
+            inner_0: 3,
+            inner_1: day + 3,
+        };
+        assert_eq!(set(&fourth, later).1, later.sort_key());
+    }
+
+    #[test]
     fn dates_are_stored_as_notes_stores_them() {
         let time = |text: &str| Timedate::from_iso8601(text).unwrap();
         let entry = |text: &str| TimeEntry::from_iso8601(text).unwrap();
@@ -928,10 +1035,13 @@ mod tests {
                 usize::from(map[bucket].second_largest_free_bytes),
                 room >> 8
             );
-            assert_eq!(map[bucket].modification_time.sort_key(), TIME.sort_key());
+            assert_eq!(
+                map[bucket].modification_time.sort_key(),
+                tick(TIME).sort_key()
+            );
             let (old, new) = (note(&before).header, n.header);
             assert_eq!(new.sequence_number, old.sequence_number + 1);
-            assert_eq!(new.modification_time.sort_key(), TIME.sort_key());
+            assert_eq!(new.modification_time.sort_key(), tick(TIME).sort_key());
             // The changed item and the index follow the sequence number.
             let record = after.note_record(&n).unwrap();
             let sequences = record[100..].chunks(8).take(items(&after).len());
@@ -942,9 +1052,9 @@ mod tests {
             index.update(&mut same, &record[10..38], NOTE).unwrap();
             assert_eq!(same.bytes, image.bytes);
             let header = after.header().bucket_modification;
-            assert_eq!(header.sort_key(), TIME.sort_key());
+            assert_eq!(header.sort_key(), tick(TIME).sort_key());
             let document_time = Timedate::from_bytes(&raw[HEADER_DOCUMENT_TIME..][..8]).unwrap();
-            assert_eq!(document_time.sort_key(), TIME.sort_key());
+            assert_eq!(document_time.sort_key(), tick(TIME).sort_key());
             assert_eq!(
                 after.allocation_map().unwrap(),
                 before.allocation_map().unwrap()

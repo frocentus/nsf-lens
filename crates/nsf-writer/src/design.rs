@@ -31,8 +31,7 @@ use crate::attach::{put_object, store_object, OBJECT_CLASS};
 use crate::create::{new_universal_id, take_data_id};
 use crate::delete::{object_ids, release_container, release_file, LOG_DELETED};
 use crate::edit::{
-    advance_time, check_version, put_time, put_u16, put_u32, refuse, u16_of, u32_of, with_zone,
-    Image,
+    check_version, mark_time, next_time, put_time, put_u16, put_u32, refuse, u16_of, u32_of, Image,
 };
 use crate::index::{invalidate_names, IdIndex};
 use crate::names::type_word;
@@ -421,7 +420,7 @@ fn transfer<'t>(
     target: impl Fn(&DesignElement) -> Result<Option<Target<'t>>>,
 ) -> Result<DesignUpdate> {
     check_version(db, "design element")?;
-    let copied = with_zone(db, copied);
+    let mut copied = next_time(db, copied)?;
     let names = source
         .bucket_descriptor_block()?
         .ok_or_else(|| refuse(TITLE, "the source has no field names"))?;
@@ -468,7 +467,10 @@ fn transfer<'t>(
         .collect();
     let mut numbers = image.typed_name_numbers(&fields)?.into_iter();
     let replica = db.bytes()[HEADER_REPLICA_ID] == source.bytes()[HEADER_REPLICA_ID];
-    for (place, target, copy) in &copies {
+    for (n, (place, target, copy)) in copies.iter().enumerate() {
+        if n > 0 {
+            copied = image.tick().unwrap_or(copied);
+        }
         if let Some(target) = target {
             let change = (target.id, copy);
             replace(
@@ -530,7 +532,7 @@ fn transfer<'t>(
 /// Note in the database that its design has changed.
 pub(crate) fn design_changed(image: &mut Image<'_>, time: Timedate) -> Result<()> {
     for place in HEADER_DESIGN_TIMES {
-        advance_time(&mut image.bytes, place, time)?;
+        mark_time(&mut image.bytes, place, time)?;
     }
     invalidate_names(image)
 }
@@ -603,7 +605,7 @@ pub fn delete_design(db: &Database, elements: &[u32], deleted: Timedate) -> Resu
     if elements.is_empty() {
         return Ok(db.bytes().to_vec());
     }
-    let deleted = with_zone(db, deleted);
+    let mut deleted = next_time(db, deleted)?;
     let here = Here::new(db)?;
     let known = design_elements(db)?;
     let mut image = Image::new(db, Some(deleted))?;
@@ -616,6 +618,9 @@ pub fn delete_design(db: &Database, elements: &[u32], deleted: Timedate) -> Resu
             .ok_or_else(|| refuse(TITLE, format!("note {id:X} is no design element")))?;
         if !seen.insert(id) {
             return Err(refuse(&e.title, "is given twice"));
+        }
+        if seen.len() > 1 {
+            deleted = image.tick().unwrap_or(deleted);
         }
         let mut record = Record::read(db, note, &e.title)?;
         for (kind, object) in record.typed_objects(&DESIGN_OBJECTS)? {
@@ -643,7 +648,7 @@ pub fn delete_design(db: &Database, elements: &[u32], deleted: Timedate) -> Resu
         )?;
     }
     for place in HEADER_DESIGN_TIMES {
-        advance_time(&mut image.bytes, place, deleted)?;
+        mark_time(&mut image.bytes, place, deleted)?;
     }
     invalidate_names(&mut image)?;
     image.finish()
@@ -1510,7 +1515,7 @@ mod tests {
             assert_eq!(new.sequence_number, old.sequence_number + 1);
             for place in HEADER_DESIGN_TIMES {
                 let time = Timedate::from_bytes(&raw[place..place + 8]).unwrap();
-                assert_eq!(time.inner_0, LATER.inner_0);
+                assert_eq!(time.inner_0, LATER.inner_0 + 1);
             }
             assert!(delete_design(&after, &all[at..=at], LATER).is_err());
         }
@@ -1625,6 +1630,31 @@ mod tests {
         let added = elements.iter().find(|e| e.note_id == added).unwrap();
         assert_eq!(added.class.0, default);
         assert!(obsolete_design(&db, &new).unwrap().is_empty());
+    }
+
+    #[test]
+    fn each_element_gets_a_time_of_its_own() {
+        let elements = ["Eins", "Zwei", "Drei"].map(|t| (NoteClass::FORM, view(t, "D")));
+        let source = database(&elements);
+        let new = copy_design(&database(&[]), &source, &ids(&source), LATER).unwrap();
+        let times = |image: &[u8]| {
+            let db = open(image);
+            let notes = db.enumerate_notes().unwrap().notes;
+            let mut times: Vec<_> = notes
+                .iter()
+                .map(|n| n.header.modification_time.sort_key())
+                .filter(|&t| t >= LATER.sort_key())
+                .collect();
+            times.sort();
+            let last = Timedate::from_bytes(&image[HEADER_DESIGN_TIMES[0]..][..8]).unwrap();
+            assert_eq!(times.last(), Some(&last.sort_key()));
+            times.dedup();
+            times.len()
+        };
+        assert_eq!(times(&new), 3);
+        let db = open(&new);
+        let deleted = delete_design(&db, &ids(&db), LATER).unwrap();
+        assert_eq!(times(&deleted), 3);
     }
 
     #[test]

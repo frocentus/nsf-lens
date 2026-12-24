@@ -8,8 +8,7 @@ use nsf_core::{Database, NoteClass, Result, Timedate, ITEM_SUMMARY};
 
 use crate::design::{add_own_items, design_changed, design_elements, insert_own_note, OwnItem};
 use crate::edit::{
-    advance_time, check_version, find_note, put_u32, refuse, store, store_in, u32_of, with_zone,
-    Image,
+    check_version, find_note, mark_time, next_time, put_u32, refuse, store, store_in, u32_of, Image,
 };
 use crate::new::{HEADER_TITLE, MAX_TITLE};
 use crate::record::Record;
@@ -82,9 +81,9 @@ pub fn set_icon(db: &Database, icon: &Icon, created: Timedate) -> Result<Vec<u8>
     // With the categories and template names that follow the title.
     let title = &db.bytes()[HEADER_TITLE..HEADER_TITLE + MAX_TITLE];
     let title = title.split(|&b| b == 0).next().unwrap_or_default();
-    let created = with_zone(db, created);
+    let created = next_time(db, created)?;
     let mut image = Image::new(db, Some(created))?;
-    advance_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
+    mark_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
     let id = u32_of(db.bytes(), HEADER_NOTE);
     if id != 0 {
         let note = find_note(db, id, ICON)?;
@@ -130,7 +129,7 @@ pub fn set_large_icon(db: &Database, picture: &[u8], created: Timedate) -> Resul
     );
     items.push(("$MimeType", TYPE_TEXT, signed, kind.into()));
 
-    let created = with_zone(db, created);
+    let created = next_time(db, created)?;
     let mut image = Image::new(db, Some(created))?;
     let mut present = design_elements(db)?.into_iter().filter(|e| {
         e.class == NoteClass(NoteClass::FORM) && e.flags.contains('i') && e.is_named(LARGE_ICON)

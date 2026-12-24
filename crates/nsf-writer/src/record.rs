@@ -12,7 +12,7 @@ use nsf_core::{
     ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
-use crate::edit::{put_time, put_u16, put_u32, refuse, u16_of, u32_of, Encoded, Image};
+use crate::edit::{put_time, put_u16, put_u32, refuse, tick, u16_of, u32_of, Encoded, Image};
 use crate::names::type_word;
 use crate::pages::{xor_words, PAGE};
 use crate::richtext::{ITEM, MAX_ITEMS, PARAGRAPH};
@@ -143,10 +143,11 @@ impl Record {
         header[ORIGINATOR..ORIGINATOR + 16].copy_from_slice(unid);
         put_u32(&mut header, SEQUENCE, 1);
         put_u16(&mut header, 40, 1, "note class")?;
-        // Sequence, modification, access and creation time.
-        for at in [SEQUENCE_TIME, MODIFIED, ACCESSED, 72] {
+        // Sequence, access and creation time.
+        for at in [SEQUENCE_TIME, ACCESSED, 72] {
             put_time(&mut header, at, created);
         }
+        put_time(&mut header, MODIFIED, tick(created));
         header[VERSION] = 2;
         Ok(Self {
             names: None,
@@ -349,7 +350,7 @@ impl Record {
         let sequence = u32_of(&self.header, SEQUENCE).wrapping_add(1);
         put_u32(&mut self.header, SEQUENCE, sequence);
         put_time(&mut self.header, SEQUENCE_TIME, time);
-        put_time(&mut self.header, MODIFIED, time);
+        put_time(&mut self.header, MODIFIED, tick(time));
         self.sequence = Some(sequence as u8);
     }
 

@@ -13,8 +13,8 @@ use nsf_core::{
 };
 
 use crate::edit::{
-    advance_time, check_version, damaged, encode_value, put_time, put_u16, put_u32, refuse, u16_of,
-    u32_of, with_zone, Encoded, Image, HEADER_DOCUMENT_TIME,
+    check_version, damaged, encode_value, mark_time, next_time, put_time, put_u16, put_u32, refuse,
+    u16_of, u32_of, with_zone, Encoded, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::IdIndex;
 use crate::record::{Record, REFERENCE_FIELD};
@@ -55,6 +55,9 @@ pub struct Created {
 /// lower case do not matter. New names may consist of letters of Western
 /// languages, digits and punctuation. Names starting with `$` are reserved for
 /// Notes and refused.
+///
+/// `created` is the time of creation. It can be in the past, but the times that
+/// belong to changes are never before those that the database already has.
 ///
 /// Returns an error, and never a partial result, if a value cannot be stored or
 /// if the document is too large. Only ODS 55 is supported.
@@ -120,7 +123,9 @@ fn create(
     created: Timedate,
 ) -> Result<Created> {
     check_version(db, "new document")?;
-    let created = with_zone(db, created);
+    // The time of creation is as given, also for documents from elsewhere.
+    let universal = with_zone(db, created);
+    let created = next_time(db, created)?;
     let parent = parent.map(|id| read_parent(db, id)).transpose()?;
     let reference = parent.as_ref().map(|(_, record)| record.universal_id());
     // The database may not keep lists of responses.
@@ -129,7 +134,7 @@ fn create(
     let mut index = IdIndex::locate(&image)?;
     let id = take_note_id(&mut image)?;
 
-    let unid = new_universal_id(&image, &index, created)?;
+    let unid = new_universal_id(&image, &index, universal)?;
     let mut record = Record::new(id, &unid, created)?;
     add_fields(&mut record, &mut image, fields)?;
     if let Some(unid) = &reference {
@@ -153,7 +158,7 @@ fn create(
     add_to_id_table(&mut image, id)?;
     image.log_change(&record, true, reference.as_ref())?;
     index.insert(&mut image, &record[10..38], id)?;
-    advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
+    mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
     if let Some((note, mut parent)) = listed {
         parent.add_response(id);
         let bytes = parent.write(&mut image)?;

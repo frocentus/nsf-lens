@@ -16,7 +16,7 @@ use crate::attach::{object_header, put_object, put_object_at, OBJECT_HEADER, OBJ
 use crate::delete::{release_file, FREED_ENTRY};
 use crate::design::insert_own_note;
 use crate::edit::{
-    advance_time, check_version, find_note, put_u32, store_in, u32_of, with_zone, Image,
+    check_version, find_note, mark_time, next_time, put_u32, store_in, u32_of, Image,
 };
 use crate::record::Record;
 
@@ -69,7 +69,7 @@ pub fn set_access_control_list(
 ) -> Result<Vec<u8>> {
     check_version(db, "access control list")?;
     let mut data = encode(list)?;
-    let created = with_zone(db, created);
+    let created = next_time(db, created)?;
     let [old, note] = [HEADER_LIST, HEADER_NOTE].map(|at| u32_of(db.bytes(), at));
     let before = db.access_control_list()?;
     let mut image = Image::new(db, Some(created))?;
@@ -111,7 +111,7 @@ pub fn set_access_control_list(
     } else {
         image.bytes[HEADER_OPTIONS] &= !OPTION_UNIFORM;
     }
-    advance_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
+    mark_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
     image.finish()
 }
 

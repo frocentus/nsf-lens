@@ -124,6 +124,14 @@ does Notes add the rest and enlarge it to 327,680 bytes. Positions in pages of 2
 
 - Times in the file header: file offset 34 is the newest modification time of all buckets,
   offset `0x88` that of the newest document. Views only refresh if both are kept up to date.
+- Every change has a time of its own. If the clock is not later than the newest of the times at `0x88` and `0xAC`, Notes
+  goes on from there: this time becomes the sequence time, and 1/100 of a second more the modification time and the new
+  value in the header; the superblock gets the one after that, where Notes goes on after opening the file again. Documents
+  and design elements share this. A change whose modification time was the same as its sequence time did not arrive in a
+  replica if the two had been replicated just before. After many changes in a short time, the times are
+  therefore in the future: 3,000 new documents in 0.2 seconds had times up to 29 seconds ahead. HCL describes this in
+  [KB0079290](https://support.hcl-software.com/csm?id=kb_article&sysparm_article=KB0079290) and
+  [KB0031937](https://support.hcl-software.com/csm?id=kb_article&sysparm_article=KB0031937).
 - Counters in the file header (file offsets): `0x46` next note ID for documents, `0x4A` (`u16`)
   free IDs from there to the end of their RRV bucket, `0x68` RRV entries used, `0x3E` page of the
   current data RRV bucket, `0x3C` (`u16`) number of bitmaps, `0x58` file length in pages, `0x3B6`

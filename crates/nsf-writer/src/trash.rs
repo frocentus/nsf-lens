@@ -11,7 +11,7 @@ use nsf_core::{
 
 use crate::create::is_in_id_table;
 use crate::edit::{
-    advance_time, check_version, find_note, put_u32, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
+    check_version, find_note, mark_time, next_time, put_u32, u32_of, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::IdIndex;
 use crate::record::Record;
@@ -65,7 +65,7 @@ pub fn restore_document(db: &Database, note_id: u32, restored: Timedate) -> Resu
 }
 
 fn change(db: &Database, id: u32, time: Timedate, to_trash: bool) -> Result<Vec<u8>> {
-    let time = with_zone(db, time);
+    let time = next_time(db, time)?;
     let note = find_note(db, id, "*")?;
     if note.header.note_class != NoteClass(1) {
         return Err(refuse(id, "is not a document"));
@@ -101,7 +101,7 @@ fn change(db: &Database, id: u32, time: Timedate, to_trash: bool) -> Result<Vec<
         LOG_RESTORED
     };
     image.log(&record, kind, parent.as_ref())?;
-    advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
+    mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
     image.finish()
 }
 

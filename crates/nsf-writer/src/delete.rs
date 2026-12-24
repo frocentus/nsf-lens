@@ -9,7 +9,7 @@ use nsf_core::{Bdb, Database, Error, FieldKind, NoteClass, ResolvedNote, Result,
 
 use crate::create::remove_from_id_table;
 use crate::edit::{
-    advance_time, check_version, damaged, u32_of, with_zone, Image, HEADER_DOCUMENT_TIME,
+    check_version, damaged, mark_time, next_time, u32_of, Image, HEADER_DOCUMENT_TIME,
 };
 use crate::index::{view_pages, IdIndex};
 use crate::pages::PAGE;
@@ -47,7 +47,7 @@ fn refuse(id: u32, detail: &str) -> Error {
 /// documents and stubs. Only ODS 55 is supported.
 pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result<Vec<u8>> {
     check_version(db, "deletion")?;
-    let deleted = with_zone(db, deleted);
+    let deleted = next_time(db, deleted)?;
     let notes = db.enumerate_notes()?.notes;
     let find = |id: u32| notes.iter().find(|n| n.rrv_identifier == id);
     let note = find(note_id).ok_or_else(|| refuse(note_id, "does not exist"))?;
@@ -92,7 +92,7 @@ pub fn delete_document(db: &Database, note_id: u32, deleted: Timedate) -> Result
     image.store_record(note_id, &stub)?;
     image.log(&stub, kind, None)?;
     IdIndex::locate(&image)?.mark_deleted(&mut image, &stub[10..38], note_id)?;
-    advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, deleted)?;
+    mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, deleted)?;
 
     // Without responses it is no longer listed by its parent. If that is a stub
     // as well and has no other response, the same applies to it.

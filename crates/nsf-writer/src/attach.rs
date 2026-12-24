@@ -14,8 +14,8 @@ use nsf_core::{
 use crate::create::take_data_id;
 use crate::delete::{release_file, shares_files};
 use crate::edit::{
-    check_version, encode_text, find_note, put_time, put_u16, put_u32, refuse, store, with_zone,
-    Encoded, Image,
+    check_version, encode_text, find_note, next_time, put_time, put_u16, put_u32, refuse, store,
+    with_zone, Encoded, Image,
 };
 use crate::pages::PAGE;
 use crate::record::{same_name, Record};
@@ -71,7 +71,7 @@ pub fn attach_file(
     if file.data.len() > MAX_FILE {
         return Err(refuse(FILE, "the file is larger than 2 GB"));
     }
-    let modified = modified.map(|t| with_zone(db, t));
+    let modified = modified.map(|t| next_time(db, t)).transpose()?;
     let (note, mut record) = read_document(db, note_id)?;
     if record.file_names().iter().any(|n| same_name(n, &name)) {
         return Err(refuse(FILE, "the document has a file of this name"));
@@ -133,7 +133,7 @@ pub fn remove_file(
 ) -> Result<Vec<u8>> {
     check_version(db, "attachment")?;
     let name = encode_text(FILE, name)?;
-    let modified = modified.map(|t| with_zone(db, t));
+    let modified = modified.map(|t| next_time(db, t)).transpose()?;
     let (note, mut record) = read_document(db, note_id)?;
     record.touch(modified);
     let object = record.remove_file(&name)?;

@@ -215,6 +215,9 @@ Further checks:
 - **Responses:** the record of the parent document is the same as in Notes, except for unused bytes at its end.
 - **Working on in Notes:** creating, changing, responding to and deleting documents, adding and removing files.
 - **Replication:** changes, deletions, files and responses arrive in the other replica.
+- **Times:** after 1,500 documents that Notes created at once, the times of the database were 15 seconds in the future. Two
+  changes and a deletion by the writer went on from there and arrived in the other replica at the next replication. Notes
+  then went on from the time of the writer.
 
 ### Size limits
 
@@ -372,7 +375,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 295 tests pass, `clippy` has no warnings.
+- 297 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

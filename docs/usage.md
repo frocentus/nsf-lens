@@ -304,6 +304,10 @@ cargo run --release -p nsf-writer --example set_field -- source.nsf new.nsf 8F6 
 cargo run --release -p nsf-writer --example set_field -- --add source.nsf new.nsf 8F6 Size number 42
 ```
 
+Every change gets a time of its own, as in Notes. If the database already has the current time or a later one, the next free
+time is used, 1/100 of a second later. After many changes in a short time, documents can therefore have a time that is
+some seconds in the future.
+
 ### Record who changed a document
 
 ```powershell

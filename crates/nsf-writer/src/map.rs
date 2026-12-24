@@ -6,7 +6,7 @@
 
 use nsf_core::{swap_map_page_nibbles, Error, Result, SUMMARY_MAP_PAGE_LEN};
 
-use crate::edit::{advance_time, damaged, put_u32, u32_of, Image};
+use crate::edit::{damaged, mark_time, put_u32, u32_of, Image};
 use crate::pages::PAGE;
 
 /// Newest modification time of all buckets, which the file header repeats.
@@ -150,11 +150,11 @@ impl Image<'_> {
             return Ok(());
         }
         if let Some(time) = self.modified {
-            advance_time(&mut self.bytes, self.buckets[bucket] as usize + 10, time)?;
-            advance_time(&mut self.bytes, HEADER_BUCKET_TIME, time)?;
-            advance_time(&mut page, entry + TIME, time)?;
-            advance_time(&mut page, group, time)?;
-            advance_time(&mut self.body, number * ENTRY + TIME, time)?;
+            mark_time(&mut self.bytes, self.buckets[bucket] as usize + 10, time)?;
+            mark_time(&mut self.bytes, HEADER_BUCKET_TIME, time)?;
+            mark_time(&mut page, entry + TIME, time)?;
+            mark_time(&mut page, group, time)?;
+            mark_time(&mut self.body, number * ENTRY + TIME, time)?;
         }
         if page[entry + 13] != units {
             page[entry + 13] = units;
@@ -286,7 +286,7 @@ mod tests {
             assert_eq!(u64::from(u32_of(entry, 0)) << 8, expected[bucket]);
             assert_eq!(entry[13], 5);
             let changed = Timedate::from_bytes(&entry[TIME..TIME + 8]).unwrap();
-            assert_eq!(changed.sort_key(), time.sort_key());
+            assert_eq!(changed.sort_key(), crate::edit::tick(time).sort_key());
         }
         // Every page and complete group states its largest free space.
         assert_eq!(image.body[12], 0x1F);
