@@ -110,6 +110,7 @@ pub(crate) fn type_word(kind: FieldKind) -> u16 {
     match kind {
         FieldKind::Number => 0x0300,
         FieldKind::TextList => 0x0501,
+        FieldKind::Rfc822Text => 0x0502,
         FieldKind::Time => 0x0400,
         FieldKind::TimeRange => 0x0401,
         FieldKind::RichText => 0x0001,
@@ -362,12 +363,22 @@ impl Image<'_> {
         let old = names.len();
         let mut folded: Vec<String> = names.iter().map(|n| fold(n)).collect();
         let mut numbers = Vec::new();
+        let mut changed = false;
         for &(field, kind_word) in fields {
             let same = names.iter().position(|n| n == field);
             let wanted = fold(field);
             if let Some(i) = same.or_else(|| folded.iter().position(|n| *n == wanted)) {
-                let word = u16_of(&block.entries, NAME_ENTRY * i + 6);
+                let at = NAME_ENTRY * i + 6;
+                let mut word = u16_of(&block.entries, at);
                 let number = u16::try_from(i).map_err(|_| unsupported("too many names"))?;
+                if word == 0 && kind_word != 0 {
+                    // So far, only the design has the name. The first value
+                    // decides on the type; without one, formulas in Notes
+                    // find the field empty.
+                    word = kind_word.into();
+                    block.entries[at..at + 2].copy_from_slice(&kind_word.to_le_bytes());
+                    changed = true;
+                }
                 numbers.push((number, word == usize::from(kind_word)));
                 continue;
             }
@@ -412,6 +423,9 @@ impl Image<'_> {
         if names.len() > old {
             let size = block.text.len() as u32;
             put_u32(&mut block.sizes, 0, size);
+            changed = true;
+        }
+        if changed {
             self.write_block(block)?;
         }
         Ok(numbers)
@@ -485,6 +499,36 @@ mod tests {
         }
         // A sum over all bytes in one go differs only for uneven segments.
         assert!(remainders.iter().any(|&r| r != 0), "{remainders:?}");
+    }
+
+    #[test]
+    fn the_first_value_decides_on_the_type() {
+        // Names that only the design has are without a type.
+        let db = Database::open(&embedded_seed_bytes().unwrap()).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let names = ["Subject", "Other", "Free"].map(|n| (n, 0));
+        image.typed_name_numbers(&names).unwrap();
+        let db = Database::open(&image.bytes).unwrap();
+        let fields = [
+            ("Subject", crate::FieldValue::Text("x")),
+            ("Other", crate::FieldValue::Number(1.0)),
+        ];
+        let first = crate::create_document(&db, &fields, TIME).unwrap();
+        let db = Database::open(&first.image).unwrap();
+        let fields = [("Subject", crate::FieldValue::Number(2.0))];
+        let second = crate::create_document(&db, &fields, TIME).unwrap();
+        for image in [&first.image, &second.image] {
+            crate::pages::check_descriptor_blocks(image);
+            let db = Database::open(image).unwrap();
+            let block = db.bucket_descriptor_block().unwrap().unwrap();
+            let kind = |name| {
+                let id = block.unk_names.iter().position(|n| n == name).unwrap();
+                block.field_kind(id as u16)
+            };
+            assert_eq!(kind("Subject"), FieldKind::Text);
+            assert_eq!(kind("Other"), FieldKind::Number);
+            assert_eq!(kind("Free"), FieldKind::Unknown);
+        }
     }
 
     #[test]
