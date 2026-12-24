@@ -42,7 +42,7 @@ pub use richtext::{
 };
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
-pub use view_index::update_view_index;
+pub use view_index::{create_view_indexes, update_view_index, CreatedIndexes};
 
 fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {
     let mut changed = 0usize;

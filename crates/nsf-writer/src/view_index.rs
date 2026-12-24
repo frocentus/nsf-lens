@@ -187,6 +187,57 @@ pub fn update_view_index(
     image.finish()
 }
 
+/// A database in which views have got an index.
+#[derive(Debug)]
+pub struct CreatedIndexes {
+    pub image: Vec<u8>,
+    /// The note IDs of the views that have a new index.
+    pub created: Vec<u32>,
+    /// The other views without an index, and why they still have none.
+    pub refused: Vec<(u32, Error)>,
+}
+
+/// Create the index of all views that have none, or one for another version of
+/// their design, as [`update_view_index`] does for one of them. This is the case
+/// for views that [`copy_design`](crate::copy_design) or
+/// [`update_design`](crate::update_design) has copied.
+///
+/// Views that cannot be calculated stay as they are and are reported. All other
+/// indexes stay as they are too, even if they are out of date. Folders are left
+/// out: without an index, they are empty.
+pub fn create_view_indexes(
+    db: &Database,
+    settings: &Settings,
+    updated: Timedate,
+) -> Result<CreatedIndexes> {
+    check_version(db, "indexes of views")?;
+    let mut result = CreatedIndexes {
+        image: db.bytes().to_vec(),
+        created: Vec::new(),
+        refused: Vec::new(),
+    };
+    let mut latest: Option<Database> = None;
+    for note in db.enumerate_notes()?.notes {
+        if note.header.note_class.0 & NoteClass::VIEW == 0
+            || item(db, &note, "$ViewFormat")?.is_none()
+            || item(db, &note, "$Flags")?.is_some_and(|flags| flags.contains(&b'F'))
+            || matches!(fits_design(db, &note), Ok(true))
+        {
+            continue;
+        }
+        let view = note.rrv_identifier;
+        match update_view_index(latest.as_ref().unwrap_or(db), view, settings, updated) {
+            Ok(image) => {
+                latest = Some(Database::open(&image)?);
+                result.image = image;
+                result.created.push(view);
+            }
+            Err(error) => result.refused.push((view, error)),
+        }
+    }
+    Ok(result)
+}
+
 /// The contents of an item.
 fn item(db: &Database, note: &ResolvedNote, name: &str) -> Result<Option<Vec<u8>>> {
     let names = db.bucket_descriptor_block()?;
@@ -1844,6 +1895,36 @@ mod tests {
         assert_eq!(object(&raw, view, "$Collection"), state);
         assert_eq!(free_pages(&raw), used);
         assert_eq!(rows(&raw, view).len(), 3);
+    }
+
+    #[test]
+    fn only_views_without_an_index_get_one() {
+        let (raw, view) = database(&COLUMNS, true);
+        let create = |raw: &[u8]| create_view_indexes(&open(raw), &settings(), LATER).unwrap();
+        let first = create(&raw);
+        assert_eq!(first.created, [view]);
+        assert!(first.refused.is_empty());
+        assert_eq!(first.image, update(&raw, view));
+
+        // An index that is out of date is not the business of this function.
+        let (raw, _) = add(&first.image, None, &[("Subject", FieldValue::Text("a"))]);
+        let again = create(&raw);
+        assert!(again.created.is_empty() && again.refused.is_empty());
+        assert_eq!(open(&again.image).bytes(), open(&raw).bytes());
+
+        // A view with unique keys is reported and stays as it is.
+        let find = |raw: &[u8], bytes: &[u8]| {
+            let mut found = raw.windows(bytes.len());
+            found.position(|w| w == bytes).unwrap()
+        };
+        let (mut raw, view) = database(&COLUMNS, true);
+        let at = find(&raw, &collation(&COLUMNS));
+        raw[at + 4] |= 1;
+        let refused = create(&raw);
+        assert!(refused.created.is_empty());
+        assert_eq!(refused.refused.len(), 1);
+        assert_eq!(refused.refused[0].0, view);
+        assert_eq!(open(&refused.image).bytes(), open(&raw).bytes());
     }
 
     #[test]

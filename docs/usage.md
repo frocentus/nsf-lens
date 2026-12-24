@@ -180,9 +180,20 @@ cargo run --release -p nsf-writer --example copy_design -- source.nsf new.nsf te
 
 The result is `source.nsf` with the design of `template.ntf`, which can have an older format. Subforms, shared fields,
 pages, images, outlines, script libraries and the database script are copied too. Elements that others need have to be
-named as well if names are given. Notes builds the index of a view when it is opened, also for documents that were there
-before; the writer [can do this too](#update-the-index-of-a-view). In the library, the functions are `design_elements` and
-`copy_design`.
+named as well if names are given. In the library, the functions are `design_elements` and `copy_design`.
+
+Notes builds the index of a copied view when it is opened, also for documents that were there before. With `--index`, the
+writer does this instead:
+
+```powershell
+cargo run --release -p nsf-writer --example copy_design -- --index source.nsf new.nsf template.ntf
+```
+
+- All views that have no index for their current design get one, also those that were in `source.nsf` before. Other indexes
+  stay as they are, even if they are out of date.
+- Views that the writer cannot calculate are listed with the reason. Notes builds their index as usual.
+- The option also works with `--replace` and `--refresh`. The regional settings are the same as
+  [when an index is updated](#update-the-index-of-a-view). In the library, the function is `create_view_indexes`.
 
 **A scheduled agent that is switched on stays switched on in the copy.** As in Notes, an agent also takes along its
 signature, the log of its last run and the list of documents it has already processed.
@@ -199,7 +210,8 @@ cargo run --release -p nsf-writer --example copy_design -- --replace source.nsf 
 ```
 
 - An element is found by its universal ID, otherwise by its kind and title. If only the aliases differ, the name decides.
-- It stays the same note in the database. Documents in a folder stay there, and Notes rebuilds the index of a view.
+- It stays the same note in the database. Documents in a folder stay there. Notes rebuilds the index of a view, or the
+  writer does with `--index`.
 - An agent is replaced if its version (`$AssistVersion`) differs, as in Notes. The schedule is then switched on or off as
   in the template, and the log of its last run comes from there too. With the same version it stays as it is.
 - Elements without a counterpart are added, equal ones stay unchanged. Elements that the template does not have stay too;
