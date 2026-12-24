@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use crate::bitmap::{read_bitmap, BitmapError};
 use crate::cd::{
     begin_link, href_formula, href_target, image_ext, note_link, walk_cd, CdRecord, LinkTarget,
 };
@@ -43,6 +44,9 @@ const NOTE_LINK_IDS: u16 = 0xFF92;
 const HREF: u16 = 0xFFF6;
 const GRAPHIC: u16 = 0x99;
 const BITMAP: u16 = 0x95;
+/// Parts of drawings for other systems, which can come before a bitmap.
+const DRAWING_FIRST: u16 = 0x9A;
+const DRAWING_LAST: u16 = 0xA0;
 const IMAGE_HEADER: u16 = 0x7D;
 const IMAGE_REAL_TYPE: u16 = 0x52;
 const IMAGE_SEGMENT: u16 = 0x7C;
@@ -1061,12 +1065,32 @@ impl Renderer<'_> {
             }
             next += 1;
         }
+        let drawing = next;
+        let is_drawing = |r: &CdRecord| (DRAWING_FIRST..=DRAWING_LAST).contains(&r.signature);
+        while record(next).is_some_and(is_drawing) {
+            next += 1;
+        }
+        let drawing = next > drawing;
         let is_icon = self.hotspots.iter().any(|h| matches!(h, Hotspot::File(_)));
+        if record(next).is_some_and(|r| r.signature == BITMAP) {
+            let (bitmap, used) = read_bitmap(&self.records[next..]);
+            next += used;
+            let description = self.picture_description(&mut next);
+            match bitmap {
+                _ if is_icon => {}
+                Ok(bitmap) => {
+                    let own = (bitmap.width.into(), bitmap.height.into());
+                    self.show_picture(&bitmap.to_png(), size, own, &description);
+                }
+                Err(BitmapError::Unsupported) => self.missing("picture in an old format"),
+                Err(BitmapError::Damaged) => self.missing("incomplete picture"),
+            }
+            return next;
+        }
         let Some(header) = record(next).filter(|r| r.signature == IMAGE_HEADER) else {
             // A graphic without a picture is only a frame.
-            let old = record(next).is_some_and(|r| r.signature == BITMAP);
-            if old && !is_icon {
-                self.missing("picture in an old format");
+            if drawing && !is_icon {
+                self.missing("drawing in a format that browsers cannot show");
             }
             return next;
         };
@@ -1083,11 +1107,7 @@ impl Renderer<'_> {
             }
             next += 1;
         }
-        let mut description = String::new();
-        if let Some(r) = record(next).filter(|r| r.signature == ALT_TEXT) {
-            description = decode_lmbcs(r.body.get(8..).unwrap_or_default());
-            next += 1;
-        }
+        let description = self.picture_description(&mut next);
         if is_icon {
             return next;
         }
@@ -1104,22 +1124,45 @@ impl Renderer<'_> {
             self.missing("incomplete picture");
             return next;
         }
-        let Some(url) = picture_url(&data) else {
+        let own = (u16_at(header, 2).into(), u16_at(header, 4).into());
+        self.show_picture(&data, size, own, &description);
+        next
+    }
+
+    /// The description that can follow a picture.
+    fn picture_description(&self, next: &mut usize) -> String {
+        let record = self.records.get(*next);
+        let Some(record) = record.filter(|r| r.signature == ALT_TEXT) else {
+            return String::new();
+        };
+        *next += 1;
+        decode_lmbcs(record.body.get(8..).unwrap_or_default())
+    }
+
+    /// A picture with the size that was set for it, in twips, or its own size
+    /// in pixels.
+    fn show_picture(
+        &mut self,
+        data: &[u8],
+        size: Option<(u16, u16)>,
+        own: (u32, u32),
+        description: &str,
+    ) {
+        let Some(url) = picture_url(data) else {
             self.missing("picture in a format that browsers cannot show");
-            return next;
+            return;
         };
         let pixels = |twips: u16| (f32::from(twips) / TWIPS_PER_PIXEL).round() as u32;
         let (width, height) = match size {
             Some((w, h)) if w > 0 && h > 0 => (pixels(w), pixels(h)),
-            _ => (u16_at(header, 2).into(), u16_at(header, 4).into()),
+            _ => own,
         };
         let mut html = format!("<img src=\"{url}\"");
         if width > 0 && height > 0 {
             let _ = write!(html, " width=\"{width}\" height=\"{height}\"");
         }
-        let _ = write!(html, " alt=\"{}\">", escape_html(&description));
+        let _ = write!(html, " alt=\"{}\">", escape_html(description));
         self.inline(&html);
-        next
     }
 
     fn cell(&mut self) -> Option<&mut Cell> {
@@ -1876,6 +1919,38 @@ mod tests {
              width=\"10\" height=\"3\" alt=\"\"></div>"
         );
         assert!(picture(8).contains("[incomplete picture]"));
+    }
+
+    #[test]
+    fn old_pictures_are_converted() {
+        let mut header = vec![0; 16];
+        let words: [u16; 8] = [2, 1, 8, 1, 8, 1, 2, 0];
+        words.iter().for_each(|w| header.extend(w.to_le_bytes()));
+        let segment = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0, 2, 0, 1];
+        let graphic = long(0x99, &[0; 22]);
+        let mut records = vec![
+            graphic.clone(),
+            long(0x9F, &[0; 20]),
+            long(0x9B, &[0; 8]),
+            long(0x95, &header),
+            long(0x96, &segment),
+            long(0x97, &[0, 0, 0, 255, 0, 0]),
+            word(0xFFCA, b"\x01\0\0\0\0\0\0\0a"),
+            plain("x"),
+        ];
+        let html_of = |records: &[Vec<u8>]| html(records);
+        let page = html_of(&records);
+        assert!(page.starts_with("<div><img src=\"data:image/png;base64,iVBORw0KGgo"));
+        assert!(page.ends_with(" width=\"2\" height=\"1\" alt=\"a\">x</div>"));
+
+        header[20] = 16;
+        records[3] = long(0x95, &header);
+        assert_eq!(
+            html_of(&records),
+            "<div><span class=\"missing\">[picture in an old format]</span>x</div>"
+        );
+        let drawing = [graphic, long(0x9F, &[0; 20]), plain("x")];
+        assert!(html_of(&drawing).contains("[drawing in a format that browsers cannot show]"));
     }
 
     #[test]

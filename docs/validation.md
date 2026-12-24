@@ -77,6 +77,9 @@ The databases are not part of the repository. This page only contains counts.
   without such formulas are the same as before.
 - 182 formulas with `@Error` or an impossible calculation were compared with the computed text that Notes shows, and 66 as
   columns of a view: 178 and all 66 agree.
+- 121 old Notes bitmaps with 1.29 million pixels, 112 from 23 databases and 9 made for it, have the same colors in the
+  HTML pages as in the GIF pictures that Notes exports. 30 more with 10 × 2 pixels were not compared, because the GIF
+  files of Notes could not be read.
 - With `html --attachments`, 93 files from four databases are the same (name and SHA-256) as with `attachments`. All 150
   links to them, 57 of these in rich text, lead to the right place. 18 encrypted files are reported on the pages.
 - In the overview of these 9 databases, 3,307 responses are below the same document as in Notes. All 636 lists in it are in
@@ -302,7 +305,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 233 tests pass, `clippy` has no warnings.
+- 238 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

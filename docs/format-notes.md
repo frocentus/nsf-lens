@@ -818,6 +818,19 @@ An empty text, `99 00`, `7D 00`, the segments `7C 00` and another empty text.
   `u16` 4, `u32` size, `u32` number of segments, 8 zeros.
 - Description: `CA FF` after the segments, `u16` length, 6 zeros, text.
 
+**Old format.** After the graphic record there can be drawings for other systems (`9A 00` to `A0 00`), and then a bitmap:
+`95 00`, `C5 00` (optional), the segments `96 00`, `97 00`, and `98 00` if there are patterns. The description can follow.
+
+- `95 00`: 16 bytes that do not matter here, `u16` width and height in pixels, `u16` bits per pixel (1, 8 or 16), two
+  `u16` about the samples, `u16` number of segments, colors and patterns.
+- `97 00`: 3 bytes (red, green, blue) for each color. Without this table, 1 bit per pixel is black (0) and white (1). Notes
+  shows numbers without a color in black.
+- `98 00`: 24 bytes for each pattern. Only the first 8 count: the color numbers of 8 pixels.
+- `C5 00`: 4 bytes, then the colors that are transparent, 3 bytes each.
+- `96 00`: 8 zeros, `u16` number of lines, `u16` size, the packed lines. A line starts at a byte. The upper two bits of a
+  code tell what follows, the others are a count: 0 = as many bytes as they are, 3 = one byte that is repeated. The code
+  `40` is followed by the number of repetitions and the number of a pattern. Other codes did not occur.
+
 ### Tables
 
 A paragraph `81 02` with a style of its own, then `FB FF`, `A3 0E`, the cells and `A5 06` with 4 zeros. A new

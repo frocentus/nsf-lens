@@ -11,6 +11,7 @@
 
 mod attachment;
 mod bdb;
+mod bitmap;
 mod bucket;
 mod calculated_view;
 mod cd;

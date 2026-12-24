@@ -379,8 +379,9 @@ change. Notes removes documents from the trash for good after the time that is s
   `inspect` and `check` show `OPAQUE_OR_ENCRYPTED`, and the commands that read notes end with an error. A badly damaged
   database looks the same. `fields` works for encrypted databases too.
 - **Rich text:** `show` and `export` return text, images, links and links to files. Fonts, paragraphs, tables and
-  sections are only in the output of `html`. It shows the names of buttons and a remark in place of old
-  Notes bitmaps. The tabs of a table are placed below each other. Tab stops and gradients are left out.
+  sections are only in the output of `html`. It shows the names of buttons. Old Notes bitmaps
+  become PNG pictures, except those with 16 bits per pixel; for them and for drawings without a bitmap there is a remark.
+  The tabs of a table are placed below each other. Tab stops and gradients are left out.
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
   American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
