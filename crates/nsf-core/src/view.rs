@@ -84,7 +84,7 @@ pub struct ViewColumn {
     pub constant: Option<ViewValue>,
     /// Position in the records of the index.
     #[serde(skip)]
-    position: Option<usize>,
+    pub(crate) position: Option<usize>,
     /// The compiled formula; without one, the column shows the field `name`.
     #[serde(skip)]
     pub(crate) formula: Vec<u8>,
@@ -112,6 +112,11 @@ pub struct ViewValue(pub(crate) Vec<u8>);
 impl ViewValue {
     pub fn item(&self) -> NoteItem<'_> {
         NoteItem::new(0, 0, &self.0)
+    }
+
+    /// The value with its type as it is in the index.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
     }
 
     /// Did the formula of the column fail for this document?
@@ -178,8 +183,8 @@ pub struct ViewIndex {
     pub outdated: bool,
     /// Can there be rows for parents that are not in the database?
     partial: bool,
-    /// Number of columns in the records, with those that Notes adds.
-    stored_columns: usize,
+    /// Names of the columns in the records, with those that Notes adds.
+    stored_columns: Vec<String>,
     pages: Vec<Vec<u8>>,
 }
 
@@ -286,7 +291,7 @@ impl Database {
             sortings: u16_of(collection, COLLECTION_SORTINGS)?,
             updated,
             outdated: view_changed || updated.sort_key() < newest.sort_key(),
-            stored_columns: names.len(),
+            stored_columns: names,
             pages: read_pages(self.bytes(), table)?,
         }))
     }
@@ -507,6 +512,16 @@ fn is_missing_parent(leaf: &Leaf, stored_columns: usize) -> bool {
 }
 
 impl ViewIndex {
+    /// The names of the columns in the records of the index, in their order. For
+    /// each one, its place in [`ViewIndex::columns`], or `None` if Notes added it.
+    pub fn stored_columns(&self) -> impl Iterator<Item = (&str, Option<usize>)> {
+        let names = self.stored_columns.iter().enumerate();
+        names.map(|(at, name)| {
+            let column = self.columns.iter().position(|c| c.position == Some(at));
+            (&name[..], column)
+        })
+    }
+
     /// All rows in the order of the view. `sorting` counts from 0.
     pub fn rows(&self, sorting: u16) -> Result<Vec<ViewRow>> {
         if sorting >= self.sortings {
@@ -682,15 +697,20 @@ impl ViewIndex {
         let mut parts = Vec::new();
         while reference != NOWHERE {
             let head = self.object(reference)?;
-            // Older indexes do not store the total size.
-            let at = head.len().saturating_sub(6);
-            if u16_of(head, 0)? != 1 || !matches!(at, 12 | 16) {
+            // Data that are larger than a page are in several pieces. Older
+            // indexes do not store the total size.
+            let pieces = usize::from(u16_of(head, 0)?);
+            let at = head.len().saturating_sub(6 * pieces);
+            if pieces == 0 || !matches!(at, 12 | 16) {
                 return Err(bad("separate data", format!("0x{reference:X}")));
             }
-            let size = usize::from(u16_at(head, at + 4));
-            let data = part(self.object(u32_at(head, at))?, 0, size)?;
-            walk.count(size)?;
-            parts.push(data.to_vec());
+            let mut data = Vec::new();
+            for piece in head[at..].chunks_exact(6) {
+                let size = usize::from(u16_at(piece, 4));
+                walk.count(size)?;
+                data.extend_from_slice(part(self.object(u32_at(piece, 0))?, 0, size)?);
+            }
+            parts.push(data);
             if parts.len() > MAX_PARTS {
                 return Err(bad("separate data", "too many parts".into()));
             }
@@ -701,7 +721,7 @@ impl ViewIndex {
 
     fn row(&self, leaf: &Leaf, position: Vec<u32>) -> Result<ViewRow> {
         let note_id = u32_of(&leaf.key, 0)?;
-        if self.partial && is_missing_parent(leaf, self.stored_columns) {
+        if self.partial && is_missing_parent(leaf, self.stored_columns.len()) {
             let id = part(&leaf.data, u16_of(&leaf.data, 0)?.into(), 16)?;
             return Ok(ViewRow {
                 position,
@@ -712,7 +732,7 @@ impl ViewIndex {
                 values: vec![None; self.columns.len()],
             });
         }
-        let mut stored = vec![None; self.stored_columns];
+        let mut stored = vec![None; self.stored_columns.len()];
         let data_size = self.record(&leaf.data, &mut stored)?;
         self.record(&leaf.key[4..], &mut stored)?;
         let id = part(&leaf.data, data_size, 16)?;
@@ -917,7 +937,7 @@ mod tests {
 
     fn index(columns: Vec<ViewColumn>, objects: &[Vec<u8>], shared: &[u8]) -> ViewIndex {
         ViewIndex {
-            stored_columns: columns.len(),
+            stored_columns: columns.iter().map(|c| c.name.clone()).collect(),
             columns,
             hierarchical: true,
             partial: false,
@@ -1136,7 +1156,7 @@ mod tests {
             column("Z", 25, None),
         ];
         let mut index = index(columns, &objects, &[]);
-        index.stored_columns = 26;
+        index.stored_columns = vec![String::new(); 26];
         assert_eq!(lines(&index), ["1 11 22 x|k|y", "2 11 22 x|k|y"]);
     }
 

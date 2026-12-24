@@ -60,6 +60,76 @@ pub struct CalculatedView {
     pub incomplete: Vec<(usize, EvaluationError)>,
 }
 
+/// Column of the view and value. A missing value is not stored.
+pub type IndexValues = Vec<(usize, Option<ViewValue>)>;
+
+/// What Notes stores in the index of a view, calculated from its design and the
+/// documents: the same as [`CalculatedView`] for all sortings together, and in
+/// the groups in which the index keeps the rows.
+#[derive(Debug, Clone)]
+pub struct ViewContents {
+    /// All documents that the view selects, by note ID. Responses without their
+    /// parent are there, although the view does not show them.
+    pub documents: Vec<IndexDocument>,
+    pub sortings: Vec<IndexSorting>,
+    /// The responses to each document in a view with a hierarchy, by the
+    /// universal ID of their parent as it is in the file.
+    pub responses: Vec<([u8; 16], IndexGroup)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexDocument {
+    pub note_id: u32,
+    /// As it is in the file.
+    pub unid: [u8; 16],
+    /// The complete values of all columns except constants.
+    pub values: Vec<Option<ViewValue>>,
+    /// The value of `$Conflict`, which marks replication and save conflicts.
+    pub conflict: Option<ViewValue>,
+    /// The document it responds to, as in [`ViewContents::responses`].
+    pub parent: Option<[u8; 16]>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexSorting {
+    /// The columns that sort the documents within their category.
+    pub key: Vec<usize>,
+    /// All columns that decide about the order.
+    pub sorted: Vec<usize>,
+    /// The first one is the whole view, the others are categories.
+    pub groups: Vec<IndexGroup>,
+}
+
+/// Rows next to each other, in their order.
+#[derive(Debug, Clone, Default)]
+pub struct IndexGroup {
+    pub rows: Vec<IndexRow>,
+    /// Totals of the columns. For the average per document, the number of
+    /// documents follows the sum.
+    pub sums: Vec<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub enum IndexRow {
+    Document {
+        /// Place in [`ViewContents::documents`].
+        document: usize,
+        /// Values that differ from those of the document: one element of a list.
+        shown: IndexValues,
+    },
+    Category(IndexCategory),
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexCategory {
+    /// Place in [`IndexSorting::groups`].
+    pub group: usize,
+    /// 1 for `B` in the category `A\\B`.
+    pub level: u8,
+    /// The last one is the title.
+    pub values: IndexValues,
+}
+
 fn unsupported(detail: impl Into<String>) -> Error {
     Error::Unsupported {
         what: "calculation of the view",
@@ -450,7 +520,144 @@ enum Parent {
     Known(usize),
 }
 
+/// The two halves of a universal ID as they are in the file.
+fn stored_id(note: &ResolvedNote) -> [u8; 16] {
+    let mut id = [0; 16];
+    let halves = [note.header.file_identifier, note.header.note_identifier];
+    for (part, half) in id.chunks_exact_mut(8).zip(halves) {
+        part[..4].copy_from_slice(&half.inner_0.to_le_bytes());
+        part[4..].copy_from_slice(&half.inner_1.to_le_bytes());
+    }
+    id
+}
+
 impl Database {
+    /// Calculates everything that the index of a view contains. Fails under the
+    /// same conditions as [`Database::calculate_view`], and also if a column has
+    /// a formula that cannot be calculated.
+    pub fn calculate_index(
+        &self,
+        view: &ResolvedNote,
+        settings: &Settings,
+    ) -> Result<ViewContents> {
+        let design = self.view_design(view)?;
+        let columns = &design.format.columns;
+        let mut sortings = Vec::new();
+        for collation in &design.collations {
+            sortings.push(sorting_of(collation, columns)?);
+        }
+        if sortings.is_empty() {
+            sortings.push(Sorting::default());
+        }
+        if sortings[0].unique {
+            return Err(unsupported("it has unique keys"));
+        }
+        if design.unicode && sortings.iter().any(|s| !s.columns.is_empty()) {
+            return Err(unsupported("it is sorted by the rules of Unicode"));
+        }
+        let notes = self.enumerate_notes()?.notes;
+        let visible: Vec<&ResolvedNote> = notes
+            .iter()
+            .filter(|n| is_visible(n, design.trash))
+            .collect();
+        let Selected {
+            mut documents,
+            parents,
+            incomplete,
+        } = self.selected(visible.iter().copied(), &design, settings)?;
+        if let Some((column, error)) = incomplete.first() {
+            let name = &columns[*column].name;
+            return Err(unsupported(format!("column {name}: {error}")));
+        }
+        if documents.iter().any(|d| d.missing) {
+            let detail = "it has rows for parents that are not in the database";
+            return Err(unsupported(detail));
+        }
+        documents.sort_by_key(|d| d.note_id);
+        let notes: HashMap<u32, &ResolvedNote> =
+            visible.iter().map(|n| (n.rrv_identifier, *n)).collect();
+
+        let mut builder = Builder {
+            columns,
+            sorted: &sortings[0].columns,
+            incomplete: &[],
+            locale: &settings.locale,
+            documents: &documents,
+            responses: HashMap::new(),
+            rows: Vec::new(),
+        };
+        let mut main: Vec<usize> = (0..documents.len()).collect();
+        let mut responses = Vec::new();
+        if design.format.hierarchical {
+            main.retain(|&i| parents[documents[i].at] == Parent::None);
+            // Responses to documents that are not in the view count here, too.
+            let mut lists: HashMap<[u8; 16], Vec<usize>> = HashMap::new();
+            for (i, document) in documents.iter().enumerate() {
+                if parents[document.at] == Parent::None {
+                    continue;
+                }
+                let parent = self.parent_id(notes[&document.note_id]);
+                let parent = parent.ok_or_else(|| unsupported("a response has no parent"))?;
+                lists.entry(parent).or_default().push(i);
+            }
+            responses = lists.into_iter().collect();
+            responses.sort_by_key(|(parent, _)| parent.iter().rev().copied().collect::<Vec<_>>());
+            responses
+                .iter_mut()
+                .for_each(|(_, list)| builder.sort_responses(list));
+        }
+        let responses = responses.into_iter().map(|(parent, list)| {
+            let mut sums = vec![0.0; builder.sums()];
+            for &i in &list {
+                let numbers = builder.numbers(&Line::new(i));
+                sums.iter_mut().zip(numbers).for_each(|(sum, n)| *sum += n);
+            }
+            let row = |document| IndexRow::Document {
+                document,
+                shown: Vec::new(),
+            };
+            let rows = list.into_iter().map(row).collect();
+            (parent, IndexGroup { rows, sums })
+        });
+        let responses = responses.collect();
+        let names = self.bucket_descriptor_block()?;
+        let stored_documents = documents.iter().map(|d| {
+            let note = notes[&d.note_id];
+            // Fields can be lists with a single value.
+            let items = self.note_items(note);
+            let is_list = |column: &ViewColumn| {
+                let is_wanted =
+                    |id| Some(names.as_ref()?.name(id)?.eq_ignore_ascii_case(&column.name));
+                let item = items.iter().find(|i| is_wanted(i.name_id) == Some(true));
+                column.formula.is_empty() && item.is_some_and(|i| i.value.first() == Some(&1))
+            };
+            let values = d.values.iter().zip(columns);
+            let values = values.map(|(value, column)| match value {
+                Some(value) if is_list(column) => stored_as(value, true),
+                value => value.as_ref().and_then(stored),
+            });
+            let conflict = self.formula_document(note).item("$Conflict");
+            IndexDocument {
+                note_id: d.note_id,
+                unid: stored_id(note),
+                values: values.collect(),
+                conflict: conflict.as_ref().and_then(stored),
+                parent: self.parent_id(note),
+            }
+        });
+        let stored_documents: Vec<IndexDocument> = stored_documents.collect();
+        let mut trees = Vec::new();
+        for sorting in &sortings {
+            builder.sorted = &sorting.columns;
+            trees.push(builder.index_groups(&main, &stored_documents)?);
+        }
+        Ok(ViewContents {
+            documents: stored_documents,
+            sortings: trees,
+            responses,
+        })
+    }
+
     /// Calculates the rows of a view, whether Notes stored them or not.
     /// `sorting` counts from 0, as in [`crate::ViewIndex::rows`].
     ///
@@ -491,7 +698,9 @@ impl Database {
             incomplete,
         } = self.selected(notes, &design, settings)?;
         let missing = |s: &Sorted| incomplete.iter().find(|(column, _)| *column == s.column);
-        if let Some((column, error)) = sorted.iter().find_map(missing) {
+        // The first sorting also decides about the order of responses.
+        let mut needed = sorted.iter().chain(&first.columns);
+        if let Some((column, error)) = needed.find_map(missing) {
             let name = &columns[*column].name;
             return Err(unsupported(format!("column {name}: {error}")));
         }
@@ -508,7 +717,9 @@ impl Database {
         let mut main: Vec<usize> = (0..documents.len()).collect();
         if hierarchical {
             main.retain(|&i| parents[documents[i].at] == Parent::None);
+            builder.sorted = &first.columns;
             builder.add_responses(&parents);
+            builder.sorted = &sorted;
         }
         if first.unique {
             builder.sorted = &first.columns;
@@ -766,9 +977,112 @@ struct Builder<'a> {
     rows: Vec<ViewRow>,
 }
 
+impl Line {
+    /// The document where it is not divided.
+    fn new(document: usize) -> Self {
+        Self {
+            document,
+            parts: Vec::new(),
+            place: 0,
+            shown: Vec::new(),
+            own: Vec::new(),
+            titles: Vec::new(),
+        }
+    }
+}
+
 impl Builder<'_> {
-    /// Responses are sorted by the columns after the last one with categories,
-    /// and by the first value where a column shows separate values.
+    /// The rows of the current sorting, without responses.
+    fn index_groups(&self, main: &[usize], documents: &[IndexDocument]) -> Result<IndexSorting> {
+        let lines = self.sorted_lines(main)?;
+        let groups = self.groups(&lines);
+        // An element of a list is stored as a list, too.
+        let stored_element = |line: &Line, column: usize, value: &Option<Value>| {
+            let whole = documents[line.document].values[column].as_ref();
+            let is_list = whole.is_some_and(|v| v.as_bytes().first() == Some(&1));
+            stored_as(value.as_ref()?, is_list)
+        };
+        // Column and level of each category.
+        let mut place = vec![None; groups.len()];
+        let mut result = Vec::with_capacity(groups.len());
+        for (at, group) in groups.iter().enumerate() {
+            let mut rows = Vec::with_capacity(group.below.len());
+            if group.line.is_some() {
+                result.push(IndexGroup::default());
+                continue;
+            }
+            for &below in &group.below {
+                if let Some(line) = groups[below].line {
+                    let line = &lines[line];
+                    let shown = line.shown.iter();
+                    let shown = shown.map(|(c, v)| (*c, stored_element(line, *c, v)));
+                    rows.push(IndexRow::Document {
+                        document: line.document,
+                        shown: shown.collect(),
+                    });
+                    continue;
+                }
+                let values = &groups[below].values;
+                let column = values.last().map(|(column, _)| *column);
+                let level = match place[at] {
+                    Some((above, level)) if Some(above) == column => level + 1,
+                    _ => 0,
+                };
+                if usize::from(level) >= MAX_LEVELS {
+                    return Err(too_deep());
+                }
+                place[below] = column.map(|column| (column, level));
+                let first = groups[below].first.map(|first| &lines[first]);
+                let values = values.iter().map(|(c, v)| {
+                    // The texts of categories were divided into levels.
+                    let is_title = Some(*c) == column && matches!(v, Some(Value::Text(_)));
+                    let stored = match first {
+                        Some(line) if !is_title => stored_element(line, *c, v),
+                        _ => v.as_ref().and_then(stored),
+                    };
+                    (*c, stored)
+                });
+                rows.push(IndexRow::Category(IndexCategory {
+                    group: below,
+                    level,
+                    values: values.collect(),
+                }));
+            }
+            result.push(IndexGroup {
+                rows,
+                sums: group.sums.clone(),
+            });
+        }
+        let last = self.sorted.rsplit(|s| s.category).next();
+        let columns = |list: &[Sorted]| list.iter().map(|s| s.column).collect();
+        Ok(IndexSorting {
+            key: columns(last.unwrap_or_default()),
+            sorted: columns(self.sorted),
+            groups: result,
+        })
+    }
+
+    fn sorted_lines(&self, main: &[usize]) -> Result<Vec<Line>> {
+        let mut lines = Vec::new();
+        let mut main = main.to_vec();
+        main.sort_by_key(|i| self.documents[*i].note_id);
+        for document in main {
+            self.lines(document, &mut lines)?;
+        }
+        lines.sort_by(|a, b| self.compare_lines(a, b));
+        Ok(lines)
+    }
+
+    /// The number of totals of a group.
+    fn sums(&self) -> usize {
+        let count = |kind: Option<ViewTotal>| match kind {
+            Some(ViewTotal::AveragePerDocument) => 2,
+            Some(_) => 1,
+            None => 0,
+        };
+        self.columns.iter().map(|c| count(c.total)).sum()
+    }
+
     fn add_responses(&mut self, parents: &[Parent]) {
         let places = self.documents.iter().enumerate();
         let places: HashMap<usize, usize> = places.map(|(i, d)| (d.at, i)).collect();
@@ -779,6 +1093,17 @@ impl Builder<'_> {
                 }
             }
         }
+        let mut responses = std::mem::take(&mut self.responses);
+        responses
+            .values_mut()
+            .for_each(|list| self.sort_responses(list));
+        self.responses = responses;
+    }
+
+    /// Responses are sorted by the columns after the last one with categories,
+    /// and by the first value where a column shows separate values. All sortings
+    /// of the view share the order of the first one.
+    fn sort_responses(&self, list: &mut Vec<usize>) {
         let columns = self
             .sorted
             .rsplit(|s| s.category)
@@ -794,16 +1119,14 @@ impl Builder<'_> {
             };
             columns.iter().map(part).collect()
         };
-        for list in self.responses.values_mut() {
-            list.sort_by_cached_key(|i| self.documents[*i].note_id);
-            let mut keyed: Vec<_> = list.iter().map(|i| (key(*i), *i)).collect();
-            keyed.sort_by(|(a, _), (b, _)| {
-                let parts = a.iter().zip(b).zip(columns);
-                let order = parts.map(|((a, b), s)| compare(a, b, s.descending));
-                order.fold(Ordering::Equal, Ordering::then)
-            });
-            *list = keyed.into_iter().map(|(_, i)| i).collect();
-        }
+        list.sort_by_cached_key(|i| self.documents[*i].note_id);
+        let mut keyed: Vec<_> = list.iter().map(|i| (key(*i), *i)).collect();
+        keyed.sort_by(|(a, _), (b, _)| {
+            let parts = a.iter().zip(b).zip(columns);
+            let order = parts.map(|((a, b), s)| compare(a, b, s.descending));
+            order.fold(Ordering::Equal, Ordering::then)
+        });
+        *list = keyed.into_iter().map(|(_, i)| i).collect();
     }
 
     /// The places of a document that is not a response: one for each
@@ -820,14 +1143,7 @@ impl Builder<'_> {
         let last_list = self.sorted.iter().rfind(|s| s.separate && is_list(s));
         let single = last_list.is_some_and(|s| !s.category);
         let paired = self.sorted.iter().any(|s| s.paired);
-        let mut own = vec![Line {
-            document,
-            parts: Vec::new(),
-            place: 0,
-            shown: Vec::new(),
-            own: Vec::new(),
-            titles: Vec::new(),
-        }];
+        let mut own = vec![Line::new(document)];
         for s in self.sorted {
             let value = values[s.column].as_ref();
             if !s.separate {
@@ -941,13 +1257,7 @@ impl Builder<'_> {
 
     /// Creates all rows. `main` are the documents that are not responses.
     fn build(&mut self, main: &[usize]) -> Result<()> {
-        let mut lines = Vec::new();
-        let mut main = main.to_vec();
-        main.sort_by_key(|i| self.documents[*i].note_id);
-        for document in main {
-            self.lines(document, &mut lines)?;
-        }
-        lines.sort_by(|a, b| self.compare_lines(a, b));
+        let lines = self.sorted_lines(main)?;
         let groups = self.groups(&lines);
         let all = totals(&groups[0]);
         // Groups that are still to be shown, with the place of their parent.
@@ -1047,12 +1357,7 @@ impl Builder<'_> {
 
     /// The documents in their categories. The first group is the whole view.
     fn groups(&self, lines: &[Line]) -> Vec<Group> {
-        let count = |kind: Option<ViewTotal>| match kind {
-            Some(ViewTotal::AveragePerDocument) => 2,
-            Some(_) => 1,
-            None => 0,
-        };
-        let sums = self.columns.iter().map(|c| count(c.total)).sum();
+        let sums = self.sums();
         let group = |line| Group {
             line,
             first: None,
@@ -1228,8 +1533,23 @@ fn common_categories(a: &Line, b: &Line) -> usize {
     common
 }
 
+/// A text as Notes stores it, with a zero byte between two lines.
+fn stored_text(text: &str) -> Vec<u8> {
+    let lines: Vec<Vec<u8>> = text.split('\n').map(encode_lmbcs).collect();
+    lines.join(&0)
+}
+
 /// The value as Notes stores it in the index.
 fn stored(value: &Value) -> Option<ViewValue> {
+    let is_list = !matches!(value, Value::Text(t) if t.len() == 1)
+        && !matches!(value, Value::Number(n) if n.len() == 1)
+        && !matches!(value, Value::Time(t) if matches!(t[..], [TimeEntry::One(_)]));
+    stored_as(value, is_list)
+}
+
+/// The same, where even a single value can be a list, such as one that was
+/// taken from a list.
+fn stored_as(value: &Value, is_list: bool) -> Option<ViewValue> {
     let list = |kind: u16, count: usize, ranges: usize, data: Vec<u8>| {
         let count = u16::try_from(count).ok()?.to_le_bytes();
         let ranges = u16::try_from(ranges).ok()?.to_le_bytes();
@@ -1238,9 +1558,9 @@ fn stored(value: &Value) -> Option<ViewValue> {
     let time = |t: &Timedate| [t.inner_0.to_le_bytes(), t.inner_1.to_le_bytes()].concat();
     Some(ViewValue(match value {
         Value::Text(texts) => match &texts[..] {
-            [text] => [&[0x00, 0x05][..], &encode_lmbcs(text)].concat(),
+            [text] if !is_list => [&[0x00, 0x05][..], &stored_text(text)].concat(),
             texts => {
-                let texts: Vec<_> = texts.iter().map(|t| encode_lmbcs(t)).collect();
+                let texts: Vec<_> = texts.iter().map(|t| stored_text(t)).collect();
                 let count = u16::try_from(texts.len()).ok()?;
                 let mut data = [&[0x01, 0x05][..], &count.to_le_bytes()].concat();
                 for text in &texts {
@@ -1253,12 +1573,12 @@ fn stored(value: &Value) -> Option<ViewValue> {
         Value::Number(numbers) => {
             let data: Vec<_> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();
             match numbers.len() {
-                1 => [&[0x00, 0x03][..], &data].concat(),
+                1 if !is_list => [&[0x00, 0x03][..], &data].concat(),
                 count => list(0x0301, count, 0, data)?,
             }
         }
         Value::Time(times) => match &times[..] {
-            [TimeEntry::One(one)] => [&[0x00, 0x04][..], &time(one)].concat(),
+            [TimeEntry::One(one)] if !is_list => [&[0x00, 0x04][..], &time(one)].concat(),
             times => {
                 // Notes stores single times before the ranges.
                 let (mut single, mut ranges) = (Vec::new(), Vec::new());

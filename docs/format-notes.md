@@ -455,11 +455,21 @@ object ID 0 means that there is no index. The following applies to version `0x03
 
 | `$Collection` | Meaning |
 |---|---|
+| `0x77` | flags; `0x40`: `0x103` has the checksum |
 | `0x7B` | `u16` number of sortings |
-| `0x9F` | time of the last update |
+| `0x7D`, `0x7F`, `0x81` | `u16` sizes of the sortings, of the parts at `0x153`, and of what describes the totals |
+| `0x87` | `u16` size of the ID table |
+| `0x8F` | `u32` number of the last category |
+| `0x93`, `0x97` | references to the trees by note ID and of the responses |
+| `0x9F`, `0xA7` | time of the last update |
+| `0xF7` | time after which Notes removes the index if nobody uses it, usually 45 days after the last use |
+| `0x103` | `u32` checksum: sum of all bytes from `0x73` to the end of the ID table, with 0 for this field and the flag |
 | `0x11B` | time of the last change of the view note, as in its header |
 | `0x153` | `u16` size, then parts with `u16` type and `u16` size. Type 5 has the names of the stored columns: at +6 `u16` count, `u16` sizes, names |
 
+- Notes builds the index anew if the flag is set and the checksum is wrong.
+- The ID table lists the documents of the view: `04 00 00 00`, `u16` number of documents, `u16` number of runs, `41`, 9 zero
+  bytes. Each run of IDs with the distance 4 has `u8` its length minus 1 and `u32` the first ID.
 - The index is up to date if the time at `0x9F` is not before that of the newest document in the file header (`0x88`).
 - Notes adds the columns `$Conflict`, `$REF` (only for hierarchical views) and `$C1$`. Columns with a constant are not
   stored.
@@ -473,11 +483,25 @@ object ID 0 means that there is no index. The following applies to version `0x03
   of each further sector (512 bytes). In the sectors themselves, the counter replaces them.
 - `u16` at `0x0C` is the number of slots. Slot k is 4(k+1) bytes before the end of the page: `u16` position, `u16` size.
   With 0 slots, the page is one object from `0x20` on.
+- `u16` at +6 is the free space between objects and slots. Objects start at multiples of 4.
+- An entry of the table has at +6 the same free space, at +8 the bytes `0x0A` and `0x0B` of the page and at +10 its byte
+  `0x0F`.
 - A reference is a `u32`: page number in the lower 24 bits, slot in the upper 8. `FFFFFFFF` means none.
 
 **Trees.** Slot 2k of page 0 is the tree of sorting k. With n sortings, slot 2n is a tree of the responses by the ID of their
-parent, slot 2n+2 one by note ID. A tree starts with `EB BB`: at `0x08` its top node, at `0x16` `u16` size of the totals, at
-`0x1C` `u32` number of rows, at `0x2C` the totals.
+parent, slot 2n+2 one by note ID. The responses are in the order of sorting 0 in all sortings. A tree starts with `EB BB`:
+
+| Tree | Meaning |
+|---|---|
+| +2 | `0E`, then 1 for the tree by note ID, otherwise 0 |
+| +4 | reference to itself |
+| +8 | top node |
+| +0x0C | `u16` size of a node, 8160 |
+| +0x0E | `u16` number of references to it: 0 for the trees of page 0, 1 for categories, for responses 1 more than their parent has rows |
+| +0x10 | 1, then `u8` number of levels of nodes |
+| +0x16 | `u16` size of the totals |
+| +0x1C | `u32` number of rows |
+| +0x2C | totals; in the tree of responses, those of all responses |
 
 - A node has its height above the leaves at +0, its type at +1 (1 for rows) and `u16` count at +4. From `0x10` on follow
   entries of 28 bytes.
@@ -485,16 +509,25 @@ parent, slot 2n+2 one by note ID. A tree starts with `EB BB`: at `0x08` its top 
   size of the key, and size of key and data, at +18 a reference to separate data.
 - The reference at +4 is the next node, or in a leaf the tree of the rows below this row: of a category or of the
   responses to a document. The last entry of a leaf has no row.
-- The key is a `u32` note ID (bit 31 set: category) and a record. The data are a record, the universal ID and a `u32`.
+- The last entry of a leaf without a row counts as well in the entries above it. The tree by note ID has 0 there.
+- The key is a `u32` note ID and a record. For a category it is 4 times its number, with bit 31 set and the level within the
+  column in the bits from 24 on. The data are a record, the universal ID and a `u32`.
 - A document in several categories has its responses below each of its rows. All these rows refer to the same tree.
-- Separate data are used for large rows and for documents in several categories: `u16` 1, `u16` size, `u32` next part, `u32`
-  number of uses, in some indexes `u32` total size, then reference and `u16` size. If the size of the key is 0, the first
-  part is the key.
+- Separate data are used for rows with more than about 480 bytes and for documents with several rows: `u16` number of pieces,
+  `u16` size, `u32` next part, `u32` number of uses, in some indexes `u32` size of this and the following parts, then per
+  piece a reference and `u16` size (up to 8160). If the size of the key is 0, the first part is the key.
 
 **Records.** `u16` size, `u16` number of columns, a mask of 24 bits for the columns that are there, their number, then a
 `u16` for each of them and for every column from the 25th on. This is the size of the value; the values follow in this
 order. With bit 15 set it is the position of the value in page 1, counted from `0x58`, where a byte with its size comes
 first. A value starts with its type. The columns of the key take precedence over those of the data.
+
+- The key has the sorted columns since the last category, the data all others. The record of a category ends with its last
+  column that has a value.
+- Lines of a text are divided by zero bytes. `$REF` has the type `04 00`, `u16` 1 and the ID of the parent, `$C1$` only the
+  type `00 02`.
+- A list with a single value stays a list if the field is one, and so does an element of a list in a row of its own. The
+  category of a number or date is as in its first document. The levels of text categories are always single texts.
 
 **Missing parents.** The rows for them in a partial hierarchy have the empty text `00 05` or nothing in each column. Their
 records have at least 16 columns, or all but the last one if the view has more. In `$REF`, documents that are no response have

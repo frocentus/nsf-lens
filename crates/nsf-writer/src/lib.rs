@@ -24,6 +24,7 @@ mod record;
 mod richtext;
 pub mod template;
 pub mod trash;
+mod view_index;
 pub use acl::{set_access_control_list, AccessControlList, AccessLevel, AclEntry, EntryKind};
 pub use attach::{attach_file, remove_file, NewFile};
 pub use create::{create_document, create_response, Created};
@@ -41,6 +42,7 @@ pub use richtext::{
 };
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
+pub use view_index::update_view_index;
 
 fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {
     let mut changed = 0usize;

@@ -28,6 +28,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Attach files and remove them
 - Delete documents, including the deletion stubs for replication
 - Move documents to the trash and restore them
+- Bring the stored index of a view up to date
 
 ODS is the version of the file format; `nsf-lens inspect` shows it.
 

@@ -382,6 +382,21 @@ replicas. Restoring it brings it back there as well. Responses to the document s
 The database must allow soft deletions. This is an option in the database properties of Notes, which the writer does not
 change. Notes removes documents from the trash for good after the time that is set there.
 
+### Update the index of a view
+
+```powershell
+cargo run --release -p nsf-writer --example update_view -- source.nsf new.nsf 14A
+```
+
+A view has an index in the file with its rows. After documents were changed, it is out of date until Notes opens the view.
+This command calculates the rows and stores them, for one or more views given by their note IDs (`views` shows them).
+Programs that read the stored rows then get the current ones, and Notes does not have to update the index itself. No
+document is changed.
+
+- Notes must have built the index once, and the design of the view must not have changed since then.
+- The example uses the regional settings of the United States and no user name. This matters for formulas that turn
+  numbers or dates into text. In the library function `update_view_index`, both can be chosen.
+
 ## Limits when reading
 
 - **Encryption:** encrypted attachments and MIME parts are reported as such but not read. For an encrypted database,
@@ -395,8 +410,7 @@ change. Notes removes documents from the trash for good after the time that is s
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
   American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
-- **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have. The program
-  cannot update them.
+- **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have.
 - **Calculated views:** folders, Unicode sorting, some views with unique keys or a partial hierarchy, and functions such
   as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up to 4,000,000 rows.
 - **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views,
@@ -444,6 +458,9 @@ The writer refuses with an error message what it cannot handle safely.
 - **Replaced design elements:** if several elements of one kind have the same title, they are only replaced together, and
   only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
 - **Copied folders** are empty.
+- **Index of a view:** the first one has to come from Notes. What cannot be calculated (see above) cannot be stored either.
+  Views with unique keys are refused, and so are those with responses in a hierarchy whose parents are missing, if they are
+  shown. An index can have up to 65,535 documents.
 
 The page [Verification](validation.md) shows how all this was checked. What is unknown, not checked or not implemented is
 listed under [knowledge gaps](knowledge-gaps.md).

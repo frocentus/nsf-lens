@@ -290,6 +290,20 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   left as after `DesignRefresh` of Notes. A new default view of the template becomes the default view.
 - When the 349 elements deleted from `bookmark.nsf` are copied back, the database has the same elements as before.
 
+## Index of a view
+
+`update_view_index` calculated 189 indexes of six databases anew that Notes had built: with categories in several levels,
+lists, responses, totals and up to 8 sortings.
+
+| Check | Result |
+|---|---|
+| rows, records, order and totals of indexes that Notes had built from the same documents | same, except for one category name each in two views, where upper and lower case differ |
+| Notes opens the written indexes | it uses them without a change; only one view of an address book is updated, as with the original index |
+| rows in Notes, compared with those after a complete rebuild by `nupdall -R` | same, except for these two names |
+| 1,500 new documents and responses from the writer, then all indexes updated | Notes shows the same 31,521 rows as after a complete rebuild |
+| Notes changes, deletes and adds several hundred documents and updates a written index | same rows as calculated, except for one view with stale rows, which it also gets with its own index |
+| `nfixup` and `ncompact` | no messages |
+
 ## Access control list and icon
 
 | Check in Notes | Result |
@@ -318,10 +332,12 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 250 tests pass, `clippy` has no warnings.
+- 258 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
+- 6,000 updates of view indexes with damaged pages in four databases: no crash. Each one was refused or gave an index that
+  can be read.
 - Copying design from randomly damaged sources, 400 rounds: no crash.
 - Deleting all design elements in randomly damaged databases, 600 rounds: no crash.
 

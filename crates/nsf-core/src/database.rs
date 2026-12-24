@@ -1472,12 +1472,17 @@ impl Database {
 
     /// The universal ID of the document that a note is a response to.
     pub fn parent_unid(&self, note: &ResolvedNote) -> Option<String> {
+        let id = self.parent_id(note)?;
+        let half = |at| Timedate::from_bytes(&id[at..at + 8]).ok();
+        Some(half(0)?.notes_hex_id() + &half(8)?.notes_hex_id())
+    }
+
+    /// The same as it is in the file.
+    pub(crate) fn parent_id(&self, note: &ResolvedNote) -> Option<[u8; 16]> {
         let items = self.note_items_walk(note).items;
         let item = self.item_of_kind(&items, "$REF", FieldKind::NoteRefList)?;
         // The number of IDs, which is 1, and the ID.
-        let id = item.data().get(2..18)?;
-        let half = |at| Timedate::from_bytes(&id[at..at + 8]).ok();
-        Some(half(0)?.notes_hex_id() + &half(8)?.notes_hex_id())
+        item.data().get(2..18)?.try_into().ok()
     }
 
     /// The files attached to a note, from its `$FILE` items. A `$FILE` item
