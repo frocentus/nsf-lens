@@ -342,6 +342,7 @@ A second run took the indexes away from the views and let the writer create them
 | copy, replica and change of the title by Notes | icon unchanged |
 | reading 14 lists with 93 entries | levels, kinds, roles and web access as in Notes; rights as well where the level leaves them open |
 | list and icon changed in 4 databases, 43 entries | as written, also after `nfixup` and `ncompact`; Notes makes further changes |
+| history of five changes to a list, made by the writer and by Notes | same lines, except for time and user; Notes reads them, adds its own, and `nfixup` finds nothing |
 | replication of a changed list and icon | arrive in 2 databases; in a third one, changes made by Notes itself do not arrive either |
 | `nfixup` and `ncompact` | no messages |
 
@@ -361,7 +362,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 284 tests pass, `clippy` has no warnings.
+- 286 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

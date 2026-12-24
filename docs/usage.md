@@ -267,7 +267,9 @@ there has to be at least one manager. If the database already has a list, all ot
 `name:remove` removes one, and `keep` instead of the first level leaves `-Default-` as it is. The library function
 `set_access_control_list` can also set roles and single rights, and enforce the list for local databases (`uniform`).
 
-A changed list is not signed, and its history does not get a line about the change.
+With `"by=CN=Jane Doe/O=Acme"`, the history gets a line for each change, as in Notes. It has the date as in the United States
+and the time in UTC, or both as in Germany with `region=german`. The library function is
+`AccessControlList::record_changes`. A changed list is not signed.
 
 **The list does not protect the file.** Notes ignores it for local databases unless `uniform` is set, and other
 programs, including this one, can always read a database that is not encrypted. Be careful with `uniform`: whoever is

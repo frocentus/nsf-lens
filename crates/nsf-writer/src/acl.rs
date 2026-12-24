@@ -51,8 +51,8 @@ const UNKNOWN: [std::ops::Range<usize>; 2] = [22..26, 30..32];
 /// Give a database this access control list instead of the one that it has.
 ///
 /// To change a list, read it with [`Database::access_control_list`] first and
-/// keep what should stay, such as its history. Notes adds a line to the history
-/// for each change; this function writes the list as it is given.
+/// keep what should stay, such as its history. This function writes the list as it
+/// is given; [`AccessControlList::record_changes`] adds the lines to the history.
 ///
 /// Notes treats a database without a list as if everyone were a manager. At
 /// least one entry, or the default, has to be a manager. The list has no

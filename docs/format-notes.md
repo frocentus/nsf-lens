@@ -379,7 +379,7 @@ The object has the class `0x0040`; byte 10 of its header is `0x01`. The list aft
 | 28 | `u16` flags: 1 for a list enforced on all replicas, `0x4000` if an entry has this flag; 4 in lists of newer versions |
 | 32 | `04`, then the highest level for access from the web with a password: 0 editor, `0x80` none, otherwise the level |
 | 36 | `u16` length of the history, `u16` number of its lines |
-| 40 | history: lines of text, each ending with a zero byte, the newest first; at most 20 in all lists examined |
+| 40 | history: lines of text, each ending with a zero byte, the newest first; at most 20 |
 
 The name of a removed role is empty. An entry begins at an even offset, in some older lists at a multiple of 4:
 
@@ -400,6 +400,12 @@ names in fields, `0x8000` administration server. Notes only looks at rights that
 
 `-Default-` is always the first entry and not in the table. The bucket of a name is the sum of its first eight bytes
 modulo 16. The table has the last entry of each bucket, which leads to the earlier ones.
+
+A line of the history has date, time, the user in the short form of the name, `added`, `updated` or `deleted`, and the name
+of the entry, also in the short form, such as `24/12/2026 03:05:09 PM Jane Doe/Acme updated -Default-`. The day is in front
+of the month or behind it, depending on the regional settings; the separators and the 12-hour clock are always the same.
+For roles it is `updated role` for new and renamed ones and `deleted role`, followed by the name. A renamed entry has two
+lines, `deleted` and `added`. There is no line for access from the web or for a list enforced on all replicas.
 
 When the list is changed, the object and the note keep their IDs, and Notes signs the note anew.
 

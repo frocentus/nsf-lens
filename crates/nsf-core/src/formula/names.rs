@@ -243,7 +243,7 @@ fn convert(action: &str, text: &str) -> Option<String> {
 }
 
 /// The name without its labels, or the text if it is no hierarchical name.
-pub(super) fn abbreviate(text: &str) -> String {
+pub(crate) fn abbreviate(text: &str) -> String {
     convert("ABBREVIATE", text).unwrap_or_else(|| text.to_string())
 }
 

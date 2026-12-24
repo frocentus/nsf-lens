@@ -4,12 +4,14 @@
 //! Levels: none, depositor, reader, author, editor, designer, manager. Kinds:
 //! person, server, mixed, persons, servers. If the database has a list, all
 //! other entries stay; `name:remove` removes one, and `keep` as the default
-//! level leaves it as it is. The source is only read and an existing output file
-//! is never overwritten.
+//! level leaves it as it is. With `by=<user name>`, the history gets a line for
+//! each change, with the date as in the United States and the time in UTC, or both
+//! as in Germany with `region=german`. The source is only read and an existing
+//! output file is never overwritten.
 
 use std::io::Write as _;
 
-use nsf_core::{AccessControlList, AccessLevel, AclEntry, Database, EntryKind};
+use nsf_core::{AccessControlList, AccessLevel, AclEntry, Database, EntryKind, Locale, Settings};
 use nsf_writer::{edit::now, set_access_control_list};
 
 fn level(text: &str) -> Result<AccessLevel, String> {
@@ -58,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let db = Database::open(&std::fs::read(source)?)?;
     let present = db.access_control_list()?;
+    let before = present.clone();
     let mut list = match (default.as_str(), present) {
         ("keep", None) => return Err("there is no default to keep".into()),
         ("keep", Some(list)) => list,
@@ -67,10 +70,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             list
         }
     };
+    let mut settings = Settings {
+        locale: Locale::us(),
+        now: now()?,
+        user_name: String::new(),
+    };
     for entry in entries {
-        apply(&mut list, entry)?;
+        if let Some(name) = entry.strip_prefix("by=") {
+            settings.user_name = name.into();
+        } else if let Some(region) = entry.strip_prefix("region=") {
+            settings.locale = match region {
+                "us" => Locale::us(),
+                "german" => Locale::german(),
+                _ => return Err(format!("unknown region '{region}'").into()),
+            };
+        } else {
+            apply(&mut list, entry)?;
+        }
     }
-    let image = set_access_control_list(&db, &list, now()?)?;
+    if !settings.user_name.is_empty() {
+        let before = before.unwrap_or(AccessControlList::new(AccessLevel::None));
+        list.record_changes(&before, &settings)?;
+    }
+    let image = set_access_control_list(&db, &list, settings.now)?;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

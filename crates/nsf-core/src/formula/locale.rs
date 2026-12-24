@@ -102,7 +102,7 @@ impl Locale {
     }
 
     /// A date value the way it is written in a constant or by `@Text`.
-    pub(super) fn time(&self, time: Timedate) -> String {
+    pub(crate) fn time(&self, time: Timedate) -> String {
         let local = Local::new(time, self.zone);
         let day = local.day.map(|day| self.date(day));
         let ticks = local.ticks.map(|ticks| self.clock(ticks, true));

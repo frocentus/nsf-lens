@@ -2,13 +2,16 @@
 //!
 //! It is an object of its own, whose ID is in the file header.
 
-use crate::{decode_lmbcs, Database, Error, Result};
+use crate::formula::abbreviate;
+use crate::{decode_lmbcs, Database, DateOrder, Error, Locale, Result, Settings};
 
 /// ID of the object with the list, in the file header.
 const HEADER_LIST: usize = 0x188;
 const SIGNATURE: &[u8] = b"CA\x02\0";
 const ENTRY_SIGNATURE: &[u8] = b"EA";
 const LIST_HEADER: usize = 40;
+/// Notes keeps no more lines of the history.
+const MAX_HISTORY: usize = 20;
 const ENTRY_HEADER: usize = 20;
 const NAME_LEN: usize = 16;
 /// Names of the privileges of old versions; the roles follow them.
@@ -158,6 +161,16 @@ const RIGHTS: [Right; 11] = [
 ];
 
 impl AclEntry {
+    /// Is everything the same, whatever the order of the roles?
+    fn is_like(&self, other: &Self) -> bool {
+        let sorted = |entry: &Self| {
+            let mut entry = entry.clone();
+            entry.roles.sort();
+            entry
+        };
+        sorted(self) == sorted(other)
+    }
+
     /// An entry without roles that may create, delete and replicate documents
     /// if its level allows that, but has no additional rights.
     pub fn new(name: impl Into<String>, level: AccessLevel, kind: EntryKind) -> Self {
@@ -219,6 +232,70 @@ impl AccessControlList {
             web: AccessLevel::Editor,
             history: Vec::new(),
         }
+    }
+
+    /// Add the lines to the history that Notes writes for the changes since
+    /// `before`: one for each role and each entry that was added, changed or
+    /// deleted. There is none for `uniform` and `web`.
+    ///
+    /// The lines have the name and the moment of the settings. Notes writes the
+    /// day in front of the month or behind it; it is not known what it does if
+    /// the year comes first.
+    pub fn record_changes(&mut self, before: &Self, settings: &Settings) -> Result<()> {
+        if settings.locale.date_order == DateOrder::YearMonthDay {
+            return Err(Error::Unsupported {
+                what: "access control list",
+                detail: "history with the year in front of the month".into(),
+            });
+        }
+        let gone = before.roles.iter().filter(|r| !self.roles.contains(r));
+        let added = self.roles.iter().filter(|r| !before.roles.contains(r));
+        let mut changes: Vec<String> = gone.map(|role| format!("deleted role {role}")).collect();
+        changes.extend(added.map(|role| format!("updated role {role}")));
+
+        let all = |list: &'_ Self| -> Vec<AclEntry> {
+            std::iter::once(&list.default)
+                .chain(&list.entries)
+                .cloned()
+                .collect()
+        };
+        let (old, new) = (all(before), all(self));
+        let same_name = |a: &AclEntry, b: &AclEntry| a.name.to_lowercase() == b.name.to_lowercase();
+        let entry =
+            |action: &str, entry: &AclEntry| format!("{action} {}", abbreviate(&entry.name));
+        for former in &old {
+            if !new.iter().any(|e| same_name(e, former)) {
+                changes.push(entry("deleted", former));
+            }
+        }
+        for present in &new {
+            match old.iter().find(|e| same_name(e, present)) {
+                None => changes.push(entry("added", present)),
+                Some(former) if !former.is_like(present) => {
+                    changes.push(entry("updated", present));
+                }
+                Some(_) => {}
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        // Whatever the regional settings are, but for the order.
+        let locale = Locale {
+            date_separator: '/',
+            time_separator: ':',
+            clock_24: false,
+            ..settings.locale.clone()
+        };
+        let time = locale.time(settings.now);
+        let user = abbreviate(&settings.user_name);
+        let lines = changes
+            .iter()
+            .rev()
+            .map(|change| format!("{time} {user} {change}"));
+        self.history.splice(..0, lines);
+        self.history.truncate(MAX_HISTORY);
+        Ok(())
     }
 
     /// The list as it is stored in the object, without the object's header.
@@ -392,5 +469,83 @@ fn unsupported(detail: impl Into<String>) -> Error {
     Error::Unsupported {
         what: "access control list",
         detail: detail.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Timedate;
+
+    fn settings(locale: Locale) -> Settings {
+        Settings {
+            locale,
+            now: Timedate::from_iso8601("2026-12-24T14:05:09Z").unwrap(),
+            user_name: "CN=Jane Doe/O=Acme".into(),
+        }
+    }
+
+    fn entry(name: &str) -> AclEntry {
+        AclEntry::new(name, AccessLevel::Editor, EntryKind::Person)
+    }
+
+    #[test]
+    fn changes_are_in_the_history() {
+        let mut before = AccessControlList::new(AccessLevel::Manager);
+        before.entries = ["CN=A/O=X", "B", "C"].map(entry).to_vec();
+        before.roles = vec!["Old".into(), "Kept".into()];
+        before.entries[2].roles = before.roles.clone();
+        before.history = vec!["first".into()];
+        let mut list = before.clone();
+        list.uniform = true;
+        list.web = AccessLevel::Reader;
+        list.entries[2].roles.reverse();
+        list.record_changes(&before, &settings(Locale::german()))
+            .unwrap();
+        assert_eq!(list.history, ["first"]);
+
+        list.default.level = AccessLevel::Reader;
+        list.entries[0].level = AccessLevel::Author;
+        list.entries[1] = entry("CN=D/OU=Y/O=X");
+        list.entries[2].roles = vec!["Kept".into()];
+        list.roles = vec!["Kept".into(), "New".into()];
+        list.record_changes(&before, &settings(Locale::german()))
+            .unwrap();
+        let start = "24/12/2026 03:05:09 PM Jane Doe/Acme ";
+        let changes: Vec<_> = list
+            .history
+            .iter()
+            .map(|line| line.trim_start_matches(start))
+            .collect();
+        let expected = [
+            "updated C",
+            "added D/Y/X",
+            "updated A/X",
+            "updated -Default-",
+            "deleted B",
+            "updated role New",
+            "deleted role Old",
+            "first",
+        ];
+        assert_eq!(changes, expected);
+        assert!(list.history[0].starts_with(start));
+    }
+
+    #[test]
+    fn the_history_has_twenty_lines() {
+        let before = AccessControlList::new(AccessLevel::Manager);
+        let mut list = before.clone();
+        list.history = vec!["old".into(); 15];
+        list.entries = (0..9).map(|i| entry(&i.to_string())).collect();
+        list.record_changes(&before, &settings(Locale::us()))
+            .unwrap();
+        assert_eq!(list.history.len(), 20);
+        assert!(
+            list.history[0].starts_with("12/24/2026 "),
+            "{}",
+            list.history[0]
+        );
+        assert!(list.history[0].ends_with(" Jane Doe/Acme added 8"));
+        assert_eq!(list.history[9], "old");
     }
 }
