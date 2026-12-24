@@ -943,6 +943,8 @@ always a single byte, and distances are at most 4,766.
   close it. An embedded message (type 5) is followed by its parts without an end of its own.
 - With flag 4 the data is only a file name; the contents are the `$FILE` of that name (for duplicates, for
   example, `x.002.bin`) and already decoded. Notes stores long texts as `mime.txt`, `mime.htm` or `mime.dat`.
+- A file is removed by `MIMEEntity.Remove` with its part. `EmbeddedObject.Remove` only removes the `$FILE` item and leaves a
+  part without contents. Notes can neither show nor convert a message that has no text and no file.
 - `TYPE_RFC822_TEXT` (`0x0502`), 14-byte header: `u16 14`, `u32 flags` (mask 7: 0 address, 1 date, 2 text; 0x10
   list), `u16` lengths of the Notes value +6, the name +8, the delimiter +10 and the original text +12. The
   Notes value (LMBCS, TIMEDATE or text list), name, delimiter and original follow.

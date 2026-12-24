@@ -180,6 +180,10 @@ Further checks:
   All 20 files in the documents of App-A and App-B can be removed, each with its link.
 - **Attached files:** Notes extracts files of 0 bytes to 20 MB correctly, and 600 files in three documents. The objects
   of ten uncompressed files are byte-identical with those that Notes stores for the same files.
+- **Files of MIME messages:** in 11 messages, among them nested and forwarded ones, the parts, headers and files that Notes
+  reads after a removal are the same as after `MIMEEntity.Remove`, except for the line in an empty container and the traces of
+  the change. Notes replicates the removal, `nfixup` and `ncompact` report nothing, and 23 single removals leave all other
+  parts and files unchanged.
 - **Compressed files:** Notes extracts 52 files of all kinds from 0 bytes to 25 MB unchanged, also after `nfixup`,
   `ncompact` and changes to the document, and in a database without the option for LZ1. The same 28 files are compressed
   as by Notes, and take 16 % less space.
@@ -314,7 +318,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 248 tests pass, `clippy` has no warnings.
+- 250 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

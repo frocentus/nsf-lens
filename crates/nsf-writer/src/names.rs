@@ -115,6 +115,7 @@ pub(crate) fn type_word(kind: FieldKind) -> u16 {
         FieldKind::RichText => 0x0001,
         FieldKind::Object => 0x0003,
         FieldKind::NoteRefList => 0x0004,
+        FieldKind::MimePart => 0x0019,
         _ => 0x0500,
     }
 }

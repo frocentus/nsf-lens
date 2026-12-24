@@ -7,8 +7,9 @@
 //! Both kinds of values are in the order of the descriptors.
 
 use nsf_core::{
-    decode_lmbcs, walk_cd, Bdb, Database, FieldKind, ItemWalkStop, ResolvedNote, Result, Timedate,
-    ITEM_COMPRESSED, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
+    decode_lmbcs, read_mime_part, walk_cd, Bdb, Database, FieldKind, ItemWalkStop, MimeKind,
+    MimeSource, ResolvedNote, Result, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
+    ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
 use crate::edit::{put_time, put_u16, put_u32, refuse, u16_of, u32_of, Encoded, Image};
@@ -593,14 +594,9 @@ impl Record {
         put_u16(&mut self.header, NOTE_FLAGS, flags, "flags")
     }
 
-    /// Append records to an existing rich text field, as a new paragraph unless the
-    /// field is empty.
     /// Remove the item of an attached file, and return the ID of its object.
     pub(crate) fn remove_file(&mut self, name: &[u8]) -> Result<u32> {
         let refuse = |detail: &str| refuse("$FILE", detail);
-        if self.items.iter().any(|i| i.kind == FieldKind::MimePart) {
-            return Err(refuse("the document consists of MIME parts"));
-        }
         let mut found = (0..self.items.len())
             .filter(|&at| file_name(&self.items[at]).is_some_and(|n| same_name(n, name)));
         let at = found.next();
@@ -611,15 +607,96 @@ impl Record {
         if self.items[at].flags & ITEM_SIGN != 0 && self.has(|name| name == "$Signature") {
             return Err(refuse("the file is signed"));
         }
-        let object = u32_of(&self.items.remove(at).value, 4);
+        let file = self.items.remove(at).value;
+        let object = u32_of(&file, 4);
         if self.objects(&ALL_OBJECTS)?.contains(&object) {
             return Err(refuse("the file belongs to several fields"));
         }
+        self.remove_mime_part(&decode_lmbcs(&file[38..38 + u16_of(&file, 8)]))?;
         if !self.items.iter().any(|i| file_name(i).is_some()) {
             let flags = u16_of(&self.header, NOTE_FLAGS) & !FLAG_FILES;
             put_u16(&mut self.header, NOTE_FLAGS, flags, "flags")?;
         }
         Ok(object)
+    }
+
+    /// Remove the part of a MIME message that has its contents in this file, if
+    /// there is one. The other parts stay as they are. Notes cannot show a
+    /// message without any text or file, so that a container never gets empty
+    /// here: an empty line takes the place of its only part.
+    fn remove_mime_part(&mut self, file: &str) -> Result<()> {
+        let refuse = |detail: &str| Err(refuse("$FILE", detail));
+        let signed = self.has(|name| name == "$Signature");
+        let mut found = None;
+        for (at, item) in self.items.iter().enumerate() {
+            if item.kind != FieldKind::MimePart {
+                continue;
+            }
+            if item.flags & (ITEM_SEALED | ITEM_COMPRESSED | ITEM_PLACEHOLDER) != 0 {
+                return refuse("a MIME part is encrypted, compressed or a placeholder");
+            }
+            let Ok(part) = read_mime_part(&item.value[if item.typed { 2 } else { 0 }..]) else {
+                return refuse("a MIME part cannot be read");
+            };
+            let Some(part) = part.filter(|p| p.source == MimeSource::MissingFile(file.into()))
+            else {
+                continue;
+            };
+            if found.is_some() {
+                return refuse("the file belongs to several MIME parts");
+            }
+            if part.content_type.starts_with("text/") && !part.is_attachment() {
+                return refuse("the file is the text of the message");
+            }
+            if item.flags & ITEM_SIGN != 0 && signed {
+                return refuse("the message is signed");
+            }
+            found = Some(at);
+        }
+        let Some(at) = found else { return Ok(()) };
+        let field = self.items[at].name;
+        let ours = |i: &Item| i.kind == FieldKind::MimePart && i.name == field;
+        // Kinds of the parts before and after it, `None` for an end.
+        let (mut before, mut after) = (None, None);
+        for (other, item) in self.items.iter().enumerate().filter(|(_, i)| ours(i)) {
+            let part = read_mime_part(&item.value[if item.typed { 2 } else { 0 }..]);
+            let part = part.ok().flatten();
+            let kind = part.as_ref().map(|p| p.kind);
+            if other < at {
+                before = Some(kind);
+            } else if other > at && after.is_none() {
+                after = Some(kind);
+            }
+            let Some(part) = part else { continue };
+            // A signature is over all parts, and an encrypted message is one.
+            let kind = part.content_type.as_str();
+            if ["multipart/signed", "multipart/encrypted"].contains(&kind)
+                || kind.ends_with("pkcs7-mime")
+            {
+                return refuse("the message is signed or encrypted");
+            }
+        }
+        // Nothing would tell where a forwarded message without contents ends.
+        if before == Some(Some(MimeKind::Message)) {
+            return refuse("the file is all of a forwarded message");
+        }
+        if (before, after) == (Some(Some(MimeKind::Multipart)), Some(None)) {
+            let item = &mut self.items[at];
+            let start = if item.typed { 2 } else { 0 };
+            item.value = [&item.value[..start], &empty_part(&item.value[start..])?].concat();
+        } else {
+            self.items.remove(at);
+        }
+        if self.items.iter().filter(|i| ours(i)).count() > MAX_ITEMS {
+            return refuse("the message has too many parts");
+        }
+        let sequence = self.sequence;
+        for (item, number) in self.items.iter_mut().filter(|i| ours(i)).zip(0..) {
+            item.duplicate = number;
+            item.sequence = sequence.unwrap_or(item.sequence);
+        }
+        self.non_summary_changed = true;
+        Ok(())
     }
 
     /// Remove the links to a file from all rich text, with the icon and the name
@@ -698,6 +775,8 @@ impl Record {
         Ok(())
     }
 
+    /// Append records to an existing rich text field, as a new paragraph unless the
+    /// field is empty.
     pub(crate) fn append_rich_text(&mut self, field: &str, records: &[u8]) -> Result<()> {
         let names = self.names.as_ref();
         let named = |i: &Item| names.and_then(|n| n.name(i.name)) == Some(field);
@@ -911,6 +990,27 @@ fn file_name(item: &Item) -> Option<&[u8]> {
     value
         .get(38..38 + u16_of(value.get(8..10)?, 0))
         .filter(|_| file)
+}
+
+/// A MIME part with an empty line, for the place of another one.
+fn empty_part(old: &[u8]) -> Result<Vec<u8>> {
+    const HEADER: usize = 20;
+    const HEADERS: &[u8] = b"Content-Type: text/plain; charset=us-ascii\r\n\r\n";
+    const LINE: &[u8] = b"\r\n";
+    let boundary = &old[HEADER..HEADER + u16_of(old, 10)];
+    let mut part = vec![0; HEADER];
+    part[0] = 2; // version
+    part[2] = 3; // with boundary and headers
+    part[6] = 2; // body
+    put_u16(
+        &mut part,
+        8,
+        boundary.len() + HEADERS.len() + LINE.len(),
+        "MIME part",
+    )?;
+    put_u16(&mut part, 10, boundary.len(), "MIME part")?;
+    put_u16(&mut part, 12, HEADERS.len(), "MIME part")?;
+    Ok([&part, boundary, HEADERS, LINE].concat())
 }
 
 /// Is this the beginning of a link to an attached file?

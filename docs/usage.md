@@ -351,8 +351,12 @@ The links to the files in rich text go with them, including icon and name. A par
 as an empty line, and a rich text field that contained nothing else is removed, as in Notes. To replace a file, remove
 it and attach the new version. Its link is then at the end of the field.
 
+In a MIME message, the part with the file is removed. If a container would have no part left, it gets an empty line, because
+Notes could not show the message otherwise. Files that are the text of the message, files of signed or encrypted messages,
+and small pictures that are stored inside of the message instead of in a file cannot be removed.
+
 The contents of a removed file can stay in unused parts of the new database until Notes compacts it.
-Encrypted documents, documents in MIME format, signed files and rich text that cannot be read completely are refused.
+Encrypted documents, signed files and rich text that cannot be read completely are refused.
 
 ### Delete documents
 

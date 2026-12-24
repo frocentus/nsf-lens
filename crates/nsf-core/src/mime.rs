@@ -178,6 +178,20 @@ impl<'a> MimePart<'a> {
     }
 }
 
+/// Read the value of one MIME item on its own, without its type word.
+///
+/// `None` is the end of a container. Contents that are in a file of the note
+/// have the source [`MimeSource::MissingFile`] with its name, and the depth is
+/// always 0.
+pub fn read_mime_part(value: &[u8]) -> Result<Option<MimeEntity>, MimeError> {
+    let mut single = Collector::new(&[]);
+    single.add("", value);
+    match single.content.unreadable.pop() {
+        Some((_, error)) => Err(error),
+        None => Ok(single.content.entities.pop()),
+    }
+}
+
 /// Collects the parts of one item name.
 pub(crate) struct Collector<'a> {
     files: &'a [FileObject],
@@ -395,6 +409,17 @@ mod tests {
             [("Subject".into(), "inner".into())]
         );
         assert!(content.unreadable.is_empty());
+    }
+
+    #[test]
+    fn single_parts_are_read_without_their_files() {
+        let headers = "Content-Type: application/pdf; name=\"a.pdf\"\r\n\r\n";
+        let found = read_mime_part(&part(2, 0xF, "\r\n--b\r\n", headers, b"a.002.pdf"));
+        let found = found.unwrap().unwrap();
+        assert_eq!(found.source, MimeSource::MissingFile("a.002.pdf".into()));
+        assert!(found.is_attachment());
+        assert_eq!(read_mime_part(&part(3, 1, "--b--", "", b"")), Ok(None));
+        assert!(read_mime_part(b"no part").is_err());
     }
 
     #[test]

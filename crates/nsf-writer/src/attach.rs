@@ -117,13 +117,14 @@ pub fn attach_file(
 /// Remove an attached file from a document, with its links in rich text.
 ///
 /// Upper and lower case do not matter in `name`. As in Notes, a rich text field
-/// that contains nothing but the link is removed as well. `modified` works as in
-/// [`crate::set_field`]. The contents of the file may stay in unused parts of
+/// that contains nothing but the link is removed as well. In a MIME message, the
+/// part with the file is removed. `modified` works as in [`crate::set_field`]. The contents of the file may stay in unused parts of
 /// the database until Notes compacts it.
 ///
 /// Returns an error, and never a partial result, if the document has no file or
-/// several files of this name, if it is encrypted or a MIME message, or if its
-/// rich text cannot be read completely. Only ODS 55 is supported.
+/// several files of this name, if it is encrypted, if its rich text or MIME parts
+/// cannot be read completely, or if the file is the text of a MIME message or
+/// belongs to a signed one. Only ODS 55 is supported.
 pub fn remove_file(
     db: &Database,
     note_id: u32,
@@ -583,6 +584,139 @@ mod tests {
         let image = remove_file(&db, id, "t", None).unwrap();
         let names: Vec<_> = files(&open(&image), id).into_iter().map(|f| f.0).collect();
         assert_eq!(names, ["s", "r", "e"]);
+    }
+
+    /// A document with these files and a message, in which `!name` is a part
+    /// with this file, `(type` and `)` are the ends of a container, and anything
+    /// else is a text.
+    fn message(files: &[&str], parts: &[&str]) -> (Vec<u8>, u32) {
+        let (mut image, id) = with_document(&embedded_seed_bytes().unwrap());
+        for name in files {
+            let new = file(name, name.as_bytes());
+            image = attach_file(&open(&image), id, new, None, Some(TIME)).unwrap();
+        }
+        let part = |text: &&str| {
+            let (kind, flags, boundary, headers, data) = match text.split_at(1) {
+                ("(", kind) => (
+                    1,
+                    3,
+                    "--b\r\n",
+                    format!("Content-Type: {kind}; boundary=b"),
+                    "",
+                ),
+                (")", _) => (3, 1, "\r\n--b--", String::new(), "\r\n"),
+                ("&", _) => (5, 3, "--b\r\n", "Content-Type: message/rfc822".into(), ""),
+                ("!", name) => {
+                    let headers = "Content-Type: x/y\r\nContent-Disposition: attachment";
+                    (2, 15, "\r\n--b\r\n", headers.into(), name)
+                }
+                ("~", name) => (2, 15, "", "Content-Type: text/html".into(), name),
+                _ => (
+                    2,
+                    3,
+                    "\r\n--b\r\n",
+                    "Content-Type: text/plain".into(),
+                    *text,
+                ),
+            };
+            let end = if kind == 3 { "" } else { "\r\n\r\n" };
+            let mut value = [0; 20];
+            (value[0], value[2], value[6]) = (2, flags, kind);
+            value[8] = (boundary.len() + headers.len() + end.len() + data.len()) as u8;
+            (value[10], value[12]) = (boundary.len() as u8, (headers.len() + end.len()) as u8);
+            [&value[..], boundary.as_bytes(), headers.as_bytes()]
+                .concat()
+                .into_iter()
+                .chain(end.bytes().chain(data.bytes()))
+                .collect()
+        };
+        let db = open(&image);
+        let (note, mut record) = read_document(&db, id).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let kind = FieldKind::MimePart;
+        let (number, same) = image.name_numbers(&[("Body", kind)]).unwrap()[0];
+        let value = Encoded {
+            kind,
+            summary: Some(false),
+            values: parts.iter().map(part).collect(),
+        };
+        record.add_value("Body", number, same, value).unwrap();
+        (store(image, &note, record).unwrap(), id)
+    }
+
+    #[test]
+    fn a_file_is_removed_with_its_mime_part() {
+        // Type, depth and contents of all parts.
+        let parts = |image: &[u8], id| -> Vec<String> {
+            let db = open(image);
+            let content = db.mime_content(&note(&db, id));
+            assert!(content.unreadable.is_empty());
+            let entities = content.entities.iter();
+            entities
+                .map(|e| {
+                    let data = db.read_mime_entity(e).unwrap_or_default();
+                    let data = String::from_utf8(data).unwrap();
+                    format!("{} {} {data}", e.depth, e.content_type)
+                })
+                .collect()
+        };
+        let mixed = "(multipart/mixed";
+        let names = ["a.bin", "b.bin"];
+        let (image, id) = message(&names, &[mixed, "text", "!a.bin", "!b.bin", ")"]);
+        assert_eq!(
+            parts(&image, id),
+            [
+                "0 multipart/mixed ",
+                "1 text/plain text",
+                "1 x/y a.bin",
+                "1 x/y b.bin"
+            ]
+        );
+        let image = remove_file(&open(&image), id, "A.BIN", Some(TIME)).unwrap();
+        assert_eq!(
+            parts(&image, id),
+            ["0 multipart/mixed ", "1 text/plain text", "1 x/y b.bin"]
+        );
+        assert_eq!(files(&open(&image), id).len(), 1);
+        let image = remove_file(&open(&image), id, "b.bin", Some(TIME)).unwrap();
+        assert_eq!(
+            parts(&image, id),
+            ["0 multipart/mixed ", "1 text/plain text"]
+        );
+
+        // The only part of a container leaves an empty line.
+        let inner = [mixed, "one", mixed, "!a.bin", ")", "two", ")"];
+        let (image, id) = message(&names[..1], &inner);
+        let image = remove_file(&open(&image), id, "a.bin", None).unwrap();
+        assert_eq!(
+            parts(&image, id),
+            [
+                "0 multipart/mixed ",
+                "1 text/plain one",
+                "1 multipart/mixed ",
+                "2 text/plain \r\n",
+                "1 text/plain two"
+            ]
+        );
+
+        // A message that is the file, and a file that is no part of the message.
+        for (all, left) in [(&["!a.bin"][..], 0), (&["text"], 1)] {
+            let (image, id) = message(&names[..1], all);
+            let image = remove_file(&open(&image), id, "a.bin", None).unwrap();
+            assert_eq!(parts(&image, id).len(), left);
+        }
+        for refused in [
+            &["~a.bin"][..],
+            &["(multipart/signed", "!a.bin", "text", ")"],
+            &[mixed, "&", "!a.bin", "text", ")"],
+            &[mixed, "!a.bin", "!a.bin", ")"],
+        ] {
+            let (image, id) = message(&names[..1], refused);
+            assert!(
+                remove_file(&open(&image), id, "a.bin", None).is_err(),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]
