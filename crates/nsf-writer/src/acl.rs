@@ -100,7 +100,7 @@ pub fn set_access_control_list(
         }
         let mut record = Record::read(db, &note, SIGNED[0])?;
         record.take_items(&SIGNED);
-        record.touch(Some(created));
+        record.count_version(created);
         store_in(&mut image, &note, record)?;
     } else {
         let note = insert_own_note(&mut image, NOTE_CLASS, &[], created)?;

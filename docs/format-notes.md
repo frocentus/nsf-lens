@@ -269,8 +269,17 @@ Extendible hashing in pages of 4096 bytes.
   `size` decides which header it is, not the slot length (slots can contain padding).
 - Times in the header: last change +42, last access +64, and +72 when the note came into this file. The creation is not
   there: Notes takes it from the field `$Created`, or else from the second half of the universal ID.
-- Status +38 (`u16`): `0x0001` deleted, `0x0010` shortened, `0x0040` in no view, `0x8000` in the trash. When Notes shortens a
-  document, it leaves out attachments and large rich text, and the field `$DocBytesTruncated` has the missing size.
+- Status +38 (`u16`): `0x0001` deleted, `0x0010` shortened, `0x0040` in no view, `0x8000` in the trash.
+  When Notes shortens a document, it leaves out attachments and large rich text, and the field `$DocBytesTruncated` has the
+  missing size. Notes sets `0x0020` when it saves a changed document: the sequence numbers of the items are valid. If it is
+  missing in a document that was changed before, Notes gives all items the previous sequence number at the next change.
+  `0x0400` means that the last change added and removed no item.
+- `$UpdatedBy` (text list, item flag `0x0040`) has the names of the users who saved the note, oldest first. Notes compares
+  only the last entry, with upper and lower case, and adds the name if it differs. The same name can therefore occur several times.
+  `$Revisions` is missing in a new document. Each change adds the time of the change before it; a single time has the type
+  `0x0400`, several have `0x0401`. Notes keeps the last 499 times and puts both fields behind all others.
+- The database properties that limit these entries are the numbers `$UpdatedByLimit` and `$RevisionsLimit` in the icon
+  note; 0 means no limit. Notes drops the oldest entries, names only when it adds one.
 - Profile documents have the field `$Name` with `$profile_`, the length of the name in bytes as three digits, the name,
   `_` and the user, in lower case: `$profile_004prof_cn=anna berg/o=acme`.
 - A descriptor (8 bytes): `name_id: u16`, `type_flags: u16`, `value_size: u16`, then the two bytes

@@ -295,6 +295,18 @@ cargo run --release -p nsf-writer --example set_field -- source.nsf new.nsf 8F6 
 cargo run --release -p nsf-writer --example set_field -- --add source.nsf new.nsf 8F6 Size number 42
 ```
 
+### Record who changed a document
+
+```powershell
+cargo run --release -p nsf-writer --example set_field -- "by=CN=Jane Doe/O=Acme" source.nsf new.nsf 8F6 Name text "Miller"
+```
+
+With `by=` and the full name of a user, the document also gets the entries that Notes makes when that user saves it: the name
+in `$UpdatedBy` and the time of the previous change in `$Revisions`. The limits in the properties of the database apply.
+`create_document`, `attach_file` and `remove_file` have the same option; it comes before the source file, and with
+`set_field` after `--add`. Without it both fields stay as they are. The name is not checked. In the library, the function
+is `record_author`, which is called after the change.
+
 ### Create a document
 
 The two files are followed by any number of fields, each with name, type and value:

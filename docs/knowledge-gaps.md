@@ -133,6 +133,5 @@ These functions are missing. What the existing ones refuse is listed under
 - Write the larger icon of newer versions.
 - The history of the access control list if the regional settings have the year first: the form of the date is not known.
   After a role is deleted, Notes also writes lines for entries that did not have it; the writer does not.
-- Maintain `$UpdatedBy` and `$Revisions`.
 - Write formats other than ODS 55. This is a decision: Notes converts older databases
   ([how](usage.md#writing-with-nsf-writer)).

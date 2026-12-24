@@ -9,6 +9,7 @@ use nsf_core::{Database, Error, FieldKind, Result};
 
 pub mod acl;
 pub mod attach;
+pub mod author;
 pub mod container;
 pub mod create;
 pub mod delete;
@@ -27,6 +28,7 @@ pub mod trash;
 mod view_index;
 pub use acl::set_access_control_list;
 pub use attach::{attach_file, remove_file, NewFile};
+pub use author::record_author;
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{

@@ -168,6 +168,9 @@ run, with 13 databases, 616,725 other items were equal between Notes and the rea
 Further checks:
 
 - **Views** show the new values, no deleted documents, and the same hierarchy of responses as in a file written by Notes.
+- **Who changed a document and when:** Notes and `set_field` with `by=` made the same change in 83 documents of 12 databases,
+  with up to 80 names and with limits set. `$UpdatedBy` and `$Revisions` are the same, except for the order of the two in one
+  document. `nfixup` reports nothing.
 - **Dates:** `@Year`, `@Hour`, `@Adjust`, `@Date`, comparisons, searching and sorting by date work.
 - **Rich text:** bold, italic, underlined, struck through, and sizes from 10 to 250 points appear in DXL as written.
 - **Links, pictures and tables:** the records are the ones that Notes writes for the same contents. In the DXL export of Notes
@@ -362,7 +365,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 286 tests pass, `clippy` has no warnings.
+- 291 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

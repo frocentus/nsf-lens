@@ -67,7 +67,7 @@ pub fn set_icon(db: &Database, icon: &Icon, created: Timedate) -> Result<Vec<u8>
         let note = find_note(db, id, ICON)?;
         let mut record = Record::read(db, &note, ICON)?;
         record.take_items(&["$Signature"]);
-        record.touch(Some(created));
+        record.count_version(created);
         record.replace_data(ICON, |old| {
             let mut new = encode(icon);
             // What the last bytes of the header mean is not known.

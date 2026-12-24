@@ -1,6 +1,8 @@
 //! Attaches files to a document in a copy of a database.
 //!
-//! `attach_file <source.nsf> <new.nsf> <note-id-hex> <rich text field or -> <file>...`
+//! `attach_file [by=<user name>] <source.nsf> <new.nsf> <note-id-hex> <rich text field or -> <file>...`
+//! With `by=` the document records that this user changed it, for example
+//! `by=CN=Jane Doe/O=Acme`.
 //! With a rich text field, for instance `Body`, the names of the files are
 //! appended there. The source is only read and an existing output file is never
 //! overwritten.
@@ -11,14 +13,19 @@ use std::path::Path;
 use nsf_writer::{
     attach_file,
     edit::{now, time_of},
-    NewFile,
+    record_author, NewFile,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let user = args.first().and_then(|a| a.strip_prefix("by="));
+    let user = user.map(String::from);
+    if user.is_some() {
+        args.remove(0);
+    }
     let [source, output, note, field, files @ ..] = &args[..] else {
         return Err(
-            "usage: attach_file <source> <new file> <note id> <field or -> <file>...".into(),
+            "usage: attach_file [by=<user name>] <source> <new file> <note id> <field or -> <file>...".into(),
         );
     };
     if files.is_empty() {
@@ -39,6 +46,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let db = nsf_core::Database::open(&image)?;
         image = attach_file(&db, note, file, field, Some(now()?))?;
+    }
+    if let Some(user) = user {
+        let before = nsf_core::Database::open(&std::fs::read(source)?)?;
+        let changed = nsf_core::Database::open(&image)?;
+        image = record_author(&changed, note, &user, Some(&before))?;
     }
     std::fs::OpenOptions::new()
         .write(true)

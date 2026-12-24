@@ -1,6 +1,8 @@
 //! Changes one field in a copy of a database; the length may differ.
 //!
-//! `set_field [--add] <source.nsf> <new.nsf> <note-id-hex> <field> <type> <value>...`
+//! `set_field [--add] [by=<user name>] <source.nsf> <new.nsf> <note-id-hex> <field> <type> <value>...`
+//! With `by=` the document records that this user changed it, for example
+//! `by=CN=Jane Doe/O=Acme`.
 //! With `--add` the note gets a new field instead, whose name may be new as well.
 //! Types: `text`, `number`, `list`, `date`, `dates`, `longtext` (stored outside the
 //! note record), `richtext` and `richtextfile` (rich text from a UTF-8 text file).
@@ -10,7 +12,7 @@
 
 use std::io::Write as _;
 
-use nsf_writer::{add_field, set_field, FieldValue, TimeEntry, Timedate};
+use nsf_writer::{add_field, record_author, set_field, FieldValue, TimeEntry, Timedate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,9 +20,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if add {
         args.remove(0);
     }
+    let user = args.first().and_then(|a| a.strip_prefix("by="));
+    let user = user.map(String::from);
+    if user.is_some() {
+        args.remove(0);
+    }
     let [source, output, note, field, kind, values @ ..] = &args[..] else {
         return Err(
-            "usage: set_field [--add] <source> <new file> <note id> <field> <type> <value>..."
+            "usage: set_field [--add] [by=<user name>] <source> <new file> <note id> <field> <type> <value>..."
                 .into(),
         );
     };
@@ -49,7 +56,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = nsf_core::Database::open(&raw)?;
     let now = nsf_writer::edit::now()?;
     let change = if add { add_field } else { set_field };
-    let edited = change(&db, note, field, value, Some(now))?;
+    let mut edited = change(&db, note, field, value, Some(now))?;
+    if let Some(user) = user {
+        let changed = nsf_core::Database::open(&edited)?;
+        edited = record_author(&changed, note, &user, Some(&db))?;
+    }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

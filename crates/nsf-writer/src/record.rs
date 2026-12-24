@@ -38,6 +38,10 @@ const FLAG_INSIDE: u16 = 0x2000;
 const FLAG_RESPONSES_OUTSIDE: u16 = 0x0080;
 /// Notes sets it in elements that it replaces.
 const FLAG_CHANGED: u16 = 0x0002;
+/// The sequence numbers of the items tell when each was last changed.
+const FLAG_ITEM_SEQUENCES: u16 = 0x0020;
+/// The last change added and removed no item.
+const FLAG_SAME_ITEMS: u16 = 0x0400;
 /// The note has attached files.
 const FLAG_FILES: usize = 0x0004;
 const MODIFIED: usize = 42;
@@ -325,14 +329,38 @@ impl Record {
             .any(|i| names.and_then(|n| n.name(i.name)).is_some_and(&name))
     }
 
-    /// Count the change of this note with the given time.
+    /// Count a change of the fields of this note with the given time.
     pub(crate) fn touch(&mut self, modified: Option<Timedate>) {
-        if let Some(time) = modified {
-            let sequence = u32_of(&self.header, SEQUENCE).wrapping_add(1);
-            put_u32(&mut self.header, SEQUENCE, sequence);
-            put_time(&mut self.header, SEQUENCE_TIME, time);
-            put_time(&mut self.header, MODIFIED, time);
-            self.sequence = Some(sequence as u8);
+        let Some(time) = modified else { return };
+        let old = u32_of(&self.header, SEQUENCE);
+        let flags = u16_of(&self.header, NOTE_FLAGS) as u16;
+        if flags & FLAG_ITEM_SEQUENCES == 0 && old > 1 {
+            // As Notes does it: any item may belong to the last change.
+            self.items.iter_mut().for_each(|i| i.sequence = old as u8);
+        }
+        let flags = flags & !FLAG_SAME_ITEMS | FLAG_CHANGED | FLAG_ITEM_SEQUENCES;
+        self.header[NOTE_FLAGS..NOTE_FLAGS + 2].copy_from_slice(&flags.to_le_bytes());
+        self.count_version(time);
+    }
+
+    /// Give the note its next version with the given time.
+    pub(crate) fn count_version(&mut self, time: Timedate) {
+        let sequence = u32_of(&self.header, SEQUENCE).wrapping_add(1);
+        put_u32(&mut self.header, SEQUENCE, sequence);
+        put_time(&mut self.header, SEQUENCE_TIME, time);
+        put_time(&mut self.header, MODIFIED, time);
+        self.sequence = Some(sequence as u8);
+    }
+
+    /// Let further changes belong to the last change of this note.
+    pub(crate) fn continue_change(&mut self) {
+        self.sequence = Some(u32_of(&self.header, SEQUENCE) as u8);
+    }
+
+    /// Set flags of the item that was added last.
+    pub(crate) fn add_flags_to_last(&mut self, flags: u16) {
+        if let Some(item) = self.items.last_mut() {
+            item.flags |= flags;
         }
     }
 
@@ -356,6 +384,13 @@ impl Record {
         self.items.extend(items.into_iter().map(changed));
     }
 
+    /// Put the items with this name behind all others, without changing them.
+    pub(crate) fn move_to_end(&mut self, name: &str) {
+        let names = self.names.as_ref();
+        let named = |i: &Item| names.and_then(|n| n.name(i.name)) == Some(name);
+        self.items.sort_by_key(named);
+    }
+
     /// Mark the note as changed in this file, as Notes does, without counting it
     /// as a change of its contents.
     pub(crate) fn mark_changed(&mut self) {
@@ -368,7 +403,7 @@ impl Record {
         if self.header.len() != NOTE_HEADER {
             return Err(refuse("*", "the note has a header of an older version"));
         }
-        self.touch(Some(time));
+        self.count_version(time);
         put_time(&mut self.header, ACCESSED, time);
         let version = u16_of(&self.header, VERSION).wrapping_add(1) & 0xFFFF;
         put_u16(&mut self.header, VERSION, version, "version")?;
@@ -398,7 +433,7 @@ impl Record {
 
     /// Move the note to the trash or restore it, which counts as a change.
     pub(crate) fn set_in_trash(&mut self, in_trash: bool, time: Timedate) -> Result<()> {
-        self.touch(Some(time));
+        self.count_version(time);
         if self.header.len() >= ACCESSED + 8 {
             put_time(&mut self.header, ACCESSED, time);
         }
@@ -515,7 +550,7 @@ impl Record {
         if self.header.len() != NOTE_HEADER {
             return Err(refuse("*", "the note has a header of an older version"));
         }
-        self.touch(Some(time));
+        self.count_version(time);
         self.items.clear();
         self.non_summary_changed = true;
         match self.place {
