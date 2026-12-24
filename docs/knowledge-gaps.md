@@ -86,8 +86,11 @@ These functions are missing. What the existing ones refuse is listed under
 
 - Decrypt contents; change encrypted documents and signed fields.
 - Update the index of a view in the file.
-- Calculate views of documents that are in no folder, and views with Unicode sorting (`$CollationType` `@UCA`), unique
-  keys or lists that are sorted in pairs.
+- Calculate views of documents that are in no folder, and views with Unicode sorting (`$CollationType` `@UCA`).
+- Calculate views with unique keys that have responses in a hierarchy or documents with several keys. Notes shows other
+  documents after it builds the same index again.
+- Calculate views with a category column that is combined in pairs with a list, or with subcategories in front of a category
+  that is a constant or in a column without rows for them (`0x20`).
 - Calculate a partial hierarchy with responses to a response whose own parent is not in the database. Whether Notes shows
   them depends on the order in which the documents were saved; the exact rule is not known.
 - Run the formulas of buttons, and those that hide fields and paragraphs of forms.

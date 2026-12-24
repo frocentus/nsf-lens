@@ -386,9 +386,9 @@ change. Notes removes documents from the trash for good after the time that is s
   American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
 - **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have. The program
   cannot update them.
-- **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, columns with unique keys, some
-  partial hierarchies, and functions such as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up to
-  4,000,000 rows.
+- **Calculated views:** folders, views of documents that are in no folder, Unicode sorting, some views with unique keys or
+  a partial hierarchy, and functions such as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up
+  to 4,000,000 rows.
 - **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views,
   HTML pages and by the library. Whoever can read the file therefore also sees documents with reader fields.
 - **MIME parts** shared by several notes are reported as not supported.

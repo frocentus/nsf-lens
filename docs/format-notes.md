@@ -461,7 +461,8 @@ object ID 0 means that there is no index. The following applies to version `0x03
 | `0x153` | `u16` size, then parts with `u16` type and `u16` size. Type 5 has the names of the stored columns: at +6 `u16` count, `u16` sizes, names |
 
 - The index is up to date if the time at `0x9F` is not before that of the newest document in the file header (`0x88`).
-- Notes adds the columns `$Conflict`, `$REF` (only for hierarchical views) and `$C1$`. Columns with a constant are not stored.
+- Notes adds the columns `$Conflict`, `$REF` (only for hierarchical views) and `$C1$`. Columns with a constant are not
+  stored.
 - `$ViewFormat` has the design: flags at +6, 32 bytes per column from +10, then name, title, formula and constant of each.
   Flag `0x0002` is set if responses are *not* shown in a hierarchy. Bits 2 to 5 at +18 of a column are its kind of total.
 
@@ -480,17 +481,18 @@ parent, slot 2n+2 one by note ID. A tree starts with `EB BB`: at `0x08` its top 
 
 - A node has its height above the leaves at +0, its type at +1 (1 for rows) and `u16` count at +4. From `0x10` on follow
   entries of 28 bytes.
-- An entry has the number of rows below it, at +4 a reference, at +8 flags (bit 0: last entry), at +12 `u16` position, size of
-  the key, and size of key and data, at +18 a reference to separate data.
-- The reference at +4 is the next node, or in a leaf the tree of the rows below this row: of a category or of the responses to
-  a document. The last entry of a leaf has no row.
+- An entry has the number of rows below it, at +4 a reference, at +8 flags (bit 0: last entry), at +12 `u16` position,
+  size of the key, and size of key and data, at +18 a reference to separate data.
+- The reference at +4 is the next node, or in a leaf the tree of the rows below this row: of a category or of the
+  responses to a document. The last entry of a leaf has no row.
 - The key is a `u32` note ID (bit 31 set: category) and a record. The data are a record, the universal ID and a `u32`.
 - A document in several categories has its responses below each of its rows. All these rows refer to the same tree.
 - Separate data are used for large rows and for documents in several categories: `u16` 1, `u16` size, `u32` next part, `u32`
   number of uses, in some indexes `u32` total size, then reference and `u16` size. If the size of the key is 0, the first
   part is the key.
 
-**Records.** `u16` size, `u16` number of columns, a mask of 24 bits for the columns that are there, their number, then a `u16`
+**Records.** `u16` size, `u16` number of columns, a mask of 24 bits for the columns that are there, their number, then a
+`u16`
 for each of them and for every column from the 25th on. This is the size of the value; the values follow in this order. With
 bit 15 set it is the position of the value in page 1, counted from `0x58`, where a byte with its size comes first. A value
 starts with its type. The columns of the key take precedence over those of the data.
@@ -525,7 +527,7 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
 | `0x01` | descending |
 | `0x02` | ignore prefixes |
 | `0x08` | show multiple values as separate entries |
-| `0x10` | the same, in pairs with other columns |
+| `0x10` | with `0x08`: the values are combined in pairs with the list before it |
 | `0x20` | category column without rows for the categories |
 | `0x40` | case matters |
 | `0x80` | accents matter |
@@ -539,14 +541,31 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
 **Categories.** A document is in the category of each element of its list. `\` divides a text into levels.
 
 - Documents that are directly in a category come before its subcategories, also in descending order.
-- Elements that are equal in the sense of the sorting are one category. Its row shows the text of the first document below it.
+- Elements that are equal in the sense of the sorting are one category. Its row shows the text of the first document below
+  it.
 - Sorted columns to the left of a category column divide the categories as well, and their value is in the row.
-- If a document has a list in a column with separate entries, its rows show only the first element of a list in a category
-  column, in the order of the sorting. Otherwise they show the whole list.
+- A missing value and an empty text are one category. In a sorted column to the left of the category column, they are
+  different if the first document of the category has the missing value and a value in another column up to there. The
+  category must not be a constant.
 
-**Responses** in a view with a hierarchy are only shown below their parent document. Without it in the view, they are missing.
+**Separate entries.** A document has a row for each combination of the elements of its lists.
 
-- They are sorted by the sorted columns except the categories, and in columns with separate entries by the first element.
+- With `0x10`, a column has the element at the same place as in the last list with separate entries or categories to its
+  left. If its own list is shorter, the value is missing, and a single value belongs to all. If there is no list to its
+  left, it has the first element. Equal combinations give one row.
+- Columns to the right of the last category column show the element of the row. All others look the same in all rows of
+  the document: the whole list if the last list of the document is in a category column, and otherwise the element of the
+  first row. The rows of the categories and the totals use the element of the row.
+
+**Unique keys.** Only one document is shown for each key, the one with the lowest note ID when the index is built. The
+columns of
+sorting 0 are the key for all sortings.
+
+**Responses** in a view with a hierarchy are only shown below their parent document. Without it in the view, they are
+missing.
+
+- They are sorted by the columns to the right of the last category column, and in those with separate entries by the first
+  element.
 - They are repeated wherever their parent is shown, and totals do not count them.
 - `@AllChildren` and `@AllDescendants` return 0. If the selection contains one of them anywhere, the direct responses or all
   descendants of the selected documents are added.

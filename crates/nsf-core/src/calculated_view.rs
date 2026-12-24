@@ -22,6 +22,8 @@ use crate::{
 
 const COLLATION_HEADER: usize = 6;
 const COLLATION_SIGNATURE: u8 = 0x44;
+/// In the flags of the header: documents have unique keys.
+const UNIQUE: u8 = 0x01;
 const DESCRIPTOR: usize = 7;
 const DESCRIPTOR_SIGNATURE: u8 = 0x66;
 
@@ -31,11 +33,12 @@ const CATEGORY: u8 = 7;
 
 const DESCENDING: u8 = 0x01;
 const PERMUTED: u8 = 0x08;
+const PAIRED: u8 = 0x10;
 /// Values are separate entries without categories.
 const FLAT_CATEGORY: u8 = 0x20;
 const CASE_SENSITIVE: u8 = 0x40;
 const ACCENT_SENSITIVE: u8 = 0x80;
-const UNKNOWN_FLAGS: u8 = 0x12;
+const UNKNOWN_FLAGS: u8 = 0x02;
 
 /// `$FormulaClass` of views that show documents.
 const DOCUMENTS: &str = "1";
@@ -69,25 +72,36 @@ fn unsupported(detail: impl Into<String>) -> Error {
 struct Sorted {
     column: usize,
     category: bool,
+    /// Is it a column of categories that has no rows for them?
+    flat: bool,
     /// Does each value of a list have its own row?
     separate: bool,
+    /// Are the values of a list combined with those of the separate column
+    /// before it at the same place, instead of with all of them?
+    paired: bool,
     descending: bool,
+    /// Is the next category a constant?
+    before_constant: bool,
     collation: Collation,
 }
 
-/// The columns by which `$Collation` sorts.
-fn sorted_columns(collation: &[u8], columns: &[ViewColumn]) -> Result<Vec<Sorted>> {
+/// What `$Collation` says about the order.
+#[derive(Default)]
+struct Sorting {
+    columns: Vec<Sorted>,
+    /// Is only the first of several documents with the same key shown?
+    unique: bool,
+}
+
+fn sorting_of(collation: &[u8], columns: &[ViewColumn]) -> Result<Sorting> {
     let damaged = || unsupported("its sorting is damaged");
     let header = collation.get(..COLLATION_HEADER).ok_or_else(damaged)?;
     if header[5] != COLLATION_SIGNATURE {
         return Err(damaged());
     }
-    if header[4] & 1 != 0 {
-        return Err(unsupported("it shows only one document per key"));
-    }
     let count = usize::from(u16_at(header, 2));
     let texts = COLLATION_HEADER + count * DESCRIPTOR;
-    let mut sorted = Vec::new();
+    let mut sorted: Vec<Sorted> = Vec::new();
     for i in 0..count {
         let at = COLLATION_HEADER + i * DESCRIPTOR;
         let entry = collation.get(at..at + DESCRIPTOR).ok_or_else(damaged)?;
@@ -110,15 +124,27 @@ fn sorted_columns(collation: &[u8], columns: &[ViewColumn]) -> Result<Vec<Sorted
         sorted.push(Sorted {
             column: column.ok_or_else(|| unsupported(format!("there is no column {name}")))?,
             category: kind == CATEGORY && !flat,
+            flat,
             separate: kind == CATEGORY || flat || flags & PERMUTED != 0,
+            paired: flags & PAIRED != 0,
             descending: flags & DESCENDING != 0,
+            before_constant: false,
             collation: Collation {
                 ignore_case: flags & CASE_SENSITIVE == 0,
                 ignore_accents: flags & ACCENT_SENSITIVE == 0,
             },
         });
     }
-    Ok(sorted)
+    let mut constant = false;
+    for s in sorted.iter_mut().rev().filter(|s| s.category) {
+        s.before_constant = constant;
+        constant = columns[s.column].constant.is_some();
+    }
+    let unique = header[4] & UNIQUE != 0;
+    Ok(Sorting {
+        columns: sorted,
+        unique,
+    })
 }
 
 /// A value in the order of Notes: IDs, errors, numbers, times, texts. Lists are
@@ -172,25 +198,23 @@ fn time_key(entry: &TimeEntry) -> [u32; 4] {
     }
 }
 
-/// The elements of a list without repetitions.
-fn elements(value: Option<&Value>, collation: Collation) -> Vec<(Key, Option<Value>)> {
+/// One value of a list, with its place in the list.
+type Element = (usize, Key, Option<Value>);
+
+fn elements(value: Option<&Value>, collation: Collation) -> Vec<Element> {
     let list: Vec<Option<Value>> = match value {
         Some(value) => value.clone().elements().into_iter().map(Some).collect(),
         None => vec![None],
     };
-    let mut seen = HashSet::new();
-    let mut distinct = Vec::new();
-    for value in list {
+    let keyed = |(at, value): (usize, Option<Value>)| {
         let key = Key::new(value.as_ref(), collation);
-        if seen.insert(key.clone()) {
-            distinct.push((key, value));
-        }
-    }
-    distinct
+        (at, key, value)
+    };
+    list.into_iter().enumerate().map(keyed).collect()
 }
 
 /// What a sorted column adds to the sort key of a row.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Part {
     /// One key, or the levels of a separate value, whose texts are compared
     /// like categories.
@@ -218,11 +242,16 @@ fn compare(a: &Part, b: &Part, descending: bool) -> Ordering {
 }
 
 /// A document at one place of the view.
+#[derive(Clone)]
 struct Line {
     document: usize,
     parts: Vec<Part>,
+    /// The place in the last list whose values are separate.
+    place: usize,
     /// Values that differ from those of the document: one element of a list.
     shown: Vec<(usize, Option<Value>)>,
+    /// The elements that belong to this place, for each separate column.
+    own: Vec<(usize, Option<Value>)>,
     /// The texts of the categories, one list per column with categories.
     titles: Vec<Vec<Option<Value>>>,
 }
@@ -241,6 +270,8 @@ struct Document {
 struct Group {
     /// The place in the list of lines for a document, or else a category.
     line: Option<usize>,
+    /// The first line of a category.
+    first: Option<usize>,
     /// The values of a category.
     values: Vec<(usize, Option<Value>)>,
     below: Vec<usize>,
@@ -413,10 +444,13 @@ impl Database {
         }
         let columns = &design.format.columns;
         let hierarchical = design.format.hierarchical;
-        let sorted = match design.collations.get(usize::from(sorting)) {
-            Some(collation) => sorted_columns(collation, columns)?,
-            None => Vec::new(),
+        let sorting_of = |number: u16| match design.collations.get(usize::from(number)) {
+            Some(collation) => sorting_of(collation, columns),
+            None => Ok(Sorting::default()),
         };
+        let sorted = sorting_of(sorting)?.columns;
+        // The other sortings have the same documents as the first one.
+        let first = sorting_of(0)?;
         if design.unicode && !sorted.is_empty() {
             return Err(unsupported("it is sorted by the rules of Unicode"));
         }
@@ -447,6 +481,11 @@ impl Database {
         if hierarchical {
             main.retain(|&i| parents[documents[i].at] == Parent::None);
             builder.add_responses(&parents);
+        }
+        if first.unique {
+            builder.sorted = &first.columns;
+            builder.keep_unique(&mut main)?;
+            builder.sorted = &sorted;
         }
         builder.build(&main)?;
         let rows = builder.rows;
@@ -662,8 +701,8 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    /// Responses are sorted by the columns without categories, and by the first
-    /// value where a column shows separate values.
+    /// Responses are sorted by the columns after the last one with categories,
+    /// and by the first value where a column shows separate values.
     fn add_responses(&mut self, parents: &[Parent]) {
         let places = self.documents.iter().enumerate();
         let places: HashMap<usize, usize> = places.map(|(i, d)| (d.at, i)).collect();
@@ -674,12 +713,16 @@ impl Builder<'_> {
                 }
             }
         }
-        let columns: Vec<_> = self.sorted.iter().filter(|s| !s.category).collect();
+        let columns = self
+            .sorted
+            .rsplit(|s| s.category)
+            .next()
+            .unwrap_or_default();
         let key = |i: usize| -> Vec<Part> {
-            let part = |s: &&Sorted| {
+            let part = |s: &Sorted| {
                 let value = self.documents[i].values[s.column].as_ref();
                 Part::Keys(match s.separate {
-                    true => levels(&elements(value, s.collation).swap_remove(0).1, s.collation),
+                    true => levels(&elements(value, s.collation).swap_remove(0).2, s.collation),
                     false => vec![Key::new(value, s.collation)],
                 })
             };
@@ -689,7 +732,7 @@ impl Builder<'_> {
             list.sort_by_cached_key(|i| self.documents[*i].note_id);
             let mut keyed: Vec<_> = list.iter().map(|i| (key(*i), *i)).collect();
             keyed.sort_by(|(a, _), (b, _)| {
-                let parts = a.iter().zip(b).zip(&columns);
+                let parts = a.iter().zip(b).zip(columns);
                 let order = parts.map(|((a, b), s)| compare(a, b, s.descending));
                 order.fold(Ordering::Equal, Ordering::then)
             });
@@ -701,15 +744,22 @@ impl Builder<'_> {
     /// combination of its separate values.
     fn lines(&self, document: usize, lines: &mut Vec<Line>) -> Result<()> {
         let values = &self.documents[document].values;
-        // Beside separate values, the columns with categories show only one
-        // element, too.
         let is_list = |s: &Sorted| values[s.column].as_ref().is_some_and(|v| v.len() > 1);
-        let mut separate = self.sorted.iter().filter(|s| s.separate && !s.category);
-        let single = separate.any(is_list);
+        // The columns up to the last one with categories have the same values in
+        // all rows: one element, or the whole list if the last list is one of
+        // categories.
+        let last_category = self.sorted.iter().rposition(|s| s.category);
+        let upper = &self.sorted[..last_category.map_or(0, |last| last + 1)];
+        let same = upper.iter().filter(|s| s.separate).count();
+        let last_list = self.sorted.iter().rfind(|s| s.separate && is_list(s));
+        let single = last_list.is_some_and(|s| !s.category);
+        let paired = self.sorted.iter().any(|s| s.paired);
         let mut own = vec![Line {
             document,
             parts: Vec::new(),
+            place: 0,
             shown: Vec::new(),
+            own: Vec::new(),
             titles: Vec::new(),
         }];
         for s in self.sorted {
@@ -719,15 +769,19 @@ impl Builder<'_> {
                 own.iter_mut().for_each(|line| line.parts.push(key.clone()));
                 continue;
             }
-            let list = elements(value, s.collation);
+            let part = |value: &Option<Value>| match s.category {
+                true => Part::Category(levels(value, s.collation)),
+                false => Part::Keys(levels(value, s.collation)),
+            };
+            let mut list = elements(value, s.collation);
+            if !paired {
+                // Repeated values make no difference.
+                let mut seen = HashSet::new();
+                list.retain(|(_, key, _)| seen.insert(key.clone()));
+            }
             if lines.len() + own.len() * list.len() > MAX_ROWS {
                 return Err(unsupported(format!("it has more than {MAX_ROWS} rows")));
             }
-            let first = list.iter().min_by(|(_, a), (_, b)| {
-                let [a, b] = [a, b].map(|v| Part::Category(levels(v, s.collation)));
-                compare(&a, &b, s.descending)
-            });
-            let first = first.and_then(|(_, value)| value.clone());
             // Of equal elements, the last one names the category.
             let all = value.map_or(Vec::new(), |v| v.clone().elements());
             let spelling = |key: &Key, value: &Option<Value>| {
@@ -735,31 +789,78 @@ impl Builder<'_> {
                 let same = same.find(|v| Key::new(Some(v), s.collation) == *key);
                 same.cloned().or_else(|| value.clone())
             };
+            let pairs = s.paired && is_list(s);
+            let nested = |(.., value): &Element| levels(value, s.collation).len() > 1;
+            if s.flat && own[0].own.len() < same && list.iter().any(nested) {
+                let detail = "it has categories below a column with subcategories without rows";
+                return Err(unsupported(detail));
+            }
+            if s.before_constant && list.iter().any(nested) {
+                let detail = "it has subcategories followed by a constant category";
+                return Err(unsupported(detail));
+            }
+            if pairs && s.category {
+                return Err(unsupported("it has categories that are paired with a list"));
+            }
+            let nothing = (0, Key::new(None, s.collation), None);
             let extended = own.iter().flat_map(|line| {
-                list.iter().map(|(key, value)| {
-                    let mut line = Line {
-                        document,
-                        parts: line.parts.clone(),
-                        shown: line.shown.clone(),
-                        titles: line.titles.clone(),
-                    };
-                    let keys = levels(value, s.collation);
-                    if s.category {
-                        line.parts.push(Part::Category(keys));
-                        line.titles.push(categories(spelling(key, value)));
-                        if single {
-                            line.shown.push((s.column, first.clone()));
-                        }
-                    } else {
-                        line.parts.push(Part::Keys(keys));
-                        line.shown.push((s.column, value.clone()));
+                let list = match pairs {
+                    true => std::slice::from_ref(list.get(line.place).unwrap_or(&nothing)),
+                    false => &list[..],
+                };
+                list.iter().map(|(place, key, value)| {
+                    let mut line = line.clone();
+                    if is_list(s) && !pairs {
+                        line.place = *place;
                     }
+                    line.parts.push(part(value));
+                    if s.category {
+                        line.titles.push(categories(spelling(key, value)));
+                    }
+                    line.own.push((s.column, value.clone()));
                     line
                 })
             });
             own = extended.collect();
         }
+        if paired {
+            let mut seen = HashSet::new();
+            own.retain(|line| seen.insert(line.parts.clone()));
+        }
+        let shared = own.iter().min_by(|a, b| self.compare_lines(a, b));
+        let shared = shared.map_or(Vec::new(), |line| line.own[..same].to_vec());
+        for line in &mut own {
+            line.shown.extend_from_slice(&line.own[same..]);
+            if single {
+                line.shown.extend_from_slice(&shared);
+            }
+        }
         lines.extend(own);
+        Ok(())
+    }
+
+    /// Leaves only the document with the lowest note ID for each key.
+    fn keep_unique(&self, main: &mut Vec<usize>) -> Result<()> {
+        if !self.responses.is_empty() {
+            let detail = "it has unique keys and a hierarchy with responses";
+            return Err(unsupported(detail));
+        }
+        main.sort_by_key(|i| self.documents[*i].note_id);
+        let mut keys = HashSet::new();
+        let mut unique = Vec::new();
+        let mut lines = Vec::new();
+        for &i in main.iter() {
+            lines.clear();
+            self.lines(i, &mut lines)?;
+            let [line] = &mut lines[..] else {
+                let detail = "it has unique keys and documents with several of them";
+                return Err(unsupported(detail));
+            };
+            if keys.insert(std::mem::take(&mut line.parts)) {
+                unique.push(i);
+            }
+        }
+        *main = unique;
         Ok(())
     }
 
@@ -775,8 +876,10 @@ impl Builder<'_> {
     /// Creates all rows. `main` are the documents that are not responses.
     fn build(&mut self, main: &[usize]) -> Result<()> {
         let mut lines = Vec::new();
+        let mut main = main.to_vec();
+        main.sort_by_key(|i| self.documents[*i].note_id);
         for document in main {
-            self.lines(*document, &mut lines)?;
+            self.lines(document, &mut lines)?;
         }
         lines.sort_by(|a, b| self.compare_lines(a, b));
         let groups = self.groups(&lines);
@@ -886,6 +989,7 @@ impl Builder<'_> {
         let sums = self.columns.iter().map(|c| count(c.total)).sum();
         let group = |line| Group {
             line,
+            first: None,
             values: Vec::new(),
             below: Vec::new(),
             sums: vec![0.0; sums],
@@ -899,12 +1003,21 @@ impl Builder<'_> {
                 _ => common_categories(&lines[at - 1], line),
             };
             open.truncate(common);
+            let is_same = |(depth, group): (usize, &usize)| {
+                let first = groups[*group].first;
+                first.map_or(true, |first| {
+                    self.is_same_category(&lines[first], line, depth)
+                })
+            };
+            let same = open.iter().enumerate().take_while(|group| is_same(*group));
+            open.truncate(same.count());
             let titles = self.titles(line);
             // A category looks as in its first row with a document.
             for values in titles.into_iter().skip(open.len()) {
                 let new = groups.len();
                 groups.push(group(None));
                 groups[new].values = values;
+                groups[new].first = Some(at);
                 groups[open.last().copied().unwrap_or(0)].below.push(new);
                 open.push(new);
             }
@@ -920,6 +1033,28 @@ impl Builder<'_> {
         groups
     }
 
+    /// Can the line be in the category at this depth, whose first line is given?
+    /// A missing value in front of a category is not the same as an empty text,
+    /// unless the category is a constant or the first line has no values at all
+    /// up to there.
+    fn is_same_category(&self, first: &Line, line: &Line, depth: usize) -> bool {
+        let (mut levels, mut other, mut any) = (0, false, false);
+        for (s, part) in self.sorted.iter().zip(&first.parts) {
+            let value = self.value(first, s.column);
+            let varies = self.columns[s.column].constant.is_none();
+            any |= value.is_some() && varies;
+            if let Part::Category(keys) = part {
+                levels += keys.len();
+                if levels > depth {
+                    return !(other && any && varies);
+                }
+            } else {
+                other |= value.is_none() && self.value(line, s.column).is_some();
+            }
+        }
+        true
+    }
+
     /// What each category around the line shows: its own title, and the sorted
     /// columns in front of it since the last category.
     fn titles(&self, line: &Line) -> Vec<Vec<(usize, Option<Value>)>> {
@@ -928,9 +1063,7 @@ impl Builder<'_> {
         let mut titles = line.titles.iter();
         for s in self.sorted {
             if !s.category {
-                let shown = line.shown.iter().find(|(column, _)| *column == s.column);
-                let own = &self.documents[line.document].values[s.column];
-                before.push((s.column, shown.map_or(own, |(_, value)| value).clone()));
+                before.push((s.column, self.value(line, s.column).clone()));
                 continue;
             }
             for title in titles.next().into_iter().flatten() {
@@ -942,15 +1075,20 @@ impl Builder<'_> {
         all
     }
 
+    /// The value of the column that belongs to this place.
+    fn value<'a>(&'a self, line: &'a Line, column: usize) -> &'a Option<Value> {
+        let own = line.own.iter().find(|(own, _)| *own == column);
+        let all = &self.documents[line.document].values[column];
+        own.map_or(all, |(_, value)| value)
+    }
+
     /// What the document adds to the totals.
     fn numbers(&self, line: &Line) -> Vec<f64> {
         let mut numbers = Vec::new();
         for (column, kind) in self.columns.iter().enumerate() {
             let Some(kind) = kind.total else { continue };
-            let shown = line.shown.iter().find(|(shown, _)| *shown == column);
-            let own = &self.documents[line.document].values[column];
             // Only the first value of a list counts.
-            let number = match shown.map_or(own, |(_, value)| value) {
+            let number = match self.value(line, column) {
                 Some(Value::Number(list)) => list.first().copied(),
                 Some(Value::Text(list)) => {
                     let text = list.first();
@@ -1134,7 +1272,18 @@ mod tests {
         documents: Vec<Vec<Value>>,
         parents: &[Parent],
     ) -> Vec<String> {
-        let sorted = sorted_columns(&collation(sorting), columns).unwrap();
+        let documents = documents.into_iter();
+        let documents = documents.map(|v| v.into_iter().map(Some).collect());
+        rows_of(columns, &collation(sorting), documents.collect(), parents).unwrap()
+    }
+
+    fn rows_of(
+        columns: &[ViewColumn],
+        collation: &[u8],
+        documents: Vec<Vec<Option<Value>>>,
+        parents: &[Parent],
+    ) -> Result<Vec<String>> {
+        let sorting = sorting_of(collation, columns)?;
         let documents: Vec<Document> = documents
             .into_iter()
             .enumerate()
@@ -1143,12 +1292,12 @@ mod tests {
                 missing: false,
                 note_id: at as u32 + 1,
                 unid: String::new(),
-                values: values.into_iter().map(Some).collect(),
+                values,
             })
             .collect();
         let mut builder = Builder {
             columns,
-            sorted: &sorted,
+            sorted: &sorting.columns,
             incomplete: &[],
             locale: &Locale::german(),
             documents: &documents,
@@ -1160,7 +1309,10 @@ mod tests {
             main.retain(|i| parents[*i] == Parent::None);
             builder.add_responses(parents);
         }
-        builder.build(&main).unwrap();
+        if sorting.unique {
+            builder.keep_unique(&mut main)?;
+        }
+        builder.build(&main)?;
         let line = |row: &ViewRow| {
             let position: Vec<_> = row.position.iter().map(u32::to_string).collect();
             let entry = match row.entry {
@@ -1177,7 +1329,7 @@ mod tests {
             let values: Vec<_> = row.values.iter().map(value).collect();
             format!("{} {entry} {}", position.join("."), values.join("|"))
         };
-        builder.rows.iter().map(line).collect()
+        Ok(builder.rows.iter().map(line).collect())
     }
 
     /// The note IDs in the order of a view with one sorted column.
@@ -1356,20 +1508,124 @@ mod tests {
     }
 
     #[test]
+    fn lists_are_combined_in_pairs() {
+        let columns = ["A", "B", "N"].map(|name| column(name, None));
+        let document = |a: Value, b: Value| vec![a, b, Value::Number(vec![2.0, 1.0])];
+        let documents = || {
+            vec![
+                document(texts(&["b", "a", "c"]), texts(&["x", "y"])),
+                document(texts(&["d", "e"]), Value::text("z")),
+                document(texts(&["f", "f"]), texts(&["g", "g"])),
+            ]
+        };
+        let pairs = [(KEY, PERMUTED, "A"), (KEY, PERMUTED | PAIRED, "B")];
+        // The third value of A has no partner, a single value is there for all.
+        assert_eq!(
+            rows(&columns, &pairs, documents(), &[]),
+            [
+                "1 1 a|y|2; 1",
+                "2 1 b|x|2; 1",
+                "3 1 c|-|2; 1",
+                "4 2 d|z|2; 1",
+                "5 2 e|z|2; 1",
+                "6 3 f|g|2; 1",
+            ]
+        );
+        // Without a list before them, only the first values are there.
+        let alone = [(KEY, PERMUTED | PAIRED, "A"), (KEY, PERMUTED, "N")];
+        let only_first = rows(&columns, &alone, documents(), &[]);
+        assert_eq!(only_first[..2], ["1 1 b|x; y|1", "2 1 b|x; y|2"]);
+        let categories = [(KEY, PERMUTED, "A"), (CATEGORY, PAIRED, "B")];
+        let documents = documents().into_iter();
+        let documents = documents.map(|v| v.into_iter().map(Some).collect());
+        assert!(rows_of(&columns, &collation(&categories), documents.collect(), &[]).is_err());
+    }
+
+    #[test]
+    fn columns_up_to_the_last_category_look_the_same_in_all_rows() {
+        let columns = ["A", "Cat", "B"].map(|name| column(name, None));
+        let sorting = [
+            (KEY, PERMUTED, "A"),
+            (CATEGORY, 0, "Cat"),
+            (KEY, PERMUTED, "B"),
+        ];
+        let documents = |b: Value| vec![vec![texts(&["n", "m"]), texts(&["x", "w"]), b]];
+        let last = |list: Vec<String>| list.last().unwrap().clone();
+        // The last list is the one of the categories.
+        let whole = rows(&columns, &sorting, documents(Value::text("b")), &[]);
+        assert_eq!(whole[..2], ["1 category m|w|-", "1.1 1 n; m|x; w|b"]);
+        assert_eq!(last(whole), "4.1 1 n; m|x; w|b");
+        let single = rows(&columns, &sorting, documents(texts(&["b", "c"])), &[]);
+        assert_eq!(last(single), "4.2 1 m|w|c");
+    }
+
+    #[test]
+    fn a_missing_value_before_a_category_is_not_an_empty_text() {
+        let columns = ["A", "Cat"].map(|name| column(name, None));
+        let missing = |cat: &str| vec![None, Some(Value::text(cat))];
+        let empty = |cat: &str| vec![Some(Value::text("")), Some(Value::text(cat))];
+        let documents = vec![
+            missing("x"),
+            empty("x"),
+            missing("x"),
+            empty("y"),
+            missing("y"),
+        ];
+        let sorting = collation(&[(KEY, 0, "A"), (CATEGORY, 0, "Cat")]);
+        assert_eq!(
+            rows_of(&columns, &sorting, documents, &[]).unwrap(),
+            [
+                "1 category -|x",
+                "1.1 1 -|x",
+                "2 category |x",
+                "2.1 2 |x",
+                "2.2 3 -|x",
+                "3 category |y",
+                "3.1 4 |y",
+                "3.2 5 -|y",
+            ]
+        );
+    }
+
+    #[test]
+    fn unique_keys_leave_the_first_document() {
+        let columns = ["A", "N"].map(|name| column(name, None));
+        let document = |a: Value, n: f64| vec![Some(a), Some(Value::number(n))];
+        let documents = || {
+            let texts = ["b", "a", "B", "a", ""].map(Value::text);
+            texts.into_iter().zip([1.0, 2.0, 3.0, 4.0, 5.0])
+        };
+        let documents = || documents().map(|(a, n)| document(a, n)).collect::<Vec<_>>();
+        let mut sorting = collation(&[(KEY, 0, "A")]);
+        sorting[4] = UNIQUE;
+        assert_eq!(
+            rows_of(&columns, &sorting, documents(), &[]).unwrap(),
+            ["1 2 a|2", "2 1 b|1", "3 5 |5"]
+        );
+        // Which responses Notes leaves out depends on the history of the index.
+        let mut parents = vec![Parent::None; 5];
+        assert!(rows_of(&columns, &sorting, documents(), &parents).is_ok());
+        parents[4] = Parent::Known(0);
+        assert!(rows_of(&columns, &sorting, documents(), &parents).is_err());
+        let mut separate = collation(&[(KEY, PERMUTED, "A")]);
+        separate[4] = UNIQUE;
+        let list = vec![document(texts(&["a", "b"]), 1.0)];
+        assert!(rows_of(&columns, &separate, list, &[]).is_err());
+    }
+
+    #[test]
     fn unknown_sortings_are_refused() {
         let columns = [column("A", None)];
         let refused = |entries: &[(u8, u8, &str)]| {
-            let result = sorted_columns(&collation(entries), &columns);
+            let result = sorting_of(&collation(entries), &columns);
             matches!(result, Err(Error::Unsupported { .. }))
         };
         assert!(refused(&[(KEY, 0, "B")]));
         assert!(refused(&[(6, 0, "A")]));
-        assert!(refused(&[(KEY, 0x10, "A")]));
+        assert!(refused(&[(KEY, 0x02, "A")]));
         assert!(!refused(&[(BY_NOTE_ID, 0, "")]));
-        let mut unique = collation(&[(KEY, 0, "A")]);
-        assert!(sorted_columns(&unique[..unique.len() - 1], &columns).is_err());
-        unique[4] = 1;
-        assert!(sorted_columns(&unique, &columns).is_err());
+        let sorting = collation(&[(KEY, 0, "A")]);
+        assert!(sorting_of(&sorting[..sorting.len() - 1], &columns).is_err());
     }
 
     #[test]
@@ -1380,7 +1636,7 @@ mod tests {
         let sorting = ["A", "B", "C", "D"].map(|name| (KEY, PERMUTED, name));
         let builder = Builder {
             columns: &columns,
-            sorted: &sorted_columns(&collation(&sorting), &columns).unwrap(),
+            sorted: &sorting_of(&collation(&sorting), &columns).unwrap().columns,
             incomplete: &[],
             locale: &Locale::us(),
             documents: &[Document {
