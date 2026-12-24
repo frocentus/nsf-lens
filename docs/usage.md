@@ -64,7 +64,8 @@ The view is given by its name, an alias or its note ID.
 - The output has a line for each row, with tabs between the columns: position, note ID and values. Categories have no note
   ID, the last row of a view with totals is marked `total`. Responses have positions below their document, such as `2.1`.
   `missing` marks the place of a parent that is not in the database; it has responses below it, but no values.
-- `--sorting` chooses one of the sortings that users get by clicking a column title; 0 is the normal one.
+- `--sorting` chooses one of the sortings that users get by clicking a column title; 0 is the normal one. Notes stores the
+  rows of some of them only after their first use. Until then, they are calculated.
 - `--region` (`us` or `german`) says how calculated formulas convert numbers and times, and `--user` which name `@UserName`
   returns. Notes takes both from the user who opens the view. Without them, the American form, UTC and an empty name are used.
 - If a column needs a function that is not supported, `view` prints a warning and the values are missing. If the selection
@@ -408,6 +409,7 @@ Programs that read the stored rows then get the current ones, and Notes does not
 document is changed.
 
 - If there is no index, or one for another version of the design, a new one is created.
+- Sortings that Notes only builds when somebody uses them for the first time are left out until then, as in Notes.
 - In a new database, Notes still updates all indexes once: when it lists the views for the first time, it adds notes of its
   own to the database.
 - The example uses the regional settings of the United States and no user name. This matters for formulas that turn

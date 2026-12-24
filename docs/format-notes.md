@@ -457,7 +457,7 @@ object ID 0 means that there is no index. The following applies to version `0x03
 |---|---|
 | `0x77` | flags; `0x02`: partial hierarchy, `0x04`: folder, `0x08`: unique keys, `0x20`: documents in no folder, `0x40`: `0x103` has the checksum |
 | `0x78` | `40`, or `48` if the view shows the trash |
-| `0x7B` | `u16` number of sortings |
+| `0x7B` | `u16` number of sortings, with those that are not built |
 | `0x7D`, `0x7F`, `0x81` | `u16` sizes of the sortings, of the formula at `0x153`, and of the kinds of totals |
 | `0x87` | `u16` size of the ID table |
 | `0x8B` | `u16` position of the part of type 5 in the formula, plus 4 |
@@ -466,7 +466,7 @@ object ID 0 means that there is no index. The following applies to version `0x03
 | `0x93`, `0x97` | references to the trees by note ID and of the responses |
 | `0x9F`, `0xA7` | time of the last update |
 | `0xAF`, `0xBB` | 8 bytes each from `0xB4` and `0xC0` of the file header |
-| `0xF7` | time after which Notes removes the index if nobody uses it, usually 45 days after the last use |
+| `0xF7` | time after which Notes removes the index if nobody uses it: 45 days after the last use, or the number of hours after `/P=` in `$Index` |
 | `0x103` | `u32` checksum: sum of all bytes from `0x73` to the end of the ID table, with 0 for this field and the flag |
 | `0x119` | `u16` flags; `0x01`: the view has a document that is a conflict, `0x02`: always set, `0x08`: views of design elements, `0x10`: responses in a hierarchy, `0x20`: view of documents |
 | `0x11B` | time of the last change of the view note, as in its header |
@@ -476,9 +476,10 @@ object ID 0 means that there is no index. The following applies to version `0x03
 - Notes builds the index anew if the flag is set and the checksum is wrong.
 - The formula is `$Formula` with one more name, `$C1$`, at the end of the part of type 5. Then follow the sortings, the
   kinds of totals and the ID table. The object has `0x473` bytes and grows in steps of `0x400`.
-- The sortings start with 16 bytes for each: `u16` size, `u16` 1, `u32` reference to its tree, zeros. Then come the contents
-  of `$Collation`, `$Collation1` and so on, with a zero byte after the kind of each entry. The size includes these bytes. A
-  view without `$Collation` has one sorting of size 0 here.
+- The sortings start with 16 bytes for each: `u16` size, `u16` 1, `u32` reference to its tree, zeros. The reference is
+  `FFFFFFFF` if Notes has not built the sorting yet. Then come the contents of `$Collation`, `$Collation1` and so on, with
+  a zero byte after the kind of each entry. The size includes these bytes. A view without `$Collation` has one sorting of
+  size 0 here.
 - The kinds of totals are a `u16` per column of the view, 0 for none. They are missing if no column has a total.
 - With the first index, Notes adds the two items to the view note as summary items and sets bit `0x0002` in its status. The
   time of the last change and the sequence number stay the same.
@@ -502,8 +503,9 @@ object ID 0 means that there is no index. The following applies to version `0x03
   `0x0F`.
 - A reference is a `u32`: page number in the lower 24 bits, slot in the upper 8. `FFFFFFFF` means none.
 
-**Trees.** Slot 2k of page 0 is the tree of sorting k. With n sortings, slot 2n is a tree of the responses by the ID of their
-parent, slot 2n+2 one by note ID. The responses are in the order of sorting 0 in all sortings. A tree starts with `EB BB`:
+**Trees.** Slot 2k of page 0 is the tree of the k-th sorting that is built. With n of them, slot 2n is a tree of the
+responses by the ID of their parent, slot 2n+2 one by note ID. The responses are in the order of sorting 0 in all
+sortings. A tree starts with `EB BB`:
 
 | Tree | Meaning |
 |---|---|
@@ -563,7 +565,8 @@ responses. The direct responses or all descendants are added, whether they are i
 does not tell if it is in a folder; the rows of the folders do.
 
 **Sorting.** `$Collation` describes sorting 0, `$Collation1` and so on the others: `u16` size, `u16` number of entries, `u8`
-flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the columns.
+flags (1: unique keys, 2: Notes only builds the sorting when it is used for the first time), `0x44`, then 7 bytes per entry
+and the names of the columns.
 
 | Entry | Meaning |
 |---|---|
@@ -575,7 +578,8 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
 | Flag | Meaning |
 |---:|---|
 | `0x01` | descending |
-| `0x02` | ignore prefixes |
+| `0x02` | ignore prefixes; without a list of prefixes, this changes nothing |
+| `0x04` | obsolete |
 | `0x08` | show multiple values as separate entries |
 | `0x10` | with `0x08`: the values are combined in pairs with the list before it |
 | `0x20` | category column without rows for the categories |

@@ -82,6 +82,7 @@ const UPDATED: [usize; 2] = [0x9F, 0xA7];
 const EXPIRES: usize = 0xF7;
 /// How many days after its last use that is, unless the design says otherwise.
 const DAYS: u32 = 45;
+const TICKS_PER_HOUR: u64 = 360_000;
 /// Notes builds an index anew if it has this flag and another checksum.
 const FLAGS: usize = 0x77;
 const HAS_CHECKSUM: u8 = 0x40;
@@ -116,6 +117,10 @@ const COLLECTION: &str = "$Collection";
 const CONTAINER: &str = "$ViewContainer";
 /// The column that Notes adds to those of the formula.
 const ADDED: &[u8] = b"$C1$";
+/// Size of what comes first for each sorting, with the reference to its tree.
+const SORTING_HEAD: usize = 16;
+/// In the flags of a sorting: Notes builds it when it is used for the first time.
+const ON_DEMAND: u8 = 0x02;
 const HEADER_REPLICA_ID: usize = 0xB4;
 const HEADER_TEMPLATE_TIME: usize = 0xC0;
 /// Flags in the design of a view.
@@ -156,22 +161,24 @@ pub fn update_view_index(
     }
     let index = db.view_index(&note)?;
     let index = index.ok_or_else(|| refuse("the view has none yet"))?;
-    let contents = db.calculate_index(&note, settings)?;
+    let mut contents = db.calculate_index(&note, settings)?;
     if usize::from(index.sortings) != contents.sortings.len() {
         return Err(refuse("the design has other sortings"));
     }
+    if !index.is_built(0) {
+        return Err(refuse("its first sorting is missing"));
+    }
+    // Sortings that nobody has used yet stay without a tree.
+    let built: Vec<bool> = (0..index.sortings).map(|s| index.is_built(s)).collect();
+    let mut is_built = built.iter();
+    contents.sortings.retain(|_| is_built.next() == Some(&true));
 
     let objects = objects(db, &note)?;
     let (collection, container) = objects.ok_or_else(|| refuse("the view has none yet"))?;
     let mut image = Image::new(db, None)?;
     let state = Object::find(&mut image, collection)?;
     let table = Object::find(&mut image, container)?;
-    let slots = state.part(&image, NOTE_ID_SLOT, 8)?;
-    let sortings = contents.sortings.len() as u32;
-    let expected = [2 * sortings + 2, 2 * sortings].map(|slot| slot << 24);
-    if [0, RESPONSE_SLOT - NOTE_ID_SLOT].map(|at| u32_of(slots, at)) != expected {
-        return Err(refuse("its trees are not at the usual places"));
-    }
+    set_trees(&mut image, &state, &built)?;
 
     let columns = stored_columns(&index)?;
     let mut writer = Writer::new(&contents, columns);
@@ -183,7 +190,15 @@ pub fn update_view_index(
     let newest = Timedate::from_bytes(&image.bytes[HEADER_DOCUMENT_TIME..][..8])?;
     let updated = with_zone(db, updated);
     let updated = std::cmp::max_by_key(updated, newest, Timedate::sort_key);
-    store_state(&mut image, state, &contents, last_category, updated)?;
+    let options = item(db, &note, "$Index")?.unwrap_or_default();
+    let expires = expiry(updated, &options);
+    store_state(
+        &mut image,
+        state,
+        &contents,
+        last_category,
+        [updated, expires],
+    )?;
     image.finish()
 }
 
@@ -356,6 +371,8 @@ fn empty_state(db: &Database, note: &ResolvedNote) -> Result<Vec<u8>> {
     }
     let count = collations.len().max(1);
     let sortings = index_sortings(&collations)?;
+    let further = collations.iter().skip(1).filter(|c| !is_on_demand(c));
+    let trees = 1 + further.count() as u32;
     let flags = item(db, note, "$Flags")?.unwrap_or_default();
 
     let mut state = vec![0; FORMULA];
@@ -377,8 +394,8 @@ fn empty_state(db: &Database, note: &ResolvedNote) -> Result<Vec<u8>> {
     ] {
         put_u16(&mut state, at, value, "design")?;
     }
-    put_u32(&mut state, NOTE_ID_SLOT, (2 * count as u32 + 2) << 24);
-    put_u32(&mut state, RESPONSE_SLOT, (2 * count as u32) << 24);
+    put_u32(&mut state, NOTE_ID_SLOT, (2 * trees + 2) << 24);
+    put_u32(&mut state, RESPONSE_SLOT, (2 * trees) << 24);
     for (at, header) in [(0xAF, HEADER_REPLICA_ID), (0xBB, HEADER_TEMPLATE_TIME)] {
         state[at..at + 8].copy_from_slice(&db.bytes()[header..header + 8]);
     }
@@ -450,6 +467,44 @@ fn index_formula(selection: &[u8]) -> Result<(Vec<u8>, usize)> {
     Ok((formula, at))
 }
 
+/// The references to the trees of all sortings, for those that are built.
+fn tree_references(built: &[bool]) -> Vec<u32> {
+    let mut slots = (0..).step_by(2);
+    let mut next = || slots.next().map_or(NOWHERE, |slot: u32| slot << 24);
+    let references = built.iter().map(|b| if *b { next() } else { NOWHERE });
+    references.collect()
+}
+
+/// Stores the places of all trees: first those of the sortings in their order,
+/// then the one of the responses and the one by note ID.
+fn set_trees(image: &mut Image<'_>, state: &Object, built: &[bool]) -> Result<()> {
+    let start = FORMULA + u16_of(state.part(image, FORMULA_SIZE, 2)?, 0);
+    let heads = state
+        .part(image, start, SORTING_HEAD * built.len())?
+        .to_vec();
+    let heads = heads.chunks_exact(SORTING_HEAD).enumerate();
+    for ((number, head), reference) in heads.zip(tree_references(built)) {
+        let mut head = head.to_vec();
+        put_u32(&mut head, 4, reference);
+        let at = state.start + start + SORTING_HEAD * number;
+        image.bytes[at..at + SORTING_HEAD].copy_from_slice(&head);
+    }
+    let trees = built.iter().filter(|b| **b).count() as u32;
+    put_u32(
+        &mut image.bytes,
+        state.start + RESPONSE_SLOT,
+        (2 * trees) << 24,
+    );
+    let by_id = (2 * trees + 2) << 24;
+    put_u32(&mut image.bytes, state.start + NOTE_ID_SLOT, by_id);
+    Ok(())
+}
+
+/// Are the rows in this sorting only needed when somebody chooses it?
+fn is_on_demand(collation: &[u8]) -> bool {
+    collation.get(4).is_some_and(|flags| flags & ON_DEMAND != 0)
+}
+
 /// The sortings of the view: first the size and the tree of each, then their
 /// contents, whose columns have one more byte each than in the view.
 fn index_sortings(collations: &[Vec<u8>]) -> Result<Vec<u8>> {
@@ -474,16 +529,34 @@ fn index_sortings(collations: &[Vec<u8>]) -> Result<Vec<u8>> {
     if sizes.is_empty() {
         sizes.push(0);
     }
+    let mut built: Vec<bool> = collations.iter().map(|c| !is_on_demand(c)).collect();
+    built.resize(sizes.len(), true);
+    built[0] = true;
     let mut all = Vec::new();
-    for (number, size) in sizes.into_iter().enumerate() {
-        let mut entry = [0; 16];
+    for (size, reference) in sizes.into_iter().zip(tree_references(&built)) {
+        let mut entry = [0; SORTING_HEAD];
         put_u16(&mut entry, 0, size, "sorting")?;
         entry[2] = 1;
-        put_u32(&mut entry, 4, (2 * number as u32) << 24);
+        put_u32(&mut entry, 4, reference);
         all.extend(entry);
     }
     all.extend(contents);
     Ok(all)
+}
+
+/// When Notes may remove an index that nobody uses: after 45 days, or after the
+/// hours in the options of the view, such as `/P=720`.
+fn expiry(updated: Timedate, options: &[u8]) -> Timedate {
+    let options = String::from_utf8_lossy(options);
+    let hours = options.split('/').find_map(|o| o.strip_prefix("P="));
+    let hours = hours.and_then(|h| h.trim().parse::<u16>().ok());
+    let hours = hours.map_or(24 * u64::from(DAYS), u64::from);
+    let ticks = u64::from(updated.inner_0) + hours * TICKS_PER_HOUR;
+    let day = 24 * TICKS_PER_HOUR;
+    Timedate {
+        inner_0: (ticks % day) as u32,
+        inner_1: updated.inner_1 + (ticks / day) as u32,
+    }
 }
 
 /// An object with its own pages in the file.
@@ -1323,7 +1396,7 @@ fn store_state(
     state: Object,
     contents: &ViewContents,
     last_category: u32,
-    updated: Timedate,
+    [updated, expires]: [Timedate; 2],
 ) -> Result<()> {
     let head = state.part(image, 0, FORMULA)?;
     let sizes = [FORMULA_SIZE, SORTINGS_SIZE, TOTALS_SIZE].map(|at| u16_of(head, at));
@@ -1366,10 +1439,6 @@ fn store_state(
     for at in UPDATED {
         put_time(&mut new, at, updated);
     }
-    let expires = Timedate {
-        inner_1: updated.inner_1 + DAYS,
-        ..updated
-    };
     advance_time(&mut new, EXPIRES, expires)?;
     new.extend(table);
     // The sum of all bytes behind the object header, without flag and checksum.
@@ -1536,7 +1605,7 @@ mod tests {
         let index = db.view_index(&note).unwrap().unwrap();
         assert!(!index.outdated);
         let rows = index.rows(0).unwrap();
-        for sorting in 0..index.sortings {
+        for sorting in (0..index.sortings).filter(|s| index.is_built(*s)) {
             let rows = index.rows(sorting).unwrap();
             let calculated = db.calculate_view(&note, sorting, &settings()).unwrap();
             assert_eq!(rows.len(), calculated.rows.len());
@@ -1877,6 +1946,63 @@ mod tests {
     }
 
     #[test]
+    fn sortings_on_demand_are_left_out() {
+        let columns = [("Subject", SORTED), ("Num", None)];
+        let second = [("Subject", Some((1, 0)))];
+        let (mut raw, view) = database_with(&columns, true, &second);
+        let (first, second) = (collation(&columns), collation(&second));
+        let place = |raw: &[u8], bytes: &[u8]| {
+            let mut places = raw.windows(bytes.len());
+            places.position(|w| w == bytes).unwrap()
+        };
+        let (first, second) = (place(&raw, &first), place(&raw, &second));
+        // The first one is always needed.
+        raw[first + 4] |= ON_DEMAND;
+        raw[second + 4] |= ON_DEMAND;
+        let (raw, _) = add(&raw, None, &[("Subject", FieldValue::Text("a"))]);
+        let new = update(&raw, view);
+        let index = |raw: &[u8]| {
+            let db = open(raw);
+            db.view_index(&note(&db, view)).unwrap().unwrap()
+        };
+        let built = |raw: &[u8]| [0, 1, 2].map(|s| index(raw).is_built(s));
+        assert_eq!(built(&new), [true, false, false]);
+        assert_eq!(index(&new).sortings, 2);
+        assert!(index(&new).rows(1).is_err());
+        let state = object(&new, view, "$Collection");
+        assert_eq!(u32_of(&state, RESPONSE_SLOT), 2 << 24);
+        assert_eq!(u32_of(&state, NOTE_ID_SLOT), 4 << 24);
+
+        // It stays like this until somebody has used the sorting.
+        let (more, _) = add(&new, None, &[("Subject", FieldValue::Text("b"))]);
+        let mut more = update(&more, view);
+        assert_eq!(built(&more), [true, false, false]);
+        assert_eq!(rows(&more, view).len(), 3);
+        let state = object(&more, view, "$Collection");
+        let heads = FORMULA + u16_of(&state, FORMULA_SIZE);
+        let at = place(&more, &state) + heads + SORTING_HEAD + 4;
+        assert_eq!(u32_of(&more, at), NOWHERE);
+        put_u32(&mut more, at, 6 << 24);
+        let used = update(&more, view);
+        assert_eq!(built(&used), [true, true, false]);
+        assert_eq!(rows(&used, view).len(), 3);
+    }
+
+    #[test]
+    fn the_options_say_how_long_an_index_is_kept() {
+        let after = |options: &[u8]| {
+            let time = expiry(TIME, options);
+            (time.inner_1 - TIME.inner_1, time.inner_0)
+        };
+        for default in [&b""[..], b"/O", b"/P=", b"/P=x", b"/P=99999"] {
+            assert_eq!(after(default), (DAYS, TIME.inner_0));
+        }
+        assert_eq!(after(b"/P=720"), (30, TIME.inner_0));
+        assert_eq!(after(b"/C/P=7"), (0, TIME.inner_0 + 2_520_000));
+        assert_eq!(after(b"/P=8/O"), (1, 240_000));
+    }
+
+    #[test]
     fn a_new_design_gets_a_new_index() {
         let (raw, view) = database(&COLUMNS, true);
         let (raw, _) = add(&raw, None, &[("Subject", FieldValue::Text("a"))]);
@@ -1968,8 +2094,6 @@ mod tests {
         for at in [
             state + OBJECT_HEADER + 2,
             state + SORTINGS,
-            state + NOTE_ID_SLOT + 3,
-            state + RESPONSE_SLOT + 3,
             state + ids,
             table + TABLE_COUNT,
             table + TABLE_CAPACITY,

@@ -313,6 +313,7 @@ A second run took the indexes away from the views and let the writer create them
 | new database with 28 copied design elements and 80 documents, 19 indexes created | same rows as after a complete rebuild; Notes uses the indexes without a change when it opens each view by its name |
 | four views with another selection since their index was built | same rows as after a complete rebuild, no change by Notes |
 | creating compared with updating in eight databases | same contents |
+| mail template of Notes with 144 messages, compared with the 88 indexes that Notes builds, 73 of them created by the writer | same sortings are built, same contents except for empty values of `@UserName` and the order of two Chinese or Japanese texts; Notes changes one of the created indexes |
 | copying, replacing or refreshing the design of three databases with `--index`, 19 indexes created | same rows as after a complete rebuild, no change by Notes to these indexes |
 
 ## Access control list and icon
@@ -343,7 +344,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 262 tests pass, `clippy` has no warnings.
+- 265 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

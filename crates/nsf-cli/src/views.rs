@@ -100,7 +100,10 @@ pub fn read(
         return calculated(db, &note, title, sorting, reader);
     }
     let reason = match db.view_index(&note) {
-        Ok(Some(index)) => return stored(&index, &note, title, sorting),
+        Ok(Some(index)) if sorting >= index.sortings || index.is_built(sorting) => {
+            return stored(&index, &note, title, sorting)
+        }
+        Ok(Some(_)) => format!("Notes has not stored the rows in sorting {sorting} yet"),
         Ok(None) => "Notes has not stored the rows of this view".to_string(),
         Err(e) => format!("the stored rows cannot be read ({e})"),
     };

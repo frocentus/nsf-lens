@@ -27,11 +27,14 @@ const VALUE_PAGE_SIGNATURE: [u8; 2] = [0xAA, 0xAD];
 const COLLECTION_MARK: usize = 0;
 const COLLECTION_VERSION: u16 = 0x0372;
 const COLLECTION_SORTINGS: usize = 0x08;
+const COLLECTION_FORMULA_SIZE: usize = 0x0C;
 const COLLECTION_UPDATED: usize = 0x2C;
 const COLLECTION_VIEW_CHANGED: usize = 0xA8;
 const COLLECTION_FORMULA: usize = 0xE0;
 /// The part of the formula that lists the names of the columns.
 const FORMULA_NAMES: u16 = 5;
+/// Behind the formula, for each sorting: size, 1 and the reference to its tree.
+const SORTING_HEAD: usize = 16;
 
 /// In the file header: time of the newest document.
 const NEWEST_DOCUMENT: u64 = 0x88;
@@ -178,6 +181,8 @@ pub struct ViewIndex {
     /// The first sorting is the one of the design, the others are those that
     /// users can choose by clicking a column title.
     pub sortings: u16,
+    /// The trees of the sortings. `None` if Notes has not built one yet.
+    trees: Vec<Option<u32>>,
     pub updated: Timedate,
     /// Was a document or the view itself changed after the last update?
     pub outdated: bool,
@@ -289,12 +294,25 @@ impl Database {
             hierarchical,
             partial,
             sortings: u16_of(collection, COLLECTION_SORTINGS)?,
+            trees: trees(collection)?,
             updated,
             outdated: view_changed || updated.sort_key() < newest.sort_key(),
             stored_columns: names,
             pages: read_pages(self.bytes(), table)?,
         }))
     }
+}
+
+/// References to the trees of all sortings.
+fn trees(collection: &[u8]) -> Result<Vec<Option<u32>>> {
+    let start = COLLECTION_FORMULA + usize::from(u16_of(collection, COLLECTION_FORMULA_SIZE)?);
+    let tree = |sorting: u16| {
+        let reference = u32_of(collection, start + SORTING_HEAD * usize::from(sorting) + 4)?;
+        Ok((reference != NOWHERE).then_some(reference))
+    };
+    (0..u16_of(collection, COLLECTION_SORTINGS)?)
+        .map(tree)
+        .collect()
 }
 
 /// The names of the stored columns, from the formula that selects documents and
@@ -522,7 +540,14 @@ impl ViewIndex {
         })
     }
 
-    /// All rows in the order of the view. `sorting` counts from 0.
+    /// Is this sorting in the index? Notes builds some of them only when they are
+    /// used for the first time ("Defer index creation until first use").
+    pub fn is_built(&self, sorting: u16) -> bool {
+        matches!(self.trees.get(usize::from(sorting)), Some(Some(_)))
+    }
+
+    /// All rows in the order of the view. `sorting` counts from 0. Returns an
+    /// error if the sorting is not [built](Self::is_built).
     pub fn rows(&self, sorting: u16) -> Result<Vec<ViewRow>> {
         if sorting >= self.sortings {
             return Err(Error::Unsupported {
@@ -530,11 +555,11 @@ impl ViewIndex {
                 detail: format!("the view has {}, counted from 0", self.sortings),
             });
         }
-        let slot = u32::from(sorting) * 2;
-        if slot > 0xFF {
-            return Err(bad("sorting", format!("{sorting}")));
-        }
-        let root = slot << 24;
+        let tree = self.trees.get(usize::from(sorting)).copied().flatten();
+        let root = tree.ok_or_else(|| Error::Unsupported {
+            what: "sorting",
+            detail: format!("Notes has not built number {sorting} yet"),
+        })?;
         let all = self.totals(self.object(root)?)?;
         let mut walk = Walk {
             row_bytes: 0,
@@ -942,10 +967,31 @@ mod tests {
             hierarchical: true,
             partial: false,
             sortings: 1,
+            trees: vec![Some(0)],
             updated: Timedate::default(),
             outdated: false,
             pages: vec![page(objects), value_page(shared)],
         }
+    }
+
+    #[test]
+    fn sortings_have_their_own_trees() {
+        // Without a formula, the heads of the sortings come first.
+        let mut collection = vec![0; COLLECTION_FORMULA + 2 * SORTING_HEAD];
+        collection[COLLECTION_SORTINGS] = 2;
+        collection[COLLECTION_FORMULA + 7] = 4;
+        let second = COLLECTION_FORMULA + SORTING_HEAD + 4;
+        collection[second..second + 4].fill(0xFF);
+        let found = trees(&collection).unwrap();
+        assert_eq!(found, [Some(4 << 24), None]);
+        assert!(trees(&collection[..second]).is_err());
+
+        let mut index = index(Vec::new(), &[], &[]);
+        index.sortings = 2;
+        index.trees = found;
+        assert!(index.is_built(0) && !index.is_built(1) && !index.is_built(2));
+        assert!(matches!(index.rows(1), Err(Error::Unsupported { .. })));
+        assert!(matches!(index.rows(2), Err(Error::Unsupported { .. })));
     }
 
     fn slot(number: u32) -> u32 {

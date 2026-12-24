@@ -45,6 +45,13 @@ This page lists what is not known about the format, what was not checked, and wh
 
 - **Categories:** if a document has the same category in two spellings, such as `Contacts` and `contacts`, Notes shows
   sometimes the first and sometimes the last one. The calculation takes the last one.
+- **Sorting without prefixes:** the C API has a flag that ignores prefixes if there is a list of them. It changed nothing
+  in any test, not even with `Re:` in the mail template of Notes. It is not known where such a list could be defined. The
+  calculation ignores the flag.
+- **Order of Chinese and Japanese characters:** Notes sorts some of them in another order than by their Unicode numbers.
+  The rule was not examined.
+- **Columns with `@UserName`:** where the user name is empty, Notes stores a value without a type and the writer an empty
+  text. Notes shows both in the same way.
 - **Formulas:** `@Sort` in Notes changes the order of equal elements in a way that was not found out. `@Text` with the
   format `F` shows wrong digits for numbers from 10<sup>15</sup> on; the library shows the right ones.
 

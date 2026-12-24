@@ -31,6 +31,8 @@ const KEY: u8 = 0;
 const BY_NOTE_ID: u8 = 3;
 const CATEGORY: u8 = 7;
 
+// The flag 0x02 (ignore prefixes) changes nothing unless Notes has a list of
+// prefixes, and 0x04 is obsolete.
 const DESCENDING: u8 = 0x01;
 const PERMUTED: u8 = 0x08;
 const PAIRED: u8 = 0x10;
@@ -38,7 +40,6 @@ const PAIRED: u8 = 0x10;
 const FLAT_CATEGORY: u8 = 0x20;
 const CASE_SENSITIVE: u8 = 0x40;
 const ACCENT_SENSITIVE: u8 = 0x80;
-const UNKNOWN_FLAGS: u8 = 0x02;
 
 /// `$FormulaClass` of views that show documents.
 const DOCUMENTS: &str = "1";
@@ -182,7 +183,7 @@ fn sorting_of(collation: &[u8], columns: &[ViewColumn]) -> Result<Sorting> {
         if kind == BY_NOTE_ID {
             break;
         }
-        if !matches!(kind, KEY | CATEGORY) || flags & UNKNOWN_FLAGS != 0 {
+        if !matches!(kind, KEY | CATEGORY) {
             let detail = format!("sorting of type {kind} with flags 0x{flags:02X}");
             return Err(unsupported(detail));
         }
@@ -2035,7 +2036,7 @@ mod tests {
         };
         assert!(refused(&[(KEY, 0, "B")]));
         assert!(refused(&[(6, 0, "A")]));
-        assert!(refused(&[(KEY, 0x02, "A")]));
+        assert!(!refused(&[(KEY, 0x02, "A")]));
         assert!(!refused(&[(BY_NOTE_ID, 0, "")]));
         let sorting = collation(&[(KEY, 0, "A")]);
         assert!(sorting_of(&sorting[..sorting.len() - 1], &columns).is_err());
