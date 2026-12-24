@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use crate::formula::{evaluate_columns, Collation, Column};
+use crate::formula::{evaluate_columns, unknown_character, Collation, Column};
 use crate::note::HIDDEN;
 use crate::reader::u16_at;
 use crate::view::{show_totals, view_format, Totals, ViewFormat, MAX_LEVELS};
@@ -164,7 +164,7 @@ struct Sorting {
     unique: bool,
 }
 
-fn sorting_of(collation: &[u8], columns: &[ViewColumn]) -> Result<Sorting> {
+fn sorting_of(collation: &[u8], columns: &[ViewColumn], unicode: bool) -> Result<Sorting> {
     let damaged = || unsupported("its sorting is damaged");
     let header = collation.get(..COLLATION_HEADER).ok_or_else(damaged)?;
     if header[5] != COLLATION_SIGNATURE {
@@ -203,6 +203,7 @@ fn sorting_of(collation: &[u8], columns: &[ViewColumn]) -> Result<Sorting> {
             collation: Collation {
                 ignore_case: flags & CASE_SENSITIVE == 0,
                 ignore_accents: flags & ACCENT_SENSITIVE == 0,
+                unicode,
             },
         });
     }
@@ -216,6 +217,23 @@ fn sorting_of(collation: &[u8], columns: &[ViewColumn]) -> Result<Sorting> {
         columns: sorted,
         unique,
     })
+}
+
+/// Fails if the order of a text by the rules of Unicode is not known.
+fn check_texts(documents: &[Document], columns: &[ViewColumn], sorted: &[Sorted]) -> Result<()> {
+    for s in sorted.iter().filter(|s| s.collation.unicode) {
+        for document in documents {
+            let Some(Value::Text(list)) = &document.values[s.column] else {
+                continue;
+            };
+            if let Some(c) = list.iter().find_map(|text| unknown_character(text)) {
+                let (name, number) = (&columns[s.column].name, u32::from(c));
+                let detail = format!("column {name}: the order of U+{number:04X} is not known");
+                return Err(unsupported(detail));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A value in the order of Notes: IDs, errors, numbers, times, texts. Lists are
@@ -232,7 +250,7 @@ enum Key {
 
 impl Key {
     fn new(value: Option<&Value>, collation: Collation) -> Self {
-        let text = |text: &String| (text.is_empty(), collation.weights(text).collect());
+        let text = |text: &String| (text.is_empty(), collation.key(text));
         match value {
             Some(Value::Other(FieldKind::NoteRefList, id)) => Self::Id(id.clone()),
             Some(Value::Error(_)) => Self::Error,
@@ -545,16 +563,13 @@ impl Database {
         let columns = &design.format.columns;
         let mut sortings = Vec::new();
         for collation in &design.collations {
-            sortings.push(sorting_of(collation, columns)?);
+            sortings.push(sorting_of(collation, columns, design.unicode)?);
         }
         if sortings.is_empty() {
             sortings.push(Sorting::default());
         }
         if sortings[0].unique {
             return Err(unsupported("it has unique keys"));
-        }
-        if design.unicode && sortings.iter().any(|s| !s.columns.is_empty()) {
-            return Err(unsupported("it is sorted by the rules of Unicode"));
         }
         let notes = self.enumerate_notes()?.notes;
         let visible: Vec<&ResolvedNote> = notes
@@ -573,6 +588,9 @@ impl Database {
         if documents.iter().any(|d| d.missing) {
             let detail = "it has rows for parents that are not in the database";
             return Err(unsupported(detail));
+        }
+        for sorting in &sortings {
+            check_texts(&documents, columns, &sorting.columns)?;
         }
         documents.sort_by_key(|d| d.note_id);
         let notes: HashMap<u32, &ResolvedNote> =
@@ -681,15 +699,12 @@ impl Database {
         let columns = &design.format.columns;
         let hierarchical = design.format.hierarchical;
         let sorting_of = |number: u16| match design.collations.get(usize::from(number)) {
-            Some(collation) => sorting_of(collation, columns),
+            Some(collation) => sorting_of(collation, columns, design.unicode),
             None => Ok(Sorting::default()),
         };
         let sorted = sorting_of(sorting)?.columns;
         // The other sortings have the same documents as the first one.
         let first = sorting_of(0)?;
-        if design.unicode && !sorted.is_empty() {
-            return Err(unsupported("it is sorted by the rules of Unicode"));
-        }
 
         let notes = self.enumerate_notes()?.notes;
         let notes = notes.iter().filter(|n| is_visible(n, design.trash));
@@ -705,6 +720,8 @@ impl Database {
             let name = &columns[*column].name;
             return Err(unsupported(format!("column {name}: {error}")));
         }
+        check_texts(&documents, columns, &sorted)?;
+        check_texts(&documents, columns, &first.columns)?;
 
         let mut builder = Builder {
             columns,
@@ -765,6 +782,13 @@ impl Database {
             n => format!("$Collation{n}"),
         });
         let title = text("$TITLE");
+        let unicode = match text("$CollationType").as_str() {
+            "@UCA" => true,
+            other if other.starts_with('@') => {
+                return Err(unsupported(format!("it is sorted by the rules {other}")));
+            }
+            _ => false,
+        };
         Ok(Design {
             title: title.split('|').map(String::from).collect(),
             trash: flags.contains('l'),
@@ -772,7 +796,7 @@ impl Database {
             format,
             selection: Formula::from_compiled(&selection)?,
             collations: names.map_while(|name| item(&name)).collect(),
-            unicode: text("$CollationType").starts_with('@'),
+            unicode,
         })
     }
 
@@ -1670,7 +1694,7 @@ mod tests {
         documents: Vec<Vec<Option<Value>>>,
         parents: &[Parent],
     ) -> Result<Vec<String>> {
-        let sorting = sorting_of(collation, columns)?;
+        let sorting = sorting_of(collation, columns, false)?;
         let documents: Vec<Document> = documents
             .into_iter()
             .enumerate()
@@ -2031,7 +2055,7 @@ mod tests {
     fn unknown_sortings_are_refused() {
         let columns = [column("A", None)];
         let refused = |entries: &[(u8, u8, &str)]| {
-            let result = sorting_of(&collation(entries), &columns);
+            let result = sorting_of(&collation(entries), &columns, false);
             matches!(result, Err(Error::Unsupported { .. }))
         };
         assert!(refused(&[(KEY, 0, "B")]));
@@ -2039,7 +2063,7 @@ mod tests {
         assert!(!refused(&[(KEY, 0x02, "A")]));
         assert!(!refused(&[(BY_NOTE_ID, 0, "")]));
         let sorting = collation(&[(KEY, 0, "A")]);
-        assert!(sorting_of(&sorting[..sorting.len() - 1], &columns).is_err());
+        assert!(sorting_of(&sorting[..sorting.len() - 1], &columns, false).is_err());
     }
 
     #[test]
@@ -2050,7 +2074,9 @@ mod tests {
         let sorting = ["A", "B", "C", "D"].map(|name| (KEY, PERMUTED, name));
         let builder = Builder {
             columns: &columns,
-            sorted: &sorting_of(&collation(&sorting), &columns).unwrap().columns,
+            sorted: &sorting_of(&collation(&sorting), &columns, false)
+                .unwrap()
+                .columns,
             incomplete: &[],
             locale: &Locale::us(),
             documents: &[Document {

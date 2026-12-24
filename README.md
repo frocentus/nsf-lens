@@ -198,7 +198,8 @@ The usage page lists all limitations and size limits for [reading](docs/usage.md
 
 ## License
 
-NSF-Lens is licensed under the [Apache License 2.0](LICENSE-APACHE). Parts of the reader are derived from the
+NSF-Lens is licensed under the [Apache License 2.0](LICENSE-APACHE). The table for Unicode sorting is derived from Unicode
+data under the [Unicode License V3](LICENSE-UNICODE). Parts of the reader are derived from the
 [Sherlock NSF Parser](https://github.com/Sherlock-Forensics/sherlock-nsf-parser) (Apache-2.0).
 [libnsfdb](https://github.com/libyal/libnsfdb) served as a format reference; none of its code was used. Details are in
 [NOTICE.md](NOTICE.md).

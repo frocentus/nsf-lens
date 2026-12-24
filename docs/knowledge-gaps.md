@@ -44,12 +44,15 @@ This page lists what is not known about the format, what was not checked, and wh
   Notes means by that is not known.
 
 - **Categories:** if a document has the same category in two spellings, such as `Contacts` and `contacts`, Notes shows
-  sometimes the first and sometimes the last one. The calculation takes the last one.
+  sometimes the first and sometimes the last one. The calculation takes the last one. The same is true for separate
+  entries that are equal in the sense of the sorting; there, the calculation takes the first one.
+- **Unicode sorting:** the order of some characters is not known, among them emoji, all others above U+FFFF and Chinese
+  characters from U+9FCD on. The calculation refuses views with such a character in a sorted column.
 - **Sorting without prefixes:** the C API has a flag that ignores prefixes if there is a list of them. It changed nothing
   in any test, not even with `Re:` in the mail template of Notes. It is not known where such a list could be defined. The
   calculation ignores the flag.
-- **Order of Chinese and Japanese characters:** Notes sorts some of them in another order than by their Unicode numbers.
-  The rule was not examined.
+- **Order of Chinese and Japanese characters** without Unicode sorting: Notes sorts some of them in another order than by
+  their Unicode numbers. The rule was not examined.
 - **Columns with `@UserName`:** where the user name is empty, Notes stores a value without a type and the writer an empty
   text. Notes shows both in the same way.
 - **Formulas:** `@Sort` in Notes changes the order of equal elements in a way that was not found out. `@Text` with the
@@ -94,8 +97,8 @@ These functions are missing. What the existing ones refuse is listed under
 
 - Decrypt contents; change encrypted documents and signed fields.
 - Write the index of a view with unique keys, or with a partial hierarchy in which parents are missing.
-- Calculate views with Unicode sorting (`$CollationType` `@UCA`), and views of documents that are in no folder with a partial
-  hierarchy if parents are missing. It is not known whether private folders of other users count for such views.
+- Calculate views of documents that are in no folder with a partial hierarchy if parents are missing. It is not known
+  whether private folders of other users count for such views.
 - Calculate views with unique keys that have responses in a hierarchy or documents with several keys. Notes shows other
   documents after it builds the same index again.
 - Calculate views with a category column that is combined in pairs with a list, or with subcategories in front of a category

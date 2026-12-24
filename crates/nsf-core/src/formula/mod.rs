@@ -20,10 +20,12 @@ mod tables;
 mod tests;
 mod text;
 mod times;
+mod unicode;
 mod value;
 
 pub(crate) use collate::Collation;
 pub(crate) use evaluate::{evaluate_columns, Column};
+pub(crate) use unicode::unknown_character;
 
 pub use document::NoteDocument;
 pub use evaluate::{Evaluation, FormulaDocument, Settings};

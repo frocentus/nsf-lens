@@ -4,6 +4,7 @@
 //! accents already count: `a`, `ä`, `A`, `b`. The table was measured with
 //! German settings.
 
+use super::unicode;
 use std::cmp::Ordering;
 
 /// Characters in ascending order. All others follow by code point.
@@ -16,6 +17,8 @@ jJkKlLmMnNñÑoOºóÓòÒôÔõÕøØpPqQrRsStTþÞuUúÚùÙûÛvVwWxXyYýÝÿ
 pub(crate) struct Collation {
     pub ignore_case: bool,
     pub ignore_accents: bool,
+    /// By the rules of Unicode instead of the table.
+    pub unicode: bool,
 }
 
 /// The letter without its accent. `ä`, `ö`, `ü` and `ß` count as two letters
@@ -40,7 +43,21 @@ pub(super) fn base_letter(c: char) -> char {
 }
 
 impl Collation {
-    pub(crate) fn weights(self, text: &str) -> impl Iterator<Item = u32> + '_ {
+    /// A sort key. The empty text has to be sorted separately.
+    pub(crate) fn key(self, text: &str) -> Vec<u32> {
+        if !self.unicode {
+            return self.weights(text).collect();
+        }
+        // If the case counts, accents always do.
+        let levels = match (self.ignore_case, self.ignore_accents) {
+            (false, _) => 3,
+            (true, false) => 2,
+            (true, true) => 1,
+        };
+        unicode::key(text, levels)
+    }
+
+    fn weights(self, text: &str) -> impl Iterator<Item = u32> + '_ {
         let expanded = text.chars().flat_map(|c| {
             let (first, second) = match c {
                 'ä' => ('a', Some('e')),

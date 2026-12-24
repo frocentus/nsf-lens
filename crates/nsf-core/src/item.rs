@@ -459,7 +459,9 @@ impl<'a> NoteItem<'a> {
         if self.value.is_empty() {
             return String::new();
         }
-        if self.value.len() == 2 && is_empty_type_word(u16_at(self.value, 0)) {
+        // Without a type word, these can be the bytes of a text, such as `♥`.
+        let has_type = self.type_flags & ITEM_NO_TYPE_WORD == 0;
+        if has_type && self.value.len() == 2 && is_empty_type_word(u16_at(self.value, 0)) {
             return String::new();
         }
         if self.is_damaged() {
@@ -1020,6 +1022,9 @@ mod tests {
         let it = &w.items[0];
         assert_eq!(it.type_word(), Some(0x0500));
         assert_eq!(it.render(FieldKind::Unknown), "hello");
+        let heart = NoteItem::new(1, 0, &[0, 5, 1, 3]);
+        assert_eq!(heart.render(FieldKind::Unknown), "\u{2665}");
+        assert_eq!(NoteItem::new(1, 0, &[0, 5]).render(FieldKind::Unknown), "");
         // Known only by number, and a placeholder without a value.
         let code = NoteItem::new(1, 0, &[0x14, 0, 7, 8, 9]);
         assert_eq!(code.data(), [7, 8, 9]);

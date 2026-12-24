@@ -259,6 +259,7 @@ impl Call<'_> {
                 let collation = Collation {
                     ignore_case: self.has("CaseInsensitive"),
                     ignore_accents: self.has("AccentInsensitive"),
+                    unicode: false,
                 };
                 let compare = |(a, b): (&String, &String)| match collation.compare(a, b) {
                     std::cmp::Ordering::Less => -1.0,

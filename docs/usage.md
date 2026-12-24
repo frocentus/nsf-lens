@@ -433,8 +433,9 @@ document is changed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
   American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
 - **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have.
-- **Calculated views:** folders, Unicode sorting, some views with unique keys or a partial hierarchy, and functions such
-  as `@Abstract` or `@DbLookup` are reported as not supported. A view can have up to 4,000,000 rows.
+- **Calculated views:** folders, some views with unique keys or a partial hierarchy, functions such as `@Abstract` or
+  `@DbLookup`, and rare characters in views with Unicode sorting are reported as not supported. A view can have up to
+  4,000,000 rows.
 - **Notes logic:** forms, access rights and signatures are not evaluated, and formulas only for views,
   HTML pages and by the library. Whoever can read the file therefore also sees documents with reader fields.
 - **MIME parts** shared by several notes are reported as not supported.

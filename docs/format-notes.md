@@ -466,7 +466,7 @@ object ID 0 means that there is no index. The following applies to version `0x03
 | `0x93`, `0x97` | references to the trees by note ID and of the responses |
 | `0x9F`, `0xA7` | time of the last update |
 | `0xAF`, `0xBB` | 8 bytes each from `0xB4` and `0xC0` of the file header |
-| `0xC9`, `0xCF` | language: `de` at `0xCF` with `DE 02` at `0xC9` in German Notes, or `en` with zeros. Notes accepts an index with another one |
+| `0xC9`, `0xCF` | language: `de` at `0xCF` with `DE 02` at `0xC9` in German Notes, or `en` with zeros. Notes accepts an index with another one. With Unicode sorting: `$VIEWCOLLATION` and `$CollationType` as one text at `0xCF` with `00 3A 31 06` at `0xC9` |
 | `0xF7` | time after which Notes removes the index if nobody uses it: 45 days after the last use, or the number of hours after `/P=` in `$Index` |
 | `0x103` | `u32` checksum: sum of all bytes from `0x73` to the end of the ID table, with 0 for this field and the flag |
 | `0x119` | `u16` flags; `0x01`: the view has a document that is a conflict, `0x02`: always set, `0x08`: views of design elements, `0x10`: responses in a hierarchy, `0x20`: view of documents |
@@ -595,6 +595,20 @@ and the names of the columns.
 - Times are compared in UTC. A date without time comes after all times of its day, a time without date after all dates.
 - `0x01` reverses all of this. Documents with equal keys are always in ascending order of their note IDs.
 - Columns with a constant have no influence on the order.
+
+**Unicode sorting.** If the item `$CollationType` is `@UCA`, texts have the order of the Unicode Collation Algorithm with
+the table of Unicode 6.1. An example is the view `($Users)` in the mail template.
+
+- Spaces and punctuation count like letters. Nothing is changed for single languages: `ä` is an `a` with an accent.
+- The letters of the whole text are compared first, then all accents, then all cases. With `0x40` all three count, even
+  without `0x80`; with `0x80` alone letters and accents; without both only the letters.
+- Characters without meaning, such as the soft hyphen, are ignored. Several accents on a letter are not put in order.
+- Chinese characters are in the order of their numbers, those from U+3400 to U+4DB5 behind the others.
+- Characters without a weight come last, by their numbers. Among them are some that have a weight in Unicode 6.1: `™`,
+  `№`, `①` and `Ⅳ`, for example.
+- Cyrillic letters such as `й`, `ї`, `ў` or `ӑ` are letters of their own directly behind the one without the accent.
+
+`crates/nsf-core/src/formula/unicode.txt` has the weights of all characters that were compared with Notes.
 
 **Categories.** A document is in the category of each element of its list. `\` divides a text into levels.
 

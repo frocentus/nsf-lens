@@ -546,6 +546,7 @@ impl Evaluator<'_> {
                     ignore_case: has("CaseInsensitive"),
                     // Notes does not follow `[AccentInsensitive]` here.
                     ignore_accents: false,
+                    unicode: false,
                 };
                 return Ok(functions::sorted_in(
                     list,

@@ -316,6 +316,9 @@ A second run took the indexes away from the views and let the writer create them
 | mail template of Notes with 144 messages, compared with the 89 indexes that Notes builds, 74 of them created by the writer | same sortings are built, same contents except for empty values of `@UserName` and the order of two Chinese or Japanese texts; Notes changes one of the created indexes, whose view depends on the date |
 | six sortings of two views in it that Notes built later with `ResortView` | read in the same order as Notes returns; after an update by the writer, Notes leaves both indexes unchanged, and only the two Chinese or Japanese texts change places |
 | 19 views with and without the current date or time, opened repeatedly in Notes | Notes changes the index each time in the 10 views with `$FormulaTV`, and only there; nine of these can be calculated, with the same rows as in Notes except for the time that `@Now` shows |
+| eight views with Unicode sorting and 2202 documents, ascending, descending and with categories | calculated rows same as those of Notes; Notes uses the created indexes without a change, and they have the same rows after a complete rebuild |
+| 3995 random texts and 4625 single characters in three views with Unicode sorting | same order as in Notes; of separate entries that are equal in the sense of the sorting, Notes shows another spelling in some rows |
+| views with Unicode sorting in the mail template and in an address book | four of five calculated with the same rows as in Notes, one refused because of `@IsVirtualizedDirectory` |
 | copying, replacing or refreshing the design of three databases with `--index`, 19 indexes created | same rows as after a complete rebuild, no change by Notes to these indexes |
 
 ## Access control list and icon
@@ -346,7 +349,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 267 tests pass, `clippy` has no warnings.
+- 271 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

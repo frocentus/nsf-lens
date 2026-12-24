@@ -78,6 +78,13 @@ const LAST_CATEGORY: usize = 0x8F;
 const NOTE_ID_SLOT: usize = 0x93;
 const RESPONSE_SLOT: usize = 0x97;
 const UPDATED: [usize; 2] = [0x9F, 0xA7];
+/// Version of the library that sorts by the rules of Unicode. Only views with
+/// that sorting have it.
+const COLLATOR_VERSION: usize = 0xC9;
+const UNICODE_VERSION: [u8; 4] = [0x00, 0x3A, 0x31, 0x06];
+/// The language of the sorting and its kind.
+const LANGUAGE: usize = 0xCF;
+const MAX_LANGUAGE: usize = 32;
 /// Notes removes an index that nobody has used until this time.
 const EXPIRES: usize = 0xF7;
 /// How many days after its last use that is, unless the design says otherwise.
@@ -401,7 +408,18 @@ fn empty_state(db: &Database, note: &ResolvedNote) -> Result<Vec<u8>> {
     }
     state[0xB7..0xB9].fill(0xFF);
     state[0xC7..0xC9].copy_from_slice(&[0x2F, 0x03]);
-    state[0xCF..0xD1].copy_from_slice(b"en");
+    let kind = item(db, note, "$CollationType")?.unwrap_or_default();
+    if !kind.starts_with(b"@") {
+        state[LANGUAGE..LANGUAGE + 2].copy_from_slice(b"en");
+    } else {
+        let mut language = item(db, note, "$VIEWCOLLATION")?.unwrap_or_default();
+        language.extend(kind);
+        if language.len() > MAX_LANGUAGE {
+            return Err(refuse("the name of its sorting is too long"));
+        }
+        state[COLLATOR_VERSION..COLLATOR_VERSION + 4].copy_from_slice(&UNICODE_VERSION);
+        state[LANGUAGE..LANGUAGE + language.len()].copy_from_slice(&language);
+    }
     state[0x107] = 1;
     state[0x117] = 0x0F;
     state[OPTIONS] = if hierarchical { 0x32 } else { 0x22 };
