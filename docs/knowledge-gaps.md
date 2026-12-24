@@ -21,7 +21,8 @@ This page lists what is not known about the format, what was not checked, and wh
 | List of responses in an object of its own (from response 15,794 on) | when Notes creates it | its layout | the writer refuses such documents |
 | Field names with characters outside CP850 | they can be read | how Notes converts them to lower case for its hash table | the writer refuses them as new names |
 | `$ACLDigest` | 16 bytes, not MD5, SHA-1 or SHA-256 of the list or its parts | how it is computed | the writer leaves it out; Notes accepts that |
-| Bytes 3 to 5 of `IconBitmap` | differ between databases | their meaning | the writer always uses `01 00 00` |
+| Bytes 3 to 5 of `IconBitmap` | differ between databases | their meaning | the writer keeps them, and uses `01 00 00` for a new icon |
+| Bytes 22 to 25 of the access control list | `01 00 00 00` or `01 06 00 00` if Notes saved the list | their meaning | the writer keeps them, and uses zeros for a new list |
 | Header of an attachment object | the values for uncompressed files and for LZ1 | the meaning of most fields | files are never compressed with Huffman |
 | Shared MIME parts and MIME parts of type 4 | how they are marked | their contents; no file was available | reported as not supported |
 | Size up to which values stay in the note record | up to 408 bytes in small records, no longer from 448 on; more in large ones | the exact rule | the writer uses 400 bytes; Notes accepts that |
@@ -90,6 +91,7 @@ Writing:
 - **Databases with a raised limit for summary data** (16 MB according to HCL). The writer keeps to the lower limits.
 - **Expired notes in the trash:** when and how Notes removes them.
 - **Damaged superblocks:** how Notes falls back to an older copy.
+- **Privileges of old Notes versions** in the access control list. No list examined had any.
 - **Dialog of the access control list** in the client. The list was checked through the Notes interface only.
 - **All single rights of the access control list.** Checked are creating, deleting, copying or replicating, and the kinds of
   entries.
@@ -100,7 +102,7 @@ These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
 - Decrypt contents; change encrypted documents and signed fields.
-- Write the index of a view with unique keys, or with a partial hierarchy in which parents are missing.
+- Write the index of a view with a partial hierarchy in which parents are missing.
 - Calculate views of documents that are in no folder with a partial hierarchy if parents are missing. It is not known
   whether private folders of other users count for such views.
 - Calculate views with unique keys that have responses in a hierarchy or documents with several keys. Notes shows other
@@ -127,7 +129,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Write merged cells, nested tables and gradients in rich text; write MIME contents.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
-- Change an existing access control list or icon; write the larger icon of newer versions.
+- Write the larger icon of newer versions; add lines to the history of the access control list.
 - Maintain `$UpdatedBy` and `$Revisions`.
 - Write formats other than ODS 55. This is a decision: Notes converts older databases
   ([how](usage.md#writing-with-nsf-writer)).

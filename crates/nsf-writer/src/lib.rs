@@ -25,7 +25,7 @@ mod richtext;
 pub mod template;
 pub mod trash;
 mod view_index;
-pub use acl::{set_access_control_list, AccessControlList, AccessLevel, AclEntry, EntryKind};
+pub use acl::set_access_control_list;
 pub use attach::{attach_file, remove_file, NewFile};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;

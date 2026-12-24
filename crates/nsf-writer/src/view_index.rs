@@ -2079,19 +2079,42 @@ mod tests {
         assert!(again.created.is_empty() && again.refused.is_empty());
         assert_eq!(open(&again.image).bytes(), open(&raw).bytes());
 
-        // A view with unique keys is reported and stays as it is.
+        // A view with an unknown sorting is reported and stays as it is.
         let find = |raw: &[u8], bytes: &[u8]| {
             let mut found = raw.windows(bytes.len());
             found.position(|w| w == bytes).unwrap()
         };
         let (mut raw, view) = database(&COLUMNS, true);
         let at = find(&raw, &collation(&COLUMNS));
-        raw[at + 4] |= 1;
+        raw[at + 5] ^= 1;
         let refused = create(&raw);
         assert!(refused.created.is_empty());
         assert_eq!(refused.refused.len(), 1);
         assert_eq!(refused.refused[0].0, view);
         assert_eq!(open(&refused.image).bytes(), open(&raw).bytes());
+    }
+
+    #[test]
+    fn documents_with_the_same_key_are_not_in_the_index() {
+        let (raw, view) = database(&COLUMNS, true);
+        let mut raw = raw;
+        let bytes = collation(&COLUMNS);
+        let at = raw.windows(bytes.len()).position(|w| w == bytes);
+        raw[at.unwrap() + 4] |= 1;
+        let documents = |raw: &[u8]| {
+            let db = open(raw);
+            let index = db.calculate_index(&note(&db, view), &settings());
+            let is_document = |row: &ViewRow| matches!(row.entry, ViewEntry::Document { .. });
+            let shown = rows(raw, view).iter().filter(|r| is_document(r)).count();
+            assert_eq!(index.unwrap().documents.len(), shown);
+            shown
+        };
+        let raw = update(&raw, view);
+        let before = documents(&raw);
+        let subject = [("Subject", FieldValue::Text("twice"))];
+        let (raw, _) = add(&raw, None, &subject);
+        let (raw, _) = add(&raw, None, &subject);
+        assert_eq!(documents(&update(&raw, view)), before + 1);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Writes the icon into a copy of a database that has none.
+//! Writes the icon into a copy of a database.
 //!
 //! `set_icon <source.nsf> <new.nsf> <icon.bmp>`
 //! The picture is an uncompressed BMP file with 32 x 32 pixels and 24 bits per

@@ -1,4 +1,4 @@
-//! Write the access control list of a database that has none.
+//! Write the access control list of a database.
 //!
 //! The list is an object whose ID is in the file header. A note of its own
 //! belongs to it; in databases saved by Notes this note holds a digest and the
@@ -7,11 +7,18 @@
 
 use std::collections::HashSet;
 
-use nsf_core::{encode_lmbcs, try_decode_lmbcs, Database, Error, Result, Timedate};
+use nsf_core::{
+    encode_lmbcs, try_decode_lmbcs, AccessControlList, AccessLevel, Database, Error, Result,
+    Timedate,
+};
 
-use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
+use crate::attach::{object_header, put_object, put_object_at, OBJECT_HEADER, OBJECT_KIND};
+use crate::delete::{release_file, FREED_ENTRY};
 use crate::design::insert_own_note;
-use crate::edit::{advance_time, check_version, put_u32, u32_of, with_zone, Image};
+use crate::edit::{
+    advance_time, check_version, find_note, put_u32, store_in, u32_of, with_zone, Image,
+};
+use crate::record::Record;
 
 /// ID of the object with the list.
 const HEADER_LIST: usize = 0x188;
@@ -24,7 +31,6 @@ const HEADER_DESIGN_TIME: usize = 0xAC;
 const NOTE_CLASS: u16 = 0x8040;
 const OBJECT_CLASS: u16 = 0x0040;
 
-const DEFAULT: &str = "-Default-";
 const LIST_HEADER: usize = 40;
 const NAME_LEN: usize = 16;
 /// Names of the five privileges of old versions; the roles follow them.
@@ -37,116 +43,73 @@ const MAX_LIST: usize = 32_767;
 /// Longest user name of Notes, in bytes.
 const MAX_NAME: usize = 256;
 
-const NO_CREATE: u16 = 0x0001;
-const NO_DELETE: u16 = 0x0004;
-const NO_REPLICATE: u16 = 0x1000;
+/// Items of the note that vouch for the list. They do not fit a changed one.
+const SIGNED: [&str; 2] = ["$ACLDigest", "$Signature"];
+/// Parts of the header whose meaning is not known.
+const UNKNOWN: [std::ops::Range<usize>; 2] = [22..26, 30..32];
 
-/// What someone may do in a database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AccessLevel {
-    None,
-    Depositor,
-    Reader,
-    Author,
-    Editor,
-    Designer,
-    Manager,
-}
-
-/// Whom an entry of the access control list stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryKind {
-    Unspecified,
-    Person,
-    Server,
-    MixedGroup,
-    PersonGroup,
-    ServerGroup,
-}
-
-impl EntryKind {
-    fn flags(self) -> u16 {
-        match self {
-            Self::Unspecified => 0,
-            Self::Person => 0x20,
-            Self::Server => 0x02,
-            Self::MixedGroup => 0x40,
-            Self::PersonGroup => 0x60,
-            Self::ServerGroup => 0x42,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AclEntry {
-    /// Hierarchical names in the canonical form, such as `CN=Jane Doe/O=Acme`.
-    pub name: String,
-    pub level: AccessLevel,
-    pub kind: EntryKind,
-    /// Names from [`AccessControlList::roles`].
-    pub roles: Vec<String>,
-    /// Matters for authors only.
-    pub may_create: bool,
-    pub may_delete: bool,
-    pub may_replicate: bool,
-}
-
-impl AclEntry {
-    /// An entry without roles and without restrictions within its level.
-    pub fn new(name: impl Into<String>, level: AccessLevel, kind: EntryKind) -> Self {
-        Self {
-            name: name.into(),
-            level,
-            kind,
-            roles: Vec::new(),
-            may_create: true,
-            may_delete: true,
-            may_replicate: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccessControlList {
-    /// Access of everyone who has no entry (`-Default-`).
-    pub default: AccessLevel,
-    pub entries: Vec<AclEntry>,
-    /// Without brackets.
-    pub roles: Vec<String>,
-    /// Enforce a consistent list across all replicas. Notes then also applies it
-    /// to local databases.
-    pub uniform: bool,
-}
-
-/// Give a database without an access control list this one.
+/// Give a database this access control list instead of the one that it has.
+///
+/// To change a list, read it with [`Database::access_control_list`] first and
+/// keep what should stay, such as its history. Notes adds a line to the history
+/// for each change; this function writes the list as it is given.
 ///
 /// Notes treats a database without a list as if everyone were a manager. At
 /// least one entry, or the default, has to be a manager. The list has no
-/// signature. It does not encrypt anything: without `uniform` Notes ignores it
-/// for local files, and other programs can always read them.
+/// signature, and that of the former list is removed. It does not encrypt
+/// anything: without `uniform` Notes ignores it for local files, and other
+/// programs can always read them.
 ///
-/// Returns an error if the database already has a list. Only ODS 55 can be
-/// written.
+/// Returns an error if the present list cannot be read completely. Only ODS 55
+/// can be written.
 pub fn set_access_control_list(
     db: &Database,
     list: &AccessControlList,
     created: Timedate,
 ) -> Result<Vec<u8>> {
     check_version(db, "access control list")?;
-    if [HEADER_LIST, HEADER_NOTE].map(|at| u32_of(db.bytes(), at)) != [0, 0] {
-        return Err(refuse("the database already has one"));
-    }
-    let data = encode(list)?;
+    let mut data = encode(list)?;
     let created = with_zone(db, created);
+    let [old, note] = [HEADER_LIST, HEADER_NOTE].map(|at| u32_of(db.bytes(), at));
+    let before = db.access_control_list()?;
     let mut image = Image::new(db, Some(created))?;
+    if before.is_some() {
+        let object = db.object_record(old).unwrap_or_default();
+        let former = object
+            .get(OBJECT_HEADER..)
+            .filter(|former| former.len() >= LIST_HEADER)
+            .ok_or_else(|| refuse("the present one cannot be read"))?;
+        for part in UNKNOWN {
+            data[part.clone()].copy_from_slice(&former[part]);
+        }
+        release_file(&mut image, old)?;
+    }
     let mut header = object_header(OBJECT_CLASS, OBJECT_HEADER + data.len());
     header[OBJECT_KIND] = 0x01;
-    let object = put_object(&mut image, &header, &data)?;
-    put_u32(&mut image.bytes, HEADER_LIST, object);
-    let note = insert_own_note(&mut image, NOTE_CLASS, &[], created)?;
-    put_u32(&mut image.bytes, HEADER_NOTE, note);
+    if before.is_some() {
+        // Notes keeps the ID of the object as well.
+        put_object_at(&mut image, old, FREED_ENTRY, &header, &data)?;
+    } else {
+        let object = put_object(&mut image, &header, &data)?;
+        put_u32(&mut image.bytes, HEADER_LIST, object);
+    }
+    if note != 0 {
+        let note = find_note(db, note, SIGNED[0])?;
+        if note.header.note_class.0 != NOTE_CLASS {
+            return Err(refuse("its note has another class"));
+        }
+        let mut record = Record::read(db, &note, SIGNED[0])?;
+        record.take_items(&SIGNED);
+        record.touch(Some(created));
+        store_in(&mut image, &note, record)?;
+    } else {
+        let note = insert_own_note(&mut image, NOTE_CLASS, &[], created)?;
+        put_u32(&mut image.bytes, HEADER_NOTE, note);
+    }
     if list.uniform {
         image.bytes[HEADER_OPTIONS] |= OPTION_UNIFORM;
+    } else {
+        image.bytes[HEADER_OPTIONS] &= !OPTION_UNIFORM;
     }
     advance_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
     image.finish()
@@ -176,7 +139,11 @@ fn encode_name(name: &str, what: &str, max: usize) -> Result<Vec<u8>> {
 }
 
 fn encode(list: &AccessControlList) -> Result<Vec<u8>> {
-    let mut levels = list.entries.iter().map(|e| e.level).chain([list.default]);
+    let mut levels = list
+        .entries
+        .iter()
+        .map(|e| e.level)
+        .chain([list.default.level]);
     if !levels.any(|level| level == AccessLevel::Manager) {
         return Err(refuse("needs at least one manager"));
     }
@@ -197,14 +164,35 @@ fn encode(list: &AccessControlList) -> Result<Vec<u8>> {
         names.resize(names.len().next_multiple_of(NAME_LEN), 0);
     }
 
-    let table = LIST_HEADER + names.len();
+    let mut history = Vec::new();
+    for line in &list.history {
+        let stored = encode_lmbcs(line);
+        if line.contains('\0') || try_decode_lmbcs(&stored).as_deref() != Some(line) {
+            return Err(refuse("a line of the history cannot be stored"));
+        }
+        history.extend(stored);
+        history.push(0);
+    }
+    if history.len() > MAX_LIST {
+        return Err(refuse(format!("is longer than {MAX_LIST} bytes")));
+    }
+
+    let start = (LIST_HEADER + history.len()).next_multiple_of(2);
+    let table = start + names.len();
     let first = table + 2 * BUCKETS;
     let mut out = vec![0; LIST_HEADER];
+    out.extend(&history);
+    out.resize(start, 0);
     out.extend(names);
     out.resize(first, 0);
-    let default = AclEntry::new(DEFAULT, list.default, EntryKind::Unspecified);
+    if list.default.name != AccessControlList::DEFAULT {
+        return Err(refuse("the default has another name"));
+    }
     let mut seen = HashSet::new();
-    for (i, entry) in std::iter::once(&default).chain(&list.entries).enumerate() {
+    for (i, entry) in std::iter::once(&list.default)
+        .chain(&list.entries)
+        .enumerate()
+    {
         let at = out.len();
         let stored = encode_name(&entry.name, "an entry", MAX_NAME)?;
         if entry.name.contains('/') && !entry.name.contains('=') {
@@ -224,11 +212,7 @@ fn encode(list: &AccessControlList) -> Result<Vec<u8>> {
             let bit = PRIVILEGES + number;
             header[6 + bit / 8] |= 1 << (bit % 8);
         }
-        let flags = entry.kind.flags()
-            | if entry.may_create { 0 } else { NO_CREATE }
-            | if entry.may_delete { 0 } else { NO_DELETE }
-            | if entry.may_replicate { 0 } else { NO_REPLICATE };
-        header[16..18].copy_from_slice(&flags.to_le_bytes());
+        header[16..18].copy_from_slice(&entry.flags().to_le_bytes());
         header[18..20].copy_from_slice(&(stored.len() as u16).to_le_bytes());
         // The table leads to all entries but the first, the default. The newest
         // one of a bucket leads to the others.
@@ -248,21 +232,24 @@ fn encode(list: &AccessControlList) -> Result<Vec<u8>> {
     }
 
     let lowest = list.entries.iter().map(|e| e.level);
-    let lowest = lowest.fold(list.default, AccessLevel::min);
+    let lowest = lowest.fold(list.default.level, AccessLevel::min);
+    let (flags, web) = list.stored_flags();
     out[..4].copy_from_slice(b"CA\x02\0");
     for (at, value) in [
         (4, out.len()),
         (6, list.entries.len() + 1),
         (8, lowest as usize),
         (12, PRIVILEGES + list.roles.len()),
-        (14, LIST_HEADER),
+        (14, start),
         (16, BUCKETS),
         (18, table),
         (20, first),
-        (26, LIST_HEADER), // place of the empty history
-        (28, 4 | usize::from(list.uniform)),
-        (32, 0x0404), // highest access with a password from the web: editor
+        (26, LIST_HEADER), // place of the history
+        (28, 4 | usize::from(flags)),
+        (32, 4 | usize::from(web) << 8),
         (34, LIST_HEADER),
+        (36, history.len()),
+        (38, list.history.len()),
     ] {
         out[at..at + 2].copy_from_slice(&(value as u16).to_le_bytes());
     }
@@ -273,6 +260,7 @@ fn encode(list: &AccessControlList) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::{create_database, create_document, FieldValue};
+    use nsf_core::{AclEntry, EntryKind};
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -280,12 +268,10 @@ mod tests {
     };
 
     fn list(entries: Vec<AclEntry>) -> AccessControlList {
-        AccessControlList {
-            default: AccessLevel::None,
-            entries,
-            roles: vec!["Lesen".into(), "Pflege".into()],
-            uniform: false,
-        }
+        let mut list = AccessControlList::new(AccessLevel::None);
+        list.entries = entries;
+        list.roles = vec!["Lesen".into(), "Pflege".into()];
+        list
     }
 
     fn word(b: &[u8], at: usize) -> usize {
@@ -294,12 +280,7 @@ mod tests {
 
     #[test]
     fn a_list_with_one_entry_is_the_one_notes_writes() {
-        let only = AccessControlList {
-            default: AccessLevel::Manager,
-            entries: Vec::new(),
-            roles: Vec::new(),
-            uniform: false,
-        };
+        let only = AccessControlList::new(AccessLevel::Manager);
         let mut expected = vec![0; 182];
         for (at, bytes) in [
             (
@@ -357,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_database_gets_a_list_once() {
+    fn a_new_database_gets_a_list() {
         let raw = create_database("Access", TIME).unwrap();
         let db = Database::open(&raw).unwrap();
         let manager = AclEntry::new(
@@ -376,8 +357,73 @@ mod tests {
         let notes = db.enumerate_notes().unwrap().notes;
         let note = notes.iter().find(|n| n.header.note_class.0 == NOTE_CLASS);
         assert_eq!(note.unwrap().rrv_identifier, u32_of(&raw, HEADER_NOTE));
-        assert!(set_access_control_list(&db, &list, TIME).is_err());
+        assert_eq!(db.access_control_list().unwrap(), Some(list));
         create_document(&db, &[("Form", FieldValue::Text("Memo"))], TIME).unwrap();
+    }
+
+    #[test]
+    fn everything_in_a_list_can_be_read_again() {
+        let mut all = AclEntry::new("CN=Srv/O=X", AccessLevel::Author, EntryKind::ServerGroup);
+        all.roles = vec!["Pflege".into()];
+        all.may_create = false;
+        all.may_create_personal_agents = true;
+        all.may_create_shared_folders = true;
+        all.may_write_public = true;
+        all.is_administration_server = true;
+        all.changes_names = true;
+        let mut list = list(vec![
+            all,
+            AclEntry::new("Zeta", AccessLevel::Manager, EntryKind::MixedGroup),
+            AclEntry::new("Alpha", AccessLevel::Reader, EntryKind::PersonGroup),
+        ]);
+        list.default.may_read_public = true;
+        list.web = AccessLevel::None;
+        list.uniform = true;
+        list.history = vec!["M\u{fc}ller changed Alpha".into(), "Alpha added".into()];
+        let data = encode(&list).unwrap();
+        assert_eq!(AccessControlList::parse(&data), Ok(list));
+        assert_eq!((word(&data, 28), data[33]), (0x4005, 0x80));
+        for len in 0..data.len() {
+            assert!(AccessControlList::parse(&data[..len]).is_err());
+        }
+        for at in 0..data.len() {
+            for bit in 0..8 {
+                let mut data = data.clone();
+                data[at] ^= 1 << bit;
+                let _ = AccessControlList::parse(&data);
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_is_replaced_in_its_place() {
+        let raw = create_database("Access", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let manager = AclEntry::new("Alpha", AccessLevel::Manager, EntryKind::Person);
+        let mut list = list(vec![manager.clone()]);
+        list.uniform = true;
+        let first = set_access_control_list(&db, &list, TIME).unwrap();
+        let db = Database::open(&first).unwrap();
+        for i in 0..200 {
+            let mut entry = manager.clone();
+            entry.name = format!("Person {i}");
+            list.entries.push(entry);
+        }
+        list.uniform = false;
+        let later = Timedate {
+            inner_0: TIME.inner_0 + 100,
+            ..TIME
+        };
+        let second = set_access_control_list(&db, &list, later).unwrap();
+        for place in [HEADER_LIST, HEADER_NOTE] {
+            assert_eq!(u32_of(&first, place), u32_of(&second, place));
+        }
+        assert_eq!(second[HEADER_OPTIONS] & OPTION_UNIFORM, 0);
+        let db = Database::open(&second).unwrap();
+        assert_eq!(db.access_control_list().unwrap(), Some(list));
+        let notes = db.enumerate_notes().unwrap().notes;
+        let is_list = |n: &&nsf_core::ResolvedNote| n.header.note_class.0 == NOTE_CLASS;
+        assert_eq!(notes.iter().filter(is_list).count(), 1);
     }
 
     #[test]

@@ -7,9 +7,20 @@ impl Formula {
     /// where it was stored. The values of view columns within a selection
     /// formula are left out, as in Notes.
     pub fn source(&self, locale: &Locale) -> String {
+        self.write(locale, false)
+    }
+
+    /// The same for a formula that selects documents. As in Notes, it has the
+    /// word `SELECT` even if its author left it out.
+    pub fn selection_source(&self, locale: &Locale) -> String {
+        self.write(locale, true)
+    }
+
+    fn write(&self, locale: &Locale, selects: bool) -> String {
         let mut writer = Writer {
             out: String::new(),
             locale,
+            selects,
             layout: None,
             token: 0,
         };
@@ -25,6 +36,7 @@ impl Formula {
 struct Writer<'a> {
     out: String,
     locale: &'a Locale,
+    selects: bool,
     layout: Option<&'a Layout>,
     /// Number of the next token of the statement.
     token: usize,
@@ -58,7 +70,14 @@ impl<'a> Writer<'a> {
                 if select {
                     self.token("SELECT", start);
                 }
-                self.expression(value, if select { " " } else { start });
+                if self.selects && !select {
+                    // It is not counted in the layout.
+                    self.out.push_str(start);
+                    self.out.push_str("SELECT ");
+                    self.expression(value, "");
+                } else {
+                    self.expression(value, if select { " " } else { start });
+                }
             }
             StatementKind::Assign {
                 target,

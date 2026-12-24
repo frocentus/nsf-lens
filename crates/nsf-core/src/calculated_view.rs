@@ -24,6 +24,7 @@ const COLLATION_HEADER: usize = 6;
 const COLLATION_SIGNATURE: u8 = 0x44;
 /// In the flags of the header: documents have unique keys.
 const UNIQUE: u8 = 0x01;
+const UNIQUE_RESPONSES: &str = "it has unique keys and a hierarchy with responses";
 const DESCRIPTOR: usize = 7;
 const DESCRIPTOR_SIGNATURE: u8 = 0x66;
 
@@ -559,7 +560,7 @@ impl Database {
         view: &ResolvedNote,
         settings: &Settings,
     ) -> Result<ViewContents> {
-        let design = self.view_design(view)?;
+        let design = self.calculable_design(view)?;
         let columns = &design.format.columns;
         let mut sortings = Vec::new();
         for collation in &design.collations {
@@ -567,9 +568,6 @@ impl Database {
         }
         if sortings.is_empty() {
             sortings.push(Sorting::default());
-        }
-        if sortings[0].unique {
-            return Err(unsupported("it has unique keys"));
         }
         let notes = self.enumerate_notes()?.notes;
         let visible: Vec<&ResolvedNote> = notes
@@ -596,15 +594,34 @@ impl Database {
         let notes: HashMap<u32, &ResolvedNote> =
             visible.iter().map(|n| (n.rrv_identifier, *n)).collect();
 
-        let mut builder = Builder {
-            columns,
-            sorted: &sortings[0].columns,
-            incomplete: &[],
-            locale: &settings.locale,
-            documents: &documents,
-            responses: HashMap::new(),
-            rows: Vec::new(),
-        };
+        fn builder<'a>(
+            columns: &'a [ViewColumn],
+            sorting: &'a Sorting,
+            settings: &'a Settings,
+            documents: &'a [Document],
+        ) -> Builder<'a> {
+            Builder {
+                columns,
+                sorted: &sorting.columns,
+                incomplete: &[],
+                locale: &settings.locale,
+                documents,
+                responses: HashMap::new(),
+                rows: Vec::new(),
+            }
+        }
+        if sortings[0].unique {
+            let is_response = |d: &Document| parents[d.at] != Parent::None;
+            if design.format.hierarchical && documents.iter().any(is_response) {
+                return Err(unsupported(UNIQUE_RESPONSES));
+            }
+            // The others are not in the index at all.
+            let mut shown: Vec<usize> = (0..documents.len()).collect();
+            builder(columns, &sortings[0], settings, &documents).keep_unique(&mut shown)?;
+            let shown: HashSet<u32> = shown.iter().map(|&i| documents[i].note_id).collect();
+            documents.retain(|d| shown.contains(&d.note_id));
+        }
+        let mut builder = builder(columns, &sortings[0], settings, &documents);
         let mut main: Vec<usize> = (0..documents.len()).collect();
         let mut responses = Vec::new();
         if design.format.hierarchical {
@@ -688,7 +705,7 @@ impl Database {
         sorting: u16,
         settings: &Settings,
     ) -> Result<CalculatedView> {
-        let design = self.view_design(view)?;
+        let design = self.calculable_design(view)?;
         let sortings = design.collations.len().max(1) as u16;
         if sorting >= sortings {
             return Err(Error::Unsupported {
@@ -755,7 +772,7 @@ impl Database {
         })
     }
 
-    fn view_design(&self, view: &ResolvedNote) -> Result<Design> {
+    fn calculable_design(&self, view: &ResolvedNote) -> Result<Design> {
         let bdb = self.bucket_descriptor_block()?;
         let items = self.note_items(view);
         let item = |name: &str| {
@@ -1249,8 +1266,7 @@ impl Builder<'_> {
     /// Leaves only the document with the lowest note ID for each key.
     fn keep_unique(&self, main: &mut Vec<usize>) -> Result<()> {
         if !self.responses.is_empty() {
-            let detail = "it has unique keys and a hierarchy with responses";
-            return Err(unsupported(detail));
+            return Err(unsupported(UNIQUE_RESPONSES));
         }
         main.sort_by_key(|i| self.documents[*i].note_id);
         let mut keys = HashSet::new();

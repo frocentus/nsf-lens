@@ -9,6 +9,7 @@
 //! of a local HCL Notes 14.5 installation. The parser is read-only: it only
 //! borrows the bytes supplied by the caller.
 
+mod acl;
 mod attachment;
 mod bdb;
 mod bitmap;
@@ -34,6 +35,7 @@ mod superblock;
 mod time;
 mod view;
 
+pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
@@ -78,4 +80,6 @@ pub use superblock::{
     TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
-pub use view::{ViewColumn, ViewEntry, ViewIndex, ViewRow, ViewTotal, ViewValue};
+pub use view::{
+    ColumnSort, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow, ViewTotal, ViewValue,
+};

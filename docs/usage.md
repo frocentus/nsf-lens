@@ -17,6 +17,7 @@ the [README](../README.md).
 | `notes <file>` | list notes |
 | `show <file> <note-id>` | show the fields and rich text of a note |
 | `fields <file>` | all field names of the database |
+| `acl <file>` | show the access control list |
 | `views <file>` | list views and folders |
 | `view <file> <name>` | show the rows of a view or folder |
 | `export <file>` | write documents as JSON |
@@ -52,6 +53,7 @@ nsf-lens views database.nsf
 nsf-lens view database.nsf Customers
 nsf-lens view database.nsf 0x14A --sorting 1 --json
 nsf-lens view database.nsf Customers --calculate --region german
+nsf-lens view database.nsf Customers --design
 ```
 
 Notes stores the rows of a view when it is opened. `view` shows these rows with their column values. With `--calculate`, or
@@ -71,9 +73,11 @@ The view is given by its name, an alias or its note ID.
   returns. Notes takes both from the user who opens the view. Without them, the American form, UTC and an empty name are used.
 - If a column needs a function that is not supported, `view` prints a warning and the values are missing. If the selection
   or a sorted column needs it, the view is not calculated.
-- Hidden columns are only in the output of `--json`. It also has the universal IDs, the time of the last update and, for each
-  column, name, title and kind of total. Percentages are parts of 1. Values that the formula could not calculate are `null`.
-  `calculated` tells where the rows come from, and `warnings` has the texts of the warnings.
+- `--design` shows the selection formula and, for each column, its name, title, order, other properties and formula instead
+  of the rows. This also works for folders and for views that cannot be calculated.
+- Hidden columns are only in the output of `--json` and `--design`. `--json` also has the universal IDs, the time of the last
+  update and, for each column, name, title and kind of total. Percentages are parts of 1. Values that the formula could
+  not calculate are `null`. `calculated` tells where the rows come from, and `warnings` has the texts of the warnings.
 
 ### Export as JSON
 
@@ -251,8 +255,6 @@ cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf 
 
 ### Set the access control list and the icon
 
-Both only work for a database that does not have them yet, such as a new one.
-
 ```powershell
 cargo run --release -p nsf-writer --example set_access -- source.nsf new.nsf reader "CN=Jane Doe/O=Acme:manager:person" "Editors:editor:persons"
 ```
@@ -260,8 +262,11 @@ cargo run --release -p nsf-writer --example set_access -- source.nsf new.nsf rea
 The first level is the one of everyone without an entry (`-Default-`). The entries follow as `name:level` or
 `name:level:kind`. Levels are `none`, `depositor`, `reader`, `author`, `editor`, `designer` and `manager`; kinds are
 `person`, `server`, `mixed`, `persons` and `servers` for groups. Hierarchical names need the form `CN=.../O=...`, and
-there has to be at least one manager. The library function `set_access_control_list` can also set roles, take single
-rights away, and enforce the list for local databases (`uniform`).
+there has to be at least one manager. If the database already has a list, all other entries stay as they are:
+`name:remove` removes one, and `keep` instead of the first level leaves `-Default-` as it is. The library function
+`set_access_control_list` can also set roles and single rights, and enforce the list for local databases (`uniform`).
+
+A changed list is not signed, and its history does not get a line about the change.
 
 **The list does not protect the file.** Notes ignores it for local databases unless `uniform` is set, and other
 programs, including this one, can always read a database that is not encrypted. Be careful with `uniform`: whoever is
@@ -272,7 +277,8 @@ cargo run --release -p nsf-writer --example set_icon -- source.nsf new.nsf icon.
 ```
 
 The picture is an uncompressed BMP file with 32 × 32 pixels and 24 bits per pixel. Magenta (255, 0, 255) becomes
-transparent, every other color the nearest of the 16 colors of the format. The library function is `set_icon`.
+transparent, every other color the nearest of the 16 colors of the format. It replaces the present icon, but not the larger
+one that newer versions of Notes can have as well. The library function is `set_icon`.
 
 ### Change or add a field
 
@@ -431,7 +437,8 @@ document is changed.
   behind its stop can end at another place than in Notes.
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
-  American form and moments in UTC. The formulas of view columns and those inside of forms are not shown.
+  American form and moments in UTC. Those of view columns are only shown by `view --design`, and those inside of forms not
+  at all.
 - **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have.
 - **Calculated views:** folders, some views with unique keys or a partial hierarchy, functions such as `@Abstract` or
   `@DbLookup`, and rare characters in views with Unicode sorting are reported as not supported. A view can have up to
@@ -472,9 +479,8 @@ The writer refuses with an error message what it cannot handle safely.
 - **Deleted contents** can remain in unused parts of the file until Notes compacts it.
 - **New databases** have no forms, views, agents or access control list. Design elements can only be copied from another
   database. A title can have at most 96 bytes.
-- **Access control list and icon** can only be added to a database without them, not changed. The list has no
-  signature, no administration server and no history. It can have 32,767 bytes (tested with
-  747 names) and 75 roles of up to 15 characters.
+- **Access control list:** it has no signature. It can have 32,767 bytes (tested with 747 names) and 75 roles of up to
+  15 characters. Lists with the privileges of old Notes versions are refused.
 - **Copies of design elements:** without `--replace`, an element is refused if the database already has one of the same
   kind and title. The access control list, the database icon and the help documents are not copied. A default form
   or view of the database stays the default.
@@ -482,8 +488,8 @@ The writer refuses with an error message what it cannot handle safely.
   only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
 - **Copied folders** are empty.
 - **Index of a view:** what cannot be calculated (see above) cannot be stored either.
-  Views with unique keys are refused, and so are those with responses in a hierarchy whose parents are missing, if they are
-  shown. An index can have up to 65,535 documents.
+  Views with responses in a hierarchy whose parents are missing are refused, if they are shown. An index can have up to
+  65,535 documents.
 
 The page [Verification](validation.md) shows how all this was checked. What is unknown, not checked or not implemented is
 listed under [knowledge gaps](knowledge-gaps.md).

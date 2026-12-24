@@ -1,17 +1,21 @@
-//! Write the icon of a database that has none.
+//! Write the icon of a database.
 //!
 //! The classic icon has 32 x 32 pixels in 16 colors, some of which can be
 //! transparent. It is a field of a note of its own, together with the title.
 
-use nsf_core::{Database, Error, Result, Timedate, ITEM_SUMMARY};
+use nsf_core::{Database, Result, Timedate, ITEM_SUMMARY};
 
 use crate::design::insert_own_note;
-use crate::edit::{advance_time, check_version, put_u32, u32_of, with_zone, Image};
+use crate::edit::{
+    advance_time, check_version, find_note, put_u32, store, u32_of, with_zone, Image,
+};
 use crate::new::{HEADER_TITLE, MAX_TITLE};
+use crate::record::Record;
 
 const HEADER_NOTE: usize = 0x158;
 const HEADER_DESIGN_TIME: usize = 0xAC;
 const NOTE_CLASS: u16 = 0x8010;
+const ICON: &str = "IconBitmap";
 const TYPE_TEXT: u16 = 0x0500;
 const TYPE_ICON: u16 = 0x0006;
 const SIZE: usize = 32;
@@ -45,30 +49,40 @@ pub struct Icon {
     pub pixels: [[Option<[u8; 3]>; SIZE]; SIZE],
 }
 
-/// Give a database without an icon this one.
+/// Give a database this icon instead of the one that it has.
 ///
-/// Returns an error if the database already has an icon. Only ODS 55 can be
+/// The larger icon that newer versions of Notes can have as well stays as it is.
+/// The signature of the note with the icon is removed. Only ODS 55 can be
 /// written.
 pub fn set_icon(db: &Database, icon: &Icon, created: Timedate) -> Result<Vec<u8>> {
     check_version(db, "database icon")?;
-    if u32_of(db.bytes(), HEADER_NOTE) != 0 {
-        return Err(Error::Unsupported {
-            what: "database icon",
-            detail: "the database already has one".into(),
-        });
-    }
     // With the categories and template names that follow the title.
     let title = &db.bytes()[HEADER_TITLE..HEADER_TITLE + MAX_TITLE];
     let title = title.split(|&b| b == 0).next().unwrap_or_default();
     let created = with_zone(db, created);
     let mut image = Image::new(db, Some(created))?;
+    advance_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
+    let id = u32_of(db.bytes(), HEADER_NOTE);
+    if id != 0 {
+        let note = find_note(db, id, ICON)?;
+        let mut record = Record::read(db, &note, ICON)?;
+        record.take_items(&["$Signature"]);
+        record.touch(Some(created));
+        record.replace_data(ICON, |old| {
+            let mut new = encode(icon);
+            // What the last bytes of the header mean is not known.
+            let known = old.len() == new.len() && old[..3] == new[..3];
+            new[3..6].copy_from_slice(old.get(3..6)?);
+            known.then_some(new)
+        })?;
+        return store(image, &note, record);
+    }
     let items = [
         ("$TITLE", TYPE_TEXT, ITEM_SUMMARY, title.to_vec()),
-        ("IconBitmap", TYPE_ICON, ITEM_SUMMARY, encode(icon)),
+        (ICON, TYPE_ICON, ITEM_SUMMARY, encode(icon)),
     ];
     let note = insert_own_note(&mut image, NOTE_CLASS, &items, created)?;
     put_u32(&mut image.bytes, HEADER_NOTE, note);
-    advance_time(&mut image.bytes, HEADER_DESIGN_TIME, created)?;
     image.finish()
 }
 
@@ -147,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_database_gets_an_icon_once() {
+    fn a_database_gets_an_icon_and_another_one() {
         let raw = create_database("Mit Symbol", TIME).unwrap();
         let db = Database::open(&raw).unwrap();
         let icon = Icon {
@@ -162,6 +176,15 @@ mod tests {
         let items = db.note_items(note);
         assert_eq!(items[0].as_text(), "Mit Symbol");
         assert_eq!(items[1].data(), encode(&icon));
-        assert!(set_icon(&db, &icon, TIME).is_err());
+        let other = Icon {
+            pixels: [[None; SIZE]; SIZE],
+        };
+        let raw = set_icon(&db, &other, TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let mut icons = notes.iter().filter(|n| n.header.note_class.0 == NOTE_CLASS);
+        let items = db.note_items(icons.next().unwrap());
+        assert_eq!(items[1].data(), encode(&other));
+        assert!(icons.next().is_none());
     }
 }

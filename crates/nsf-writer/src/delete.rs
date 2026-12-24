@@ -17,7 +17,7 @@ use crate::record::Record;
 use crate::trash::remove_from_trash;
 
 /// Unused RRV entry whose ID was in use before.
-const FREED_ENTRY: (u32, u32) = (0x7FFF_FFFF, 0);
+pub(crate) const FREED_ENTRY: (u32, u32) = (0x7FFF_FFFF, 0);
 const OBJECT_SIGNATURE: [u8; 2] = [0x1B, 0x00];
 pub(crate) const LOG_DELETED: u16 = 0x01;
 const LOG_HAS_RESPONSES: u16 = 0x08;

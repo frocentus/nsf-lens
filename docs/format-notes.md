@@ -376,12 +376,12 @@ The object has the class `0x0040`; byte 10 of its header is `0x01`. The list aft
 | 18 | `u16` offset of the table of buckets |
 | 20 | `u16` offset of the first entry |
 | 26, 34 | `u16` offset of the history (40) |
-| 28 | `u16` flags: 4 in all lists examined, 1 for a list enforced on all replicas |
-| 32 | `04`, then the highest level for access from the web with a password |
+| 28 | `u16` flags: 1 for a list enforced on all replicas, `0x4000` if an entry has this flag; 4 in lists of newer versions |
+| 32 | `04`, then the highest level for access from the web with a password: 0 editor, `0x80` none, otherwise the level |
 | 36 | `u16` length of the history, `u16` number of its lines |
-| 40 | history: lines of text, each ending with a zero byte |
+| 40 | history: lines of text, each ending with a zero byte, the newest first; at most 20 in all lists examined |
 
-An entry begins at an even offset:
+The name of a removed role is empty. An entry begins at an even offset, in some older lists at a multiple of 4:
 
 | Offset | Contents |
 |---|---|
@@ -393,11 +393,15 @@ An entry begins at an even offset:
 | 18 | `u16` length of the name, then the name in LMBCS and a zero byte |
 
 Flags of an entry: `0x0001` no creating, `0x0002` server, `0x0004` no deleting, `0x0008` personal agents, `0x0010` personal
-folders, `0x0020` person, `0x0040` group, `0x0080` shared folders, `0x0100` LotusScript agents, `0x1000` no replicating or
-copying, `0x8000` administration server. `0x0060` is a group of persons, `0x0042` a group of servers.
+folders, `0x0020` person, `0x0040` group, `0x0080` shared folders, `0x0100` LotusScript agents, `0x0200` read public
+documents, `0x0400` write public documents, `0x1000` no replicating or copying, `0x4000` the administration server changes
+names in fields, `0x8000` administration server. Notes only looks at rights that the level leaves open.
+`0x0060` is a group of persons, `0x0042` a group of servers.
 
 `-Default-` is always the first entry and not in the table. The bucket of a name is the sum of its first eight bytes
 modulo 16. The table has the last entry of each bucket, which leads to the earlier ones.
+
+When the list is changed, the object and the note keep their IDs, and Notes signs the note anew.
 
 The icon is the item `IconBitmap` (type `0x0006`, 646 bytes) in a note of the class `0x8010`, whose `$TITLE` repeats the
 title from the file header. After `02 20 20` and three more bytes (`01 00 00` in new databases) come 128 bytes with one
@@ -492,7 +496,8 @@ object ID 0 means that there is no index. The following applies to version `0x03
 - The names have `$Conflict`, `$REF` (only for hierarchical views) and `$C1$` at the end. Columns with a constant are not
   stored.
 - `$ViewFormat` has the design: flags at +6, 32 bytes per column from +10, then name, title, formula and constant of each.
-  Flag `0x0002` is set if responses are *not* shown in a hierarchy. Bits 2 to 5 at +18 of a column are its kind of total.
+  Flag `0x0002` is set if responses are *not* shown in a hierarchy. Flags at +2 of a column: `0x0001` sorted, `0x0002`
+  category, `0x0004` descending, `0x0008` hidden, `0x0010` responses only. Bits 2 to 5 at +18 are its kind of total.
 
 **Pages.** The table is that of the [universal ID index](#universal-id-index): `u32` count at `0x10B`, 12 bytes per page from
 `0x113`, starting with the file position in units of 256 bytes. Page 1 has 32 KB and holds shared values, the others 8 KB.
@@ -647,7 +652,7 @@ the table of Unicode 6.1. An example is the view `($Users)` in the mail template
   first row. The rows of the categories and the totals use the element of the row.
 
 **Unique keys.** Only one document is shown for each key, the one with the lowest note ID when the index is built. The
-columns of sorting 0 are the key for all sortings.
+columns of sorting 0 are the key for all sortings. The other documents are neither in the trees nor in the ID table.
 
 **Responses** in a view with a hierarchy are only shown below their parent document. Without it in the view, they are
 missing.
@@ -757,7 +762,8 @@ follows as tokens in postfix order. Each token has an even length and starts wit
 
 **Layout.** A type 7 statement whose text starts with a tab has the white space of the statement before it: the number of a
 token, counted from 0, and the characters before it as `S` (space), `T` (tab) and `R` (line break). `6RS3E` is a line
-break and three spaces before token 6. `L` stands for `SELECT`.
+break and three spaces before token 6. `L` stands for `SELECT`. Notes shows this word in the selection of a view even if it
+is missing here.
 
 **Priority of the operators**, from high to low: `[n]`; `:`; signs; `*` `/`; `+` `-`; comparisons; `!`; `&` `|`; `:=`. The
 permuted operators such as `*+` have the priority of the plain ones, `**` and `*/` that of `*`.

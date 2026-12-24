@@ -10,6 +10,7 @@ use serde_json::json;
 
 use attachments::Selection;
 
+mod access;
 mod attachments;
 mod export;
 mod html;
@@ -104,6 +105,12 @@ enum Command {
     },
     /// List the field-name table (Unique Name Keys) from the BDB.
     Fields { path: PathBuf },
+    /// Show the access control list.
+    Acl {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// List views and folders, and the state of their stored index.
     Views {
         path: PathBuf,
@@ -129,6 +136,10 @@ enum Command {
         /// stored them.
         #[arg(long)]
         calculate: bool,
+        /// Show the selection and the columns with their formulas instead of the
+        /// rows.
+        #[arg(long, conflicts_with_all = ["calculate", "sorting", "region", "user"])]
+        design: bool,
         #[arg(long)]
         json: bool,
     },
@@ -629,6 +640,25 @@ fn run(cli: Cli) -> Result<(), String> {
                 print_json(&export)
             }
         }
+        Command::Acl { path, json } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let list = db.access_control_list();
+            let list = list.map_err(|e| format!("{}: {e}", path.display()))?;
+            if json {
+                print_json(&json!({
+                    "path": path.display().to_string(),
+                    "acl": list.as_ref().map(access::json),
+                }))?;
+            } else if let Some(list) = &list {
+                for line in access::lines(list) {
+                    println!("{line}");
+                }
+            } else {
+                println!("no access control list");
+            }
+            Ok(())
+        }
         Command::Views { path, json } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -656,10 +686,21 @@ fn run(cli: Cli) -> Result<(), String> {
             sorting,
             reader,
             calculate,
+            design,
             json,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            if design {
+                let design = views::design(&db, &view);
+                let design = design.map_err(|e| format!("{}: {e}", path.display()))?;
+                if json {
+                    print_json(&design.json())?;
+                } else {
+                    print!("{}", design.text());
+                }
+                return Ok(());
+            }
             let rows = views::read(&db, &view, sorting, calculate, &reader)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             for warning in rows.warnings() {

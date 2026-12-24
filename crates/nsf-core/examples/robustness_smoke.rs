@@ -17,12 +17,18 @@ fn exercise(db: &nsf_core::Database) {
         now: nsf_core::Timedate::EMPTY,
         user_name: String::new(),
     };
+    let _ = db.access_control_list();
     for note in db.enumerate_notes().map(|e| e.notes).unwrap_or_default() {
         for file in db.file_objects(&note) {
             let _ = db.read_file_object(&file);
         }
         let _ = db.rich_text(&note);
         let _ = db.rich_text_html(&note, Some(&settings), &|_| None);
+        if let Ok(Some(design)) = db.view_design(&note) {
+            for formula in design.columns.iter().filter_map(|c| c.formula()).flatten() {
+                let _ = formula.source(&settings.locale);
+            }
+        }
         if let Ok(Some(index)) = db.view_index(&note) {
             for sorting in 0..index.sortings {
                 let _ = index.rows(sorting);

@@ -16,11 +16,12 @@ written in Rust and consists of a command line program and two libraries. One of
 - Save attachments, images and MIME parts
 - Export documents as JSON
 - Show the rows of views and folders as Notes last stored them, or calculate the current rows of a view
-- Show the source text of formulas; the library also calculates them
+- Show the access control list
+- Show the source text of formulas, also those of view columns; the library also calculates them
 
 **Writing** (ODS 55 only, always to a new file)
 
-- Create empty databases, set their access control list and icon
+- Create empty databases, set or change access control list and icon
 - Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
 - Bring the whole design to the state of a template
 - Create documents and response documents

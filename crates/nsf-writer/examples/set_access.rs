@@ -1,48 +1,52 @@
-//! Writes the access control list into a copy of a database that has none.
+//! Writes the access control list into a copy of a database.
 //!
 //! `set_access <source.nsf> <new.nsf> <default level> [name:level[:kind]]...`
 //! Levels: none, depositor, reader, author, editor, designer, manager. Kinds:
-//! person, server, mixed, persons, servers. The source is only read and an
-//! existing output file is never overwritten.
+//! person, server, mixed, persons, servers. If the database has a list, all
+//! other entries stay; `name:remove` removes one, and `keep` as the default
+//! level leaves it as it is. The source is only read and an existing output file
+//! is never overwritten.
 
 use std::io::Write as _;
 
-use nsf_core::Database;
-use nsf_writer::{
-    edit::now, set_access_control_list, AccessControlList, AccessLevel, AclEntry, EntryKind,
-};
+use nsf_core::{AccessControlList, AccessLevel, AclEntry, Database, EntryKind};
+use nsf_writer::{edit::now, set_access_control_list};
 
 fn level(text: &str) -> Result<AccessLevel, String> {
-    Ok(match text {
-        "none" => AccessLevel::None,
-        "depositor" => AccessLevel::Depositor,
-        "reader" => AccessLevel::Reader,
-        "author" => AccessLevel::Author,
-        "editor" => AccessLevel::Editor,
-        "designer" => AccessLevel::Designer,
-        "manager" => AccessLevel::Manager,
-        _ => return Err(format!("unknown level '{text}'")),
-    })
+    AccessLevel::from_label(text).ok_or_else(|| format!("unknown level '{text}'"))
 }
 
-fn entry(text: &str) -> Result<AclEntry, String> {
+/// Change, add or remove one entry.
+fn apply(list: &mut AccessControlList, text: &str) -> Result<(), String> {
     let parts: Vec<&str> = text.split(':').collect();
     let (name, access, kind) = match parts[..] {
-        [name, access] => (name, access, EntryKind::Unspecified),
+        [name, access] => (name, access, None),
         [name, access, kind] => {
-            let kind = match kind {
-                "person" => EntryKind::Person,
-                "server" => EntryKind::Server,
-                "mixed" => EntryKind::MixedGroup,
-                "persons" => EntryKind::PersonGroup,
-                "servers" => EntryKind::ServerGroup,
-                _ => return Err(format!("unknown kind '{kind}'")),
-            };
-            (name, access, kind)
+            let known = EntryKind::from_label(kind);
+            let kind = known.ok_or_else(|| format!("unknown kind '{kind}'"))?;
+            (name, access, Some(kind))
         }
         _ => return Err(format!("'{text}' is not name:level[:kind]")),
     };
-    Ok(AclEntry::new(name, level(access)?, kind))
+    let same = |entry: &AclEntry| entry.name.to_lowercase() == name.to_lowercase();
+    let place = list.entries.iter().position(same);
+    match (place, access) {
+        (Some(place), "remove") => {
+            list.entries.remove(place);
+        }
+        (None, "remove") => return Err(format!("there is no entry '{name}'")),
+        (Some(place), _) => {
+            let entry = &mut list.entries[place];
+            entry.level = level(access)?;
+            entry.kind = kind.unwrap_or(entry.kind);
+        }
+        (None, _) => {
+            let kind = kind.unwrap_or(EntryKind::Unspecified);
+            let entry = AclEntry::new(name, level(access)?, kind);
+            list.entries.push(entry);
+        }
+    }
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -52,13 +56,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "usage: set_access <source> <new file> <default level> [name:level[:kind]]...".into(),
         );
     };
-    let list = AccessControlList {
-        default: level(default)?,
-        entries: entries.iter().map(|e| entry(e)).collect::<Result<_, _>>()?,
-        roles: Vec::new(),
-        uniform: false,
-    };
     let db = Database::open(&std::fs::read(source)?)?;
+    let present = db.access_control_list()?;
+    let mut list = match (default.as_str(), present) {
+        ("keep", None) => return Err("there is no default to keep".into()),
+        ("keep", Some(list)) => list,
+        (default, None) => AccessControlList::new(level(default)?),
+        (default, Some(mut list)) => {
+            list.default.level = level(default)?;
+            list
+        }
+    };
+    for entry in entries {
+        apply(&mut list, entry)?;
+    }
     let image = set_access_control_list(&db, &list, now()?)?;
     std::fs::OpenOptions::new()
         .write(true)

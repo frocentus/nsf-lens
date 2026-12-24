@@ -308,17 +308,23 @@ pub(crate) fn find_note(db: &Database, rrv_identifier: u32, field: &str) -> Resu
 
 /// Put the new record of a note into the image and complete it.
 pub(crate) fn store(mut image: Image<'_>, note: &ResolvedNote, record: Record) -> Result<Vec<u8>> {
+    store_in(&mut image, note, record)?;
+    image.finish()
+}
+
+/// The same for an image that other changes follow.
+pub(crate) fn store_in(image: &mut Image<'_>, note: &ResolvedNote, record: Record) -> Result<()> {
     let parent = record.reference();
-    let record = &record.write(&mut image)?;
+    let record = &record.write(image)?;
     image.store_record(note.rrv_identifier, record)?;
     if let Some(time) = image.modified {
         if note.header.note_class == NoteClass(1) {
             advance_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
         }
         image.log_change(record, false, parent.as_ref())?;
-        IdIndex::locate(&image)?.update(&mut image, &record[10..38], note.rrv_identifier)?;
+        IdIndex::locate(image)?.update(image, &record[10..38], note.rrv_identifier)?;
     }
-    image.finish()
+    Ok(())
 }
 
 /// A decoded copy of the database that is being changed.

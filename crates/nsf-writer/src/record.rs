@@ -344,8 +344,9 @@ impl Record {
             name.is_some_and(|n| names.contains(&n))
         };
         let items = std::mem::take(&mut self.items);
-        let (taken, rest) = items.into_iter().partition(listed);
+        let (taken, rest): (Vec<Item>, _) = items.into_iter().partition(listed);
         self.items = rest;
+        self.non_summary_changed |= taken.iter().any(|i| !i.summary);
         taken
     }
 
@@ -879,6 +880,29 @@ impl Record {
         let mut keep = keep.into_iter();
         self.items.retain(|_| keep.next() == Some(true));
         self.items.splice(first..first, items);
+        Ok(())
+    }
+
+    /// Change the data of the only item with this name. `change` returns `None` if
+    /// they are not what it expects.
+    pub(crate) fn replace_data(
+        &mut self,
+        field: &str,
+        change: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+    ) -> Result<()> {
+        let names = self.names.as_ref();
+        let named = |i: &&mut Item| names.and_then(|n| n.name(i.name)) == Some(field);
+        let mut found = self.items.iter_mut().filter(named);
+        let (Some(item), None) = (found.next(), found.next()) else {
+            return Err(refuse(field, "is not in this note exactly once"));
+        };
+        let start = if item.typed { 2 } else { 0 };
+        let data = item.value.get(start..).and_then(change);
+        let data = data.ok_or_else(|| refuse(field, "has unknown contents"))?;
+        item.value.truncate(start);
+        item.value.extend(data);
+        item.sequence = self.sequence.unwrap_or(item.sequence);
+        self.non_summary_changed |= !item.summary;
         Ok(())
     }
 

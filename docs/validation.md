@@ -50,6 +50,7 @@ The databases are not part of the repository. This page only contains counts.
 | column values and totals in these rows | 136,460 of 136,460 |
 | rows of 33 calculated views of documents that are in no folder, in 5 databases | 728 of 728 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
+| selection, columns and their formulas in the design of 188 views, compared with the interface of Notes | same in 160 selections and 1,379 columns, except for two formulas that Notes does not return |
 | results of formulas (`NSFComputeEvaluate`) | 23,191 of 23,361 |
 | date constants in formulas, in German notation, valid and invalid ones | 2,940 of 2,940 |
 | `@Name` with 93 unusual names | 1,003 of 1,028 |
@@ -319,6 +320,8 @@ A second run took the indexes away from the views and let the writer create them
 | 6954 single characters of all scripts in eight views without Unicode sorting, with and without case, accents and categories | same rows as in Notes |
 | 12,831 random texts from these characters in the same views | same rows if case matters; otherwise the same except for texts for which Notes contradicts itself |
 | 2638 pairs of texts with `@Compare`, `<` and `@Sort` | same results as in Notes |
+| 19 views with unique keys in a database made for it | same contents as the indexes that Notes builds, no change by Notes, and the same rows after a complete rebuild |
+| seven such views copied into a new database, with their first index | same rows as after a complete rebuild; Notes only sets the time of the last update, as with other views in this database |
 | eight views with Unicode sorting and 2202 documents, ascending, descending and with categories | calculated rows same as those of Notes; Notes uses the created indexes without a change, and they have the same rows after a complete rebuild |
 | 3995 random texts and 4625 single characters in three views with Unicode sorting | same order as in Notes; of separate entries that are equal in the sense of the sorting, Notes shows another spelling in some rows |
 | views with Unicode sorting in the mail template and in an address book | four of five calculated with the same rows as in Notes, one refused because of `@IsVirtualizedDirectory` |
@@ -334,6 +337,9 @@ A second run took the indexes away from the views and let the writer create them
 | enforced list with the default "reader" | access as reader |
 | replication with a replica without list and icon | both arrive |
 | copy, replica and change of the title by Notes | icon unchanged |
+| reading 14 lists with 93 entries | levels, kinds, roles and web access as in Notes; rights as well where the level leaves them open |
+| list and icon changed in 4 databases, 43 entries | as written, also after `nfixup` and `ncompact`; Notes makes further changes |
+| replication of a changed list and icon | arrive in 2 databases; in a third one, changes made by Notes itself do not arrive either |
 | `nfixup` and `ncompact` | no messages |
 
 The access control list works without `$ACLDigest` and `$Signature`.
@@ -352,7 +358,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 276 tests pass, `clippy` has no warnings.
+- 280 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

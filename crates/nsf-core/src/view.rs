@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::reader::{slice, u16_at, u32_at};
-use crate::{decode_lmbcs, Database, Error, NoteItem, ResolvedNote, Result, Timedate};
+use crate::{decode_lmbcs, Database, Error, Formula, NoteItem, ResolvedNote, Result, Timedate};
 
 /// In the table of pages (object of `$ViewContainer`), behind the object header.
 const TABLE_COUNT: usize = 0x98;
@@ -62,7 +62,11 @@ const COLUMN_SIGNATURE: u16 = 0x4356;
 const FLAG_FLAT_INDEX: u16 = 0x0002;
 /// In the second word with flags.
 const FLAG_PARTIAL_HIERARCHY: u16 = 0x0020;
+const COLUMN_SORTED: u16 = 0x0001;
+const COLUMN_CATEGORY: u16 = 0x0002;
+const COLUMN_DESCENDING: u16 = 0x0004;
 const COLUMN_HIDDEN: u16 = 0x0008;
+const COLUMN_RESPONSES: u16 = 0x0010;
 
 /// How the total of a column is calculated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -75,12 +79,26 @@ pub enum ViewTotal {
     AveragePerDocument,
 }
 
+/// The order of the rows by the values of a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColumnSort {
+    pub descending: bool,
+    /// Does every value get a row of its own above its documents?
+    pub category: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ViewColumn {
     /// Field name, or a name such as `$3` for a formula.
     pub name: String,
     pub title: String,
     pub hidden: bool,
+    /// How the view is sorted by this column at first.
+    #[serde(skip)]
+    pub sort: Option<ColumnSort>,
+    /// Does it only show values of responses?
+    #[serde(skip)]
+    pub responses_only: bool,
     pub total: Option<ViewTotal>,
     /// The value of a column that is the same for all documents.
     #[serde(skip)]
@@ -93,6 +111,13 @@ pub struct ViewColumn {
     pub(crate) formula: Vec<u8>,
 }
 
+impl ViewColumn {
+    /// The formula of the column. `None` if it shows a field.
+    pub fn formula(&self) -> Option<Result<Formula>> {
+        (!self.formula.is_empty()).then(|| Formula::from_compiled(&self.formula))
+    }
+}
+
 #[cfg(test)]
 impl ViewColumn {
     pub(crate) fn new(name: &str, total: Option<ViewTotal>) -> Self {
@@ -100,6 +125,8 @@ impl ViewColumn {
             name: name.into(),
             title: String::new(),
             hidden: false,
+            sort: None,
+            responses_only: false,
             total,
             constant: None,
             position: None,
@@ -217,7 +244,39 @@ fn u32_of(bytes: &[u8], at: usize) -> Result<u32> {
     part(bytes, at, 4).map(|b| u32_at(b, 0))
 }
 
+/// What a view or folder shows, without its rows.
+#[derive(Debug, Clone)]
+pub struct ViewDesign {
+    /// The formula that selects the documents. A folder has none.
+    pub selection: Option<Result<Formula>>,
+    pub columns: Vec<ViewColumn>,
+    /// Are responses below the document they belong to?
+    pub hierarchical: bool,
+}
+
 impl Database {
+    /// The design of a view or folder. `None` if the note has none.
+    pub fn view_design(&self, note: &ResolvedNote) -> Result<Option<ViewDesign>> {
+        let bdb = self.bucket_descriptor_block()?;
+        let items = self.note_items(note);
+        let item = |name: &str| {
+            let named = |i: &&NoteItem| {
+                let known = bdb.as_ref().and_then(|bdb| bdb.name(i.name_id));
+                known.is_some_and(|n| n.eq_ignore_ascii_case(name))
+            };
+            items.iter().find(named)
+        };
+        let Some(format) = item("$ViewFormat") else {
+            return Ok(None);
+        };
+        let format = view_format(format.data())?;
+        Ok(Some(ViewDesign {
+            selection: item("$Formula").map(|i| Formula::from_compiled(i.data())),
+            columns: format.columns,
+            hierarchical: format.hierarchical,
+        }))
+    }
+
     /// The stored index of a view or folder. `None` if there is none, for
     /// example because the view was never opened.
     pub fn view_index(&self, note: &ResolvedNote) -> Result<Option<ViewIndex>> {
@@ -273,6 +332,8 @@ impl Database {
                 name: name.clone(),
                 title: String::new(),
                 hidden: false,
+                sort: None,
+                responses_only: false,
                 total: None,
                 constant: None,
                 position: None,
@@ -373,6 +434,7 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
             *text = part(format, text_at, size)?;
             text_at += size;
         }
+        let flags = u16_at(column, 2);
         let total = match (u16_at(column, 18) >> 2) & 0xF {
             0 => None,
             1 => Some(ViewTotal::Sum),
@@ -390,7 +452,12 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
         columns.push(ViewColumn {
             name: decode_lmbcs(texts[0]),
             title: decode_lmbcs(texts[1]),
-            hidden: u16_at(column, 2) & COLUMN_HIDDEN != 0,
+            hidden: flags & COLUMN_HIDDEN != 0,
+            sort: (flags & COLUMN_SORTED != 0).then_some(ColumnSort {
+                descending: flags & COLUMN_DESCENDING != 0,
+                category: flags & COLUMN_CATEGORY != 0,
+            }),
+            responses_only: flags & COLUMN_RESPONSES != 0,
             total,
             constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
             position: None,
@@ -957,6 +1024,8 @@ mod tests {
             name: name.into(),
             title: String::new(),
             hidden: false,
+            sort: None,
+            responses_only: false,
             total,
             constant: None,
             position: Some(position),

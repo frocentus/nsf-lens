@@ -2,8 +2,8 @@
 //! calculated ones.
 
 use nsf_core::{
-    Database, FieldKind, NoteClass, ResolvedNote, Timedate, ViewColumn, ViewEntry, ViewIndex,
-    ViewValue,
+    Database, FieldKind, Formula, Locale, NoteClass, ResolvedNote, Timedate, ViewColumn,
+    ViewDesign, ViewEntry, ViewIndex, ViewTotal, ViewValue,
 };
 use serde_json::{json, Value};
 
@@ -244,6 +244,129 @@ impl Rows {
     /// What users should know before they rely on the rows.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+}
+
+/// The design of the view with this name, alias or note ID.
+pub struct Design {
+    note_id: u32,
+    title: String,
+    design: ViewDesign,
+}
+
+pub fn design(db: &Database, wanted: &str) -> Result<Design, String> {
+    let (note, title) = find(db, wanted)?;
+    let design = db.view_design(&note).map_err(|e| e.to_string())?;
+    Ok(Design {
+        note_id: note.rrv_identifier,
+        title,
+        design: design.ok_or("the note has no design of a view")?,
+    })
+}
+
+type Compiled = nsf_core::Result<Formula>;
+
+/// The source text of a formula as Notes shows it to users in the USA.
+fn source(formula: &Compiled, selects: bool) -> Result<String, String> {
+    let formula = formula.as_ref().map_err(|e| e.to_string())?;
+    let us = Locale::us();
+    Ok(match selects {
+        true => formula.selection_source(&us),
+        false => formula.source(&us),
+    })
+}
+
+fn source_text(formula: &Compiled, selects: bool) -> String {
+    let text = source(formula, selects).unwrap_or_else(|e| format!("NOT READ: {e}"));
+    let lines = text.lines().map(|line| format!("    {}", printable(line)));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn total_label(total: ViewTotal) -> &'static str {
+    match total {
+        ViewTotal::Sum => "sum",
+        ViewTotal::AveragePerChild => "average per child",
+        ViewTotal::PercentOfAll => "percent of all",
+        ViewTotal::PercentOfParent => "percent of parent",
+        ViewTotal::AveragePerDocument => "average per document",
+    }
+}
+
+impl Design {
+    /// The selection and, for each column, its properties and formula.
+    pub fn text(&self) -> String {
+        let mut out = format!("0x{:X}  {}\n", self.note_id, printable(&self.title));
+        let hierarchical = if self.design.hierarchical {
+            "yes"
+        } else {
+            "no"
+        };
+        out += &format!("responses in a hierarchy: {hierarchical}\n");
+        if let Some(selection) = &self.design.selection {
+            out += &format!("selection:\n{}\n", source_text(selection, true));
+        }
+        for (i, column) in self.design.columns.iter().enumerate() {
+            let mut line = format!("column {}: {}", i + 1, printable(&column.name));
+            if !column.title.trim().is_empty() {
+                line += &format!(" \"{}\"", printable(column.title.trim()));
+            }
+            let mut properties = Vec::new();
+            if let Some(sort) = column.sort {
+                properties.push(if sort.descending {
+                    "descending"
+                } else {
+                    "ascending"
+                });
+                if sort.category {
+                    properties.push("category");
+                }
+            }
+            if column.hidden {
+                properties.push("hidden");
+            }
+            if column.responses_only {
+                properties.push("responses only");
+            }
+            properties.extend(column.total.map(total_label));
+            if !properties.is_empty() {
+                line += &format!(" ({})", properties.join(", "));
+            }
+            out += &format!("{line}\n");
+            if let Some(formula) = column.formula() {
+                out += &format!("{}\n", source_text(&formula, false));
+            } else if let Some(constant) = &column.constant {
+                out += &format!("    constant: {}\n", printable(&value_text(constant)));
+            }
+        }
+        out
+    }
+
+    pub fn json(&self) -> Value {
+        let columns = self.design.columns.iter().map(|column| {
+            let formula = column.formula();
+            let formula = formula.as_ref().map(|f| source(f, false));
+            json!({
+                "name": column.name,
+                "title": column.title,
+                "hidden": column.hidden,
+                "sort": column.sort.map(|s| if s.descending { "descending" } else { "ascending" }),
+                "category": column.sort.is_some_and(|s| s.category),
+                "responses_only": column.responses_only,
+                "total": column.total,
+                "formula": formula.as_ref().and_then(|f| f.as_ref().ok()),
+                "error": formula.as_ref().and_then(|f| f.as_ref().err()),
+                "constant": column.constant.as_ref().map(value_json),
+            })
+        });
+        let selection = self.design.selection.as_ref().map(|s| source(s, true));
+        json!({
+            "note_id": format!("{:X}", self.note_id),
+            "title": self.title,
+            "hierarchical": self.design.hierarchical,
+            "selection": selection.as_ref().and_then(|s| s.as_ref().ok()),
+            "error": selection.as_ref().and_then(|s| s.as_ref().err()),
+            "columns": columns.collect::<Vec<_>>(),
+        })
     }
 }
 

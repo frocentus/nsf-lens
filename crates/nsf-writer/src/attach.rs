@@ -220,18 +220,29 @@ pub(crate) fn object_header(class: u16, size: usize) -> [u8; OBJECT_HEADER] {
 /// Store an object whose header is complete, and return its ID.
 pub(crate) fn put_object(image: &mut Image<'_>, header: &[u8], data: &[u8]) -> Result<u32> {
     let id = take_data_id(image)?;
+    put_object_at(image, id, (u32::MAX, u32::MAX), header, data)?;
+    Ok(id)
+}
+
+/// Store an object with an ID whose entry has these unused contents.
+pub(crate) fn put_object_at(
+    image: &mut Image<'_>,
+    id: u32,
+    unused: (u32, u32),
+    header: &[u8],
+    data: &[u8],
+) -> Result<()> {
     let size = header.len() + data.len();
     let start = image.allocate_object(size)?;
     image.bytes[start..start + header.len()].copy_from_slice(header);
     image.bytes[start + header.len()..start + size].copy_from_slice(data);
     let entry = ((start / PAGE) as u32, 0);
     image
-        .change_rrv_entry(id, |old, _| (old == u32::MAX).then_some(entry))
+        .change_rrv_entry(id, |old, low| ((old, low) == unused).then_some(entry))
         .map_err(|_| Error::Unsupported {
             what: "attachment",
             detail: format!("the ID {id:X} for its data is in use"),
-        })?;
-    Ok(id)
+        })
 }
 
 #[cfg(test)]
@@ -287,6 +298,30 @@ mod tests {
     fn text(db: &Database, id: u32) -> String {
         let fields = db.rich_text(&note(db, id));
         fields.into_iter().map(|f| f.text).collect()
+    }
+
+    #[test]
+    fn removed_values_outside_the_record_leave_no_trace_in_its_header() {
+        let raw = empty_seed_bytes().unwrap();
+        let db = open(&raw);
+        let [kept, gone] = ["a".repeat(3000), "b".repeat(5000)];
+        let fields = [
+            ("Kept", FieldValue::LongText(&kept)),
+            ("Gone", FieldValue::LongText(&gone)),
+        ];
+        let new = create_document(&db, &fields, TIME).unwrap();
+        let db = open(&new.image);
+        let sizes = [&["Gone"][..], &["Kept", "Gone"]].map(|names| {
+            let (old, mut record) = read_document(&db, new.note_id).unwrap();
+            record.take_items(names);
+            let image = store(Image::new(&db, None).unwrap(), &old, record).unwrap();
+            let db = open(&image);
+            let left = db.note_items(&note(&db, new.note_id)).len();
+            (left, note(&db, new.note_id).header.non_summary_data_size)
+        });
+        assert_eq!(sizes[1], (0, 0));
+        assert_eq!(sizes[0].0, 1);
+        assert!((3000..3200).contains(&sizes[0].1), "{sizes:?}");
     }
 
     #[test]
