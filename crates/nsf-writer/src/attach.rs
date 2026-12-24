@@ -40,7 +40,7 @@ const OBJECT_DIGEST: usize = 24;
 const OBJECT_DIGEST_FLAG: usize = 97;
 
 /// A file to attach. The times are those of the file itself.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NewFile<'a> {
     /// Without a folder.
     pub name: &'a str,
@@ -80,20 +80,16 @@ pub fn attach_file(
     let mut image = Image::new(db, modified)?;
     record.touch(modified);
     let packed = compress_lz1(file.data);
-    let mut descriptor = vec![0u8; DESCRIPTOR];
-    let object = if packed.len() < file.data.len() {
-        put_u16(&mut descriptor, 10, LZ1, "compression")?;
-        store_compressed(&mut image, NoteClass::DOCUMENT, &packed, file.data.len())?
+    let (object, compression) = if packed.len() < file.data.len() {
+        let class = NoteClass::DOCUMENT;
+        let object = store_compressed(&mut image, class, &packed, file.data.len())?;
+        (object, LZ1)
     } else {
-        store_object(&mut image, NoteClass::DOCUMENT, file.data)?
+        (store_object(&mut image, NoteClass::DOCUMENT, file.data)?, 0)
     };
-    put_u32(&mut descriptor, 2, object);
-    put_u16(&mut descriptor, 6, name.len(), "file name")?;
-    put_u32(&mut descriptor, 16, file.data.len() as u32);
-    put_time(&mut descriptor, 20, with_zone(db, file.created));
-    put_time(&mut descriptor, 28, with_zone(db, file.modified));
-    descriptor.extend_from_slice(&name);
-    descriptor.push(0);
+    let times = [file.created, file.modified].map(|t| with_zone(db, t));
+    let mut descriptor = file_descriptor(&name, file.data.len(), object, times)?;
+    put_u16(&mut descriptor, 10, compression, "compression")?;
     let (number, _) = image.all_name_numbers(&[(FILE, FieldKind::Object)])?[0];
     record.add_file(number, &descriptor)?;
 
@@ -106,6 +102,7 @@ pub fn attach_file(
                 kind: FieldKind::RichText,
                 summary: Some(false),
                 values: vec![reference],
+                files: Vec::new(),
             };
             let (number, same_type) = image.name_numbers(&[(field, value.kind)])?[0];
             record.add_value(field, number, same_type, value)?;
@@ -160,7 +157,26 @@ fn read_document(db: &Database, note_id: u32) -> Result<(ResolvedNote, Record)> 
     Ok((note, record))
 }
 
-fn encode_file_name(name: &str) -> Result<Vec<u8>> {
+/// The value of a `$FILE` item, without its type word. The times are those of
+/// creation and last change.
+pub(crate) fn file_descriptor(
+    name: &[u8],
+    size: usize,
+    object: u32,
+    times: [Timedate; 2],
+) -> Result<Vec<u8>> {
+    let mut descriptor = vec![0u8; DESCRIPTOR];
+    put_u32(&mut descriptor, 2, object);
+    put_u16(&mut descriptor, 6, name.len(), "file name")?;
+    put_u32(&mut descriptor, 16, size as u32);
+    put_time(&mut descriptor, 20, times[0]);
+    put_time(&mut descriptor, 28, times[1]);
+    descriptor.extend_from_slice(name);
+    descriptor.push(0);
+    Ok(descriptor)
+}
+
+pub(crate) fn encode_file_name(name: &str) -> Result<Vec<u8>> {
     let forbidden = |c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c);
     if name.is_empty() || name.trim() != name || name.ends_with('.') || name.contains(forbidden) {
         return Err(refuse(FILE, "this is not a valid file name"));
@@ -520,6 +536,7 @@ mod tests {
                 kind: FieldKind::RichText,
                 summary: Some(false),
                 values: parts.iter().map(|p| p.to_vec()).collect(),
+                files: Vec::new(),
             };
             let (number, same) = copy.name_numbers(&[("Body", value.kind)]).unwrap()[0];
             record.add_value("Body", number, same, value).unwrap();
@@ -674,6 +691,7 @@ mod tests {
             kind,
             summary: Some(false),
             values: parts.iter().map(part).collect(),
+            files: Vec::new(),
         };
         record.add_value("Body", number, same, value).unwrap();
         (store(image, &note, record).unwrap(), id)

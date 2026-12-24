@@ -144,6 +144,7 @@ fn create(
             kind: FieldKind::NoteRefList,
             summary: None,
             values: vec![[&[1, 0], &unid[..]].concat()],
+            files: Vec::new(),
         };
         record.add_value(REFERENCE_FIELD, name, same_type, value)?;
     }
@@ -204,14 +205,21 @@ fn add_fields(
         .map(|(f, e)| (f.0, e.kind))
         .collect();
     let names = image.name_numbers(&kinds)?;
-    for (i, (&(field, _), value)) in fields.iter().zip(encoded).enumerate() {
+    let mut files = None;
+    for (i, (&(field, _), mut value)) in fields.iter().zip(encoded).enumerate() {
         let (name, same_type) = names[i];
         if names[..i].iter().any(|n| n.0 == name) {
             return Err(refuse(field, "is given twice"));
         }
+        if value.kind == FieldKind::MimePart {
+            files.get_or_insert_with(Vec::new).append(&mut value.files);
+        }
         record.add_value(field, name, same_type, value)?;
     }
-    Ok(())
+    match files {
+        Some(files) => crate::mime::complete(image, record, files),
+        None => Ok(()),
+    }
 }
 
 /// Take the next note ID and mark it as used in the file header.

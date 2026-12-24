@@ -1102,6 +1102,17 @@ always a single byte, and distances are at most 4,766.
   close it. An embedded message (type 5) is followed by its parts without an end of its own.
 - With flag 4 the data is only a file name; the contents are the `$FILE` of that name (for duplicates, for
   example, `x.002.bin`) and already decoded. Notes stores long texts as `mime.txt`, `mime.htm` or `mime.dat`.
+- Notes puts a part into a file if its boundary line, headers and data have 40,960 bytes or more together, and each
+  attached file regardless of its size. Flags 4 and 8 are then both set. Pictures inside of the item are decoded as well:
+  their transfer encoding is `binary`; that of a long text in a file is `8bit`.
+- The boundary line of the first part in a container is `--` and the boundary with a line end. Those of the others and of
+  the epilog begin with a line end, which ends the contents of the part before. The line end after the epilog is its data.
+- In the `$FILE` item of a part, the value at +14 is 2 and the name has no zero byte at its end. At +8 it has `0x0900` for
+  texts and pictures of the message, and 0 for attached files.
+- A document with a message has the text `1` in `$NoteHasNativeMIME` if it was created through COM, and `1.0` in
+  `MIME_Version`.
+- When Notes converts a message to rich text, each picture of the HTML is also a file of the document; one without a name is
+  called `C.png`.
 - A file is removed by `MIMEEntity.Remove` with its part. `EmbeddedObject.Remove` only removes the `$FILE` item and leaves a
   part without contents. Notes can neither show nor convert a message that has no text and no file.
 - `TYPE_RFC822_TEXT` (`0x0502`), 14-byte header: `u16 14`, `u32 flags` (mask 7: 0 address, 1 date, 2 text; 0x10

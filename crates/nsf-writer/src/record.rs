@@ -669,6 +669,28 @@ impl Record {
         Ok(object)
     }
 
+    /// Names of the attached files that have parts of the message in a field.
+    pub(crate) fn part_files(&self, field: &str) -> Result<Vec<Vec<u8>>> {
+        let names = self.names.as_ref();
+        let named = |i: &&Item| names.and_then(|n| n.name(i.name)) == Some(field);
+        let mut files: Vec<Vec<u8>> = Vec::new();
+        for item in self.items.iter().filter(named) {
+            let readable = item.flags & (ITEM_SEALED | ITEM_COMPRESSED | ITEM_PLACEHOLDER) == 0;
+            if item.kind != FieldKind::MimePart || !readable {
+                // The field is refused when its value is replaced.
+                continue;
+            }
+            let part = read_mime_part(&item.value[if item.typed { 2 } else { 0 }..])
+                .map_err(|_| refuse(field, "has a part that cannot be read"))?;
+            if let Some(MimeSource::MissingFile(name)) = part.map(|p| p.source) {
+                let mut all = self.file_names().into_iter();
+                let file = all.find(|n| decode_lmbcs(n) == name);
+                files.extend(file.map(<[u8]>::to_vec));
+            }
+        }
+        Ok(files)
+    }
+
     /// Remove the part of a MIME message that has its contents in this file, if
     /// there is one. The other parts stay as they are. Notes cannot show a
     /// message without any text or file, so that a container never gets empty
@@ -887,7 +909,8 @@ impl Record {
             .position(named)
             .ok_or_else(|| refuse(field, "not in this note"))?;
         let found: Vec<&Item> = self.items.iter().filter(|i| named(i)).collect();
-        if found.len() > 1 && new.kind != FieldKind::RichText {
+        let several = [FieldKind::RichText, FieldKind::MimePart].contains(&new.kind);
+        if found.len() > 1 && !several {
             return Err(refuse(field, "occurs several times in this note"));
         }
         let signed = self.has(|name| name == "$Signature");
@@ -958,7 +981,7 @@ impl Record {
     ) -> Result<()> {
         let summary = new.summary.unwrap_or(true);
         let mut flags = if summary { ITEM_SUMMARY } else { 0 };
-        if new.kind == FieldKind::RichText {
+        if [FieldKind::RichText, FieldKind::MimePart].contains(&new.kind) {
             // As Notes does it: to be signed and encrypted with the note.
             flags |= ITEM_SEAL;
             if !self.has(|name| name == "$Signature") {

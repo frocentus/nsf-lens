@@ -194,6 +194,11 @@ Further checks:
   All 20 files in the documents of App-A and App-B can be removed, each with its link.
 - **Attached files:** Notes extracts files of 0 bytes to 20 MB correctly, and 600 files in three documents. The objects
   of ten uncompressed files are byte-identical with those that Notes stores for the same files.
+- **Written MIME messages:** Notes reads the same contents (size and SHA-256) from 60 parts of 21 messages: text, HTML, both,
+  with pictures and files, texts of up to 94 KB, empty files, and file names with umlauts and of 204 characters. When Notes
+  gets 20 of these messages as mails, it creates byte-identical MIME items and `$FILE` items, except for the times and IDs of
+  the files. Notes converts all of them to rich text and finds all files; for the seven that were compared, the records are the
+  same as for its own version of the message. `nfixup` and `ncompact` report nothing.
 - **Files of MIME messages:** in 11 messages, among them nested and forwarded ones, the parts, headers and files that Notes
   reads after a removal are the same as after `MIMEEntity.Remove`, except for the line in an empty container and the traces of
   the change. Notes replicates the removal, `nfixup` and `ncompact` report nothing, and 23 single removals leave all other
@@ -380,10 +385,11 @@ The client checks more than the programming interface. A person looked at these 
 | tables without borders and with borders of 1, 3 and 10 pixels, also inside of a table | everything is correct |
 | borders of 1 to 4 pixels around single cells and a merged one, lines only below the rows | everything is correct, also the lines that only one of two neighbors was given |
 | gradients downwards and to the right, also in a merged cell and an inner table | everything is correct |
+| MIME messages with text, HTML, both, pictures, files, 1,500 paragraphs, and one that was replaced | everything is correct; the HTML is shown if there is also a text, and an attached text file opens |
 
 ## Robustness
 
-- 299 tests pass, `clippy` has no warnings.
+- 307 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

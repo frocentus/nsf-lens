@@ -9,7 +9,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::delete::{release_file, shares_files};
 use crate::index::IdIndex;
+use crate::mime::{complete, encode_mime, MimeMessage, PartFile};
 use crate::names::fold;
 use crate::pages::HEADER_USED_BUCKETS;
 use crate::record::Record;
@@ -48,6 +50,8 @@ pub enum FieldValue<'a> {
     /// Rich text of any length: text, links, pictures and tables. `\n` starts a
     /// new paragraph.
     RichText(&'a [RichTextPart<'a>]),
+    /// A message with text, HTML, pictures and files. Only documents can have one.
+    Mime(&'a MimeMessage<'a>),
 }
 
 /// A value as it is stored, without type words.
@@ -55,8 +59,10 @@ pub(crate) struct Encoded {
     pub(crate) kind: FieldKind,
     /// `None` for a value that may stay where it is.
     pub(crate) summary: Option<bool>,
-    /// One value per item; only rich text has several.
+    /// One value per item; only rich text and MIME have several.
     pub(crate) values: Vec<Vec<u8>>,
+    /// Files with parts of a MIME message.
+    pub(crate) files: Vec<PartFile>,
 }
 
 pub(crate) fn refuse(field: &str, detail: impl Into<String>) -> Error {
@@ -204,8 +210,10 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded
                 kind: FieldKind::RichText,
                 summary: Some(false),
                 values: encode_rich_text(field, parts)?,
+                files: Vec::new(),
             })
         }
+        FieldValue::Mime(message) => return encode_mime(field, message),
     };
     if data.len() + 2 > MAX_VALUE {
         return Err(refuse(field, "value is longer than Notes allows (32 KB)"));
@@ -214,6 +222,7 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded
         kind,
         summary: matches!(value, FieldValue::LongText(_)).then_some(false),
         values: vec![data],
+        files: Vec::new(),
     })
 }
 
@@ -286,7 +295,7 @@ pub(crate) fn tick(time: Timedate) -> Timedate {
 /// index. Without it only the value changes, and views keep showing the old one.
 ///
 /// Rich text is replaced as a whole, with all pictures and references to
-/// attachments. A text outside the record stays there; [`FieldValue::LongText`]
+/// attachments, and a MIME message with all files that belong to it. A text outside the record stays there; [`FieldValue::LongText`]
 /// moves one out of it.
 ///
 /// Returns an error, and never a partial result, if the item does not exist
@@ -307,8 +316,55 @@ pub fn set_field(
     let mut record = Record::read(db, &note, field)?;
     record.check_not_in_trash(field)?;
     record.touch(modified);
-    record.set_value(field, value)?;
-    store(Image::new(db, modified)?, &note, record)
+    if value.kind != FieldKind::MimePart {
+        record.set_value(field, value)?;
+        return store(Image::new(db, modified)?, &note, record);
+    }
+    check_document(&note, field)?;
+    let old = record.part_files(field)?;
+    record.set_value(
+        field,
+        Encoded {
+            values: Vec::new(),
+            files: Vec::new(),
+            ..value
+        },
+    )?;
+    let objects = old.iter().map(|name| record.remove_file(name));
+    let objects = objects.collect::<Result<Vec<_>>>()?;
+    if shares_files(db, &db.enumerate_notes()?.notes, rrv_identifier, &objects)? {
+        return Err(refuse(
+            field,
+            "has a file that belongs to another note as well",
+        ));
+    }
+    let mut image = Image::new(db, modified)?;
+    for object in objects {
+        release_file(&mut image, object)?;
+    }
+    add_message(&mut image, &mut record, field, value)?;
+    store(image, &note, record)
+}
+
+/// Only documents were seen with MIME messages.
+fn check_document(note: &ResolvedNote, field: &str) -> Result<()> {
+    match note.header.note_class {
+        NoteClass(1) => Ok(()),
+        _ => Err(refuse(field, "only a document can have a MIME message")),
+    }
+}
+
+/// Add a field with a MIME message, and the files that belong to it.
+fn add_message(
+    image: &mut Image<'_>,
+    record: &mut Record,
+    field: &str,
+    mut value: Encoded,
+) -> Result<()> {
+    let (name, same_type) = image.name_numbers(&[(field, value.kind)])?[0];
+    let files = std::mem::take(&mut value.files);
+    record.add_value(field, name, same_type, value)?;
+    complete(image, record, files)
 }
 
 /// Add an item to a note that has none of this name.
@@ -336,8 +392,13 @@ pub fn add_field(
         return Err(refuse(field, "is already in this note"));
     }
     let mut image = Image::new(db, modified)?;
-    let (name, same_type) = image.name_numbers(&[(field, value.kind)])?[0];
     record.touch(modified);
+    if value.kind == FieldKind::MimePart {
+        check_document(&note, field)?;
+        add_message(&mut image, &mut record, field, value)?;
+        return store(image, &note, record);
+    }
+    let (name, same_type) = image.name_numbers(&[(field, value.kind)])?[0];
     record.add_value(field, name, same_type, value)?;
     store(image, &note, record)
 }

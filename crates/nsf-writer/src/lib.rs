@@ -18,6 +18,7 @@ pub mod edit;
 pub mod icon;
 mod index;
 mod map;
+mod mime;
 mod names;
 mod new;
 mod pages;
@@ -37,6 +38,7 @@ pub use design::{
 };
 pub use edit::{add_field, set_field, FieldValue};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
+pub use mime::{MimeImage, MimeMessage};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};
 pub use richtext::{

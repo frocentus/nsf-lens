@@ -481,6 +481,24 @@ document is changed.
 - **Very large ODS 43 files** can have a non-summary bucket map of several pages. `inspect` reports this; the
   values concerned count as unread.
 
+### MIME messages
+
+```powershell
+cargo run --release -p nsf-writer --example mime_message -- source.nsf new.nsf 8F6 Body "text=Hello" "htmlfile=letter.html" "image=logo@example|logo.png" "file=invoice.pdf"
+```
+
+This writes a message like that of a mail from the Internet into the field `Body`, or replaces the one that is there:
+
+| Part | Result |
+|---|---|
+| `text=<text>`, `textfile=<file>` | the message as text |
+| `html=<HTML>`, `htmlfile=<file>` | the message as HTML; Notes shows it if there is also a text |
+| `image=<content ID>\|<file>` | GIF, JPEG or PNG picture that the HTML shows with `<img src="cid:<content ID>">` |
+| `file=<file>` | attached file |
+
+Text files have to be in UTF-8. A message needs a text or HTML. Header fields such as the sender and the subject are not
+written; they are ordinary fields of the document. In the library, the value is `FieldValue::Mime`.
+
 ## Limits when writing
 
 The writer refuses with an error message what it cannot handle safely.
@@ -495,8 +513,10 @@ The writer refuses with an error message what it cannot handle safely.
 | Documents per database | tested up to 12,210 |
 
 - **Signed and encrypted contents** cannot be changed.
-- **Rich text** is always replaced as a whole, including images and links. Buttons, MIME contents
-  and the frame around a table cannot be written.
+- **Rich text** is always replaced as a whole, including images and links. Buttons and the frame
+  around a table cannot be written.
+- **MIME messages** are also replaced as a whole, with the files that belong to them. A field with rich text cannot become
+  one with a MIME message, or the other way round.
 - **Links** have an address of at most 2,000 bytes and a text of one line. **Tables** have at most 255 rows and 64 columns.
 - **Field names** must not start with `$` and can have at most 250 characters. New names can only contain
   Western European characters.

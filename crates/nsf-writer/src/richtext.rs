@@ -373,11 +373,13 @@ pub(crate) fn encode_image_resource(
     field: &str,
     data: &[u8],
 ) -> Result<(Vec<Vec<u8>>, &'static str)> {
-    let (kind, flags, name) = match picture_kind(data) {
-        Some((IMAGE_GIF, ..)) => (IMAGE_GIF, 0, "image/gif"),
-        Some((IMAGE_JPEG, ..)) => (IMAGE_JPEG, 0, "image/jpeg"),
-        Some(_) => (IMAGE_JPEG, 1, "image/png"),
-        None => return Err(refuse(field, "this is not a GIF, JPEG or PNG picture")),
+    let Some(name) = picture_name(data) else {
+        return Err(refuse(field, "this is not a GIF, JPEG or PNG picture"));
+    };
+    let (kind, flags) = match name {
+        "image/gif" => (IMAGE_GIF, 0),
+        "image/jpeg" => (IMAGE_JPEG, 0),
+        _ => (IMAGE_JPEG, 1),
     };
     let segments: Vec<Vec<u8>> = data.chunks(SEGMENT).map(segment_record).collect();
     let mut header = image_header(kind, 0, 0, data.len(), segments.len());
@@ -994,6 +996,15 @@ fn stored_id(text: &str, digits: usize) -> Option<Vec<u8>> {
         .map(|i| half(&text[16 * i..16 * (i + 1)]))
         .collect();
     halves.map(|h| h.concat())
+}
+
+/// The MIME type of a GIF, JPEG or PNG picture.
+pub(crate) fn picture_name(data: &[u8]) -> Option<&'static str> {
+    picture_kind(data).map(|(kind, ..)| match kind {
+        IMAGE_GIF => "image/gif",
+        IMAGE_JPEG => "image/jpeg",
+        _ => "image/png",
+    })
 }
 
 /// Type as declared in the header, width and height.

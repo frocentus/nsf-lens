@@ -351,6 +351,7 @@ mod tests {
             kind: FieldKind::Object,
             summary: None,
             values: vec![value],
+            files: Vec::new(),
         };
         let names = db.bucket_descriptor_block().unwrap().unwrap().unk_names;
         let name = names.iter().position(|n| n == "TextE").unwrap() as u16;

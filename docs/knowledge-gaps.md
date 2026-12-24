@@ -127,7 +127,8 @@ These functions are missing. What the existing ones refuse is listed under
   stops are treated as left ones.
 - Show old Notes bitmaps with 16 bits per pixel, and drawings (Windows metafiles and others) without a bitmap. No such bitmap
   was found, and Notes does not export one that was made as a test.
-- Write MIME contents, and frames, pictures and colored lines of tables in rich text.
+- Write frames, pictures and colored lines of tables in rich text.
+- Write header fields of mails (sender, recipients, subject), and MIME messages with forwarded or signed messages in them.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.
