@@ -181,6 +181,9 @@ Further checks:
   up to three tables inside of each other, the DXL export is the same as for the tables that the DXL import of Notes creates.
   The records differ only in the edges of the cells. Notes can add text to these fields and to
   eight tables inside of each other; `nfixup` and `ncompact` report nothing.
+- **Borders and gradients:** for eleven tables, without lines, with lines of up to 10 pixels, different ones on each side and
+  gradients in both directions, the DXL export is the same as for the tables that the DXL import of Notes creates, also for
+  merged cells and inner tables. `nfixup` and `ncompact` report nothing.
 - **Color numbers:** the pages show all 256 numbers in the color that the DXL export of Notes gives.
 - **Colors and sections:** the records are the ones that the DXL import of Notes writes. In the DXL export, colors, marked
   text, cells, titles and contents are as written, also sections inside of each other, in cells and around a table, and
@@ -374,10 +377,13 @@ The client checks more than the programming interface. A person looked at these 
 | icon with a field for each of the 16 colors | position, transparent corners and all colors are correct |
 | tables with cells merged over columns, rows and a block of both, with colors, also in inner tables and in a section | each one is shown as one cell with its color, with the text at the top left |
 | tables inside of tables, up to eight, with colors and in a section | everything is correct |
+| tables without borders and with borders of 1, 3 and 10 pixels, also inside of a table | everything is correct |
+| borders of 1 to 4 pixels around single cells and a merged one, lines only below the rows | everything is correct, also the lines that only one of two neighbors was given |
+| gradients downwards and to the right, also in a merged cell and an inner table | everything is correct |
 
 ## Robustness
 
-- 297 tests pass, `clippy` has no warnings.
+- 299 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

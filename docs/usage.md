@@ -373,12 +373,14 @@ This replaces the rich text field `Body`, or adds it if the document does not ha
 | `picture=<file>` | GIF, JPEG or PNG picture |
 | `picture=<width>x<height>\|<file>` | the same, shown in this size in pixels |
 | `table=a\|b;c\|d` | table with borders; `;` separates rows, `\|` cells |
+| `plain=a\|b;c\|d` | the same without borders |
 | `merged=a\|<;^\|d` | the same with merged cells: `<` belongs to the cell to its left, `^` to the one above |
 
-The library (`RichTextPart`) can do more: links to documents in other databases, a description for a picture, widths of the
-columns, colored cells, and formatted text, links, pictures, sections and other tables in the cells, up to 8 tables inside
-of each other. Sections can contain everything, also tables and other sections, and be open at first. A table is as wide
-as the window, or as the cell that it is in.
+The library (`RichTextPart`) can do more: links to documents in other databases, a description for a picture, widths of
+the columns, borders from 0 to 10 pixels for each side of a cell (the wider one applies between two cells), colors and
+gradients, and formatted text, links, pictures, sections and other tables in the cells, up to 8 tables inside of each
+other. Sections can contain everything, also tables and other sections, and be open at first. A table is as wide as the
+window, or as the cell that it is in.
 
 ### Attach files
 
@@ -493,8 +495,8 @@ The writer refuses with an error message what it cannot handle safely.
 | Documents per database | tested up to 12,210 |
 
 - **Signed and encrypted contents** cannot be changed.
-- **Rich text** is always replaced as a whole, including images and links. Tables without borders,
-  gradients and buttons cannot be written, nor can MIME contents.
+- **Rich text** is always replaced as a whole, including images and links. Buttons, MIME contents
+  and the frame around a table cannot be written.
 - **Links** have an address of at most 2,000 bytes and a text of one line. **Tables** have at most 255 rows and 64 columns.
 - **Field names** must not start with `$` and can have at most 250 characters. New names can only contain
   Western European characters.

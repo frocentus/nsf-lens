@@ -10,6 +10,7 @@
 //! - `picture=<file>`: a GIF, JPEG or PNG file. `picture=<width>x<height>|<file>`
 //!   shows it in this size, in pixels.
 //! - `table=a|b;c|d`: a table; `;` separates rows and `|` cells.
+//! - `plain=a|b;c|d`: a table without borders.
 //! - `merged=a|<;^|d`: a table with merged cells. A cell with only `<` belongs to
 //!   the one to its left, a cell with only `^` to the one above.
 //!
@@ -19,8 +20,8 @@
 use std::io::Write as _;
 
 use nsf_writer::{
-    add_field, set_field, FieldValue, Link, LinkTarget, MergedCells, Picture, RichTextPart,
-    Section, Table, TextRun, TextStyle,
+    add_field, set_field, Borders, FieldValue, Link, LinkTarget, MergedCells, Picture,
+    RichTextPart, Section, Table, TableBorders, TextRun, TextStyle,
 };
 
 /// A part with everything that has to be read or looked up for it.
@@ -31,7 +32,11 @@ enum Part {
     Url(String, String),
     Document(String, String),
     Picture(Vec<u8>, Option<(u16, u16)>),
-    Table(Vec<Vec<Vec<RichTextPart<'static>>>>, Vec<MergedCells>),
+    Table(
+        Vec<Vec<Vec<RichTextPart<'static>>>>,
+        Vec<MergedCells>,
+        Borders,
+    ),
 }
 
 /// The merged cells of a table, whose marks `<` and `^` are removed.
@@ -112,7 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             }
             ("picture", None) => Part::Picture(std::fs::read(value)?, None),
-            ("table" | "merged", _) => {
+            ("table" | "plain" | "merged", _) => {
                 // The program ends right after using the texts.
                 let value: &'static str = Box::leak(value.to_owned().into_boxed_str());
                 let rows = value.split(';').map(|row| row.split('|').collect());
@@ -122,7 +127,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => Vec::new(),
                 };
                 let cells = |row: Vec<&'static str>| row.iter().map(|&c| vec![c.into()]).collect();
-                Part::Table(rows.into_iter().map(cells).collect(), merged)
+                let borders = match kind {
+                    "plain" => Borders::NONE,
+                    _ => Borders::SINGLE,
+                };
+                Part::Table(rows.into_iter().map(cells).collect(), merged, borders)
             }
             _ => return Err(format!("unknown part {part}").into()),
         });
@@ -131,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rows: Vec<Vec<Vec<&[RichTextPart]>>> = read
         .iter()
         .map(|part| match part {
-            Part::Table(rows, _) => rows
+            Part::Table(rows, ..) => rows
                 .iter()
                 .map(|row| row.iter().map(Vec::as_slice).collect())
                 .collect(),
@@ -177,9 +186,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 size: *size,
                 description: "",
             }),
-            Part::Table(_, merged) => RichTextPart::Table(Table {
+            Part::Table(_, merged, borders) => RichTextPart::Table(Table {
                 rows,
                 merged,
+                borders: TableBorders::All(*borders),
                 ..Table::default()
             }),
         })

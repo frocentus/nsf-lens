@@ -52,6 +52,8 @@ const COLOR: [u8; 2] = [0xD2, 8];
 const CELL_COLOR: [u8; 2] = [0xD3, 8];
 /// In a color: it is given, or left to the system.
 const COLOR_GIVEN: u16 = 1;
+/// A second color follows.
+const COLOR_GRADIENT: u16 = 0x10;
 const COLOR_DEFAULT: u16 = 9;
 /// Longest address of a link, in bytes.
 const MAX_ADDRESS: usize = 2000;
@@ -75,6 +77,11 @@ const INNER_TABLE: [[u8; 2]; 3] = [[0xCF, 14], [0xD0, 18], [0xD1, 6]];
 /// In a cell that another one covers, which goes on to the right or below.
 const COVERED_RIGHT: u8 = 4;
 const COVERED_BELOW: u8 = 8;
+const CELL_COLORED: u8 = 1;
+const CELL_GRADIENT: u8 = 0x10;
+const CELL_GRADIENT_RIGHT: u8 = 0x40;
+/// Widest line around a cell in pixels.
+const MAX_BORDER: u8 = 10;
 /// Tables inside of each other. Seven were seen in templates of Notes.
 const MAX_TABLES: usize = 8;
 /// Limits of Notes.
@@ -202,9 +209,84 @@ pub struct Table<'a> {
     pub rows: &'a [&'a [&'a [RichTextPart<'a>]]],
     /// The background of each cell as red, green and blue, in rows like the
     /// cells. Empty if no cell has one.
-    pub colors: &'a [&'a [Option<[u8; 3]>]],
+    pub colors: &'a [&'a [Option<CellColor>]],
     /// Cells that are merged into one.
     pub merged: &'a [MergedCells],
+    /// Single lines around all cells if not given.
+    pub borders: TableBorders<'a>,
+}
+
+/// The background of a cell, as red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellColor {
+    Solid([u8; 3]),
+    /// Changes evenly from one color to the other.
+    Gradient {
+        from: [u8; 3],
+        to: [u8; 3],
+        direction: GradientDirection,
+    },
+}
+
+/// Where a gradient goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GradientDirection {
+    /// From top to bottom.
+    Down,
+    /// From left to right.
+    Right,
+}
+
+impl From<[u8; 3]> for CellColor {
+    fn from(color: [u8; 3]) -> Self {
+        Self::Solid(color)
+    }
+}
+
+/// How wide the lines around a cell are, in pixels from 0 (no line) to 10.
+/// Neighbors share the line between them: the wider one of both applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Borders {
+    pub left: u8,
+    pub right: u8,
+    pub top: u8,
+    pub bottom: u8,
+}
+
+impl Borders {
+    pub const NONE: Self = Self::all(0);
+    pub const SINGLE: Self = Self::all(1);
+
+    /// The same width on all sides.
+    #[must_use]
+    pub const fn all(width: u8) -> Self {
+        Self {
+            left: width,
+            right: width,
+            top: width,
+            bottom: width,
+        }
+    }
+
+    fn sides(self) -> [u8; 4] {
+        [self.left, self.right, self.top, self.bottom]
+    }
+}
+
+/// The lines of a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableBorders<'a> {
+    /// The same for all cells.
+    All(Borders),
+    /// For each cell, in the order of the rows. Merged cells have those of the
+    /// first one.
+    Cells(&'a [&'a [Borders]]),
+}
+
+impl Default for TableBorders<'_> {
+    fn default() -> Self {
+        Self::All(Borders::SINGLE)
+    }
 }
 
 /// A rectangle of cells in a table that are one cell. Contents and color are
@@ -595,6 +677,7 @@ impl Records<'_> {
             return Err(refuse(self.field, detail));
         }
         self.check_merged(table, rows, columns)?;
+        let lines = self.lines(table, rows, columns)?;
         let equal = vec![1; columns];
         let widths = match table.widths {
             [] => &equal[..],
@@ -685,15 +768,33 @@ impl Records<'_> {
                     record.extend(value.to_le_bytes());
                 }
                 let color = colors.get(first.0).and_then(|row| row[first.1]);
-                let number = color.map_or(0, nearest_color);
-                let mut flags = 2 | u8::from(color.is_some());
+                let (number, colored) = match color {
+                    None => (0, 0),
+                    Some(CellColor::Solid(color)) => (nearest_color(color), CELL_COLORED),
+                    Some(CellColor::Gradient {
+                        from, direction, ..
+                    }) => {
+                        let direction = match direction {
+                            GradientDirection::Down => 0,
+                            GradientDirection::Right => CELL_GRADIENT_RIGHT,
+                        };
+                        (
+                            nearest_color(from),
+                            CELL_COLORED | CELL_GRADIENT | direction,
+                        )
+                    }
+                };
+                let mut flags = 2 | colored;
                 if goes_below {
                     flags |= COVERED_BELOW;
                 } else if goes_right {
                     flags |= COVERED_RIGHT;
                 }
-                // Single lines on all sides.
-                record.extend([0x55, flags, 0x11, 0x11]);
+                let sides = lines[first.0 * columns + first.1];
+                // Older versions know no lines wider than two pixels.
+                let old = (0..4).map(|i| sides[i].min(2) << (2 * i)).sum();
+                let [left_right, top_bottom] = [0, 2].map(|i| sides[i] | sides[i + 1] << 4);
+                record.extend([old, flags, left_right, top_bottom]);
                 let (high, broad) = shown.map_or((1, 1), |m| (m.rows, m.columns));
                 record.extend([high as u8, broad as u8, number, 0]);
                 // A table in the cell goes up to its right edge.
@@ -724,7 +825,7 @@ impl Records<'_> {
                 // The last paragraph has text, if only an empty one.
                 self.fill_paragraph();
                 if let Some(color) = color {
-                    self.push(&[&color_record(CELL_COLOR, COLOR_GIVEN, color)]);
+                    self.push(&[&cell_color_record(color)]);
                 }
             }
         }
@@ -741,6 +842,56 @@ impl Records<'_> {
         if last.ends_with(&style_reference(self.style)) {
             self.push(&[&no_text()]);
         }
+    }
+
+    /// The widths of the lines on the left, right, top and bottom of each cell,
+    /// for merged cells at the first one. Like in Notes, both cells next to a
+    /// line get its width: the client does not show a line that only the left
+    /// or upper cell has.
+    fn lines(&self, table: &Table<'_>, rows: usize, columns: usize) -> Result<Vec<[u8; 4]>> {
+        const LEFT: usize = 0;
+        const RIGHT: usize = 1;
+        const TOP: usize = 2;
+        const BOTTOM: usize = 3;
+        let given = match table.borders {
+            TableBorders::All(borders) => vec![borders.sides(); rows * columns],
+            TableBorders::Cells(cells) => {
+                if cells.len() != rows || cells.iter().any(|row| row.len() != columns) {
+                    let detail = "a table needs an entry for the borders of each cell";
+                    return Err(refuse(self.field, detail));
+                }
+                let cells = cells.iter().flat_map(|row| row.iter());
+                cells.map(|borders| borders.sides()).collect()
+            }
+        };
+        if given.iter().flatten().any(|&width| width > MAX_BORDER) {
+            return Err(refuse(self.field, "a border has at most 10 pixels"));
+        }
+        let mut first: Vec<usize> = (0..rows * columns).collect();
+        for m in table.merged {
+            for r in m.row..m.row + m.rows {
+                for c in m.column..m.column + m.columns {
+                    first[r * columns + c] = m.row * columns + m.column;
+                }
+            }
+        }
+        let mut lines = given.clone();
+        let mut share = |(a, side): (usize, usize), (b, other): (usize, usize)| {
+            if a != b {
+                let width = given[a][side].max(given[b][other]);
+                lines[a][side] = lines[a][side].max(width);
+                lines[b][other] = lines[b][other].max(width);
+            }
+        };
+        for (cell, &here) in first.iter().enumerate() {
+            if (cell + 1) % columns != 0 {
+                share((here, RIGHT), (first[cell + 1], LEFT));
+            }
+            if let Some(&below) = first.get(cell + columns) {
+                share((here, BOTTOM), (below, TOP));
+            }
+        }
+        Ok(lines)
     }
 
     fn check_merged(&self, table: &Table<'_>, rows: usize, columns: usize) -> Result<()> {
@@ -790,6 +941,18 @@ fn text_record(font: [u8; 4], text: &[u8]) -> Vec<u8> {
 /// The empty text that Notes puts around pictures and links.
 fn no_text() -> Vec<u8> {
     text_record([1, 0, 0, TextStyle::default().size], &[])
+}
+
+fn cell_color_record(color: CellColor) -> Vec<u8> {
+    match color {
+        CellColor::Solid(color) => color_record(CELL_COLOR, COLOR_GIVEN, color),
+        CellColor::Gradient { from, to, .. } => {
+            let mut record = color_record(CELL_COLOR, COLOR_GIVEN | COLOR_GRADIENT, from);
+            record.extend(&color_record(CELL_COLOR, COLOR_GIVEN, to)[2..]);
+            record[1] = record.len() as u8;
+            record
+        }
+    }
 }
 
 fn color_record(signature: [u8; 2], flags: u16, [red, green, blue]: [u8; 3]) -> Vec<u8> {
@@ -1260,7 +1423,7 @@ mod tests {
             colors,
             ..Table::default()
         };
-        let colors = [&[orange, None][..]];
+        let colors = [&[orange.map(CellColor::Solid), None][..]];
         let bytes = encode(RichTextPart::Table(table(&colors)));
         let records = nsf_core::walk_cd(&bytes).records;
         let bodies = |signature| {
@@ -1270,7 +1433,10 @@ mod tests {
         assert!(bodies(0xA4)[0].ends_with("5503111101017200"));
         assert!(bodies(0xA4)[1].ends_with("5502111101010000"));
         assert_eq!(bodies(0xD3), ["0100ff800000"]);
-        for wrong in [&[&[orange][..]][..], &[&[None, None], &[None, None]]] {
+        for wrong in [
+            &[&[orange.map(CellColor::Solid)][..]][..],
+            &[&[None, None], &[None, None]],
+        ] {
             let table = [RichTextPart::Table(table(wrong))];
             assert!(encode_rich_text("Body", &table).is_err());
         }
@@ -1412,12 +1578,105 @@ mod tests {
         // All the cells have the color of the first one.
         let table = Table {
             rows: &[&[&a, &[]]],
-            colors: &[&[Some([255, 128, 0]), None]],
+            colors: &[&[Some([255, 128, 0].into()), None]],
             merged: &[merged(0, 0, 1, 2)],
             ..Table::default()
         };
         let items = encode_rich_text("Body", &[RichTextPart::Table(table)]).unwrap();
         assert_eq!(records(&items[0], 0xD3), ["0100ff800000"; 2]);
+    }
+
+    #[test]
+    fn borders_and_gradients_are_the_ones_notes_writes() {
+        fn encode(colors: &[&[Option<CellColor>]], borders: TableBorders<'_>) -> Result<Vec<u8>> {
+            let table = Table {
+                rows: &[&[&["a".into()], &["b".into()]]],
+                colors,
+                borders,
+                ..Table::default()
+            };
+            Ok(encode_rich_text("Body", &[RichTextPart::Table(table)])?.remove(0))
+        }
+        // Borders, flags, borders again.
+        let looks = |bytes: &[u8]| -> Vec<String> {
+            let cells = records(bytes, 0xA4);
+            cells.iter().map(|c| c[16..24].to_owned()).collect()
+        };
+        let all = |width| encode(&[], TableBorders::All(Borders::all(width)));
+        assert_eq!(looks(&all(0).unwrap()), ["00020000"; 2]);
+        assert_eq!(looks(&all(1).unwrap()), ["55021111"; 2]);
+        assert_eq!(looks(&all(3).unwrap()), ["aa023333"; 2]);
+        assert_eq!(looks(&all(10).unwrap()), ["aa02aaaa"; 2]);
+        assert!(all(11).is_err());
+        let sides = Borders {
+            left: 4,
+            right: 2,
+            top: 1,
+            bottom: 3,
+        };
+        let below = Borders {
+            bottom: 1,
+            ..Borders::NONE
+        };
+        let cells = [&[sides, below][..]];
+        let bytes = encode(&[], TableBorders::Cells(&cells)).unwrap();
+        // The line between them has the two pixels of the first one.
+        assert_eq!(looks(&bytes), ["9a022431", "42020210"]);
+        for bad in [&[][..], &[&[sides][..]], &[cells[0], cells[0]]] {
+            assert!(encode(&[], TableBorders::Cells(bad)).is_err());
+        }
+
+        let gradient = |direction| CellColor::Gradient {
+            from: [255, 128, 0],
+            to: [0, 128, 255],
+            direction,
+        };
+        let [down, right] = [GradientDirection::Down, GradientDirection::Right].map(gradient);
+        let colors = [&[Some(down), Some(right)][..]];
+        let bytes = encode(&colors, TableBorders::default()).unwrap();
+        assert_eq!(looks(&bytes), ["55131111", "55531111"]);
+        assert_eq!(records(&bytes, 0xD3), ["1100ff80000001000080ff00"; 2]);
+        let read = parse_rich_text("Body", &[&bytes]);
+        assert_eq!((read.unread_bytes, read.text.as_str()), (0, "a\tb\n"));
+    }
+
+    #[test]
+    fn neighbors_share_the_wider_line() {
+        let empty: &[RichTextPart] = &[];
+        let row = [empty; 2];
+        let left = |left| Borders {
+            left,
+            ..Borders::NONE
+        };
+        let below = Borders {
+            bottom: 3,
+            ..Borders::NONE
+        };
+        // The first column is one cell; to its right, only the lower cell has
+        // a line on the left, and the upper one a line below.
+        let table = Table {
+            rows: &[&row, &row],
+            borders: TableBorders::Cells(&[&[left(1), below], &[left(9), left(2)]]),
+            merged: &[MergedCells {
+                row: 0,
+                column: 0,
+                rows: 2,
+                columns: 1,
+            }],
+            ..Table::default()
+        };
+        let items = encode_rich_text("Body", &[RichTextPart::Table(table)]).unwrap();
+        let cells = records(&items[0], 0xA4);
+        // Left, right, top, bottom.
+        let sides = |cell: &String| -> Vec<u8> {
+            let digits = [21, 20, 23, 22].map(|i| cell.as_bytes()[i] - b'0');
+            digits.to_vec()
+        };
+        let sides: Vec<_> = cells.iter().map(sides).collect();
+        assert_eq!(sides[0], [1, 2, 0, 0]);
+        assert_eq!(sides[1], [0, 0, 0, 3]);
+        assert_eq!(sides[2], [1, 2, 0, 0]);
+        assert_eq!(sides[3], [2, 0, 3, 0]);
     }
 
     #[test]

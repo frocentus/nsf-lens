@@ -1001,15 +1001,18 @@ paragraph follows.
   the right edge. All cells of a column share it. An empty cell has an empty text.
 - Flags of a cell, the second `u8` after the share: 1 = has a color, 2 = 4 bits per side for the borders, 4 and 8 = covered
   by a merged cell, `0x10` = gradient from top to bottom, with `0x40` from left to right, `0x20` = contents in the middle,
-  `0x80` = at the bottom. The borders are in the order left, right,
-  top, bottom.
+  `0x80` = at the bottom.
+- The borders are in the order left, right, top, bottom, the left one in the lowest bits. They are widths in pixels up to
+  10, 0 for no line; the 2 bits have at most 2. Of the lines between two cells, 99% have the same width in both cells in the
+  local databases. The client does not show a line that only the left or the upper cell has.
 - The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns, and
   its left edge is the one of the first column that it covers. The covered cells stay in the table with an empty text: those
   in the last row have the flag 4, those above it the flag 8. The client only shows them as one cell if the space between
   cells in `A3 0E` is large enough: 40 and 60 twips work, as in the tables of Notes; with 20 and 20 all cells of the grid
   appear, with the contents in the last one.
-- The exact color of a cell, `D3 08`, follows its contents and is structured like `D2 08`. `FB FF` has the color of the
-  borders at offset 28 of its contents, which applies with the flag `0x20`.
+- The exact color of a cell, `D3 08`, follows its contents and is structured like `D2 08`, for a gradient with both colors
+  in one record, `D3 0E`. `FB FF` has the color of the borders at offset 28 of its contents, which applies with the flag
+  `0x20`.
 - Colors of the whole table: the flags of `A3 0E` tell which cells have the first of the two colors in `FB FF` (3 bytes at
   offset 20 and 24): `0x6F80` all, `0x0800` every second row, `0x0400` every second column (both from the second one on),
   `0x0080` left column and top row, `0x0200` left column, `0x2000` right column and top row, `0x4000` right column,
