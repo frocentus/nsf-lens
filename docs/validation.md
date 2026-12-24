@@ -77,6 +77,8 @@ The databases are not part of the repository. This page only contains counts.
   without such formulas are the same as before.
 - 182 formulas with `@Error` or an impossible calculation were compared with the computed text that Notes shows, and 66 as
   columns of a view: 178 and all 66 agree.
+- The colors that the design of a table gives to its cells are the same as in the HTML of Notes, in 34 tables made for it
+  with all 9 designs and merged cells. Gradients, frames and shadows were compared with the DXL of Notes.
 - 121 old Notes bitmaps with 1.29 million pixels, 112 from 23 databases and 9 made for it, have the same colors in the
   HTML pages as in the GIF pictures that Notes exports. 30 more with 10 × 2 pixels were not compared, because the GIF
   files of Notes could not be read.
@@ -305,7 +307,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 238 tests pass, `clippy` has no warnings.
+- 242 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

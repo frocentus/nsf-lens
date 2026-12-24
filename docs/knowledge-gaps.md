@@ -102,7 +102,8 @@ These functions are missing. What the existing ones refuse is listed under
   that it does not support.
 - In columns, functions about the place of a row, such as `@DocNumber` and `@DocChildren`, have the code that Notes stores
   ([format](format-notes.md#rows-of-a-view)). It is not replaced by the number when rows are printed.
-- Show tab stops, gradients and shadows in the HTML pages.
+- Show right, centered and decimal tab stops, the borders of sections and the 3D shading of lines in the HTML pages. All tab
+  stops are treated as left ones.
 - Show old Notes bitmaps with 16 bits per pixel, and drawings (Windows metafiles and others) without a bitmap. No such bitmap
   was found, and Notes does not export one that was made as a test.
 - Write colors, sections, merged cells and nested tables in rich text; write MIME contents.

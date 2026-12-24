@@ -727,10 +727,11 @@ day afterwards. Notes reads a constant from left to right:
 - Notes writes records of at most 16,128 bytes and items of up to 30,908 bytes. The items have the flags
   `000B` and are numbered in the last but one byte of the descriptor.
 - `CDPARAGRAPH` (`0x81`) starts a paragraph.
-- Paragraph style `82 FF`: `u16` number, alignment, line spacing, space before and after, left margin, right margin
-  (0 = edge of the window), margin of the first line, number of tab stops; 20 `u16` tab stops; `u16` flags, `u32` kinds of
-  the tab stops, `u16` further flags. `83 04` with the number applies the style from here on; number 0 needs no definition.
-  Lengths are in twips (1/1440 inch). [Details](#paragraphs-and-lists).
+- Paragraph style `82 FF`: `u16` number, alignment, line spacing, space before and after, left margin, right margin (0 =
+  edge of the window), margin of the first line, number of tab stops; 20 `u16` tab stops; `u16` flags, `u32` kinds of the
+  tab stops (2 bits each: 0 left, 1 right, 2 decimal, 3 centered), `u16` further flags. Tab stops count from the same edge
+  as the margins; decimal ones can be negative. `83 04` with the number applies the style from here on; number 0 needs no
+  definition. Lengths are in twips (1/1440 inch). [Details](#paragraphs-and-lists).
 - Tables: `0xA3` begin, `0xA4` cell, `0xA5` end; [details](#tables).
 - Images: header `0x7D` (`u16` type, width, height; `u32` size, number of segments), segments `0x7C` (`u16`
   data size, `u16` segment size, data). Size and number of segments can both be zero although segments follow.
@@ -745,7 +746,10 @@ day afterwards. Notes reads a constant from left to right:
 - Colors by number: 0 black, 1 white, 2 red, 3 green, 4 blue, 5 magenta, 6 yellow, 7 cyan, 8 to 13 the same from red on but
   dark, 14 gray, 15 light gray.
 - Exact color: `D2 08` after the text it belongs to: `u16` flags, red, green, blue, 0. Flags: 1 = color given, 4 = none,
-  8 = color of the system; `0x8000`, `0x4000` and `0x2000` mark the text in yellow, pink or blue.
+  8 = color of the system; `0x8000`, `0x4000` and `0x2000` mark the text in yellow, pink or blue. With `0x10`, a second
+  color with the same structure follows, for a gradient.
+- Shadow: `C3 FF` in front of the text it belongs to, 4 bytes like the font of a text, with these bits in the attributes:
+  `0x80` shadow, `0x90` embossed, `0xA0` engraved.
 
 ### Paragraphs and lists
 
@@ -845,11 +849,21 @@ paragraph follows.
 - The contents of a cell start with `81 02` and a paragraph style whose margins lie 15 twips inside the left and 20 inside
   the right edge. All cells of a column share it. An empty cell has an empty text.
 - Flags of a cell, the second `u8` after the share: 1 = has a color, 2 = 4 bits per side for the borders, 4 and 8 = covered
-  by a merged cell, `0x20` = contents in the middle, `0x80` = at the bottom. The borders are in the order left, right,
+  by a merged cell, `0x10` = gradient from top to bottom, with `0x40` from left to right, `0x20` = contents in the middle,
+  `0x80` = at the bottom. The borders are in the order left, right,
   top, bottom.
 - The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns.
 - The exact color of a cell, `D3 08`, follows its contents and is structured like `D2 08`. `FB FF` has the color of the
   borders at offset 28 of its contents, which applies with the flag `0x20`.
+- Colors of the whole table: the flags of `A3 0E` tell which cells have the first of the two colors in `FB FF` (3 bytes at
+  offset 20 and 24): `0x6F80` all, `0x0800` every second row, `0x0400` every second column (both from the second one on),
+  `0x0080` left column and top row, `0x0200` left column, `0x2000` right column and top row, `0x4000` right column,
+  `0x0100` top row. The others have the second color. A color of the cell itself comes first. For merged cells, the last
+  row and column that they cover count.
+- Frame around a table: `FC FF` between `FB FF` and `A3 0E`, enclosed by `DD` and `DE`. `u32` 0, `u16` style (0 none, 1
+  solid, 2 double, 3 inset, 4 outset, 5 ridge, 6 groove, 7 dotted, 8 dashed), `u16` width for each side, `u32` 0, `u16` 1
+  for a shadow, `u16` width of the shadow, `u16` inner and `u16` outer distance for each side, color (6 bytes). All sizes
+  are in pixels.
 - Label of a row, or of a tab: `E3 FF`, 128 bytes with the text.
 - A table inside of a table has the records `CF`, `D0` and `D1` instead of `A3`, `A4` and `A5`.
 

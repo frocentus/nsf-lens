@@ -23,9 +23,13 @@ const STYLE_DEFINITION: u16 = 0xFF82;
 const STYLE_FORMULA: u16 = 0xFFBB;
 const TEXT: u16 = 0xFF85;
 const FONT_TABLE: u16 = 0xFF8B;
+/// A shadow for the text that follows.
+const TEXT_EFFECT: u16 = 0xFFC3;
 const COLOR: u16 = 0xD2;
 const CELL_COLOR: u16 = 0xD3;
 const TABLE_PREFIX: u16 = 0xFFFB;
+const BORDER: u16 = 0xFFFC;
+const PROPERTY_END: u16 = 0xDE;
 const ROW_LABEL: u16 = 0xFFE3;
 const RULE: u16 = 0xFFC9;
 const ANCHOR: u16 = 0xFFCB;
@@ -55,6 +59,8 @@ const ALT_TEXT: u16 = 0xFFCA;
 /// Notes measures in 1/1440 inch; a point is 1/72 inch, a pixel 1/96.
 const TWIPS_PER_POINT: f32 = 20.0;
 const TWIPS_PER_PIXEL: f32 = 15.0;
+/// What Notes takes if the width of a shadow is not given.
+const TABLE_SHADOW: u16 = 12;
 /// The left margin that stands for no indentation.
 const PAGE_LEFT: u16 = 1440;
 /// Smaller distances are only the space between border and text of a cell.
@@ -73,7 +79,7 @@ const COLORS: [&str; 16] = [
 /// The style sheet that goes with the output of [`crate::Database::rich_text_html`].
 pub const RICH_TEXT_CSS: &str = "\
 .rt{font:10pt Helvetica,Arial,sans-serif;color:#000}\
-.rt div,.rt li{white-space:pre-wrap;min-height:1.2em}\
+.rt div,.rt li{white-space:pre-wrap;min-height:1.2em;tab-size:36pt}\
 .rt .nowrap{white-space:pre}\
 .rt ul,.rt ol{margin:0;padding-left:1.5em}\
 .rt table{border-collapse:collapse;border-color:#000}\
@@ -245,6 +251,7 @@ pub(crate) fn render(name: &str, values: &[&[u8]], context: &Context<'_>) -> Ric
         paragraph: None,
         wraps: Vec::new(),
         hotspots: Vec::new(),
+        effect: 0,
         uncalculated: Vec::new(),
     };
     let mut at = 0;
@@ -269,6 +276,8 @@ struct Style {
     after: u16,
     left: u16,
     first_line: u16,
+    /// Positions of the tab stops, from the same edge as the margins.
+    tabs: Vec<u16>,
     flags: u16,
     flags2: u16,
     /// The result of the formula that hides it.
@@ -288,10 +297,30 @@ impl Style {
             after: at(8),
             left: at(10),
             first_line: at(14),
+            // Decimal tabs are negative.
+            tabs: (0..usize::from(at(16)).min(20))
+                .map(|i| (at(18 + 2 * i) as i16).unsigned_abs())
+                .collect(),
             flags: at(58),
             flags2: at(64),
             hidden_by_formula: false,
         }
+    }
+
+    /// Where a tab in a line ends, counted from the left margin, if there are
+    /// enough tab stops.
+    fn tab_stop(&self, first_line: bool, number: usize) -> Option<u16> {
+        // A margin in percent has no fixed value.
+        if self.flags2 & 0x0008 != 0 {
+            return None;
+        }
+        let start = if first_line {
+            self.first_line
+        } else {
+            self.left
+        };
+        let stop = self.tabs.iter().filter(|t| **t > start).nth(number)?;
+        Some(stop.saturating_sub(self.left))
     }
 
     fn list(&self) -> Option<List> {
@@ -393,6 +422,13 @@ struct Table {
     /// The columns have shares of the width of the window.
     fits: bool,
     border_color: Option<String>,
+    /// Properties for the frame and the shadow around it.
+    frame: Vec<String>,
+    /// Which cells have the first of the two colors, and which the second.
+    pattern: u16,
+    colors: [Option<String>; 2],
+    /// The number of columns that the table should have.
+    columns: usize,
     cells: Vec<Cell>,
 }
 
@@ -458,6 +494,9 @@ impl Container {
 struct Paragraph {
     html: String,
     has_content: bool,
+    /// Tabs of the current line, and whether it is not the first one.
+    tabs: usize,
+    next_line: bool,
 }
 
 /// An element around text that can go on over several paragraphs.
@@ -495,6 +534,8 @@ struct Renderer<'a> {
     paragraph: Option<Paragraph>,
     wraps: Vec<Wrap>,
     hotspots: Vec<Hotspot>,
+    /// The attributes of the last text effect until its text comes.
+    effect: u8,
     uncalculated: Vec<String>,
 }
 
@@ -527,9 +568,20 @@ impl Renderer<'_> {
                 if !text.is_empty() {
                     let color = self.color_after(at, 1);
                     let html = self.styled(&text, &body[..4], color);
-                    self.inline(&html);
+                    let shadow = match std::mem::take(&mut self.effect) & 0xB0 {
+                        0x80 => "2px 2px 2px #808080",
+                        0x90 => "-1px -1px #fff,1px 1px #808080",
+                        0xA0 => "-1px -1px #808080,1px 1px #fff",
+                        _ => "",
+                    };
+                    let html = match shadow {
+                        "" => html,
+                        _ => format!("<span style=\"text-shadow:{shadow}\">{html}</span>"),
+                    };
+                    self.text_with_tabs(&html);
                 }
             }
+            TEXT_EFFECT if body.len() >= 2 => self.effect = body[1],
             RULE => self.rule(at),
             ANCHOR if body.len() > 6 => {
                 let name = decode_lmbcs(until_nul(&body[6..]));
@@ -570,7 +622,8 @@ impl Renderer<'_> {
             }
             0xA5 | 0xD1 => self.end_table(),
             CELL_COLOR => {
-                let color = rgb(body);
+                let to_right = self.cell_ref().is_some_and(|c| c.flags & 0x40 != 0);
+                let color = fill(body, if to_right { "to right," } else { "" });
                 if let Some(cell) = self.cell().filter(|_| color.is_some()) {
                     cell.color = color;
                 }
@@ -691,7 +744,53 @@ impl Renderer<'_> {
         self.paragraph = Some(Paragraph {
             html,
             has_content: false,
+            ..Paragraph::default()
         });
+    }
+
+    /// Add text. A tab goes to the next multiple of its size, counted from the
+    /// left margin, so each one gets the position of its stop as the size.
+    fn text_with_tabs(&mut self, html: &str) {
+        if !html.contains('\t') && !html.contains("<br>") {
+            return self.inline(html);
+        }
+        if self.paragraph.is_none() {
+            self.begin_paragraph();
+        }
+        let (mut tabs, mut next_line) = match &self.paragraph {
+            Some(p) => (p.tabs, p.next_line),
+            None => (0, false),
+        };
+        let mut out = String::with_capacity(html.len());
+        for (i, line) in html.split("<br>").enumerate() {
+            if i > 0 {
+                out.push_str("<br>");
+                (tabs, next_line) = (0, true);
+            }
+            for (i, part) in line.split('\t').enumerate() {
+                if i > 0 {
+                    let hanging = self.style.left.saturating_sub(self.style.first_line);
+                    match self.style.tab_stop(!next_line, tabs) {
+                        // To the margin itself, from the left of it.
+                        Some(0) => {
+                            let size = points(i32::from(hanging));
+                            let _ = write!(out, "<span style=\"tab-size:{size}\">\t</span>");
+                        }
+                        Some(stop) => {
+                            let size = points(i32::from(stop));
+                            let _ = write!(out, "<span style=\"tab-size:{size}\">\t</span>");
+                        }
+                        None => out.push('\t'),
+                    }
+                    tabs += 1;
+                }
+                out.push_str(part);
+            }
+        }
+        self.inline(&out);
+        if let Some(paragraph) = &mut self.paragraph {
+            (paragraph.tabs, paragraph.next_line) = (tabs, next_line);
+        }
     }
 
     /// Add content to the paragraph; it begins one if necessary.
@@ -835,7 +934,7 @@ impl Renderer<'_> {
             true => format!("{}%", width.min(100)),
             false => points(i32::from(width)),
         };
-        let color = self.color_after(at, 2).and_then(rgb);
+        let color = self.color_after(at, 2).and_then(|value| fill(value, ""));
         let color = color.unwrap_or_else(|| COLORS[14].to_owned());
         let height = (f32::from(height) / TWIPS_PER_PIXEL).round().max(1.0);
         let css = format!("width:{width};height:{height}px;background:{color};border:0;margin:0");
@@ -1186,8 +1285,13 @@ impl Renderer<'_> {
         }
         self.end_paragraph(false);
         let body = self.records[at].body;
-        let before = at.checked_sub(1).map(|i| self.records[i]);
-        let prefix = before.filter(|r| r.signature == TABLE_PREFIX);
+        // Frame and color can come between the table and what belongs to it.
+        let is_property = |r: &CdRecord| matches!(r.signature, BORDER | COLOR | PROPERTY_END);
+        let before = self.records[..at].iter().rev();
+        let border = before.clone().take_while(|r| is_property(r));
+        let border = border.filter(|r| r.signature == BORDER).last();
+        let prefix = before.clone().find(|r| !is_property(r));
+        let prefix = prefix.filter(|r| r.signature == TABLE_PREFIX);
         let prefix = prefix.map_or(&[][..], |r| r.body);
         let flags = if prefix.len() >= 4 {
             u32_at(prefix, 0)
@@ -1200,6 +1304,13 @@ impl Renderer<'_> {
                 .get(28..34)
                 .filter(|_| flags & 0x20 != 0)
                 .and_then(rgb),
+            frame: frame(border.map_or(&[][..], |r| r.body), flags & 4 != 0),
+            pattern: body.get(10..12).map_or(0, |b| u16_at(b, 0)) & 0x6F80,
+            colors: [20, 24].map(|i| {
+                let color = prefix.get(i..i + 3)?;
+                Some(hex_color(color))
+            }),
+            columns: prefix.get(5).copied().unwrap_or(0).into(),
             cells: Vec::new(),
         };
         self.stack.push(Container::new(Kind::Table(table)));
@@ -1282,6 +1393,24 @@ impl Table {
         !self.cells.is_empty() && self.cells.iter().all(|c| c.hidden)
     }
 
+    /// The color that the pattern of the table gives to a cell.
+    fn color(&self, cell: &Cell) -> Option<&str> {
+        let (left, top) = (cell.column == 0, cell.row == 0);
+        let right = cell.column + 1 == self.columns;
+        let first = match self.pattern {
+            0x6F80 => true,
+            0x0800 => cell.row % 2 == 1,
+            0x0400 => cell.column % 2 == 1,
+            0x0080 => left || top,
+            0x0200 => left,
+            0x2000 => right || top,
+            0x4000 => right,
+            0x0100 => top,
+            _ => return None,
+        };
+        self.colors[usize::from(!first)].as_deref()
+    }
+
     fn render(&self) -> String {
         let columns = self.cells.iter().map(|c| c.column + 1).max().unwrap_or(0);
         let rows = self.cells.iter().map(|c| c.row + 1).max().unwrap_or(0);
@@ -1292,6 +1421,7 @@ impl Table {
         if let Some(color) = &self.border_color {
             css.push(format!("border-color:{color}"));
         }
+        css.extend(self.frame.iter().cloned());
         let hidden = if self.is_hidden() { " hidden" } else { "" };
         let mut out = match css.is_empty() {
             true => format!("<table{hidden}>"),
@@ -1336,7 +1466,8 @@ impl Table {
             });
             for column in 0..columns {
                 if let Some(cell) = shown.get(&(row, column)) {
-                    cell.render(cell.row + 1 - row, cell.column + 1 - column, &mut out);
+                    let (rows, columns) = (cell.row + 1 - row, cell.column + 1 - column);
+                    cell.render(rows, columns, self.color(cell), &mut out);
                 }
             }
             out.push_str("</tr>\n");
@@ -1347,7 +1478,7 @@ impl Table {
 }
 
 impl Cell {
-    fn render(&self, rows: usize, columns: usize, out: &mut String) {
+    fn render(&self, rows: usize, columns: usize, color: Option<&str>, out: &mut String) {
         out.push_str("<td");
         if rows > 1 {
             let _ = write!(out, " rowspan=\"{rows}\"");
@@ -1367,7 +1498,7 @@ impl Cell {
         } else if self.flags & 0x80 != 0 {
             css.push("vertical-align:bottom".to_owned());
         }
-        if let Some(color) = &self.color {
+        if let Some(color) = self.color.as_deref().or(color) {
             css.push(format!("background:{color}"));
         }
         if !css.is_empty() {
@@ -1388,7 +1519,60 @@ fn rgb(value: &[u8]) -> Option<String> {
     let value = value.get(..5)?;
     let flags = u16_at(value, 0);
     let exact = flags & 0x0001 != 0 && flags & 0x000C == 0;
-    exact.then(|| format!("#{:02x}{:02x}{:02x}", value[2], value[3], value[4]))
+    exact.then(|| hex_color(&value[2..5]))
+}
+
+fn hex_color(rgb: &[u8]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
+/// The color in a color record, or its gradient if it has a second color.
+fn fill(value: &[u8], direction: &str) -> Option<String> {
+    let first = rgb(value)?;
+    let second = match u16_at(value, 0) & 0x0010 != 0 {
+        true => value.get(6..).and_then(rgb),
+        false => None,
+    };
+    Some(match second {
+        Some(second) => format!("linear-gradient({direction}{first},{second})"),
+        None => first,
+    })
+}
+
+/// The frame and the shadow around a table, as properties.
+fn frame(border: &[u8], shadow: bool) -> Vec<String> {
+    let word = |i: usize| border.get(i..i + 2).map_or(0, |b| u16_at(b, 0));
+    let mut css = Vec::new();
+    let styles = [
+        "solid", "double", "inset", "outset", "ridge", "groove", "dotted", "dashed",
+    ];
+    let style = usize::from(word(4)).checked_sub(1);
+    let (width, inside, outside) = (word(6), word(22), word(30));
+    let mut distance = 0;
+    if let Some(style) = style.and_then(|s| styles.get(s)).filter(|_| width > 0) {
+        let color = border.get(38..).and_then(rgb);
+        let color = color.unwrap_or_else(|| COLORS[0].to_owned());
+        css.push(format!("outline:{width}px {style} {color}"));
+        css.push(format!("outline-offset:{inside}px"));
+        distance = u32::from(width) + u32::from(inside);
+    }
+    let has_shadow = shadow || word(18) & 1 != 0;
+    let shadow = match word(20) {
+        0 => TABLE_SHADOW,
+        width => width,
+    };
+    let shadow = u32::from(if has_shadow { shadow } else { 0 });
+    if shadow > 0 {
+        css.push(format!(
+            "box-shadow:{shadow}px {shadow}px 0 {distance}px #808080"
+        ));
+    }
+    if !css.is_empty() {
+        let margin = distance + u32::from(outside);
+        let after = margin + shadow;
+        css.push(format!("margin:{margin}px {after}px {after}px {margin}px"));
+    }
+    css
 }
 
 fn points(twips: i32) -> String {
@@ -1951,6 +2135,126 @@ mod tests {
         );
         let drawing = [graphic, long(0x9F, &[0; 20]), plain("x")];
         assert!(html_of(&drawing).contains("[drawing in a format that browsers cannot show]"));
+    }
+
+    const TWO_COLORS: [u8; 12] = [0x11, 0, 255, 128, 0, 0, 1, 0, 0, 128, 255, 0];
+
+    #[test]
+    fn gradients_have_two_colors() {
+        let mut rule = vec![0x0B, 0, 0, 0, 0xE0, 0x10, 0x20, 1];
+        rule.extend([0; 4]);
+        let records = [word(RULE, &rule), byte(0xD2, &TWO_COLORS)];
+        assert!(html(&records).contains("background:linear-gradient(#ff8000,#0080ff);"));
+
+        let table = |flags: u8| {
+            let records = [
+                byte(0xA3, &[0; 12]),
+                cell(0, 0, flags, 1, 1),
+                byte(0xD3, &TWO_COLORS),
+                byte(0xA5, &[0; 4]),
+            ];
+            html(&records)
+        };
+        assert!(table(0x13).contains("background:linear-gradient(#ff8000,#0080ff)"));
+        assert!(table(0x53).contains("background:linear-gradient(to right,#ff8000,#0080ff)"));
+    }
+
+    #[test]
+    fn an_effect_belongs_to_the_next_text() {
+        let effect = |style: u8| word(TEXT_EFFECT, &[1, style, 0, 10]);
+        let page = html(&[
+            effect(0x81),
+            plain("a"),
+            plain("b"),
+            effect(0xA0),
+            plain("c"),
+        ]);
+        assert_eq!(
+            page,
+            "<div><span style=\"text-shadow:2px 2px 2px #808080\">a</span>b\
+             <span style=\"text-shadow:-1px -1px #808080,1px 1px #fff\">c</span></div>"
+        );
+    }
+
+    #[test]
+    fn tabs_go_to_their_stops() {
+        let records = [
+            // Stops at 1.5 and 3 inches, the second one a decimal tab.
+            define(1, &[(16, 2), (18, 2160), (20, (-4320i16) as u16)]),
+            define(2, &[(10, 2160), (14, 1440), (16, 1), (18, 2160)]),
+            paragraph(),
+            style(1),
+            plain("a\tb"),
+            plain("\tc\td\0\te"),
+            paragraph(),
+            style(2),
+            plain("1\tx\0\ty"),
+        ];
+        let tab = |size: &str| format!("<span style=\"tab-size:{size}\">\t</span>");
+        let expected = format!(
+            "<div>a{0}b{1}c\td<br>{0}e</div>\
+             <div style=\"margin-left:36pt;text-indent:-36pt\">1{0}x<br>\ty</div>",
+            tab("36pt"),
+            tab("144pt"),
+        );
+        assert_eq!(html(&records), expected);
+    }
+
+    #[test]
+    fn tables_can_have_colors_and_a_frame() {
+        let table = |pattern: u16, border: &[u8]| {
+            let mut prefix = vec![0; 40];
+            prefix[4..6].copy_from_slice(&[2, 2]);
+            prefix[20..23].copy_from_slice(&[1, 1, 1]);
+            prefix[24..27].copy_from_slice(&[2, 2, 2]);
+            let mut begin = vec![0; 12];
+            begin[10..].copy_from_slice(&pattern.to_le_bytes());
+            let mut records = vec![word(TABLE_PREFIX, &prefix)];
+            if !border.is_empty() {
+                records.push(word(BORDER, border));
+                records.push(byte(0xDE, &[1, 0, 0xFB, 0xFF]));
+            }
+            records.push(byte(0xA3, &begin));
+            for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                records.push(cell(row, column, 2, 1, 1));
+            }
+            records.push(byte(0xA5, &[0; 4]));
+            html(&records)
+        };
+        let colors = |pattern: u16| -> String {
+            let page = table(pattern, &[]);
+            let cells = page.split("<td").skip(1);
+            let color = |c: &str| match (c.contains("#010101"), c.contains("#020202")) {
+                (true, _) => '1',
+                (_, true) => '2',
+                _ => '-',
+            };
+            cells.map(color).collect()
+        };
+        let patterns = [
+            (0, "----"),
+            (0x6F80, "1111"),
+            (0x0800, "2211"),
+            (0x0400, "2121"),
+            (0x0080, "1112"),
+            (0x0200, "1212"),
+            (0x2000, "1121"),
+            (0x4000, "2121"),
+            (0x0100, "1122"),
+        ];
+        for (pattern, expected) in patterns {
+            assert_eq!(colors(pattern), expected, "{pattern:X}");
+        }
+
+        let mut border = vec![0; 54];
+        for (at, value) in [(4, 1), (6, 2), (18, 1), (20, 7), (22, 3), (30, 4)] {
+            border[at] = value;
+        }
+        border[38..43].copy_from_slice(&[1, 0, 255, 128, 0]);
+        assert!(table(0, &border).starts_with(
+            "<table style=\"outline:2px solid #ff8000;outline-offset:3px;\
+             box-shadow:7px 7px 0 5px #808080;margin:9px 16px 16px 9px\">"
+        ));
     }
 
     #[test]
