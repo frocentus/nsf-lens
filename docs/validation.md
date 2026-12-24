@@ -48,6 +48,7 @@ The databases are not part of the repository. This page only contains counts.
 | column values and totals in these rows | 1,761,510 of 1,761,513 |
 | rows of 238 calculated views in 6 databases made for lists in pairs, separate entries, categories and unique keys | 30,688 of 30,688 |
 | column values and totals in these rows | 136,460 of 136,460 |
+| rows of 33 calculated views of documents that are in no folder, in 5 databases | 728 of 728 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
 | results of formulas (`NSFComputeEvaluate`) | 23,190 of 23,361 |
 | date constants in formulas, in German notation, valid and invalid ones | 2,940 of 2,940 |
@@ -301,7 +302,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 232 tests pass, `clippy` has no warnings.
+- 233 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

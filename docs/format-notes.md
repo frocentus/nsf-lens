@@ -492,10 +492,9 @@ parent, slot 2n+2 one by note ID. A tree starts with `EB BB`: at `0x08` its top 
   part is the key.
 
 **Records.** `u16` size, `u16` number of columns, a mask of 24 bits for the columns that are there, their number, then a
-`u16`
-for each of them and for every column from the 25th on. This is the size of the value; the values follow in this order. With
-bit 15 set it is the position of the value in page 1, counted from `0x58`, where a byte with its size comes first. A value
-starts with its type. The columns of the key take precedence over those of the data.
+`u16` for each of them and for every column from the 25th on. This is the size of the value; the values follow in this
+order. With bit 15 set it is the position of the value in page 1, counted from `0x58`, where a byte with its size comes
+first. A value starts with its type. The columns of the key take precedence over those of the data.
 
 **Missing parents.** The rows for them in a partial hierarchy have the empty text `00 05` or nothing in each column. Their
 records have at least 16 columns, or all but the last one if the view has more. In `$REF`, documents that are no response have
@@ -509,8 +508,12 @@ calculates averages and percentages from them when it shows the view, with 0 ins
 The rows follow from the design of the view and the documents. These rules apply to views with `$FormulaClass` `1`.
 
 **Documents.** Views do not show documents in the trash, nor those with bit `0x0040` in the status of the note header, which
-profile documents have. With `l` in `$Flags`, a view shows the documents in the trash instead, and with `a` those that are in
-no folder.
+profile documents have. With `l` in `$Flags`, a view shows the documents in the trash instead.
+
+With `a` in `$Flags`, a view shows the documents that are in no folder. The selection formula does not matter. In a
+hierarchy, or if the formula contains `@AllChildren` or `@AllDescendants`, this is only decided for documents that are no
+responses. The direct responses or all descendants are added, whether they are in a folder or not. The header of a note
+does not tell if it is in a folder; the rows of the folders do.
 
 **Sorting.** `$Collation` describes sorting 0, `$Collation1` and so on the others: `u16` size, `u16` number of entries, `u8`
 flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the columns.
@@ -558,8 +561,7 @@ flags (1: unique keys), `0x44`, then 7 bytes per entry and the names of the colu
   first row. The rows of the categories and the totals use the element of the row.
 
 **Unique keys.** Only one document is shown for each key, the one with the lowest note ID when the index is built. The
-columns of
-sorting 0 are the key for all sortings.
+columns of sorting 0 are the key for all sortings.
 
 **Responses** in a view with a hierarchy are only shown below their parent document. Without it in the view, they are
 missing.

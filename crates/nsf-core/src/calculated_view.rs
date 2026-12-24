@@ -16,8 +16,8 @@ use crate::reader::u16_at;
 use crate::view::{show_totals, view_format, Totals, ViewFormat, MAX_LEVELS};
 use crate::{
     decode_lmbcs, encode_lmbcs, Database, Error, EvaluationError, FieldKind, Formula,
-    FormulaDocument, Function, Locale, NoteDocument, ResolvedNote, Result, Settings, TimeEntry,
-    Timedate, Value, ViewColumn, ViewEntry, ViewRow, ViewTotal, ViewValue,
+    FormulaDocument, Function, Locale, NoteClass, NoteDocument, ResolvedNote, Result, Settings,
+    TimeEntry, Timedate, Value, ViewColumn, ViewEntry, ViewRow, ViewTotal, ViewValue,
 };
 
 const COLLATION_HEADER: usize = 6;
@@ -342,6 +342,8 @@ struct Design {
     title: Vec<String>,
     /// Does it show the documents in the trash instead of the others?
     trash: bool,
+    /// Does it show the documents that are in no folder?
+    unfiled: bool,
     format: ViewFormat,
     selection: Formula,
     /// Design and additional sortings.
@@ -405,6 +407,32 @@ impl<'a> ColumnValues<'a> {
 }
 
 /// Can the note be in a view?
+/// The documents that are not selected themselves, but as responses to those
+/// that are, or as all of their descendants.
+fn responses_of(selected: &[bool], parents: &[Parent], descendants: bool) -> Vec<usize> {
+    let mut children = vec![Vec::new(); parents.len()];
+    for (i, parent) in parents.iter().enumerate() {
+        if let Parent::Known(parent) = parent {
+            children[*parent].push(i);
+        }
+    }
+    let mut known = selected.to_vec();
+    let mut added = Vec::new();
+    let mut open: Vec<usize> = (0..known.len()).filter(|i| known[*i]).collect();
+    while let Some(parent) = open.pop() {
+        for &child in &children[parent] {
+            if std::mem::replace(&mut known[child], true) {
+                continue;
+            }
+            added.push(child);
+            if descendants {
+                open.push(child);
+            }
+        }
+    }
+    added
+}
+
 fn is_visible(note: &ResolvedNote, trash: bool) -> bool {
     note.header.note_class.is_document()
         && !note.header.is_likely_deletion_stub()
@@ -508,9 +536,6 @@ impl Database {
         };
         let text = |name: &str| item(name).map(|t| decode_lmbcs(&t)).unwrap_or_default();
         let flags = text("$Flags");
-        if flags.contains('a') {
-            return Err(unsupported("it shows the documents that are in no folder"));
-        }
         if flags.contains('F') {
             return Err(unsupported(
                 "it is a folder, whose documents are not calculated",
@@ -531,11 +556,43 @@ impl Database {
         Ok(Design {
             title: title.split('|').map(String::from).collect(),
             trash: flags.contains('l'),
+            unfiled: flags.contains('a'),
             format,
             selection: Formula::from_compiled(&selection)?,
             collations: names.map_while(|name| item(&name)).collect(),
             unicode: text("$CollationType").starts_with('@'),
         })
+    }
+
+    /// The note IDs of the documents that are in a folder.
+    fn filed_documents(&self) -> Result<HashSet<u32>> {
+        let bdb = self.bucket_descriptor_block()?;
+        let mut filed = HashSet::new();
+        for note in &self.enumerate_notes()?.notes {
+            if note.header.note_class.0 & NoteClass::VIEW == 0 {
+                continue;
+            }
+            let items = self.note_items(note);
+            let is_flags = |id| {
+                bdb.as_ref()?
+                    .name(id)
+                    .map(|n| n.eq_ignore_ascii_case("$Flags"))
+            };
+            let flags = items.iter().find(|i| is_flags(i.name_id) == Some(true));
+            if !flags.is_some_and(|i| i.data().contains(&b'F')) {
+                continue;
+            }
+            // A folder without an index never had a document.
+            let Some(index) = self.view_index(note)? else {
+                continue;
+            };
+            let document = |row: ViewRow| match row.entry {
+                ViewEntry::Document { note_id, .. } => Some(note_id),
+                _ => None,
+            };
+            filed.extend(index.rows(0)?.into_iter().filter_map(document));
+        }
+        Ok(filed)
     }
 
     fn parents(&self, notes: &[&ResolvedNote]) -> Vec<Parent> {
@@ -558,6 +615,10 @@ impl Database {
         settings: &Settings,
     ) -> Result<Selected> {
         let selection = &design.selection;
+        let filed = match design.unfiled {
+            true => Some(self.filed_documents()?),
+            false => None,
+        };
         let mut columns = ColumnValues::new(&design.format.columns, settings)?;
         let mut visible = Vec::new();
         let mut values = Vec::new();
@@ -570,42 +631,47 @@ impl Database {
             if document.document.is_empty() {
                 continue;
             }
-            let result = selection.evaluate(&document, settings);
-            let result = result.map_err(|e| unsupported(format!("its selection: {e}")))?;
-            let selected = result.value.is_true();
+            let selected = match &filed {
+                // Notes does not use the formula.
+                Some(filed) => !filed.contains(&note.rrv_identifier),
+                None => {
+                    let result = selection.evaluate(&document, settings);
+                    let result = result.map_err(|e| unsupported(format!("its selection: {e}")))?;
+                    result.value.is_true()
+                }
+            };
             values.push(selected.then(|| columns.of(&document)));
             visible.push(note);
         }
 
-        let descendants = selection.calls(ALL_DESCENDANTS);
-        let responses = descendants || selection.calls(ALL_CHILDREN);
+        let calls_descendants = selection.calls(ALL_DESCENDANTS);
+        let calls_responses = calls_descendants || selection.calls(ALL_CHILDREN);
+        let unfiled_hierarchy = filed.is_some() && design.format.hierarchical;
+        let descendants = calls_descendants || unfiled_hierarchy;
+        let responses = calls_responses || unfiled_hierarchy;
         let mut parents = match design.format.hierarchical || responses {
             true => self.parents(&visible),
             false => Vec::new(),
         };
         if responses {
-            let mut children = vec![Vec::new(); visible.len()];
-            for (i, parent) in parents.iter().enumerate() {
-                if let Parent::Known(parent) = parent {
-                    children[*parent].push(i);
+            if filed.is_some() {
+                let orphans = parents.contains(&Parent::Missing);
+                if orphans && design.format.partial && !calls_responses {
+                    let detail = "it shows documents in no folder and a partial hierarchy";
+                    return Err(unsupported(detail));
                 }
+                // Responses are there with their parents, and only then.
+                let responses = parents.iter().zip(&mut values);
+                let responses = responses.filter(|(parent, _)| **parent != Parent::None);
+                responses.for_each(|(_, values)| *values = None);
             }
-            let selected = (0..visible.len()).filter(|i| values[*i].is_some());
-            let mut open: Vec<usize> = selected.collect();
-            while let Some(parent) = open.pop() {
-                for &child in &children[parent] {
-                    if values[child].is_some() {
-                        continue;
-                    }
-                    let document = ViewDocument {
-                        document: self.formula_document(visible[child]),
-                        title: &design.title,
-                    };
-                    values[child] = Some(columns.of(&document));
-                    if descendants {
-                        open.push(child);
-                    }
-                }
+            let selected: Vec<bool> = values.iter().map(Option::is_some).collect();
+            for at in responses_of(&selected, &parents, descendants) {
+                let document = ViewDocument {
+                    document: self.formula_document(visible[at]),
+                    title: &design.title,
+                };
+                values[at] = Some(columns.of(&document));
             }
         }
 
@@ -1611,6 +1677,33 @@ mod tests {
         separate[4] = UNIQUE;
         let list = vec![document(texts(&["a", "b"]), 1.0)];
         assert!(rows_of(&columns, &separate, list, &[]).is_err());
+    }
+
+    #[test]
+    fn responses_are_added_to_selected_documents() {
+        let known = Parent::Known;
+        // 0 - 1 - 2 - 3, 4 - 5, and two documents that respond to each other.
+        let parents = [
+            Parent::None,
+            known(0),
+            known(1),
+            known(2),
+            Parent::Missing,
+            known(4),
+            known(7),
+            known(6),
+        ];
+        let added = |selected: &[usize], descendants| {
+            let selected: Vec<bool> = (0..8).map(|i| selected.contains(&i)).collect();
+            let mut added = responses_of(&selected, &parents, descendants);
+            added.sort_unstable();
+            added
+        };
+        assert_eq!(added(&[0], false), [1]);
+        assert_eq!(added(&[0], true), [1, 2, 3]);
+        assert_eq!(added(&[0, 2, 4], false), [1, 3, 5]);
+        assert_eq!(added(&[6], true), [7]);
+        assert_eq!(added(&[], true), [0; 0]);
     }
 
     #[test]

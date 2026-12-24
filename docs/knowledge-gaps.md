@@ -86,7 +86,8 @@ These functions are missing. What the existing ones refuse is listed under
 
 - Decrypt contents; change encrypted documents and signed fields.
 - Update the index of a view in the file.
-- Calculate views of documents that are in no folder, and views with Unicode sorting (`$CollationType` `@UCA`).
+- Calculate views with Unicode sorting (`$CollationType` `@UCA`), and views of documents that are in no folder with a partial
+  hierarchy if parents are missing. It is not known whether private folders of other users count for such views.
 - Calculate views with unique keys that have responses in a hierarchy or documents with several keys. Notes shows other
   documents after it builds the same index again.
 - Calculate views with a category column that is combined in pairs with a list, or with subcategories in front of a category
