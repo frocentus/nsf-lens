@@ -82,6 +82,9 @@ fn view_text(design: &ViewDesign) -> String {
             properties.push("responses only");
         }
         properties.extend(column.total.map(total_label));
+        let shared = column.shared.as_deref().map(printable);
+        let shared = shared.map(|name| format!("shared column {name}"));
+        properties.extend(shared.as_deref());
         if !properties.is_empty() {
             line += &format!(" ({})", properties.join(", "));
         }

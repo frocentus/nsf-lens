@@ -1,11 +1,11 @@
-//! Change the formulas of views and folders: the selection, the columns, and
-//! what hides columns.
+//! Change the formulas of views, folders and shared columns: the selection, the
+//! columns, and what hides columns.
 
 use std::collections::HashSet;
 
 use nsf_core::{
-    encode_lmbcs, Database, DesignKind, Expr, Formula, Locale, NoteItem, ResolvedNote, Result,
-    Statement, StatementKind, Timedate, ITEM_SUMMARY,
+    encode_lmbcs, Database, DesignKind, DesignSource, Expr, Formula, Locale, NoteItem,
+    ResolvedNote, Result, Statement, StatementKind, Timedate, ITEM_SUMMARY,
 };
 
 use crate::design::{add_own_items, design_changed};
@@ -191,6 +191,9 @@ fn parts(text: &str) -> Vec<Part> {
 /// changed as well. The signature is removed, as it no longer fits. A stored
 /// index is then out of date, and Notes builds it anew.
 ///
+/// If a shared column gets other formulas, all views and folders that use it get
+/// them as well, as each has a copy. [`views_with_shared_column`] lists them.
+///
 /// Returns an error, and never a partial result, if one of the formulas cannot
 /// be compiled or a view has contents that are not understood. Only ODS 55 can be
 /// written.
@@ -203,7 +206,7 @@ pub fn replace_view_formulas(
     check_version(db, "view")?;
     let notes = db.enumerate_notes()?.notes;
     let mut seen = HashSet::new();
-    let mut found = Vec::new();
+    let mut found: Vec<(&ResolvedNote, ViewFormulas, Vec<usize>)> = Vec::new();
     for (id, formulas) in views {
         let note = notes.iter().find(|n| n.rrv_identifier == *id);
         let note = note.filter(|n| !n.in_trash && !n.header.is_likely_deletion_stub());
@@ -212,35 +215,114 @@ pub fn replace_view_formulas(
             return Err(refuse(FORMULA, format!("note {id:X} is given twice")));
         }
         if !formulas.is_empty() {
-            found.push((note, formulas));
+            found.push((note, formulas.clone(), Vec::new()));
         }
     }
     if found.is_empty() {
         return reencode_nibble_layer(db, None);
     }
+    let given: Vec<_> = found.iter().map(|f| (f.0, f.1.clone())).collect();
+    for (note, formulas) in given {
+        let source = db.design_source(note);
+        let Some(source) = source.filter(|s| s.kind == DesignKind::SharedColumn) else {
+            continue;
+        };
+        let hides = |note: &ResolvedNote, column: usize| -> Result<String> {
+            let design = db.view_design(note)?;
+            let formula = design.and_then(|d| d.columns.get(column)?.hide_formula());
+            let formula = formula.transpose()?;
+            Ok(formula.map_or(String::new(), |f| f.source(locale)))
+        };
+        for (id, column) in uses_of(db, &notes, &source)? {
+            let at = match found.iter().position(|f| f.0.rrv_identifier == id) {
+                Some(at) => at,
+                None => {
+                    let view = notes.iter().find(|n| n.rrv_identifier == id && !n.in_trash);
+                    let view = view.ok_or_else(|| refuse(FORMULA, format!("no note {id:X}")))?;
+                    found.push((view, ViewFormulas::default(), Vec::new()));
+                    found.len() - 1
+                }
+            };
+            // A view can hide the column in its own way.
+            let hidden = match hides(note, 0)? == hides(found[at].0, column)? {
+                true => &formulas.hidden[..],
+                false => &[],
+            };
+            let new = &mut found[at];
+            let texts = formulas
+                .columns
+                .iter()
+                .map(|(_, text)| (column, text.clone()));
+            new.1.columns.extend(texts);
+            let texts = hidden.iter().map(|(_, text)| (column, text.clone()));
+            new.1.hidden.extend(texts);
+            new.2.push(column);
+        }
+    }
+    found.retain(|f| !f.1.is_empty());
 
     let mut changed = next_time(db, changed)?;
     let mut image = Image::new(db, Some(changed))?;
-    for (n, (note, formulas)) in found.into_iter().enumerate() {
+    for (n, (note, formulas, shared)) in found.iter().enumerate() {
         if n > 0 {
             changed = image.tick().unwrap_or(changed);
         }
-        replace(db, &mut image, note, formulas, locale, changed)?;
+        replace(db, &mut image, note, formulas, shared, locale, changed)?;
     }
     design_changed(&mut image, changed)?;
     image.finish()
 }
 
+/// The views and folders that use a shared column, with the numbers of these
+/// columns, from 0. Returns nothing if the note is no shared column.
+pub fn views_with_shared_column(db: &Database, note_id: u32) -> Result<Vec<(u32, usize)>> {
+    let notes = db.enumerate_notes()?.notes;
+    let note = (notes.iter()).find(|n| n.rrv_identifier == note_id && !n.in_trash);
+    let source = note.and_then(|n| db.design_source(n));
+    match source.filter(|s| s.kind == DesignKind::SharedColumn) {
+        Some(source) => uses_of(db, &notes, &source),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn uses_of(
+    db: &Database,
+    notes: &[ResolvedNote],
+    column: &DesignSource,
+) -> Result<Vec<(u32, usize)>> {
+    let is_name = |name: &String| *name == column.title || column.aliases.contains(name);
+    let mut uses = Vec::new();
+    for note in notes {
+        let is_view = (db.design_source(note))
+            .is_some_and(|s| matches!(s.kind, DesignKind::View | DesignKind::Folder));
+        if !is_view || note.in_trash || note.header.is_likely_deletion_stub() {
+            continue;
+        }
+        let columns = db.view_design(note)?.map_or(Vec::new(), |d| d.columns);
+        let columns = columns.iter().enumerate();
+        let shared = columns.filter(|(_, c)| c.shared.as_ref().is_some_and(is_name));
+        uses.extend(shared.map(|(i, _)| (note.rrv_identifier, i)));
+    }
+    Ok(uses)
+}
+
+/// `shared` are the columns that change because a shared column does.
 fn replace(
     db: &Database,
     image: &mut Image<'_>,
     note: &ResolvedNote,
     formulas: &ViewFormulas,
+    shared: &[usize],
     locale: &Locale,
     changed: Timedate,
 ) -> Result<()> {
     let source = db.design_source(note);
-    let source = source.filter(|s| matches!(s.kind, DesignKind::View | DesignKind::Folder));
+    let kinds = [
+        DesignKind::View,
+        DesignKind::Folder,
+        DesignKind::SharedColumn,
+    ];
+    let source = source.filter(|s| kinds.contains(&s.kind));
     let source = source.ok_or_else(|| {
         let detail = format!("note {:X} is no view or folder", note.rrv_identifier);
         refuse(FORMULA, detail)
@@ -273,13 +355,14 @@ fn replace(
         |place: &str, result: Result<Vec<u8>>| result.map_err(|e| fail(format!("{place}: {e}")));
     let mut selection = old.selection.clone();
     if let Some(text) = &formulas.selection {
-        if source.kind == DesignKind::Folder {
-            return Err(fail("a folder has no selection".into()));
+        if source.kind != DesignKind::View {
+            return Err(fail("a folder or shared column has no selection".into()));
         }
         let formula = parse("selection", text)?;
         selection = compiled("selection", formula.compile(locale, changed))?[2..].to_vec();
     }
     let mut renamed = Vec::new();
+    let mut given = HashSet::new();
     for (index, text) in &formulas.columns {
         let place = format!("column {}", index + 1);
         let formula = parse(&place, text)?;
@@ -291,8 +374,10 @@ fn replace(
             return Err(fail(format!("there is no {place}")));
         }
         let flags = format.flags_3(*index).ok_or_else(|| unknown(VIEW_FORMAT))?;
-        if flags & SHARED != 0 {
-            return Err(fail(format!("{place} is a shared column")));
+        let is_copy = !shared.contains(index) && flags & SHARED != 0;
+        if is_copy || !given.insert(index) {
+            let detail = "is a shared column, which has to be changed itself";
+            return Err(fail(format!("{place} {detail}")));
         }
         let column = &mut format.columns[*index];
         let old_name = column.name.clone();
@@ -791,11 +876,16 @@ mod tests {
     /// A database with this view, and its note ID.
     fn database(flags: &str, format: &Format) -> (Vec<u8>, u32) {
         let raw = create_database("Test", TIME).unwrap();
-        let db = Database::open(&raw).unwrap();
+        add(&raw, "View", flags, format)
+    }
+
+    /// Add a view, folder or shared column.
+    fn add(raw: &[u8], title: &str, flags: &str, format: &Format) -> (Vec<u8>, u32) {
+        let db = Database::open(raw).unwrap();
         let mut image = Image::new(&db, Some(TIME)).unwrap();
         let sorting = b"\x13\0\x01\0\0\x44\0\x66\0\0\0\x06\0Status";
         let items = [
-            ("$TITLE", TYPE_TEXT, ITEM_SUMMARY, b"View".to_vec()),
+            ("$TITLE", TYPE_TEXT, ITEM_SUMMARY, title.into()),
             ("$Flags", TYPE_TEXT, ITEM_SUMMARY, flags.into()),
             (FORMULA, TYPE_FORMULA, ITEM_SUMMARY, combined(format)),
             (
@@ -924,6 +1014,71 @@ mod tests {
         let read = Combined::read(&combined(&format(0))).unwrap();
         assert!(read.added(&format(0)).is_some());
         assert!(read.added(&other).is_none());
+    }
+
+    /// The view with the second column shared.
+    fn with_shared_column(hidden: &str) -> Format {
+        let mut view = format(0);
+        put_u16(&mut view.rest, 50 + COLUMN_2 + FLAGS_3, SHARED, "").unwrap();
+        view.hide(1, &formula(hidden)).unwrap();
+        let end = view.rest.len() - 3;
+        view.rest.splice(end.., *b"\x02\0\x09\0col.Total\0");
+        view
+    }
+
+    #[test]
+    fn a_shared_column_changes_the_views() {
+        let mut shared = format(0);
+        shared.columns = vec![shared.columns.remove(1)];
+        shared.columns[0].name = b"$7".to_vec();
+        shared.head[2] = 1;
+        shared.rest.drain(50..50 + COLUMN_2);
+        shared.rest.drain(50 + COLUMN_2..50 + 3 * COLUMN_2);
+        let (raw, element) = add(
+            &create_database("Test", TIME).unwrap(),
+            "Total|col.Total",
+            "^",
+            &shared,
+        );
+        let (raw, same) = add(&raw, "A", "", &with_shared_column("Num = 1"));
+        let (raw, folder) = add(&raw, "B", "F", &with_shared_column("Num = 3"));
+        let (raw, other) = add(&raw, "C", "", &format(0));
+        let db = Database::open(&raw).unwrap();
+        let uses = views_with_shared_column(&db, element).unwrap();
+        assert_eq!(uses, [(same, 1), (folder, 1)]);
+        assert_eq!(views_with_shared_column(&db, same).unwrap(), []);
+
+        let new = ViewFormulas {
+            hidden: vec![(0, "Num = 2".into())],
+            ..columns(&[(0, "Num * 3")])
+        };
+        // One of the views changes itself, too.
+        let all = [(same, columns(&[(0, "Subject")])), (element, new)];
+        let changed = replace_view_formulas(&db, &all, &Locale::us(), TIME).unwrap();
+        let found = |id: u32, column: usize| {
+            let (_, design) = items(&changed, id);
+            let column = &design.columns[column];
+            let text = |f: Formula| f.source(&Locale::us());
+            let hidden = column.hide_formula().unwrap().unwrap();
+            let formula = column.formula().unwrap().unwrap();
+            (column.name.clone(), text(formula), text(hidden))
+        };
+        let expected = |name: &str, formula: &str, hidden: &str| {
+            (name.to_owned(), formula.to_owned(), hidden.to_owned())
+        };
+        assert_eq!(found(element, 0), expected("$7", "Num * 3", "Num = 2"));
+        assert_eq!(found(same, 1), expected("$1", "Num * 3", "Num = 2"));
+        // It is hidden in another way here.
+        assert_eq!(found(folder, 1), expected("$1", "Num * 3", "Num = 3"));
+        assert_eq!(items(&changed, same).1.columns[0].name, "Subject");
+        assert_eq!(items(&changed, other).0, items(&raw, other).0);
+
+        // The copy cannot be changed, even together with the column.
+        for with in [ViewFormulas::default(), columns(&[(0, "5")])] {
+            let all = [(same, columns(&[(1, "Num")])), (element, with)];
+            let error = replace_view_formulas(&db, &all, &Locale::us(), TIME).unwrap_err();
+            assert!(error.to_string().contains("shared column"));
+        }
     }
 
     #[test]

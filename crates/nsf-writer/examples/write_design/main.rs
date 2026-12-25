@@ -30,7 +30,7 @@ use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Resolve
 use nsf_writer::edit::now;
 use nsf_writer::{
     design_text_changes, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_view_formulas,
+    replace_design_codes, replace_design_files, replace_view_formulas, views_with_shared_column,
     CompiledSource, ViewFormulas,
 };
 use serde_json::Value;
@@ -306,10 +306,40 @@ fn report_names(
             d.columns.into_iter().map(|c| c.name).collect()
         }))
     };
-    for view in views {
-        let (old, new) = (columns(before, view.id)?, columns(after, view.id)?);
+    let formula = |db: &Database, id: u32, column: usize| -> nsf_core::Result<Option<String>> {
+        let notes = db.enumerate_notes()?.notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id && !n.in_trash);
+        let design = note.map(|n| db.view_design(n)).transpose()?.flatten();
+        let formula = design.and_then(|d| d.columns.get(column)?.formula());
+        Ok(formula.transpose()?.map(|f| f.source(&Locale::us())))
+    };
+    let title_of = |id: u32| -> nsf_core::Result<Option<String>> {
+        let notes = before.enumerate_notes()?.notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id && !n.in_trash);
+        let source = note.and_then(|n| before.design_source(n));
+        Ok(source.map(|s| s.title))
+    };
+    let mut changed: Vec<(u32, String)> = Vec::new();
+    for view in views.iter().filter(|v| !v.formulas.is_empty()) {
+        changed.push((view.id, view.source.title.clone()));
+        // The views that use a shared column are changed as well.
+        for (id, column) in views_with_shared_column(before, view.id)? {
+            let title = title_of(id)?.unwrap_or_default();
+            let same = formula(before, id, column)? == formula(before, view.id, 0)?;
+            let note = if same {
+                ""
+            } else {
+                ", which had another formula"
+            };
+            println!("also changed: column {} of {title}{note}", column + 1);
+            if !changed.iter().any(|c| c.0 == id) {
+                changed.push((id, title));
+            }
+        }
+    }
+    for (id, title) in changed {
+        let (old, new) = (columns(before, id)?, columns(after, id)?);
         for (i, (old, new)) in old.iter().zip(&new).enumerate().filter(|(_, n)| n.0 != n.1) {
-            let title = &view.source.title;
             println!(
                 "{title}: the name of column {} is now {new}, it was '{old}'",
                 i + 1

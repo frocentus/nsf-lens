@@ -393,6 +393,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   all of these elements, except for shared actions that use code of a form: of those, the same 127 have compiled code as before.
   `nfixup` reports nothing.
 
+### Shared columns
+
+- In the 7 templates with shared columns or copies of them, the names of all 51 columns in views fit an element. The order of
+  the parts of `$ViewFormat` was checked with 402 of 404 formats, which are read to their last byte.
+- All shared columns of 2 templates got other formulas. Notes exports them and all views that use them with the new
+  formulas to DXL, and nothing else is different. `nfixup` reports nothing.
+
 ### Scripts and agents
 
 - 23 script libraries in JavaScript and 40 agents with a formula in 10 databases got other code and then their own again: the

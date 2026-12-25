@@ -62,6 +62,14 @@ const MAX_PARTS: usize = 256;
 const VIEW_FORMAT_HEADER: usize = 10;
 const COLUMN_FORMAT: usize = 32;
 /// Size and signature of what later versions added to each column.
+/// Flags in `VIEW_COLUMN_FORMAT2`.
+const COLUMN_FLAGS3: usize = 24;
+const COLUMN_HAS_TIME: usize = 0x0040;
+const COLUMN_HAS_NUMBER: usize = 0x0080;
+const COLUMN_HAS_ICON: usize = 0x1000;
+const COLUMN_SHARED: usize = 0x2000;
+/// Names that belong to columns, such as those of people for awareness.
+const NAMES_SIGNATURE: usize = 0x4360;
 const COLUMN_FORMAT2: usize = 46;
 const COLUMN_SIGNATURE2: u16 = 0x4357;
 const COLUMN_SIGNATURE: u16 = 0x4356;
@@ -109,6 +117,9 @@ pub struct ViewColumn {
     /// The value of a column that is the same for all documents.
     #[serde(skip)]
     pub constant: Option<ViewValue>,
+    /// The name or alias of the shared column that it was made from.
+    #[serde(skip)]
+    pub shared: Option<String>,
     /// Position in the records of the index.
     #[serde(skip)]
     pub(crate) position: Option<usize>,
@@ -143,6 +154,7 @@ impl ViewColumn {
             responses_only: false,
             total,
             constant: None,
+            shared: None,
             position: None,
             formula: Vec::new(),
             hide_formula: Vec::new(),
@@ -371,6 +383,7 @@ impl Database {
                 responses_only: false,
                 total: None,
                 constant: None,
+                shared: None,
                 position: None,
                 formula: Vec::new(),
                 hide_formula: Vec::new(),
@@ -496,6 +509,7 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
             responses_only: flags & COLUMN_RESPONSES != 0,
             total,
             constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
+            shared: None,
             position: None,
             formula: texts[2].to_vec(),
             hide_formula: Vec::new(),
@@ -504,6 +518,9 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
     if let Some(formulas) = hide_formulas(format, text_at, count) {
         for (column, formula) in columns.iter_mut().zip(formulas) {
             column.hide_formula = formula.to_vec();
+        }
+        for (i, name) in shared_columns(format, text_at, count).unwrap_or_default() {
+            columns[i].shared = Some(name);
         }
     }
     Ok(ViewFormat {
@@ -534,6 +551,51 @@ fn hide_formulas(format: &[u8], at: usize, count: usize) -> Option<Vec<&[u8]>> {
         data_at += size + size_at(column + 28)?;
     }
     Some(formulas)
+}
+
+/// The names of the shared columns, for each column that is one.
+///
+/// They are behind the images of the columns and the formats for times and
+/// numbers, which only some columns have.
+fn shared_columns(format: &[u8], at: usize, count: usize) -> Option<Vec<(usize, String)>> {
+    let size_at = |at: usize| u16_of(format, at).ok().map(usize::from);
+    let sum = |at: std::ops::Range<usize>| -> Option<usize> {
+        Some(format.get(at)?.iter().map(|b| usize::from(*b)).sum())
+    };
+    let columns_at = at + size_at(at)?;
+    let table_at = columns_at + count * COLUMN_FORMAT2;
+    let mut at = table_at + size_at(table_at)?;
+    let mut flags = Vec::new();
+    for i in 0..count {
+        let column = columns_at + i * COLUMN_FORMAT2;
+        at += size_at(column + 26)? + size_at(column + 28)?;
+        flags.push(size_at(column + COLUMN_FLAGS3)?);
+    }
+    let count_of = |flag: usize| flags.iter().filter(|f| **f & flag != 0).count();
+    at += size_at(at)?;
+    for _ in 0..count_of(COLUMN_HAS_TIME) {
+        // Four separators with their lengths.
+        at += 30 + sum(at + 15..at + 19)?;
+    }
+    for _ in 0..count_of(COLUMN_HAS_NUMBER) {
+        // The signs for decimals and thousands and the currency.
+        at += 52 + size_at(at + 8)? + size_at(at + 12)? + sum(at + 33..at + 34)?;
+    }
+    while size_at(at) == Some(NAMES_SIGNATURE) {
+        at += size_at(at + 2).filter(|size| *size > 0)?;
+    }
+    let mut name = || {
+        let start = at + 2;
+        let text = format.get(start..start + size_at(at)?)?;
+        at = start + text.len();
+        Some(decode_lmbcs(text))
+    };
+    for _ in 0..count_of(COLUMN_HAS_ICON) {
+        name()?;
+    }
+    let shared = flags.iter().enumerate();
+    let shared = shared.filter(|(_, f)| **f & COLUMN_SHARED != 0);
+    shared.map(|(i, _)| Some((i, name()?))).collect()
 }
 
 fn read_pages(file: &[u8], table: &[u8]) -> Result<Vec<Vec<u8>>> {
@@ -1137,6 +1199,7 @@ mod tests {
             responses_only: false,
             total,
             constant: None,
+            shared: None,
             position: Some(position),
             formula: Vec::new(),
             hide_formula: Vec::new(),

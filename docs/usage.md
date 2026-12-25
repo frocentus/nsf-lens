@@ -397,8 +397,11 @@ column 2: Status "Status" (ascending, category)
 - **A column that showed a field gets another name** if its new formula calculates something, for example `$5`. If it shows
   another field, it gets the name of that field. The program tells the new name. Formulas and scripts that use the
   name, such as `@DbLookup`, have to be changed by hand. The sortings of the view are adjusted.
-- Columns cannot be added or removed, and their title, width and order cannot be changed. Shared columns, and functions such as
-  `@DocNumber`, are refused.
+- Columns cannot be added or removed, and their title, width and order cannot be changed. Functions such as `@DocNumber`
+  are refused.
+- A shared column (`shared column Total` behind its line) can only be edited in its own file in `shared-columns`. All views and
+  folders that use it have a copy, which gets the same formula. The program lists them, and tells if one of them had
+  another formula before.
 - Notes builds the index of the view anew when it is opened. Until then, `nsf-lens view` shows the old rows with a note;
   `--calculate` shows the new ones.
 

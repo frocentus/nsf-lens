@@ -301,6 +301,7 @@ mod tests {
             responses_only: false,
             total: None,
             constant: value(constant).filter(|_| !constant.is_empty()),
+            shared: None,
             position: None,
             formula: Vec::new(),
             hide_formula: Vec::new(),

@@ -942,7 +942,16 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   where the name is used, also in `FIELD` and `DEFAULT`, whether upper or lower case. A variable that is only assigned
   within an expression, as in `@For(i := 1; …)`, does not get one, and neither does the selection.
 - Columns whose color the user can change (flag `0x0200` at +24 of the 46 bytes) are not in the statements, only in the names:
-  Notes calculates them when it shows the view. `0x2000` there is a shared column.
+  Notes calculates them when it shows the view.
+- **Shared columns** have the flag `0x2000` there. The view has a copy of the column and its formula. The end of `$ViewFormat`
+  names the element, by title or alias. It has these parts, each only for the columns with the flag:
+  1. `u16` size and the contents of a part for the whole view
+  2. `0x0040`: format of times (`58 43`), 30 bytes and the separators, whose lengths are the bytes at +15 to +18
+  3. `0x0080`: format of numbers (`59 43`), 52 bytes and the signs, with their lengths at +8, +12 and +33
+  4. names for awareness (`60 43`) with their size at +2
+  5. `0x1000`: `u16` length and name of the image resource with the icons
+  6. `0x2000`: `u16` length and name of the shared column
+  7. `0x8000`: more about the column (`61 43`) with its size at +2
 - The items `$Collation`, `$Collation1` and so on have the sortings: `u16` size, `u16` number of keys, 2 bytes of flags, then 7
   bytes per key: 2 bytes of flags, `u8` kind, `u16` position and `u16` length of the name of the column. The names follow.
 - If the formulas change, the stored index is outdated, and Notes builds it anew when the view is opened. A folder keeps its
