@@ -2,7 +2,8 @@
 //! themes, other files, XPages, custom controls and Java files from a folder that
 //! `nsf-lens design` has written. For views and folders, the formulas of the
 //! selection and the columns can be edited, and those that hide columns. Script
-//! libraries in JavaScript and agents with formulas can be edited as well.
+//! libraries and agents can be edited as well. LotusScript has to be compiled by
+//! Notes afterwards, which `sign_design` does with `compile=new`.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
 //!
@@ -24,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote};
+use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
     record_author, replace_code, replace_compiled_source, replace_design_files,
@@ -235,6 +236,14 @@ fn write(
         if codes.iter().any(|c| c.source.kind == DesignKind::Agent) {
             println!("agents only run after they were signed again");
         }
+        if codes.iter().any(|c| {
+            c.source
+                .codes
+                .iter()
+                .any(|c| c.language == CodeLanguage::LotusScript)
+        }) {
+            println!("LotusScript has to be compiled, for instance by sign_design compile=new");
+        }
     }
     if !views.is_empty() {
         let new: Vec<_> = (views.iter().map(|c| (c.id, c.formulas.clone()))).collect();
@@ -379,7 +388,7 @@ fn edited(
     let fail = |reason: &str| Err(format!("{file}: {reason}"));
     let is_view = VIEWS.contains(&entry.folder.as_str());
     let is_code = CODES.contains(&entry.folder.as_str())
-        && [".js", ".jss", ".formula"]
+        && [".js", ".jss", ".formula", ".lss"]
             .iter()
             .any(|e| file.ends_with(e))
         && entry.files.len() == 1;

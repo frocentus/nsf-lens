@@ -1,7 +1,7 @@
 //! The few functions of the C API of Notes that signing needs, loaded from an
 //! installed client at run time.
 
-use std::ffi::{c_char, c_void, CString, OsStr};
+use std::ffi::{c_char, c_void, CStr, CString, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -64,6 +64,37 @@ pub struct Notes {
     note_update: extern "system" fn(u32, u16) -> Status,
     #[allow(clippy::type_complexity)]
     note_verify: extern "system" fn(u32, *const c_char, *mut u32, *mut u8, *mut u8) -> Status,
+    note_compile: extern "system" fn(u32, u32, u32, ErrorProc, *mut c_void) -> Status,
+}
+
+/// Gets the errors of the compiler, and the pointer that was passed with it.
+type ErrorProc = extern "system" fn(*const CompileError, *mut c_void) -> Status;
+
+#[repr(C)]
+struct CompileError {
+    version: u16,
+    line: u16,
+    text: *const c_char,
+    file: *const c_char,
+}
+
+extern "system" fn add_error(error: *const CompileError, errors: *mut c_void) -> Status {
+    // SAFETY: Notes passes a valid structure whose texts end with a zero or are
+    // null, and the pointer that `compile` gave it.
+    unsafe {
+        let text = |text: *const c_char| match text.is_null() {
+            true => String::new(),
+            false => decode_lmbcs(CStr::from_ptr(text).to_bytes()),
+        };
+        let error = &*error;
+        let mut message = format!("line {}: {}", error.line, text(error.text));
+        let file = text(error.file);
+        if !file.is_empty() {
+            message += &format!(" ({file})");
+        }
+        (*errors.cast::<Vec<String>>()).push(message);
+    }
+    0
 }
 
 /// Looks up a function of the library with the type of the field.
@@ -122,6 +153,7 @@ impl Notes {
             note_contract: function!(module, "NSFNoteContract"),
             note_update: function!(module, "NSFNoteUpdate"),
             note_verify: function!(module, "NSFNoteVerifySignature"),
+            note_compile: function!(module, "NSFNoteLSCompileExt"),
         };
         let mut setting = std::ffi::OsString::from("=");
         setting.push(ini);
@@ -187,6 +219,21 @@ pub struct OpenDatabase<'a> {
 }
 
 impl OpenDatabase<'_> {
+    /// Compiles the LotusScript of an element. The lines in the errors count
+    /// from the start of a part of the script, with one line in front of it.
+    pub fn compile(&self, note_id: u32) -> Result<()> {
+        let notes = self.notes;
+        let note = self.note(note_id, Mode::Plain)?;
+        let mut errors: Vec<String> = Vec::new();
+        let context = std::ptr::addr_of_mut!(errors).cast();
+        let status = (notes.note_compile)(self.handle, note.handle, 0, add_error, context);
+        if !errors.is_empty() {
+            return Err(errors.join("; ").into());
+        }
+        notes.check(status)?;
+        notes.check((notes.note_update)(note.handle, NO_COMMIT))
+    }
+
     pub fn sign(&self, note_id: u32, mode: Mode) -> Result<()> {
         let notes = self.notes;
         let note = self.note(note_id, mode)?;

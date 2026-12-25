@@ -18,6 +18,7 @@ pub mod edit;
 pub mod files;
 pub mod icon;
 mod index;
+mod lotusscript;
 pub mod mail;
 mod map;
 mod mime;

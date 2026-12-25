@@ -338,10 +338,12 @@ cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf d
 The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
 
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, and
-  [formulas of views and folders](#formulas-of-views). So can script libraries in JavaScript (`.js`, `.jss`) and agents with a
-  formula (`.formula`). Forms and LotusScript cannot be written yet.
+  [formulas of views and folders](#formulas-of-views). So can script libraries (`.lss`, `.js`, `.jss`) and agents
+  (`.lss`, `.formula`). Forms cannot be written yet.
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
+- LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
+  [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
   their compiled classes.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
@@ -430,6 +432,19 @@ which signs through its C API (`NSFNoteSign`) with the ID that it uses at the mo
 - The program must have as many bits as Notes. For a Notes with 32 bits, build it with `--target i686-pc-windows-msvc`.
 - If Notes does not start with the error `0x0110`, the program may not write to the folders that Notes needs. This happens
   if the folder of the repository has a low integrity level in Windows. Build to a folder without it, with `--target-dir`.
+
+### Compile LotusScript
+
+```powershell
+cargo run --release -p nsf-writer --example sign_design -- new.nsf signed.nsf "notes=C:\Program Files\HCL\Notes" compile=new
+```
+
+With `compile=new`, `sign_design` lets Notes compile the script libraries and agents that have no compiled code, as after
+`write_design`, before it signs them. `compile=all` compiles all elements with LotusScript, which is needed if a library
+declares something differently than before and others use it. Libraries can use each other in any order.
+
+If there is an error, the program shows it with its line and writes no file. The lines count from the start of the part of the
+script in question, such as a procedure or the declarations, with one more line in front of it.
 
 ### Set the access control list and the icon
 

@@ -1,4 +1,4 @@
-//! Give script libraries in JavaScript and agents with formulas new code.
+//! Give script libraries and agents new code.
 
 use std::collections::HashSet;
 
@@ -8,13 +8,23 @@ use nsf_core::{
 
 use crate::design::{add_own_items, design_changed, OwnItem};
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, Image};
+use crate::lotusscript::designer_source;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 
 const CLIENT_LIBRARY: &str = "$JavaScriptLibrary";
 const SERVER_LIBRARY: &str = "$ServerJavaScriptLibrary";
+/// LotusScript, and what the compiler of Notes makes of it.
+const SCRIPT_LIBRARY: &str = "$ScriptLib";
+const SCRIPT_LIBRARY_COMPILED: &str = "$ScriptLib_O";
 const ACTION: &str = "$AssistAction";
+const ACTION_COMPILED: &str = "$AssistAction_Ex";
+/// The DXL import of Notes gives agents with formulas this name instead, and
+/// then no signature of them is valid.
+const ACTION_COMPILED_WRONG: &str = "$AssistAction_Ex\0";
 const TYPE_RICH_TEXT: u16 = 0x0001;
+const TYPE_ACTION: u16 = 0x0010;
+const TYPE_TEXT: u16 = 0x0500;
 const ITEM_SIGN: u16 = 0x0001;
 
 /// The record in front of a script, for the event "library" in JavaScript.
@@ -29,18 +39,24 @@ const PART_LEN: usize = 18;
 const PART_DATA: usize = 20_000;
 const PARTS: usize = 2;
 const MAX_ITEMS: usize = 255;
+/// Notes stores this much LotusScript in an item.
+const SCRIPT_DATA: usize = 61_310;
 
-/// The records of an agent: its start, then a formula with its size.
+/// The records of an agent: its start, then a formula or script with its size.
 const ACTION_START: [u8; 2] = [0x81, 2];
 const ACTION_FORMULA: u16 = 0xFF84;
-const ACTION_LEN: usize = 10;
+const ACTION_SCRIPT: u16 = 0xFF85;
+const ACTION_FORMULA_LEN: usize = 10;
+const ACTION_SCRIPT_LEN: usize = 12;
 
-/// Give script libraries in JavaScript (for the client or the server) and agents
-/// that run a formula new code, each with its note ID.
+/// Give script libraries (LotusScript, or JavaScript for the client or the
+/// server) and agents (LotusScript or a formula) new code, each with its note
+/// ID.
 ///
 /// An element that has this code already stays as it is. The signature of the
 /// others is removed: agents have to be signed again before they run. Numbers
-/// and dates in formulas follow `locale`. JavaScript is not checked.
+/// and dates in formulas follow `locale`. JavaScript is not checked. LotusScript
+/// is not compiled: only Notes can do that, and it has to before the code runs.
 ///
 /// Returns an error, and never a partial result, if an element is of another
 /// kind or a formula cannot be compiled. Only ODS 55 can be written.
@@ -64,28 +80,34 @@ pub fn replace_code(
         if !seen.insert(id) {
             return Err(refuse(title, "is given twice"));
         }
+        let is_library = source.kind == DesignKind::ScriptLibrary;
         let language = match &source.codes[..] {
             [code] if source.problems.is_empty() => code.language,
-            [] if source.kind == DesignKind::ScriptLibrary && source.flags.contains('.') => {
-                CodeLanguage::ServerJavaScript
-            }
-            [] if source.kind == DesignKind::ScriptLibrary && source.flags.contains('h') => {
-                CodeLanguage::JavaScript
-            }
+            [] if is_library && source.flags.contains('.') => CodeLanguage::ServerJavaScript,
+            [] if is_library && source.flags.contains('h') => CodeLanguage::JavaScript,
+            [] if is_library && source.flags.contains('s') => CodeLanguage::LotusScript,
             _ => return Err(refuse(title, "has no code of a kind that can be written")),
         };
         let name = match (source.kind, language) {
             (DesignKind::ScriptLibrary, CodeLanguage::JavaScript) => CLIENT_LIBRARY,
             (DesignKind::ScriptLibrary, CodeLanguage::ServerJavaScript) => SERVER_LIBRARY,
-            (DesignKind::Agent, CodeLanguage::Formula) => ACTION,
+            (DesignKind::ScriptLibrary, CodeLanguage::LotusScript) => SCRIPT_LIBRARY,
+            (DesignKind::Agent, CodeLanguage::Formula | CodeLanguage::LotusScript) => ACTION,
             _ => return Err(refuse(title, "has no code of a kind that can be written")),
         };
         let code = code.replace("\r\n", "\n");
-        let code = code.trim_end();
+        let mut code = code.trim_end().to_owned();
         let present = source.codes.first().map_or("", |c| c.source.trim_end());
-        if present != code {
-            changes.push((note, source.title, name, code.to_owned()));
+        if present == code {
+            continue;
         }
+        if language == CodeLanguage::LotusScript {
+            code = designer_source(&code).map_err(|e| refuse(title, e))?;
+            if designer_source(present).is_ok_and(|old| old == code) {
+                continue;
+            }
+        }
+        changes.push((note, source.title, name, language, code));
     }
     if changes.is_empty() {
         return reencode_nibble_layer(db, None);
@@ -93,7 +115,7 @@ pub fn replace_code(
 
     let mut changed = next_time(db, changed)?;
     let mut image = Image::new(db, Some(changed))?;
-    for (n, (note, title, name, code)) in changes.iter().enumerate() {
+    for (n, (note, title, name, language, code)) in changes.iter().enumerate() {
         if n > 0 {
             changed = image.tick().unwrap_or(changed);
         }
@@ -102,22 +124,44 @@ pub fn replace_code(
         record.count_version(changed);
         let sequence = record.sequence_number();
         if *name == ACTION {
-            let formula = Formula::parse(code, locale).map_err(|e| refuse(title, e.to_string()))?;
-            let formula = formula.compile(locale, changed)?;
-            let action = agent_formula(title, &formula)?;
+            let (kind, action) = if *language == CodeLanguage::Formula {
+                let formula = Formula::parse(code, locale);
+                let formula = formula.map_err(|e| refuse(title, e.to_string()))?;
+                let formula = formula.compile(locale, changed)?;
+                (ACTION_FORMULA, agent_formula(title, &formula)?)
+            } else {
+                // No compiled code.
+                record.replace_data(ACTION_COMPILED, |_| Some(ACTION_START.to_vec()))?;
+                (ACTION_SCRIPT, agent_script(title, code)?)
+            };
             let is_known = |old: &[u8]| {
                 let records = walk_cd(old).records;
                 let is_known = old.starts_with(&ACTION_START)
                     && records.len() == 2
-                    && records[1].signature == ACTION_FORMULA;
+                    && records[1].signature == kind;
                 is_known.then_some(action)
             };
             record.replace_data(ACTION, is_known)?;
+            if !record.take_items(&[ACTION_COMPILED_WRONG]).is_empty() {
+                let item = (
+                    ACTION_COMPILED,
+                    TYPE_ACTION,
+                    ITEM_SIGN,
+                    ACTION_START.to_vec(),
+                );
+                add_own_items(&mut image, &mut record, &[item], sequence)?;
+            }
         } else {
-            record.take_items(&[name]);
-            let new: Vec<OwnItem<'_>> = encode_script(title, code)?
-                .into_iter()
-                .map(|data| (*name, TYPE_RICH_TEXT, ITEM_SIGN, data))
+            record.take_items(&[name, SCRIPT_LIBRARY_COMPILED]);
+            let (kind, items) = match language {
+                CodeLanguage::LotusScript => (TYPE_TEXT, encode_lotusscript(code)),
+                _ => (TYPE_RICH_TEXT, encode_script(code)),
+            };
+            if items.len() > MAX_ITEMS {
+                return Err(refuse(title, "the script is too long (about 10 MB)"));
+            }
+            let new: Vec<OwnItem<'_>> = (items.into_iter())
+                .map(|data| (*name, kind, ITEM_SIGN, data))
                 .collect();
             add_own_items(&mut image, &mut record, &new, sequence)?;
         }
@@ -127,22 +171,43 @@ pub fn replace_code(
     image.finish()
 }
 
-/// The action of an agent.
+/// The action of an agent that runs a formula.
 fn agent_formula(title: &str, formula: &[u8]) -> Result<Vec<u8>> {
-    let size = u16::try_from(ACTION_LEN + formula.len());
-    let size = size.map_err(|_| refuse(title, "the formula is too long"))?;
+    let size = (formula.len() as u16).to_le_bytes();
+    agent_action(title, ACTION_FORMULA, ACTION_FORMULA_LEN, &size, formula)
+}
+
+/// The action of an agent with LotusScript in the form of the designer.
+fn agent_script(title: &str, code: &str) -> Result<Vec<u8>> {
+    let mut text = encode_lmbcs(code);
+    text.push(0);
+    let size = (text.len() as u32).to_le_bytes();
+    agent_action(title, ACTION_SCRIPT, ACTION_SCRIPT_LEN, &size, &text)
+}
+
+fn agent_action(title: &str, kind: u16, len: usize, size: &[u8], code: &[u8]) -> Result<Vec<u8>> {
+    let record = u16::try_from(len + code.len());
+    let record =
+        record.map_err(|_| refuse(title, "an agent can only have 65,000 bytes of code"))?;
     let mut out = ACTION_START.to_vec();
-    out.extend(ACTION_FORMULA.to_le_bytes());
-    out.extend(size.to_le_bytes());
+    out.extend(kind.to_le_bytes());
+    out.extend(record.to_le_bytes());
     out.extend([0; 4]);
-    out.extend((formula.len() as u16).to_le_bytes());
-    out.extend(formula);
+    out.extend(size);
+    out.extend(code);
     out.resize(out.len().next_multiple_of(2), 0);
     Ok(out)
 }
 
+/// The items of a library. The text ends with a zero byte.
+fn encode_lotusscript(code: &str) -> Vec<Vec<u8>> {
+    let mut text = encode_lmbcs(code);
+    text.push(0);
+    text.chunks(SCRIPT_DATA).map(<[u8]>::to_vec).collect()
+}
+
 /// The items of a script. It ends with a zero byte.
-fn encode_script(title: &str, code: &str) -> Result<Vec<Vec<u8>>> {
+fn encode_script(code: &str) -> Vec<Vec<u8>> {
     let code = code.replace('\n', "\r\n");
     let mut text = Vec::new();
     let mut parts = Vec::new();
@@ -170,11 +235,8 @@ fn encode_script(title: &str, code: &str) -> Result<Vec<Vec<u8>>> {
     event.resize(EVENT_LEN, 0);
     put_u32(&mut event, EVENT_SIZE, text.len() as u32);
     let mut items: Vec<Vec<u8>> = parts.chunks(PARTS).map(|p| p.concat()).collect();
-    if items.len() > MAX_ITEMS {
-        return Err(refuse(title, "the script is too long (about 10 MB)"));
-    }
     items[0].splice(..0, event);
-    Ok(items)
+    items
 }
 
 /// The sizes count the byte that fills up the last part.
@@ -202,8 +264,6 @@ mod tests {
         inner_0: 6_000_000,
         inner_1: 2_470_000,
     };
-    const TYPE_TEXT: u16 = 0x0500;
-    const TYPE_ACTION: u16 = 0x0010;
 
     fn database(flags: &str, code: Vec<OwnItem<'_>>) -> (Vec<u8>, u32) {
         let raw = create_database("Test", TIME).unwrap();
@@ -237,7 +297,7 @@ mod tests {
     }
 
     fn library(code: &str) -> Vec<OwnItem<'static>> {
-        let items = encode_script("", code).unwrap().into_iter();
+        let items = encode_script(code).into_iter();
         let items = items.map(|data| (CLIENT_LIBRARY, TYPE_RICH_TEXT, ITEM_SIGN, data));
         items.collect()
     }
@@ -260,8 +320,7 @@ mod tests {
     #[test]
     fn parts_end_between_characters() {
         for code in ["\n".repeat(30_000), format!("x{}", "ä€\n".repeat(20_000))] {
-            let parts: Vec<Vec<u8>> = encode_script("", &code)
-                .unwrap()
+            let parts: Vec<Vec<u8>> = encode_script(&code)
                 .iter()
                 .flat_map(|item| walk_cd(item).records.into_iter())
                 .filter(|r| r.signature == u16::from_le_bytes(PART))
@@ -284,21 +343,69 @@ mod tests {
         let formula = Formula::parse("SELECT @All", &Locale::us()).unwrap();
         let formula = formula.compile(&Locale::us(), TIME).unwrap();
         let action = agent_formula("", &formula).unwrap();
-        let (raw, id) = database("f3", vec![(ACTION, TYPE_ACTION, ITEM_SIGN, action)]);
+        let compiled = ACTION_START.to_vec();
+        let items = vec![
+            (ACTION, TYPE_ACTION, ITEM_SIGN, action),
+            (ACTION_COMPILED_WRONG, TYPE_ACTION, ITEM_SIGN, compiled),
+        ];
+        let (raw, id) = database("f3", items);
         let new = "FIELD A := \"b\";\nSELECT Form = \"T\"";
         let changed = change(&raw, id, new).unwrap();
         let (code, items) = read(&changed, id);
         assert_eq!(code, new);
         assert!(!items.contains(&"$Signature".to_owned()));
+        assert!(items.contains(&ACTION_COMPILED.to_owned()));
+        assert!(!items.contains(&ACTION_COMPILED_WRONG.to_owned()));
         assert!(change(&raw, id, "@If(1").is_err());
         let long = format!("\"{}\" + \"{}\"", "a".repeat(40_000), "b".repeat(30_000));
         assert!(change(&raw, id, &long).is_err());
     }
 
     #[test]
+    fn lotusscript_loses_the_compiled_code() {
+        let source = "Option Public\n\nDim a As String\n\nSub Initialize\n\tPrint a\nEnd Sub";
+        let old = encode_lotusscript(&designer_source(source).unwrap());
+        let items = vec![
+            (SCRIPT_LIBRARY, TYPE_TEXT, ITEM_SIGN, old[0].clone()),
+            (SCRIPT_LIBRARY_COMPILED, TYPE_TEXT, ITEM_SIGN, vec![1, 2]),
+        ];
+        let (raw, id) = database("s34Q", items);
+        assert_eq!(read(&raw, id).0, source);
+        // Only other blank lines between the parts.
+        let same = source.replace("String\n\n", "String\n\n\n");
+        assert_eq!(change(&raw, id, &same).unwrap(), raw);
+        let new = source.replace("Print a", &"Print a + \"ä\"\n".repeat(9000));
+        let (code, items) = read(&change(&raw, id, &new).unwrap(), id);
+        assert_eq!(code, new);
+        let count = |name: &str| items.iter().filter(|i| *i == name).count();
+        assert_eq!(
+            (count(SCRIPT_LIBRARY), count(SCRIPT_LIBRARY_COMPILED)),
+            (3, 0)
+        );
+        assert!(change(&raw, id, "Sub A").is_err());
+
+        let action = agent_script("", &designer_source(source).unwrap()).unwrap();
+        let compiled = [&ACTION_START[..], &[1; 40]].concat();
+        let items = vec![
+            (ACTION, TYPE_ACTION, ITEM_SIGN, action),
+            (ACTION_COMPILED, TYPE_ACTION, ITEM_SIGN, compiled),
+        ];
+        let (raw, id) = database("f3", items);
+        assert_eq!(read(&raw, id).0, source);
+        let changed = change(&raw, id, &source.replace("Print a", "Print 2")).unwrap();
+        let db = Database::open(&changed).unwrap();
+        let note = crate::edit::find_note(&db, id, "").unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let compiled = (db.note_items(&note).into_iter())
+            .find(|i| names.name(i.name_id) == Some(ACTION_COMPILED));
+        assert_eq!(compiled.unwrap().data(), ACTION_START);
+        assert!(change(&raw, id, &new).is_err());
+    }
+
+    #[test]
     fn other_elements_are_refused() {
-        // A library in LotusScript, a view, and no element at all.
-        let (raw, id) = database("s34Q", Vec::new());
+        // An agent without code, and no element at all.
+        let (raw, id) = database("f3", Vec::new());
         assert!(change(&raw, id, "x").is_err());
         assert!(change(&raw, id + 4, "x").is_err());
         let db = Database::open(&raw).unwrap();

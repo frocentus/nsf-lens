@@ -492,7 +492,9 @@ impl DesignSource {
                 AGENT_SCRIPT if body.len() >= 8 => {
                     let len = u32_at(body, 4) as usize;
                     let text = &body[8..body.len().min(len.saturating_add(8))];
-                    let text = script(&code_text(text));
+                    // After the zero byte can be one more to fill up.
+                    let end = text.iter().position(|b| *b == 0);
+                    let text = script(&code_text(&text[..end.unwrap_or(text.len())]));
                     self.code(place, "", CodeLanguage::LotusScript, text);
                 }
                 // Its source is in attached files.

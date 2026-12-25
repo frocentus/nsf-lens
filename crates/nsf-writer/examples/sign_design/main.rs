@@ -1,9 +1,12 @@
-//! Signs design elements with the Notes ID of the user, in a copy of a database.
+//! Signs design elements with the Notes ID of the user, in a copy of a database,
+//! and compiles their LotusScript.
 //!
 //! `sign_design <source.nsf> <new.nsf> notes=<Notes folder> [<option>]... [<name>]...`
 //!
 //! - `ini=<file>`: the `notes.ini` of the client, if it is not in its folder.
 //! - `elements=all`: also renew signatures that are valid.
+//! - `compile=new`: first compile the libraries and agents without compiled code.
+//!   `compile=all`: compile every element with LotusScript.
 //! - `ask=no`: sign without asking first.
 //!
 //! An installed Notes client signs, through its C API and with the ID that it uses
@@ -31,7 +34,7 @@ mod windows {
     use std::io::Write as _;
     use std::path::{Path, PathBuf};
 
-    use nsf_core::{Database, NoteClass, ResolvedNote};
+    use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass, ResolvedNote};
 
     use super::notes::{Mode, Notes, OpenDatabase, Signature};
 
@@ -47,8 +50,16 @@ mod windows {
         client: PathBuf,
         ini: PathBuf,
         all: bool,
+        compile: Compile,
         ask: bool,
         names: Vec<String>,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Compile {
+        No,
+        New,
+        All,
     }
 
     struct Element {
@@ -58,6 +69,9 @@ mod windows {
         title: String,
         /// The mode in which Notes signs it.
         mode: Mode,
+        has_script: bool,
+        /// Script of a library or an agent that cannot run yet.
+        is_new: bool,
     }
 
     impl Element {
@@ -73,6 +87,7 @@ mod windows {
         let mut client = None;
         let mut ini = None;
         let mut all = false;
+        let mut compile = Compile::No;
         let mut ask = true;
         let mut args = Vec::new();
         for arg in std::env::args().skip(1) {
@@ -80,6 +95,8 @@ mod windows {
                 Some(("notes", folder)) => client = Some(PathBuf::from(folder)),
                 Some(("ini", file)) => ini = Some(PathBuf::from(file)),
                 Some(("elements", "all")) => all = true,
+                Some(("compile", "new")) => compile = Compile::New,
+                Some(("compile", "all")) => compile = Compile::All,
                 Some(("ask", "no")) => ask = false,
                 _ => args.push(arg),
             }
@@ -87,7 +104,8 @@ mod windows {
         let ([source, output, names @ ..], Some(client)) = (&args[..], client) else {
             return Err(
                 "usage: sign_design <source> <new file> notes=<Notes folder> \
-                        [ini=<notes.ini>] [elements=all] [ask=no] [<name>]..."
+                        [ini=<notes.ini>] [elements=all] [compile=new|all] [ask=no] \
+                        [<name>]..."
                     .into(),
             );
         };
@@ -95,6 +113,7 @@ mod windows {
             ini: ini.unwrap_or_else(|| client.join("notes.ini")),
             client,
             all,
+            compile,
             ask,
             names: names.to_vec(),
         };
@@ -127,6 +146,7 @@ mod windows {
         let notes = Notes::start(&options.client, &options.ini)?;
         let user = notes.user()?;
         let db = notes.open(output)?;
+        compile(&db, &elements, options.compile)?;
         let mut chosen = Vec::new();
         let mut unknown = 0;
         for element in elements {
@@ -174,6 +194,44 @@ mod windows {
         db.close()?;
         println!("{} element(s) signed: {}", chosen.len(), output.display());
         Ok(true)
+    }
+
+    fn compile(db: &OpenDatabase<'_>, elements: &[Element], wanted: Compile) -> Result<()> {
+        let new = elements.iter().filter(|e| e.is_new);
+        let mut left: Vec<&Element> = match wanted {
+            Compile::No => {
+                for element in new {
+                    println!("{} is not compiled: use compile=new", element.name());
+                }
+                return Ok(());
+            }
+            Compile::New => new.collect(),
+            Compile::All => elements.iter().filter(|e| e.has_script).collect(),
+        };
+        let count = left.len();
+        // Libraries can use each other, so those that fail get another try.
+        left.sort_by_key(|e| e.kind != "script library");
+        while !left.is_empty() {
+            let before = left.len();
+            let mut errors = Vec::new();
+            left.retain(|element| match db.compile(element.id) {
+                Ok(()) => false,
+                Err(e) => {
+                    errors.push(format!("{}: {e}", element.name()));
+                    true
+                }
+            });
+            if left.len() == before {
+                for error in errors {
+                    eprintln!("{error}");
+                }
+                return Err(
+                    "not all of the LotusScript can be compiled; nothing was written".into(),
+                );
+            }
+        }
+        println!("{count} element(s) compiled");
+        Ok(())
     }
 
     /// The signature is only valid if it is so in both modes.
@@ -246,12 +304,28 @@ mod windows {
         if class == NoteClass::FILTER && text("$Flags").is_some_and(|f| f.contains(AGENT_DATA)) {
             return None;
         }
-        let kind = match class {
-            NoteClass::ICON => "database icon".to_owned(),
-            _ => db
-                .design_source(note)
-                .map_or_else(|| "element".to_owned(), |s| words(&format!("{:?}", s.kind))),
+        let source = db.design_source(note);
+        let kind = match (class, &source) {
+            (NoteClass::ICON, _) => "database icon".to_owned(),
+            (_, Some(source)) => words(&format!("{:?}", source.kind)),
+            _ => "element".to_owned(),
         };
+        let mut codes = source.iter().flat_map(|s| &s.codes);
+        // Shared actions use what is in the forms and views, so they cannot be
+        // compiled on their own.
+        let has_script = codes.any(|c| c.language == CodeLanguage::LotusScript)
+            && source.as_ref().map(|s| s.kind) != Some(DesignKind::SharedActions);
+        let compiled = |name: &str| {
+            let mut items = items.iter().filter(|i| bdb.name(i.name_id) == Some(name));
+            // The compiled code of an agent has a header.
+            items.any(|i| i.data().len() > 2)
+        };
+        let is_new = has_script
+            && match source.as_ref().map(|s| s.kind) {
+                Some(DesignKind::ScriptLibrary) => !compiled("$ScriptLib_O"),
+                Some(DesignKind::Agent) => !compiled("$AssistAction_Ex"),
+                _ => false,
+            };
         Some(Element {
             id: note.rrv_identifier,
             kind,
@@ -261,6 +335,8 @@ mod windows {
                 NoteClass::FILTER => Mode::Plain,
                 _ => Mode::Expanded,
             },
+            has_script,
+            is_new,
         })
     }
 

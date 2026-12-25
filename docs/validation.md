@@ -385,6 +385,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   text is the same, except for spaces at the ends of lines in formulas.
 - Notes exports an edited library with 145,000 characters and an edited formula agent to DXL with exactly the new code, and
   `nfixup` reports nothing about them.
+- 330 scripts of libraries and agents, divided into parts again, have the same parts in the same order as those that Designer
+  stored. Single comments and constants between two parts can be in the other one.
+- 273 libraries and agents with LotusScript in 6 databases got one more function. `sign_design compile=new` compiled and signed
+  all of them. Errors in the source are shown with their line.
+- An agent and the library that it uses, both edited, and an edited agent with a formula run in Notes (through COM) with
+  their new code.
 
 ### Deleted design
 

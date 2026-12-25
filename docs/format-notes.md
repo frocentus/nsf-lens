@@ -383,8 +383,10 @@ subform, none of them a form.
 
 **LotusScript** is text in `$ScriptLib`, `$DBScript`, `$Script` (globals of a form), `$$FormScript`, `$$` with the name of a
 field, `$ViewGlobalScript` and `$ViewScript`. Long scripts are spread over several items. A line such as
-`'++LotusScript Development Environment:2:5:(Options):0:74` begins each part. The part `(Forward)` has declarations that
-Designer makes itself. Items with `_O` at the end and `$SCRIPTOBJ_n` hold the compiled script.
+`'++LotusScript Development Environment:2:5:(Options):0:74` begins each part: kind (1 function, 2 sub, 3 property get, 4 property
+set, 5 other), name (`P Get` for a property), line of the cursor, flags. The parts are `(Options)`, `(Forward)`,
+`(Declarations)` and then the procedures. `(Forward)` has declarations that Designer makes itself: `Declare` and the first line
+of each class and procedure. The text ends with a zero byte, and an item has up to 61,310 bytes. Items with `_O` at the end and `$SCRIPTOBJ_n` hold the compiled script.
 
 **JavaScript libraries** are in `$JavaScriptLibrary` or `$ServerJavaScriptLibrary` as an event of kind 22 (see below). The text
 ends with a zero byte. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8
@@ -393,7 +395,9 @@ zero bytes, text. If a line break (`0D 0A`) is divided between two records, Note
 **Agents:** `$AssistInfo` has at 2 what starts the agent (`u16`: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new
 or changed documents, 6 before new mail, 8 start of the server) and at 4 the documents (1 all, 3 new and changed, 4
 selected, 5 all in the view, 6 unread in the view, 8 none). With `H` in `$AssistFlags`, an agent started by the user is not
-in the menu. `$AssistAction` consists of records, `81 02` first:
+in the menu. `$AssistAction_Ex` has the compiled LotusScript, or only `81 02`. The DXL import of Notes 14.5 adds a zero byte to
+this name in agents with a formula, and then no signature of the agent is valid. `$AssistAction` consists of records, `81 02`
+first:
 
 | Record | Contents after the header |
 |---|---|
