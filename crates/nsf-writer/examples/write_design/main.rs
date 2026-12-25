@@ -1,6 +1,7 @@
 //! Writes edited design files into a copy of a database: images, style sheets,
 //! themes, other files, XPages, custom controls and Java files from a folder that
-//! `nsf-lens design` has written.
+//! `nsf-lens design` has written. For views and folders, the formulas of the
+//! selection and the columns can be edited, and those that hide columns.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
 //!
@@ -22,9 +23,12 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use nsf_core::{Database, DesignKind, DesignSource, ResolvedNote};
+use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
-use nsf_writer::{record_author, replace_compiled_source, replace_design_files, CompiledSource};
+use nsf_writer::{
+    record_author, replace_compiled_source, replace_design_files, replace_view_formulas,
+    CompiledSource, ViewFormulas,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -40,6 +44,8 @@ const FOLDERS: [&str; 7] = [
     "custom-controls",
     "java",
 ];
+/// Those whose formulas can be written.
+const VIEWS: [&str; 2] = ["views", "folders"];
 /// Those with compiled classes.
 const COMPILED: [&str; 3] = ["xpages", "custom-controls", "java"];
 
@@ -69,7 +75,9 @@ struct Options {
 struct Change {
     id: u32,
     source: DesignSource,
+    /// Empty for views.
     files: Vec<Vec<u8>>,
+    formulas: ViewFormulas,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -125,7 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    for kind in FOLDERS {
+    for kind in FOLDERS.into_iter().chain(VIEWS) {
         report_new(folder, kind, &known)?;
     }
     if refused > 0 {
@@ -160,6 +168,8 @@ fn write(
     let mut files: HashMap<u32, Vec<Vec<u8>>> = HashMap::new();
     let mut sources: Vec<Change> = Vec::new();
     let mut simple: Vec<Change> = Vec::new();
+    let (views, changes): (Vec<_>, Vec<_>) =
+        changes.into_iter().partition(|c| !c.formulas.is_empty());
     for change in changes {
         if is_compiled(&change) {
             classes.insert(change.id, change.source.classes.clone());
@@ -180,7 +190,13 @@ fn write(
                 let source = element.ok_or("unknown element")?.source.clone();
                 println!("{id:X} {} (only its classes change)", source.title);
                 let files = source.files.iter().map(|f| f.1.clone()).collect();
-                sources.push(Change { id, source, files });
+                let formulas = ViewFormulas::default();
+                sources.push(Change {
+                    id,
+                    source,
+                    files,
+                    formulas,
+                });
             }
         }
     }
@@ -201,16 +217,50 @@ fn write(
     if !new.is_empty() {
         image = replace_design_files(&Database::open(&image)?, &new, now()?)?;
     }
+    if !views.is_empty() {
+        let new: Vec<_> = (views.iter().map(|c| (c.id, c.formulas.clone()))).collect();
+        let before = Database::open(&image)?;
+        image = replace_view_formulas(&before, &new, &Locale::us(), now()?)?;
+        report_names(&before, &Database::open(&image)?, &views)?;
+    }
     if let Some(user) = &options.user {
-        for change in sources.iter().chain(&simple) {
+        for change in sources.iter().chain(&simple).chain(&views) {
             image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
         }
     }
-    println!("{} element(s) changed", sources.len() + simple.len());
+    let count = sources.len() + simple.len() + views.len();
+    println!("{count} element(s) changed");
     if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
         println!("the classes are still the old ones: build the project in Designer");
     }
     Ok(image)
+}
+
+/// Name the columns that got another name with their new formula.
+fn report_names(
+    before: &Database,
+    after: &Database,
+    views: &[Change],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let columns = |db: &Database, id: u32| -> nsf_core::Result<Vec<String>> {
+        let notes = db.enumerate_notes()?.notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id && !n.in_trash);
+        let design = note.map(|n| db.view_design(n)).transpose()?.flatten();
+        Ok(design.map_or(Vec::new(), |d| {
+            d.columns.into_iter().map(|c| c.name).collect()
+        }))
+    };
+    for view in views {
+        let (old, new) = (columns(before, view.id)?, columns(after, view.id)?);
+        for (i, (old, new)) in old.iter().zip(&new).enumerate().filter(|(_, n)| n.0 != n.1) {
+            let title = &view.source.title;
+            println!(
+                "{title}: the name of column {} is now {new}, it was '{old}'",
+                i + 1
+            );
+        }
+    }
+    Ok(())
 }
 
 fn hash(data: &[u8]) -> String {
@@ -258,6 +308,8 @@ fn folder_of(kind: DesignKind) -> &'static str {
         DesignKind::XPage => "xpages",
         DesignKind::CustomControl => "custom-controls",
         DesignKind::Java => "java",
+        DesignKind::View => "views",
+        DesignKind::Folder => "folders",
         _ => "",
     }
 }
@@ -303,7 +355,8 @@ fn edited(
         return Ok(None);
     };
     let fail = |reason: &str| Err(format!("{file}: {reason}"));
-    if !FOLDERS.contains(&entry.folder.as_str()) {
+    let is_view = VIEWS.contains(&entry.folder.as_str());
+    if !is_view && !FOLDERS.contains(&entry.folder.as_str()) {
         return fail(&format!("{} cannot be written yet", entry.folder));
     }
 
@@ -317,6 +370,38 @@ fn edited(
     };
     if (folder_of(source.kind), &source.title) != (&entry.folder, &entry.title) {
         return fail("the element has another name or kind in the database");
+    }
+    if is_view {
+        // Files that are attached to the view come after its text.
+        let [Some(new), others @ ..] = &new[..] else {
+            return fail("only the text of a view can be written");
+        };
+        if others.iter().any(Option::is_some) {
+            return fail("only the text of a view can be written");
+        }
+        let design = db.view_design(note).map_err(|e| format!("{file}: {e}"))?;
+        let present = source.text(design.as_ref());
+        if !names.contains(file) && hash(present.as_bytes()) != entry.files[0].1 {
+            return fail("the element was changed in the database after the export");
+        }
+        let Ok(new) = std::str::from_utf8(new) else {
+            return fail("is not in UTF-8");
+        };
+        let new = new.trim_start_matches('\u{FEFF}');
+        let formulas =
+            ViewFormulas::from_text(&present, new).map_err(|e| format!("{file}: {e}"))?;
+        if formulas.is_empty() {
+            println!("has no other formulas: {file}");
+            return Ok(None);
+        }
+        let id = note.rrv_identifier;
+        println!("{id:X} {file}");
+        return Ok(Some(Change {
+            id,
+            source,
+            files: Vec::new(),
+            formulas,
+        }));
     }
     let mut files = Vec::new();
     let mut changed = false;
@@ -354,7 +439,12 @@ fn edited(
         );
     }
     let id = note.rrv_identifier;
-    Ok(Some(Change { id, source, files }))
+    Ok(Some(Change {
+        id,
+        source,
+        files,
+        formulas: ViewFormulas::default(),
+    }))
 }
 
 /// Name the files that the index does not have.

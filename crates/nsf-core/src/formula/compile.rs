@@ -21,6 +21,23 @@ impl Formula {
     /// constant such as `[Tomorrow]` becomes the day that it means at the moment
     /// `now`, as in Notes.
     pub fn compile(&self, locale: &Locale, now: Timedate) -> Result<Vec<u8>> {
+        self.compile_for(None, locale, now)
+    }
+
+    /// The same for the formula of a view column whose values have the name
+    /// `item`. Notes calculates all columns together. So that they do not disturb
+    /// each other, their variables get names of their own, made from `now`.
+    pub fn compile_column(&self, item: &str, locale: &Locale, now: Timedate) -> Result<Vec<u8>> {
+        if self.statements.iter().any(Statement::selects) {
+            return Err(Error::Unsupported {
+                what: "formula",
+                detail: "SELECT in the formula of a column".into(),
+            });
+        }
+        self.compile_for(Some(item), locale, now)
+    }
+
+    fn compile_for(&self, item: Option<&str>, locale: &Locale, now: Timedate) -> Result<Vec<u8>> {
         if !self.columns.is_empty() {
             return Err(Error::Unsupported {
                 what: "formula",
@@ -37,6 +54,8 @@ impl Formula {
             locale,
             now,
             second_group: false,
+            item,
+            variables: Vec::new(),
         };
         for statement in &self.statements {
             writer.statement(statement, !one_token)?;
@@ -67,15 +86,22 @@ struct Writer<'a> {
     now: Timedate,
     /// Functions of the second group were used.
     second_group: bool,
+    /// The name of the column.
+    item: Option<&'a str>,
+    /// Those of a column that have been assigned so far, in lower case.
+    variables: Vec<String>,
 }
 
 impl Writer<'_> {
     fn statement(&mut self, statement: &Statement, with_layout: bool) -> Result<()> {
         let start = self.out.len();
+        let own = |name| self.item.or(name);
         let (kind, name, value) = match &statement.kind {
             StatementKind::Expression(value) => (8, None, Some(value)),
-            StatementKind::Main { name: None, value } => (0, None, Some(value)),
-            StatementKind::Main { name, value } => (2, name.as_ref(), Some(value)),
+            StatementKind::Main { name, value } => match own(name.as_deref()) {
+                Some(name) => (2, Some(name), Some(value)),
+                None => (0, None, Some(value)),
+            },
             StatementKind::Assign {
                 target,
                 name,
@@ -87,13 +113,26 @@ impl Writer<'_> {
                     Target::Field => 3,
                     Target::Environment => 6,
                 };
-                (kind, Some(name), Some(value))
+                (kind, Some(&name[..]), Some(value))
             }
-            StatementKind::Remark(text) => (7, Some(text), None),
+            StatementKind::Remark(text) => (7, Some(&text[..]), None),
         };
         self.out.extend([kind, 0, 0, 0]);
-        if let Some(name) = name {
-            self.text(name)?;
+        if let StatementKind::Assign {
+            target: Target::Variable,
+            name,
+            ..
+        } = &statement.kind
+        {
+            let name = name.to_lowercase();
+            if self.item.is_some() && !self.variables.contains(&name) {
+                self.variables.push(name);
+            }
+        }
+        match (&statement.kind, name) {
+            (StatementKind::Assign { .. }, Some(name)) => self.name(name)?,
+            (_, Some(name)) => self.text(name)?,
+            _ => {}
         }
         if let Some(value) = value {
             self.expression(value)?;
@@ -117,11 +156,28 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// The name of a field or variable. Behind that of a variable of a column is
+    /// a time that no other variable has.
+    fn name(&mut self, name: &str) -> Result<()> {
+        let mut bytes = encode_lmbcs(name);
+        let known = name.to_lowercase();
+        if let Some(number) = self.variables.iter().position(|v| *v == known) {
+            bytes.push(0);
+            bytes.extend(self.now.inner_0.wrapping_add(number as u32).to_le_bytes());
+            // Without the time zone.
+            bytes.extend((self.now.inner_1 & 0x00FF_FFFF).to_le_bytes());
+        }
+        self.bytes(&bytes)
+    }
+
     /// Text with its length in front.
     fn text(&mut self, text: &str) -> Result<()> {
-        let bytes = encode_lmbcs(&text.replace('\n', "\0"));
+        self.bytes(&encode_lmbcs(&text.replace('\n', "\0")))
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) -> Result<()> {
         self.out.extend(size(bytes.len(), "a text")?);
-        self.out.extend(&bytes);
+        self.out.extend(bytes);
         self.out.extend(vec![0; bytes.len() % 2]);
         Ok(())
     }
@@ -150,7 +206,7 @@ impl Writer<'_> {
             }
             Expr::Variable(name) => {
                 self.out.extend([0x05, 0]);
-                self.text(name)?;
+                self.name(name)?;
             }
             Expr::Time(time) => self.times(*time),
             Expr::RelativeTime(text) => {
@@ -188,7 +244,7 @@ impl Writer<'_> {
             }
             Expr::Assign { field, name, value } => {
                 self.out.extend([0x05, 0]);
-                self.text(name)?;
+                self.name(name)?;
                 self.expression(value)?;
                 self.out.extend([if *field { 0x21 } else { 0x09 }, 2]);
             }
@@ -276,7 +332,7 @@ fn code(operator: Operator) -> u8 {
 }
 
 fn is_token(statement: &Statement) -> bool {
-    let select = statement.layout.as_ref().is_some_and(|l| l.select);
+    let select = statement.selects();
     match &statement.kind {
         StatementKind::Main { value, .. } if !select => match value {
             Expr::Call(_, arguments) => arguments.is_empty(),

@@ -21,6 +21,7 @@ mod colors;
 mod cx;
 mod database;
 mod design;
+mod design_text;
 mod eml;
 mod error;
 mod formula;

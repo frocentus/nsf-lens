@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 
 use crate::reader::{slice, u16_at, u32_at};
 use crate::row_codes::add_category_codes;
-use crate::{decode_lmbcs, Database, Error, Formula, NoteItem, ResolvedNote, Result, Timedate};
+use crate::{
+    decode_lmbcs, Database, Error, FieldKind, Formula, NoteItem, ResolvedNote, Result, Timedate,
+};
 
 /// In the table of pages (object of `$ViewContainer`), behind the object header.
 const TABLE_COUNT: usize = 0x98;
@@ -148,6 +150,9 @@ impl ViewColumn {
     }
 }
 
+/// High byte of the type of numbers and lists of numbers.
+const NUMBER_CLASS: u8 = 3;
+
 /// The value of a column as it is stored, with its type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewValue(pub(crate) Vec<u8>);
@@ -170,6 +175,23 @@ impl ViewValue {
     /// Notes calculates such a value only when it shows the view.
     pub fn is_unavailable(&self) -> bool {
         self.type_class() == Some(2)
+    }
+
+    /// The value as text, for example for people.
+    pub fn text(&self) -> String {
+        if self.is_error() {
+            return "(error)".into();
+        }
+        if self.is_unavailable() {
+            return String::new();
+        }
+        let text = self.item().render(FieldKind::Unknown);
+        // Notes stores an infinite number, alone or in a list, for some impossible
+        // calculations, and shows an error.
+        if text == "inf" && self.0.get(1) == Some(&NUMBER_CLASS) {
+            return "(error)".into();
+        }
+        text
     }
 
     fn type_class(&self) -> Option<u16> {

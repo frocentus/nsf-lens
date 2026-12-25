@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use nsf_core::{CodeLanguage, Database, DesignCode, DesignKind, DesignSource, ResolvedNote};
+use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, ResolvedNote};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{attachments, views};
+use crate::attachments;
 
 /// What was written.
 #[derive(Debug, Default)]
@@ -161,7 +161,6 @@ fn write_element(
         }),
         false => None,
     };
-    let columns = columns.map(|design| views::design_text(&design));
     let is_script = matches!(
         element.kind,
         DesignKind::Agent | DesignKind::ScriptLibrary | DesignKind::DatabaseScript
@@ -173,7 +172,7 @@ fn write_element(
             written.push(attachments::save(dir, &name, source.as_bytes())?);
         }
         codes => {
-            let text = text(element, columns.as_deref());
+            let text = element.text(columns.as_ref());
             let is_text = matches!(
                 element.kind,
                 DesignKind::Form | DesignKind::Subform | DesignKind::Page | DesignKind::Help
@@ -203,85 +202,5 @@ fn extension(language: CodeLanguage) -> &'static str {
         CodeLanguage::JavaScript => "js",
         CodeLanguage::ServerJavaScript => "jss",
         CodeLanguage::SimpleAction => "txt",
-    }
-}
-
-fn heading(code: &DesignCode) -> String {
-    let language = match code.language {
-        CodeLanguage::Formula => "formula",
-        CodeLanguage::LotusScript => "LotusScript",
-        CodeLanguage::JavaScript => "JavaScript",
-        CodeLanguage::ServerJavaScript => "server JavaScript",
-        CodeLanguage::SimpleAction => "simple action",
-    };
-    let place = [code.place.as_str(), code.event.as_str()];
-    let place: Vec<&str> = place.into_iter().filter(|p| !p.is_empty()).collect();
-    match place.as_slice() {
-        [] => language.to_owned(),
-        place => format!("{} ({language})", one_line(&place.join(", "))),
-    }
-}
-
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Everything that is text in an element, in sections.
-fn text(element: &DesignSource, columns: Option<&str>) -> String {
-    let mut out = format!("title: {}\n", one_line(&element.title));
-    let aliases = element.aliases.iter().filter(|a| **a != element.title);
-    for alias in aliases {
-        out += &format!("alias: {}\n", one_line(alias));
-    }
-    if !element.comment.is_empty() {
-        out += &format!("comment: {}\n", one_line(&element.comment));
-    }
-    let mut section = |heading: &str, text: &str| {
-        out += &format!("\n---- {heading} ----\n{}\n", text.trim_end());
-    };
-    if let Some(columns) = columns {
-        section("columns", columns);
-    }
-    if !element.text.is_empty() {
-        section("text", &element.text);
-    }
-    if !element.fields.is_empty() {
-        let mut fields = String::new();
-        for field in &element.fields {
-            fields += &format!("{}: {}, {}\n", field.name, field.data_type, field.editing);
-            if !field.description.is_empty() {
-                fields += &format!("    description: {}\n", one_line(&field.description));
-            }
-            for choice in &field.choices {
-                fields += &format!("    choice: {}\n", one_line(choice));
-            }
-        }
-        section("fields", &fields);
-    }
-    for code in &element.codes {
-        section(&heading(code), &code.source);
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn headings() {
-        let heading = |place: &str, event: &str| {
-            heading(&DesignCode {
-                place: place.into(),
-                event: event.into(),
-                language: CodeLanguage::Formula,
-                source: String::new(),
-            })
-        };
-        let expected = "field A, default value (formula)";
-        assert_eq!(heading("field A", "default value"), expected);
-        assert_eq!(heading("", "window title"), "window title (formula)");
-        assert_eq!(heading("action A\nB", ""), "action A B (formula)");
-        assert_eq!(heading("", ""), "formula");
     }
 }

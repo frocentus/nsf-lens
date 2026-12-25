@@ -28,6 +28,7 @@ mod record;
 mod richtext;
 pub mod template;
 pub mod trash;
+mod view_formulas;
 mod view_index;
 pub use acl::set_access_control_list;
 pub use attach::{attach_file, remove_file, NewFile};
@@ -51,6 +52,7 @@ pub use richtext::{
 };
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
+pub use view_formulas::{replace_view_formulas, ViewFormulas};
 pub use view_index::{create_view_indexes, update_view_index, CreatedIndexes};
 
 fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {

@@ -277,8 +277,8 @@ impl Formula {
         })
     }
 
-    /// Does the formula call this function?
-    pub(crate) fn calls(&self, name: &str) -> bool {
+    /// Does the formula call this function? The name is without `@`.
+    pub fn calls(&self, name: &str) -> bool {
         self.any(&mut |e| matches!(e, Expr::Call(f, _) if f.name() == Some(name)))
     }
 }
@@ -286,6 +286,11 @@ impl Formula {
 impl Statement {
     fn new(kind: StatementKind) -> Self {
         Self { kind, layout: None }
+    }
+
+    /// Does it have the word `SELECT`?
+    fn selects(&self) -> bool {
+        self.layout.as_ref().is_some_and(|l| l.select)
     }
 }
 

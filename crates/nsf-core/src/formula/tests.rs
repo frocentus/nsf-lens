@@ -212,6 +212,28 @@ fn wrong_formulas_are_not_compiled() {
     assert!(compile(&long).is_err());
 }
 
+/// The variables of a view column get a time behind their name, from their first
+/// assignment on. Compared with Notes.
+#[test]
+fn variables_of_columns_have_their_own_names() {
+    let now = Timedate {
+        inner_0: 0x004B_D00F,
+        inner_1: 0x8025_8ED8,
+    };
+    let compile = |source: &str| {
+        let formula = Formula::parse(source, &Locale::us()).unwrap();
+        formula.compile_column("$1", &Locale::us(), now)
+    };
+    let expected = "580001001c000a0078000fd04b00d88e25000000000000000000f03f0300\
+                    07000c000500093153325300020020000200243105000a0058000fd04b00d88e2500\
+                    0500010079002202030007000e0007000930533153325300";
+    assert_eq!(compile("x := 1; X + y"), Ok(bytes(expected)));
+    let expected = "460008000c00050001007900030007000c00050009305330450002001e0002002431\
+                    050001007800000000000000000000400902b301030007000e0007000930533353345300";
+    assert_eq!(compile("y; @Do(x := 2)"), Ok(bytes(expected)));
+    assert!(compile("SELECT x").is_err());
+}
+
 /// Damaged formulas end with an error and never with a crash.
 #[test]
 fn damaged_formulas_are_refused() {

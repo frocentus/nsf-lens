@@ -56,6 +56,7 @@ The databases are not part of the repository. This page only contains counts.
 | compiled formulas from templates and test databases, compiled again: same bytes | 8,739 of 8,774 |
 | the other 35 of them, read again: same formula. 26 have remains of other data after a name, 9 store the white space differently | 35 of 35 |
 | texts of these formulas, with changes such as missing characters, compiled here and by Notes (`NSFFormulaCompile`): same bytes, or refused by both | 19,724 of 19,751 |
+| formulas of all columns in the common formula of a view, in 446 views of templates and test databases: same statements | 446 of 446 |
 | selection, columns and their formulas in the design of 188 views, compared with the interface of Notes | same in 160 selections and 1,379 columns, except for two formulas that Notes does not return |
 | design as files: formulas of forms, pages, actions and agents in the mail template and a second one (compared with DXL) | 26,521 of 26,542 |
 | LotusScript and JavaScript of these elements | 6,236 of 6,237 |
@@ -365,6 +366,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   that it does not also report for the unchanged databases.
 - After the old contents were written back, the records are the same as those of Notes in 1,804 of 1,843 elements. The others
   are divided differently, have another declared type or differ in unused bytes.
+
+### Formulas of views
+
+- 256 views and folders in 15 databases got their own formulas again, compiled from the text. The text of the design and the
+  sortings stayed the same. `$Formula` was the same in 210 of them, apart from the times in the names of variables and from fill
+  bytes. In the others, the layout of formulas from old versions differs, or a column had been renamed before.
+- `nfixup` reports nothing about the changed copies of nine of these databases that it does not report about the originals.
+- Four views and a folder with new formulas in 9 columns, two selections and more: renamed columns with categories and sortings,
+  variables, constants, totals, `@Now`, a hidden column and a hierarchy. Notes imported the same formulas from DXL. `$Formula`,
+  `$ViewFormat` and the sortings have the same bytes in both, except for the number in one new column name, and the
+  formula of a column that shows a field, which the import leaves out.
+- Notes shows the same rows in both, also without `nfixup`: it builds the index anew. The folder keeps its documents.
 
 ### Deleted design
 

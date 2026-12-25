@@ -604,13 +604,14 @@ object ID 0 means that there is no index. The following applies to version `0x03
 - The ID table lists the documents of the view: `04 00 00 00`, `u16` number of documents, `u16` number of runs, `41`, 9 zero
   bytes. Each run of IDs with the distance 4 has `u8` its length minus 1 and `u32` the first ID.
 - The index is up to date if the time at `0x9F` is not before that of the newest document in the file header (`0x88`).
-- The view has the empty item `$FormulaTV` if its selection or a column contains `@Now`, `@Today`, `@Yesterday` or
-  `@Tomorrow`. Notes builds the index of such a view anew each time it is opened. `@TextToTime("Today")` does not count.
+- The view has the empty item `$FormulaTV` if its selection or a column contains `@Now`, `@Today`, `@Yesterday`,
+  `@Tomorrow` or `@Accessed`. Notes builds the index of such a view anew each time it is opened. `@TextToTime("Today")` does not count.
 - The names have `$Conflict`, `$REF` (only for hierarchical views) and `$C1$` at the end. Columns with a constant are not
   stored.
 - `$ViewFormat` has the design: flags at +6, 32 bytes per column from +10, then name, title, formula and constant of each.
   Flag `0x0002` is set if responses are *not* shown in a hierarchy. Flags at +2 of a column: `0x0001` sorted, `0x0002`
-  category, `0x0004` descending, `0x0008` hidden, `0x0010` responses only. Bits 2 to 5 at +18 are its kind of total.
+  category, `0x0004` descending, `0x0008` hidden, `0x0010` responses only. Bits 2 to 5 at +18 are its kind of total, and
+  `0x0100` there means that several values get a row each. The formulas are [stored together](#formulas-of-a-view) as well.
 
 **Pages.** The table is that of the [universal ID index](#universal-id-index): `u32` count at `0x10B`, 12 bytes per page from
 `0x113`, starting with the file position in units of 256 bytes. Page 1 has 32 KB and holds shared values, the others 8 KB.
@@ -867,7 +868,7 @@ formula, then statements. A statement has a `u16` type, a `u16` size that includ
 | 2 | `DEFAULT x := …`; as the last statement of a view column, the main expression with the name of the column |
 | 3 | `FIELD x := …` |
 | 4 | end of the columns; in `$Formula` of a view, the formulas of the columns come first |
-| 5 | names of the items a view needs: `u16` count, `u16` sizes, names |
+| 5 | names of the items a view needs: `u16` size without padding, `u16` count, `u16` sizes, names |
 | 6 | `ENVIRONMENT x := …` |
 | 7 | `REM`, or the layout of the statement before |
 | 8 | other expressions |
@@ -908,6 +909,32 @@ its own place. After each value, also the last one, is `AE 00` with the distance
 one after `SELECT`, or else the last statement that is neither an assignment nor a comment. The type 10 statement is the first
 one, in a view the first one after the formulas of the columns. A day such as `[Tomorrow]` is stored as the date it means
 at that moment.
+
+### Formulas of a view
+
+Each formula of a column is in `$ViewFormat` for the designer. Notes calculates the view with `$Formula`, which has all of them:
+
+1. the statements of the columns in their order; comments and layouts are often left out
+2. the names of the columns, then `$Conflict` and, for hierarchical views, `$REF` (type 5)
+3. the end of the columns (type 4)
+4. the statements of the selection
+
+- The value of a column is a `DEFAULT` with the name of the column. A column with a calculated value therefore must not have the
+  name of a field, and Designer gives it a name such as `$5`. A column that shows a field has its name, and `DEFAULT Name :=
+  Name` or no formula at all.
+- **Constants:** if the formula is only a text, a number or a time, or a list of them, the column has the value in
+  `$ViewFormat`: `01`, high byte of the type, `u16` number of values, then as in a list. It is then neither in the statements
+  nor in the names. Columns with a total and those with a row for each of several values are always calculated.
+- **Variables:** all columns share their variables, so Notes gives each one a name of its own. From its first assignment in the
+  formula on, a zero byte and an 8-byte time follow the name, which is different for each variable. This goes for all places
+  where the name is used, also in `FIELD` and `DEFAULT`, whether upper or lower case. A variable that is only assigned
+  within an expression, as in `@For(i := 1; …)`, does not get one, and neither does the selection.
+- Columns whose color the user can change (flag `0x0200` at +24 of the 46 bytes) are not in the statements, only in the names:
+  Notes calculates them when it shows the view. `0x2000` there is a shared column.
+- The items `$Collation`, `$Collation1` and so on have the sortings: `u16` size, `u16` number of keys, 2 bytes of flags, then 7
+  bytes per key: 2 bytes of flags, `u8` kind, `u16` position and `u16` length of the name of the column. The names follow.
+- If the formulas change, the stored index is outdated, and Notes builds it anew when the view is opened. A folder keeps its
+  documents.
 
 **Priority of the operators**, from high to low: `[n]`; `:`; signs; `*` `/`; `+` `-`; comparisons; `!`; `&` `|`; `:=`. The
 permuted operators such as `*+` have the priority of the plain ones, `**` and `*/` that of `*`.

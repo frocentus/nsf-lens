@@ -8,7 +8,7 @@
 
 use nsf_core::{
     decode_lmbcs, read_mime_part, walk_cd, Bdb, Database, FieldKind, ItemWalkStop, MimeKind,
-    MimeSource, ResolvedNote, Result, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
+    MimeSource, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
     ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
@@ -949,7 +949,8 @@ impl Record {
     }
 
     /// Change the data of the only item with this name. `change` returns `None` if
-    /// they are not what it expects.
+    /// they are not what it expects. Compressed data is stored uncompressed
+    /// afterwards.
     pub(crate) fn replace_data(
         &mut self,
         field: &str,
@@ -961,9 +962,13 @@ impl Record {
         let (Some(item), None) = (found.next(), found.next()) else {
             return Err(refuse(field, "is not in this note exactly once"));
         };
+        let old = NoteItem::new(item.name, item.flags, &item.value);
+        if item.flags & (ITEM_SEALED | ITEM_PLACEHOLDER) != 0 || old.is_damaged() {
+            return Err(refuse(field, "is encrypted, damaged or a placeholder"));
+        }
+        let data = change(old.data()).ok_or_else(|| refuse(field, "has unknown contents"))?;
         let start = if item.typed { 2 } else { 0 };
-        let data = item.value.get(start..).and_then(change);
-        let data = data.ok_or_else(|| refuse(field, "has unknown contents"))?;
+        item.flags &= !ITEM_COMPRESSED;
         item.value.truncate(start);
         item.value.extend(data);
         item.sequence = self.sequence.unwrap_or(item.sequence);

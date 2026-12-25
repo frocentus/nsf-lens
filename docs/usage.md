@@ -330,14 +330,14 @@ cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf 
 
 ```powershell
 nsf-lens design source.nsf design
-# Edit files in design\images, style-sheets, themes, files, xpages, custom-controls or java, then:
+# Edit files in design\images, style-sheets, themes, files, views, folders, xpages, custom-controls or java, then:
 cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design
 ```
 
 The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
 
-- Images, style sheets, themes, other files, XPages, custom controls and Java files can be written. Forms, views, agents
-  and script libraries cannot be written yet.
+- Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, and
+  [formulas of views and folders](#formulas-of-views). Forms, agents and script libraries cannot be written yet.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
   their compiled classes.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
@@ -351,7 +351,27 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the functions are `replace_design_files` and `replace_compiled_source`.
+In the library, the functions are `replace_design_files`, `replace_view_formulas` and `replace_compiled_source`.
+
+#### Formulas of views
+
+In the text files of views and folders, these formulas can be edited: the selection, the formulas of the columns, and those
+that hide a column (`hidden when:`). A column that shows a field can get a formula below its line:
+
+```text
+column 2: Status "Status" (ascending, category)
+    @If(Status = ""; "(open)"; Status)
+```
+
+- Each line of a formula starts with 4 spaces. All other lines have to stay as they are; nothing is written if one was changed.
+- Numbers and dates in the formulas are written as in the USA: `1.5`, `[12/24/2026]`.
+- **A column that showed a field gets another name** if its new formula calculates something, for example `$5`. If it shows
+  another field, it gets the name of that field. The program tells the new name. Formulas and scripts that use the
+  name, such as `@DbLookup`, have to be changed by hand. The sortings of the view are adjusted.
+- Columns cannot be added or removed, and their title, width and order cannot be changed. Shared columns, and functions such as
+  `@DocNumber`, are refused.
+- Notes builds the index of the view anew when it is opened. Until then, `nsf-lens view` shows the old rows with a note;
+  `--calculate` shows the new ones.
 
 #### XPages, custom controls and Java
 

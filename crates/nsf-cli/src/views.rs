@@ -3,7 +3,7 @@
 
 use nsf_core::{
     replace_row_codes, Database, FieldKind, Formula, Locale, NoteClass, ResolvedNote, Timedate,
-    ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewTotal, ViewValue,
+    ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewValue,
 };
 use serde_json::{json, Value};
 
@@ -199,7 +199,10 @@ impl Rows {
                 ViewEntry::Total => "\ttotal".into(),
             };
             for &i in &shown {
-                let value = row.values[i].as_ref().map(value_text).unwrap_or_default();
+                let value = row.values[i]
+                    .as_ref()
+                    .map(ViewValue::text)
+                    .unwrap_or_default();
                 out += &format!("\t{}", printable(&value.replace('\n', " ")));
             }
             out.push('\n');
@@ -279,83 +282,10 @@ fn source(formula: &Compiled, selects: bool) -> Result<String, String> {
     })
 }
 
-fn source_text(formula: &Compiled, selects: bool) -> String {
-    let text = source(formula, selects).unwrap_or_else(|e| format!("NOT READ: {e}"));
-    // Tabs are common in formulas and harmless.
-    let line = |line: &str| {
-        line.split('\t')
-            .map(printable)
-            .collect::<Vec<_>>()
-            .join("\t")
-    };
-    let lines = text.lines().map(|text| format!("    {}", line(text)));
-    lines.collect::<Vec<_>>().join("\n")
-}
-
-fn total_label(total: ViewTotal) -> &'static str {
-    match total {
-        ViewTotal::Sum => "sum",
-        ViewTotal::AveragePerChild => "average per child",
-        ViewTotal::PercentOfAll => "percent of all",
-        ViewTotal::PercentOfParent => "percent of parent",
-        ViewTotal::AveragePerDocument => "average per document",
-    }
-}
-
-/// The selection and, for each column, its properties and formula.
-pub fn design_text(design: &ViewDesign) -> String {
-    let hierarchical = if design.hierarchical { "yes" } else { "no" };
-    let mut out = format!("responses in a hierarchy: {hierarchical}\n");
-    if let Some(selection) = &design.selection {
-        out += &format!("selection:\n{}\n", source_text(selection, true));
-    }
-    for (i, column) in design.columns.iter().enumerate() {
-        let mut line = format!("column {}: {}", i + 1, printable(&column.name));
-        if !column.title.trim().is_empty() {
-            line += &format!(" \"{}\"", printable(column.title.trim()));
-        }
-        let mut properties = Vec::new();
-        if let Some(sort) = column.sort {
-            properties.push(if sort.descending {
-                "descending"
-            } else {
-                "ascending"
-            });
-            if sort.category {
-                properties.push("category");
-            }
-        }
-        if column.hidden {
-            properties.push("hidden");
-        }
-        if column.responses_only {
-            properties.push("responses only");
-        }
-        properties.extend(column.total.map(total_label));
-        if !properties.is_empty() {
-            line += &format!(" ({})", properties.join(", "));
-        }
-        out += &format!("{line}\n");
-        if let Some(formula) = column.formula() {
-            out += &format!("{}\n", source_text(&formula, false));
-        } else if let Some(constant) = &column.constant {
-            out += &format!("    constant: {}\n", printable(&value_text(constant)));
-        }
-        if let Some(formula) = column.hide_formula() {
-            out += &format!("  hidden when:\n{}\n", source_text(&formula, false));
-        }
-    }
-    out
-}
-
 impl Design {
     pub fn text(&self) -> String {
         let title = printable(&self.title);
-        format!(
-            "0x{:X}  {title}\n{}",
-            self.note_id,
-            design_text(&self.design)
-        )
+        format!("0x{:X}  {title}\n{}", self.note_id, self.design.text())
     }
 
     pub fn json(&self) -> Value {
@@ -396,32 +326,13 @@ fn position(numbers: &[u32]) -> String {
     numbers.join(".")
 }
 
-/// High byte of the type of numbers and lists of numbers.
-const NUMBER_CLASS: u8 = 3;
-
-fn value_text(value: &ViewValue) -> String {
-    if value.is_error() {
-        return "(error)".into();
-    }
-    if value.is_unavailable() {
-        return String::new();
-    }
-    let text = value.item().render(FieldKind::Unknown);
-    // Notes stores an infinite number, alone or in a list, for some impossible
-    // calculations, and shows an error.
-    if text == "inf" && value.as_bytes().get(1) == Some(&NUMBER_CLASS) {
-        return "(error)".into();
-    }
-    text
-}
-
 fn value_json(value: &ViewValue) -> Value {
     if value.is_error() || value.is_unavailable() {
         return Value::Null;
     }
     match export::export_value(&value.item(), FieldKind::Unknown) {
         // Number lists, for example, have no form of their own yet.
-        Value::Null => json!(value_text(value)),
+        Value::Null => json!(value.text()),
         known => known,
     }
 }
