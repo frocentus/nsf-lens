@@ -119,7 +119,6 @@ pub fn directory(kind: DesignKind) -> &'static str {
 /// What this version never writes.
 fn missing(kind: DesignKind, no_files: bool) -> Option<&'static str> {
     match kind {
-        DesignKind::Frameset => Some("size and contents of the frames"),
         DesignKind::Outline => Some("entries"),
         DesignKind::Agent | DesignKind::ScriptLibrary | DesignKind::DatabaseScript if no_files => {
             Some("source, which is empty or was removed")
@@ -191,7 +190,10 @@ pub fn element_files(
                 element.kind,
                 DesignKind::Form | DesignKind::Subform | DesignKind::Page | DesignKind::Help
             );
-            let has_text = !codes.is_empty() || !element.fields.is_empty() || is_text;
+            let has_text = element.frames.is_some()
+                || !codes.is_empty()
+                || !element.fields.is_empty()
+                || is_text;
             if has_text || columns.is_some() || !element.text.is_empty() {
                 let name = format!("{title}.txt");
                 files.push((vec![name], text.into_bytes()));

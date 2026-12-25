@@ -3,6 +3,7 @@
 use crate::cd::{image_ext, walk_cd, CdRecord};
 use crate::database::{Database, ResolvedNote};
 use crate::formula::Formula;
+use crate::frames::{caption_data, frame_name, read_frames, FrameRecord, FrameSet, FRAMESET};
 use crate::item::{FieldKind, NoteItem};
 use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
@@ -46,7 +47,6 @@ const AGENT_JAVA: u16 = 0xFF93;
 
 const HOTSPOT_FORMULA: u32 = 0x10;
 const HOTSPOT_SCRIPT: u32 = 0x100;
-const FRAME_CAPTION: u32 = 0x2000_0000;
 /// The formula calculates the text.
 const HOTSPOT_COMPUTED: u32 = 0x4_0000;
 
@@ -178,6 +178,8 @@ pub struct DesignSource {
     /// The text of a form or page, with fields as `[name]`.
     pub text: String,
     pub agent: Option<AgentSettings>,
+    /// The arrangement of a frameset.
+    pub frames: Option<FrameSet>,
     /// The contents of an image, a style sheet or another file. A custom control
     /// also has a file with its properties.
     pub files: Vec<(String, Vec<u8>)>,
@@ -221,6 +223,7 @@ impl Database {
             fields: Vec::new(),
             text: String::new(),
             agent: None,
+            frames: None,
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),
@@ -257,6 +260,13 @@ impl Database {
             "$FrameSet",
         ] {
             reader.read(&items, name);
+        }
+        if kind == DesignKind::Frameset {
+            reader.out.frames = read_frames(&reader.frames);
+            if reader.out.frames.is_none() {
+                let problem = "the arrangement of the frames is not readable";
+                reader.out.problems.push(problem.into());
+            }
         }
         reader.out.text = std::mem::take(&mut reader.text).trim().to_owned();
         // The older item has the same actions without what is new.
@@ -754,6 +764,8 @@ struct Contents<'a, 'd> {
     pending: Vec<(&'static str, &'d [u8])>,
     /// An event whose script comes in the next records.
     event: Option<Event>,
+    /// The records of a frameset.
+    frames: Vec<FrameRecord<'d>>,
 }
 
 struct Event {
@@ -772,6 +784,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             hotspots: Vec::new(),
             pending: Vec::new(),
             event: None,
+            frames: Vec::new(),
         }
     }
 
@@ -861,7 +874,8 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.formula("target frame", &body[8..body.len().min(8 + len)]);
             }
             EMBEDDED_VIEW if body.len() > 28 => self.formula("single category", &body[28..]),
-            FRAME if body.len() >= 34 => self.frame(body),
+            FRAMESET => self.frames.push(FrameRecord::Set(body)),
+            FRAME => self.frame(body),
             ACTION if body.len() >= 18 => self.action(body),
             ACTION_EXTENSION if body.len() >= 24 => self.action_extension(body),
             EVENT | CLIENT_EVENT if body.len() >= 28 => self.begin_event(record),
@@ -1058,7 +1072,10 @@ impl<'a, 'd> Contents<'a, 'd> {
     }
 
     /// The formula that calculates the name of an image, a page and so on.
-    fn resource(&mut self, body: &[u8]) {
+    fn resource(&mut self, body: &'d [u8]) {
+        if let Some(FrameRecord::Frame(_, contents @ None)) = self.frames.last_mut() {
+            *contents = Some(body);
+        }
         if u16_at(body, 0) & 1 == 0 {
             return;
         }
@@ -1069,18 +1086,16 @@ impl<'a, 'd> Contents<'a, 'd> {
         }
     }
 
-    fn frame(&mut self, body: &[u8]) {
-        let (name, target) = (usize::from(u16_at(body, 18)), usize::from(u16_at(body, 22)));
-        let name_end = 32 + name;
-        let place = match body.get(32..name_end) {
-            Some(name) if !name.is_empty() => format!("frame {}", decode_lmbcs(name)),
-            _ => "frame".to_owned(),
-        };
-        let caption = body.get(name_end + target..).unwrap_or_default();
-        if u32_at(body, 2) & FRAME_CAPTION != 0 && caption.len() > 2 {
+    fn frame(&mut self, body: &'d [u8]) {
+        self.frames.push(FrameRecord::Frame(body, None));
+        if let Some(caption) = caption_data(body) {
+            self.place = match frame_name(body) {
+                name if name.is_empty() => "frame".to_owned(),
+                name => format!("frame {name}"),
+            };
             let end = caption.len().min(2 + usize::from(u16_at(caption, 0)));
             if end > 2 {
-                self.out.formula(&place, "caption", &caption[2..end]);
+                self.formula("caption", &caption[2..end]);
             }
         }
     }
@@ -1254,6 +1269,7 @@ mod tests {
             fields: Vec::new(),
             text: String::new(),
             agent: None,
+            frames: None,
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),

@@ -102,8 +102,8 @@ Writing:
 These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
-- Write the entries of outlines, the arrangement of framesets, and the details of the simple actions for mails and for
-  changing fields by form as files.
+- Write the entries of outlines, and the details of the simple actions for mails and for changing fields by form as files.
+- Change the arrangement of framesets.
 - Decrypt contents; change encrypted documents and signed fields.
 - Write the index of a view with a partial hierarchy in which parents are missing.
 - Calculate views of documents that are in no folder with a partial hierarchy if parents are missing. It is not known

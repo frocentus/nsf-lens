@@ -1,6 +1,7 @@
 //! Design elements as text, as `nsf-lens design` writes them to files.
 
 use crate::design::{CodeLanguage, DesignCode, DesignSource};
+use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{Formula, Locale, Result};
 
@@ -109,6 +110,114 @@ fn heading_of_column(column: &ViewColumn) -> String {
     format!("{line} ({})", properties.join(", "))
 }
 
+impl FrameSet {
+    /// One line for each area, below the one it belongs to.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        frameset_text(self, 0, &mut out);
+        out
+    }
+}
+
+fn frameset_text(set: &FrameSet, depth: usize, out: &mut String) {
+    let list = |sizes: &[FrameSize]| {
+        let sizes = sizes.iter().map(size_text);
+        sizes.collect::<Vec<_>>().join(" ")
+    };
+    let mut parts = Vec::new();
+    if set.rows.len() > 1 {
+        parts.push(format!("rows {}", list(&set.rows)));
+    }
+    if set.columns.len() > 1 || set.rows.len() == 1 {
+        parts.push(format!("columns {}", list(&set.columns)));
+    }
+    if set.spacing > 0 {
+        parts.push(format!("spacing {}px", set.spacing));
+    }
+    parts.extend(set.border_width.map(|width| format!("border {width}px")));
+    if let Some([red, green, blue]) = set.border_color {
+        parts.push(format!("border color #{red:02x}{green:02x}{blue:02x}"));
+    }
+    *out += &format!("{}{}\n", "    ".repeat(depth), parts.join(", "));
+    for area in &set.areas {
+        match area {
+            FrameArea::Set(set) => frameset_text(set, depth + 1, out),
+            FrameArea::Frame(frame) => {
+                *out += &format!("{}{}\n", "    ".repeat(depth + 1), frame_text(frame));
+            }
+        }
+    }
+}
+
+/// As in HTML, `*` is what the others leave.
+fn size_text(size: &FrameSize) -> String {
+    match size {
+        FrameSize::Pixels(value) => format!("{value}px"),
+        FrameSize::Percent(value) => format!("{value}%"),
+        FrameSize::Relative(1) => "*".into(),
+        FrameSize::Relative(value) => format!("{value}*"),
+    }
+}
+
+fn frame_text(frame: &Frame) -> String {
+    let mut parts = vec![match frame.name.as_str() {
+        "" => "frame".to_owned(),
+        name => format!("frame {}", one_line(&printable(name))),
+    }];
+    parts.extend(frame.contents.as_ref().map(link_text));
+    if !frame.target.is_empty() {
+        let target = one_line(&printable(&frame.target));
+        parts.push(format!("links open in {target}"));
+    }
+    let mut add = |is_set: bool, text: &str| {
+        if is_set {
+            parts.push(text.to_owned());
+        }
+    };
+    add(frame.initial_focus, "gets the focus");
+    add(frame.scroll_bars == Some(true), "scroll bars");
+    add(frame.scroll_bars == Some(false), "no scroll bars");
+    add(!frame.resizable, "fixed size");
+    add(frame.border, "3D border");
+    if let Some(width) = frame.margin_width {
+        add(true, &format!("margin width {width}px"));
+    }
+    if let Some(height) = frame.margin_height {
+        add(true, &format!("margin height {height}px"));
+    }
+    if let Some(caption) = &frame.caption {
+        let shown = match (caption.has_text, caption.has_arrows) {
+            (true, true) => "caption and arrows",
+            (true, false) => "caption",
+            (false, _) => "arrows",
+        };
+        let centered = if caption.centered { " centered" } else { "" };
+        add(true, &format!("{shown}{centered} at the {}", caption.side));
+        if let Some(size) = &caption.open {
+            add(true, &format!("opens to {}", size_text(size)));
+        }
+    }
+    parts.join(", ")
+}
+
+/// Such as `form "Memo" in the mail file`.
+fn link_text(link: &ElementLink) -> String {
+    let mut text = match (link.is_formula, link.name.as_str()) {
+        (true, _) => format!("{} from a formula", link.kind),
+        (false, "") => link.kind.to_owned(),
+        (false, name) => format!("{} \"{}\"", link.kind, one_line(&printable(name))),
+    };
+    if let Some(database) = &link.database {
+        let is_id = database.contains(':');
+        let the = if is_id { "database" } else { "the" };
+        text += &match (link.kind, is_id) {
+            ("database", true) => format!(" {database}"),
+            _ => format!(" in {the} {database}"),
+        };
+    }
+    text
+}
+
 impl DesignCode {
     /// Its place, event and language, as in the text of the element.
     pub fn heading(&self) -> String {
@@ -151,6 +260,9 @@ fn text(element: &DesignSource, columns: Option<&str>) -> String {
     };
     if let Some(columns) = columns {
         section("columns", columns);
+    }
+    if let Some(frames) = &element.frames {
+        section("frames", &frames.text());
     }
     if !element.text.is_empty() {
         section("text", &element.text);

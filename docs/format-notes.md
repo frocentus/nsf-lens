@@ -386,6 +386,26 @@ ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
 shared actions, `K` XPage, `;` custom control, `[` Java source, `` ` `` theme, `g` another file, `:` and `|` files of composite applications, `U`
 subform, none of them a form.
 
+**Framesets** have rich text in `$FrameSet`: the record `EF FF` with the version 2 and the number of records that follow, then
+for each area either a frameset or a frame. All offsets are behind signature and length.
+
+- `F0 FF` frameset: `u32` flags (1 border, 4 its width, 8 spacing, `0x40` color of the border), `u16` width of the border at
+  10, `u16` spacing at 14, `u16` number of rows at 30 and of columns at 32, color of the border at 38. From 46 on, two
+  `u16` for each row and then for each column: 1 pixels, 2 percent, 3 relative, and the value. The areas follow row by row.
+- `F1 FF` frame: `u32` flags (1 border, 2 margin width, 4 margin height, 8 color of the border, `0x10` scroll bars, `0x20`
+  caption, `0x40` arrows, `0x80` opens to a percentage, `0x100` gets the focus), `u16` flags at 4, 3D border at 6, fixed size
+  at 7, `u16` scroll bars at 8 (1 always, 2 never, 3 if necessary), `u16` margins at 10 and 12, `u16` length of the name at
+  18 and of the target frame at 22, color of the border at 24. From 32 on: name, target, and what the second flags say:
+  - `0x2000`: `u16` length, formula of the caption, `u16` side (top, bottom, left, right), `u16` 2 = centered, `u16` size when
+    open
+  - `0x4000`: color of the background, FONTID and color of the text
+  - `0x1000`: `u16` length and name of the font
+- `F6 FF` behind a frame has its contents: `u32` flags (1 formula, 2 with IDs, `0x80` a database that each user has), `u16` 1
+  address, 2 IDs, 3 name, at 6 `u16` 2 view, 3 form, 5 database, 6 frameset, 7 page, 8 or 19 image, 20 folder, at 8 the
+  length of the name, at 10 and 12 those of server and file, from 22 on server and file. Then an address, or the replica ID
+  (0 for the same database; with the flag, `0x0E00` mail file, `0x0E01` address book, `0x0E02` subscriptions) and the name,
+  or replica ID and the universal IDs of view and document.
+
 **LotusScript** is text in `$ScriptLib`, `$DBScript`, `$Script` (globals of a form), `$$FormScript`, `$$` with the name of a
 field, `$ViewGlobalScript` and `$ViewScript`. Long scripts are spread over several items. A line such as
 `'++LotusScript Development Environment:2:5:(Options):0:74` begins each part: kind (1 function, 2 sub, 3 property get, 4 property

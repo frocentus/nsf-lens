@@ -306,6 +306,7 @@ XPages and Java files can be [written back](#write-edited-design-files).
 |---|---|
 | `forms`, `subforms`, `pages`, `shared-fields`, `shared-actions` | a `.txt` file each: text, fields, formulas and scripts |
 | `views`, `folders`, `shared-columns` | a `.txt` file each: selection, columns, actions and scripts |
+| `framesets` | a `.txt` file each: the arrangement of the frames and their formulas |
 | `agents` | `.lss` (LotusScript), `.formula`, or `.txt` for simple actions; the files of a Java agent |
 | `script-libraries`, `database-script` | `.lss`, `.js` or `.jss` (JavaScript for the server); the files of a Java library |
 | `xpages`, `custom-controls` | `.xsp`, for custom controls also `.xsp-config` with their properties |
@@ -324,8 +325,16 @@ XPages and Java files can be [written back](#write-edited-design-files).
 - The files do not depend on where an element is in the database, so two exports of the same design are the same. Only
   `index.json` has note IDs. Its `sha256` has the hash of each file, in the order of `files`.
 - If two elements have the same title, the second file gets a number. Characters that file names cannot have become `_`.
-- For framesets, only the formulas are written, not the arrangement of the frames. Outlines are listed, but not their
-  entries. Layout, fonts and the properties of forms and views are not written.
+- Frames are listed as they divide the area, with their contents. As in HTML, `*` is what the others leave:
+
+  ```text
+  columns 220px *, border 1px, border color #000000
+      frame NotesNavigator, page "Navigation", links open in NotesView, no scroll bars
+      rows * 40%
+          frame NotesView, view "Announcements"
+          frame NotesPreview, caption and arrows centered at the top, opens to 40%
+  ```
+- Outlines are listed, but not their entries. The fonts of the captions of frames are not written. Layout, fonts and the properties of forms and views are not written.
 - If something cannot be read, the command says so for each element and ends with an error. The rest is written.
 
 In the library, the function is `Database::design_source`.

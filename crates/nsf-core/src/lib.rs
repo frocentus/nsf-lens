@@ -25,6 +25,8 @@ mod design_text;
 mod eml;
 mod error;
 mod formula;
+mod frames;
+pub use frames::{ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSize};
 mod header;
 mod html;
 mod item;
