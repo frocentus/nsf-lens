@@ -1005,6 +1005,9 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   follow. Flags: 1 descending, 2 and 4 as `0x4000` and `0x8000` of the column, 8 separate rows, `10` separate rows without
   sorting, `20`, `40` and `80` as the bits 0 to 2 at +24 of the 46 bytes. `$Collation` has all columns that are sorted or have
   separate rows. For each order by a click, there is one more sorting with this column and maybe the second one.
+- The color of the background is in `$ViewFormat` three times. Behind the texts of the columns, there are 38 bytes (`26 00`), 46
+  bytes per column and 66 bytes (`42 00`). Two old color numbers are at +2 and +26 of the 38 bytes (0 black, 1 white), and red,
+  green and blue are at +8 of the 66 bytes. A view that is imported from DXL without `bgcolor` has 0 there: black text on black.
 - `$Totals` is a list of texts with a digit per stored column, the kind of its total. It is missing if there is none.
 - If the formulas change, the stored index is outdated, and Notes builds it anew when the view is opened. A folder keeps its
   documents.

@@ -14,8 +14,9 @@ use crate::edit::{put_u16, refuse};
 const TYPE_FORMULA: u16 = 0x0600;
 const TYPE_FORMAT: u16 = 0x0005;
 
-/// What Notes writes for a view without any settings: its start, a column, more
-/// about the view, more about a column, and even more about the view.
+/// What Notes writes for a view with a white background and no other settings:
+/// its start, a column, more about the view, more about a column, and even more
+/// about the view. Without the background, the view would be black on black.
 const HEAD_FLAT: [u8; 10] = [1, 0, 0, 0, 0, 0, 0x0A, 2, 0, 0];
 const FLAT: u8 = 2;
 const COLUMN: [u8; 32] = [
@@ -23,7 +24,7 @@ const COLUMN: [u8; 32] = [
     2, 0, 0, 0,
 ];
 const ABOUT_VIEW: [u8; 38] = [
-    0x26, 0, 0, 0, 0, 0, 1, 1, 0, 9, 1, 0, 0, 0x0A, 1, 1, 0, 0x0A, 0, 0, 1, 0, 0xAD, 0x2B, 0, 0, 0,
+    0x26, 0, 1, 0, 0, 0, 1, 1, 0, 9, 1, 0, 0, 0x0A, 1, 1, 0, 0x0A, 0, 0, 1, 0, 0xAD, 0x2B, 0, 0, 1,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 const ABOUT_COLUMN: [u8; 46] = [
@@ -31,9 +32,9 @@ const ABOUT_COLUMN: [u8; 46] = [
     0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 const MORE_ABOUT_VIEW: [u8; 74] = [
-    0x42, 0, 0x10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 5, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1,
-    0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 1, 0,
+    0x42, 0, 0x10, 0, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 5, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 1, 0,
 ];
 /// A formula hides the column.
 const HAS_HIDE_FORMULA: usize = 0x0008;
@@ -314,3 +315,23 @@ const SORTINGS: [&str; 33] = [
     "$Collation31",
     "$Collation32",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_views_are_not_black() {
+        let text =
+            "---- columns ----\ncolumn 1: A \"A\" (width 10)\ncolumn 2: B \"B\" (width 10)\n";
+        let time = Timedate {
+            inner_0: 6_000_000,
+            inner_1: 2_470_000,
+        };
+        let view = NewView::parse("a", text).unwrap();
+        let rest = view.format(&Locale::us(), time).unwrap().rest;
+        let more = &rest[ABOUT_VIEW.len() + 2 * COLUMN_2..];
+        assert_eq!((rest[2], rest[26]), (1, 1));
+        assert_eq!((&more[..2], &more[8..11]), (&[0x42, 0][..], &[0xFF; 3][..]));
+    }
+}

@@ -597,7 +597,7 @@ column 3: Total "Total" (width 12, right, sum)
   that of the field to show. A column with a formula can do without: it gets a free name such as `$1`.
 - `title:`, `alias:`, `comment:` and `selection:` are optional. Without a title, the name of the file is used; without a selection, the
   view shows all documents. A folder has no selection.
-- The look is the same as in a view that was imported without any settings. Fonts, colors and actions can be added in Designer.
+- The view is plain, with black text on white. Fonts, colors and actions can be added in Designer.
 - An existing view cannot be copied together with its actions or shared columns this way: these are refused.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
