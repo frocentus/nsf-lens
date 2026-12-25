@@ -361,7 +361,8 @@ script per database.
 
 - `$AssistFlags` has an `E` if the agent is switched on. `$AssistVersion` is the time of the last change in the designer.
 - `$AssistRunInfo` refers to an object of type 8 with data of the last run, including its log: 131 bytes if the agent never
-  ran. In older agents, `$LeftToDo` refers to an object of type 3 with a table of the documents already processed.
+  ran, which are a header of 115 bytes and 16 bytes with a 1 at +4. Without the object, an agent runs, but Notes then reports
+  an invalid structure of the database. In older agents, `$LeftToDo` refers to an object of type 3 with a table of the documents already processed.
 - When Notes runs an agent, it can create notes of the same class with `X` in `$Flags`. They hold data and are not design.
 - Agents imported as DXL have an item whose name ends with a zero byte (`$AssistAction_Ex`). Notes copies it like that.
 

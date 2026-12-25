@@ -25,6 +25,7 @@ mod map;
 mod mime;
 mod names;
 mod new;
+mod new_design;
 mod pages;
 mod record;
 mod richtext;
@@ -49,6 +50,7 @@ pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};
 pub use new::create_database;
+pub use new_design::{create_design, NewDesign, NewKind};
 pub use nsf_core::{TimeEntry, Timedate};
 pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,

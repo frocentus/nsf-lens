@@ -12,6 +12,9 @@
 //! - `classes=keep`: write XPages, custom controls and Java files with the classes
 //!   that they have, to build them in Designer.
 //! - `build=<Notes folder>`: compile them with this installed Notes client.
+//! - `new=add`: create elements for new files: images, style sheets, themes, other
+//!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
+//!   `.formula`), which the user starts in the menu.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
 //!
@@ -29,9 +32,9 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    design_text_changes, record_author, replace_code, replace_compiled_source,
+    create_design, design_text_changes, record_author, replace_code, replace_compiled_source,
     replace_design_codes, replace_design_files, replace_view_formulas, views_with_shared_column,
-    CompiledSource, ViewFormulas,
+    CompiledSource, NewDesign, NewKind, ViewFormulas,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -87,6 +90,15 @@ struct Options {
     user: Option<String>,
     mode: Mode,
     plugins: Vec<PathBuf>,
+    /// Whether new files become new elements.
+    add: bool,
+}
+
+/// A file that becomes an element.
+struct Added {
+    kind: NewKind,
+    title: String,
+    contents: Vec<u8>,
 }
 
 /// An element with its new contents.
@@ -106,12 +118,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         user: None,
         mode: Mode::Refuse,
         plugins: Vec::new(),
+        add: false,
     };
     let mut args = Vec::new();
     for arg in std::env::args().skip(1) {
         match arg.split_once('=') {
             Some(("by", user)) => options.user = Some(user.to_owned()),
             Some(("classes", "keep")) => options.mode = Mode::Keep,
+            Some(("new", "add")) => options.add = true,
             Some(("build", folder)) => options.mode = Mode::Build(folder.into()),
             Some(("plugins", folder)) => {
                 options.plugins.push(std::env::current_dir()?.join(folder))
@@ -122,7 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [source, output, folder, names @ ..] = &args[..] else {
         return Err(
             "usage: write_design <source> <new file> <folder> [by=<user>] \
-             [classes=keep | build=<Notes folder>] [plugins=<folder>]... [<file>]..."
+             [classes=keep | build=<Notes folder>] [plugins=<folder>]... [new=add] \
+             [<file>]..."
                 .into(),
         );
     };
@@ -132,8 +147,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let known: HashSet<&str> = (entries.iter())
         .flat_map(|e| e.files.iter().map(|f| &f.0[..]))
         .collect();
+    let mut files = Vec::new();
+    for kind in FOLDERS.into_iter().chain(TEXTS).chain(CODES) {
+        new_files(folder, kind, &known, &mut files)?;
+    }
     for name in &names {
-        if !known.contains(name.as_str()) {
+        if !known.contains(name.as_str()) && !(options.add && files.contains(name)) {
             return Err(format!("index.json has no file '{name}'").into());
         }
     }
@@ -154,20 +173,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    for kind in FOLDERS.into_iter().chain(TEXTS).chain(CODES) {
-        report_new(folder, kind, &known)?;
+    let mut added = Vec::new();
+    for file in &files {
+        if !options.add {
+            println!("is new, new=add would create it: {file}");
+        } else if names.is_empty() || names.contains(file) {
+            match new_element(file) {
+                Some((kind, title)) => added.push(Added {
+                    kind,
+                    title,
+                    contents: std::fs::read(folder.join(file))?,
+                }),
+                None => {
+                    eprintln!("such an element cannot be created: {file}");
+                    refused += 1;
+                }
+            }
+        }
     }
     if refused > 0 {
         return Err(
             format!("{refused} element(s) cannot be written, so nothing was written").into(),
         );
     }
-    if changes.is_empty() {
+    if changes.is_empty() && added.is_empty() {
         println!("nothing to write");
         return Ok(());
     }
 
-    let image = write(&db, &notes, changes, &options, output)?;
+    let image = write(&db, &notes, changes, &added, &options, output)?;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -181,6 +215,7 @@ fn write(
     db: &Database,
     notes: &[ResolvedNote],
     changes: Vec<Change>,
+    added: &[Added],
     options: &Options,
     output: &str,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -286,6 +321,32 @@ fn write(
     }
     let count = sources.len() + simple.len() + codes.len() + texts.len();
     println!("{count} element(s) changed");
+    if !added.is_empty() {
+        let new: Vec<_> = (added.iter())
+            .map(|a| NewDesign {
+                kind: a.kind,
+                title: &a.title,
+                contents: &a.contents,
+            })
+            .collect();
+        let (new_image, ids) =
+            create_design(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+        image = new_image;
+        for (id, element) in ids.into_iter().zip(added) {
+            if let Some(user) = &options.user {
+                image = record_author(&Database::open(&image)?, id, user, Some(db))?;
+            }
+            println!("{id:X} {} is new", element.title);
+        }
+        if added.iter().any(|a| {
+            matches!(
+                a.kind,
+                NewKind::LotusScriptAgent | NewKind::LotusScriptLibrary
+            )
+        }) {
+            println!("LotusScript has to be compiled, for instance by sign_design compile=new");
+        }
+    }
     if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
         println!("the classes are still the old ones: build the project in Designer");
     }
@@ -559,20 +620,52 @@ fn edited(
     }))
 }
 
-/// Name the files that the index does not have.
-fn report_new(folder: &Path, below: &str, known: &HashSet<&str>) -> std::io::Result<()> {
+/// The files that the index does not have.
+fn new_files(
+    folder: &Path,
+    below: &str,
+    known: &HashSet<&str>,
+    out: &mut Vec<String>,
+) -> std::io::Result<()> {
     let dir = folder.join(below);
     if !dir.is_dir() {
         return Ok(());
     }
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
+    let mut entries = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
         let path = format!("{below}/{}", entry.file_name().to_string_lossy());
         if entry.file_type()?.is_dir() {
-            report_new(folder, &path, known)?;
+            new_files(folder, &path, known, out)?;
         } else if !known.contains(path.as_str()) && !path.ends_with(".class") {
-            println!("is new, but elements cannot be added: {path}");
+            out.push(path);
         }
     }
     Ok(())
+}
+
+/// What becomes of a new file, and its name.
+fn new_element(file: &str) -> Option<(NewKind, String)> {
+    let (folder, name) = file.split_once('/')?;
+    let kind = match folder {
+        "images" => NewKind::Image,
+        "style-sheets" => NewKind::StyleSheet,
+        "themes" => NewKind::Theme,
+        "files" => NewKind::File,
+        // Their names have no extension, and no folders.
+        "agents" | "script-libraries" if !name.contains('/') => {
+            let (name, extension) = name.rsplit_once('.')?;
+            let kind = match (folder, extension) {
+                ("agents", "lss") => NewKind::LotusScriptAgent,
+                ("agents", "formula") => NewKind::FormulaAgent,
+                ("script-libraries", "lss") => NewKind::LotusScriptLibrary,
+                ("script-libraries", "js") => NewKind::JavaScriptLibrary,
+                ("script-libraries", "jss") => NewKind::ServerJavaScriptLibrary,
+                _ => return None,
+            };
+            return Some((kind, name.to_owned()));
+        }
+        _ => return None,
+    };
+    Some((kind, name.to_owned()))
 }

@@ -413,6 +413,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - An agent and the library that it uses, both edited, and an edited agent with a formula run in Notes (through COM) with
   their new code.
 
+### New design elements
+
+- `write_design new=add` created 12 elements in a database made by Notes: 3 images, a style sheet, a theme, 2 other files, 3
+  script libraries and 2 agents. Notes compiled and signed them. Its DXL export has the same files and code, `nfixup` reports
+  nothing, and an agent with LotusScript that uses the new library ran.
+
 ### Deleted design
 
 - A form, a view, a folder, an agent and a note with settings were deleted in copies of the same database, once by Notes

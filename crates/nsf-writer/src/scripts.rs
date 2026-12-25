@@ -12,18 +12,19 @@ use crate::lotusscript::designer_source;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 
-const CLIENT_LIBRARY: &str = "$JavaScriptLibrary";
-const SERVER_LIBRARY: &str = "$ServerJavaScriptLibrary";
+pub(crate) const CLIENT_LIBRARY: &str = "$JavaScriptLibrary";
+pub(crate) const SERVER_LIBRARY: &str = "$ServerJavaScriptLibrary";
 /// LotusScript, and what the compiler of Notes makes of it.
-const SCRIPT_LIBRARY: &str = "$ScriptLib";
+pub(crate) const SCRIPT_LIBRARY: &str = "$ScriptLib";
 const SCRIPT_LIBRARY_COMPILED: &str = "$ScriptLib_O";
-const ACTION: &str = "$AssistAction";
-const ACTION_COMPILED: &str = "$AssistAction_Ex";
+pub(crate) const ACTION: &str = "$AssistAction";
+pub(crate) const ACTION_COMPILED: &str = "$AssistAction_Ex";
 /// The DXL import of Notes gives agents with formulas this name instead, and
 /// then no signature of them is valid.
 const ACTION_COMPILED_WRONG: &str = "$AssistAction_Ex\0";
 const TYPE_RICH_TEXT: u16 = 0x0001;
-const TYPE_ACTION: u16 = 0x0010;
+pub(crate) const TYPE_ACTION: u16 = 0x0010;
+pub(crate) const TYPE_ACTION_COMPILED: u16 = 0x0014;
 const TYPE_TEXT: u16 = 0x0500;
 const ITEM_SIGN: u16 = 0x0001;
 
@@ -43,7 +44,7 @@ const MAX_ITEMS: usize = 255;
 const SCRIPT_DATA: usize = 61_310;
 
 /// The records of an agent: its start, then a formula or script with its size.
-const ACTION_START: [u8; 2] = [0x81, 2];
+pub(crate) const ACTION_START: [u8; 2] = [0x81, 2];
 const ACTION_FORMULA: u16 = 0xFF84;
 const ACTION_SCRIPT: u16 = 0xFF85;
 const ACTION_FORMULA_LEN: usize = 10;
@@ -145,7 +146,7 @@ pub fn replace_code(
             if !record.take_items(&[ACTION_COMPILED_WRONG]).is_empty() {
                 let item = (
                     ACTION_COMPILED,
-                    TYPE_ACTION,
+                    TYPE_ACTION_COMPILED,
                     ITEM_SIGN,
                     ACTION_START.to_vec(),
                 );
@@ -172,13 +173,13 @@ pub fn replace_code(
 }
 
 /// The action of an agent that runs a formula.
-fn agent_formula(title: &str, formula: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn agent_formula(title: &str, formula: &[u8]) -> Result<Vec<u8>> {
     let size = (formula.len() as u16).to_le_bytes();
     agent_action(title, ACTION_FORMULA, ACTION_FORMULA_LEN, &size, formula)
 }
 
 /// The action of an agent with LotusScript in the form of the designer.
-fn agent_script(title: &str, code: &str) -> Result<Vec<u8>> {
+pub(crate) fn agent_script(title: &str, code: &str) -> Result<Vec<u8>> {
     let mut text = encode_lmbcs(code);
     text.push(0);
     let size = (text.len() as u32).to_le_bytes();
@@ -207,7 +208,7 @@ pub(crate) fn encode_lotusscript(code: &str) -> Vec<Vec<u8>> {
 }
 
 /// The items of a script.
-fn encode_script(code: &str) -> Vec<Vec<u8>> {
+pub(crate) fn encode_script(code: &str) -> Vec<Vec<u8>> {
     let owner = u16::from_le_bytes([EVENT[0], EVENT[1]]);
     let (len, parts) = script_parts(code, "\r\n", owner, PART);
     let mut event = EVENT.to_vec();

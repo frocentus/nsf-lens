@@ -344,6 +344,10 @@ The result is `source.nsf` with all files that were edited since the export. The
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
   [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
+- With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
+  libraries and agents, in the folders with these names. The name of the file is the name of the element; the ending tells the
+  language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
+  with LotusScript without documents. This can be changed in Designer. Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
   their compiled classes.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the

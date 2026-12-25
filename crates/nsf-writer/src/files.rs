@@ -12,11 +12,11 @@ use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
 
-const FILE_DATA: &str = "$FileData";
-const FILE_SIZE: &str = "$FileSize";
-const FILE_TIME: &str = "$FileModDT";
-const IMAGE_DATA: &str = "$ImageData";
-const IMAGE_TYPE: &str = "$MimeType";
+pub(crate) const FILE_DATA: &str = "$FileData";
+pub(crate) const FILE_SIZE: &str = "$FileSize";
+pub(crate) const FILE_TIME: &str = "$FileModDT";
+pub(crate) const IMAGE_DATA: &str = "$ImageData";
+pub(crate) const IMAGE_TYPE: &str = "$MimeType";
 /// Paths of compiled Java classes, which belong to the source in the same note.
 /// `$ClassData0` and `$ClassSize0` belong to the first path, and so on.
 const CLASSES: &str = "$ClassIndexItem";
@@ -197,7 +197,7 @@ fn replace(db: &Database, files: &[(u32, New<'_>)], changed: Timedate) -> Result
     image.finish()
 }
 
-fn size<'a>(name: &'a str, contents: &[u8]) -> OwnItem<'a> {
+pub(crate) fn size<'a>(name: &'a str, contents: &[u8]) -> OwnItem<'a> {
     let size = (contents.len() as f64).to_le_bytes().to_vec();
     (name, TYPE_NUMBER, ITEM_SUMMARY | ITEM_SIGN, size)
 }
@@ -311,7 +311,7 @@ fn extension(data: &[u8]) -> &[u8] {
 }
 
 /// The contents of a file, in items.
-fn encode_file(title: &str, data: &[u8], extension: &[u8]) -> Result<Vec<Vec<u8>>> {
+pub(crate) fn encode_file(title: &str, data: &[u8], extension: &[u8]) -> Result<Vec<Vec<u8>>> {
     let mut segments: Vec<&[u8]> = data.chunks(SEGMENT_DATA).collect();
     if segments.is_empty() {
         // An empty file has an empty segment.
