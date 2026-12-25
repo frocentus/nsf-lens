@@ -339,7 +339,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
 - In the text files of forms, subforms, pages, framesets, views, folders, shared fields, shared actions and shared columns, the
-  [formulas and JavaScript](#formulas-and-javascript-of-forms) can be edited.
+  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited.
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
@@ -359,7 +359,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 
 In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas` and `replace_compiled_source`.
 
-#### Formulas and JavaScript of forms
+#### Formulas and scripts of forms
 
 The text file of a form has a section for each formula and script. The lines below the heading can be edited:
 
@@ -373,7 +373,12 @@ window.close();
 
 - The headings and all other lines, such as the text and the list of fields, have to stay as they are. A section cannot be
   added or removed.
-- LotusScript, simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
+- LotusScript has to be [compiled by Notes](#compile-lotusscript) before it runs. All LotusScript of the element loses its
+  compiled code, except for shared actions, where only that of the changed action does.
+- For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
+  is added by the program. This procedure, which Designer does not show, has to be there. A form or field without any
+  LotusScript cannot get some.
+- Simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
 - A button can have a signature of its own. It is removed if its formula changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula.
 
@@ -457,12 +462,15 @@ which signs through its C API (`NSFNoteSign`) with the ID that it uses at the mo
 cargo run --release -p nsf-writer --example sign_design -- new.nsf signed.nsf "notes=C:\Program Files\HCL\Notes" compile=new
 ```
 
-With `compile=new`, `sign_design` lets Notes compile the script libraries and agents that have no compiled code, as after
-`write_design`, before it signs them. `compile=all` compiles all elements with LotusScript, which is needed if a library
+With `compile=new`, `sign_design` lets Notes compile the script libraries, agents, forms and other elements that have no
+compiled code, as after `write_design`, before it signs them. `compile=all` compiles all elements with LotusScript, which is needed if a library
 declares something differently than before and others use it. Libraries can use each other in any order.
 
 If there is an error, the program shows it with its line and writes no file. The lines count from the start of the part of the
 script in question, such as a procedure or the declarations, with one more line in front of it.
+
+Shared actions are different: one that uses scripts of the forms that contain it cannot be compiled on its own. The program
+shows the errors and compiles the others. In the templates of HCL, such actions have no compiled code either.
 
 ### Set the access control list and the icon
 

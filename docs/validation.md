@@ -379,7 +379,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   formula of a column that shows a field, which the import leaves out.
 - Notes shows the same rows in both, also without `nfixup`: it builds the index anew. The folder keeps its documents.
 
-### Formulas and JavaScript of forms
+### Formulas and scripts of forms
 
 - 99.5 % of 45,000 formulas in forms, pages, views and other elements of the test databases have exactly the stored bytes when their
   source is compiled again. The others were compiled by older versions.
@@ -387,6 +387,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   read as written, and nothing else in the element was different.
 - 1,748 formulas and 104 scripts of a template were edited in its text files. Notes exports exactly these changes to DXL; the
   other 101,000 pieces of the export are the same. `nfixup` reports nothing.
+- 3,400 scripts in LotusScript of forms, views, fields, buttons and actions in 9 databases, divided into parts again, have the
+  same parts as those that Designer stored. Single comments can be in another part.
+- 3,400 scripts in 413 elements of 7 databases got one more function. `sign_design compile=new` compiled and signed
+  all of these elements, except for shared actions that use code of a form: of those, the same 127 have compiled code as before.
+  `nfixup` reports nothing.
 
 ### Scripts and agents
 

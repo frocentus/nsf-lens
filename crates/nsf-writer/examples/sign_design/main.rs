@@ -5,7 +5,7 @@
 //!
 //! - `ini=<file>`: the `notes.ini` of the client, if it is not in its folder.
 //! - `elements=all`: also renew signatures that are valid.
-//! - `compile=new`: first compile the libraries and agents without compiled code.
+//! - `compile=new`: first compile the LotusScript without compiled code.
 //!   `compile=all`: compile every element with LotusScript.
 //! - `ask=no`: sign without asking first.
 //!
@@ -34,7 +34,9 @@ mod windows {
     use std::io::Write as _;
     use std::path::{Path, PathBuf};
 
-    use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass, ResolvedNote};
+    use nsf_core::{
+        CodeLanguage, Database, DesignCode, DesignKind, NoteClass, NoteItem, ResolvedNote,
+    };
 
     use super::notes::{Mode, Notes, OpenDatabase, Signature};
 
@@ -70,7 +72,7 @@ mod windows {
         /// The mode in which Notes signs it.
         mode: Mode,
         has_script: bool,
-        /// Script of a library or an agent that cannot run yet.
+        /// Its script cannot run yet.
         is_new: bool,
     }
 
@@ -216,6 +218,19 @@ mod windows {
             let mut errors = Vec::new();
             left.retain(|element| match db.compile(element.id) {
                 Ok(()) => false,
+                // As in the designer, the others are compiled.
+                Err(e) if element.kind == "shared actions" => {
+                    let name = element.name();
+                    let e = e.to_string();
+                    let errors: Vec<&str> = e.split("; ").collect();
+                    println!(
+                        "{name}: not compiled because of {} error(s), which is normal for \
+                         scripts that use code of a form: {}",
+                        errors.len(),
+                        errors[..errors.len().min(5)].join("; ")
+                    );
+                    false
+                }
                 Err(e) => {
                     errors.push(format!("{}: {e}", element.name()));
                     true
@@ -310,11 +325,15 @@ mod windows {
             (_, Some(source)) => words(&format!("{:?}", source.kind)),
             _ => "element".to_owned(),
         };
-        let mut codes = source.iter().flat_map(|s| &s.codes);
-        // Shared actions use what is in the forms and views, so they cannot be
-        // compiled on their own.
-        let has_script = codes.any(|c| c.language == CodeLanguage::LotusScript)
-            && source.as_ref().map(|s| s.kind) != Some(DesignKind::SharedActions);
+        let is_compiled = |i: &&NoteItem<'_>| {
+            let name = bdb.name(i.name_id).unwrap_or_default();
+            name.starts_with("$SCRIPTOBJ_") || name.starts_with('$') && name.ends_with("_O")
+        };
+        let compiled_scripts = items.iter().filter(is_compiled).count();
+        let codes = source.iter().flat_map(|s| &s.codes);
+        let is_script = |c: &&DesignCode| c.language == CodeLanguage::LotusScript;
+        let scripts = codes.filter(is_script).count();
+        let has_script = scripts > 0;
         let compiled = |name: &str| {
             let mut items = items.iter().filter(|i| bdb.name(i.name_id) == Some(name));
             // The compiled code of an agent has a header.
@@ -324,7 +343,9 @@ mod windows {
             && match source.as_ref().map(|s| s.kind) {
                 Some(DesignKind::ScriptLibrary) => !compiled("$ScriptLib_O"),
                 Some(DesignKind::Agent) => !compiled("$AssistAction_Ex"),
-                _ => false,
+                // Each of them has compiled code of its own.
+                Some(DesignKind::SharedActions) => compiled_scripts < scripts,
+                _ => compiled_scripts == 0,
             };
         Some(Element {
             id: note.rrv_identifier,

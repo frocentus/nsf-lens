@@ -200,7 +200,7 @@ fn agent_action(title: &str, kind: u16, len: usize, size: &[u8], code: &[u8]) ->
 }
 
 /// The items of a library. The text ends with a zero byte.
-fn encode_lotusscript(code: &str) -> Vec<Vec<u8>> {
+pub(crate) fn encode_lotusscript(code: &str) -> Vec<Vec<u8>> {
     let mut text = encode_lmbcs(code);
     text.push(0);
     text.chunks(SCRIPT_DATA).map(<[u8]>::to_vec).collect()

@@ -21,6 +21,82 @@ const PROCEDURES: [(&str, u8); 4] = [
     ("property set", 4),
 ];
 
+/// Flags of a part, the last number in its mark.
+const OPTIONS: u8 = 0x42;
+const DECLARATIONS: u8 = 2;
+const HAS_TEXT: u8 = 8;
+const PREDEFINED: u8 = 2;
+const EVENT: u8 = 4;
+/// Designer does not show this one.
+const HIDDEN: u8 = 0x81;
+
+/// The procedure of a form, field or button that Designer writes itself. It has
+/// a line for each event.
+const BIND_EVENTS: &str = "BindEvents";
+/// The events for each kind of object.
+const EVENTS: [(&str, &[&str]); 6] = [
+    ("button", &["Click"]),
+    (
+        "field",
+        &["Entering", "Exiting", "Onblur", "Onchange", "Onfocus"],
+    ),
+    (
+        "notesuidocument",
+        &[
+            "Onload",
+            "Onunload",
+            "Postmodechange",
+            "Postopen",
+            "Postrecalc",
+            "Postsave",
+            "Postsend",
+            "Queryclose",
+            "Querymodechange",
+            "Queryopen",
+            "Queryrecalc",
+            "Querysave",
+            "Querysend",
+        ],
+    ),
+    (
+        "notesuiview",
+        &[
+            "Inviewedit",
+            "Onselect",
+            "Postdragdrop",
+            "Postentryresize",
+            "Postopen",
+            "Postpaste",
+            "Queryaddtofolder",
+            "Queryclose",
+            "Querydragdrop",
+            "Queryentryresize",
+            "Queryopen",
+            "Queryopendocument",
+            "Querypaste",
+            "Queryrecalc",
+            "Regiondoubleclick",
+        ],
+    ),
+    (
+        "notesuidatabase",
+        &[
+            "Postdocumentdelete",
+            "Postdragdrop",
+            "Postdroptoarchive",
+            "Postopen",
+            "Queryclose",
+            "Querydocumentdelete",
+            "Querydocumentundelete",
+            "Querydragdrop",
+        ],
+    ),
+    (
+        "notesuischeduler",
+        &["Onintervalchange", "Onsuggestionsavailable"],
+    ),
+];
+
 struct Procedure {
     kind: u8,
     name: String,
@@ -37,7 +113,60 @@ struct Script {
     procedures: Vec<Procedure>,
 }
 
+impl Procedure {
+    fn is_bind_events(&self) -> bool {
+        self.name.eq_ignore_ascii_case(BIND_EVENTS)
+    }
+}
+
 impl Script {
+    /// Write the lines for the events. Returns their names in lower case.
+    fn bind_events(&mut self) -> Result<Vec<String>, String> {
+        let names: Vec<String> = self.procedures.iter().map(|p| p.name.clone()).collect();
+        let Some(bind) = self.procedures.iter_mut().find(|p| p.is_bind_events()) else {
+            return Ok(Vec::new());
+        };
+        let mut words = bind.text.split_whitespace();
+        let object = words
+            .by_ref()
+            .find(|w| w.eq_ignore_ascii_case("Static"))
+            .and_then(|_| words.nth(2))
+            .unwrap_or_default()
+            .to_lowercase();
+        let events = EVENTS.iter().find(|(name, _)| *name == object);
+        let Some((_, events)) = events else {
+            return Err(format!("{BIND_EVENTS} has the unknown object '{object}'"));
+        };
+        let line_of = |name: &str| format!("\tOn Event {name} From Source Call {name}");
+        let is_event = |name: &&String| events.iter().any(|e| e.eq_ignore_ascii_case(name));
+        let mut lines: Vec<String> = Vec::new();
+        let mut bound: Vec<String> = Vec::new();
+        for line in bind.text.lines() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let is_line = |w: &[&str]| w[0].eq_ignore_ascii_case("On") && w.len() >= 7;
+            match words.first() {
+                Some(_) if is_line(&words) => bound.push(words[2].to_lowercase()),
+                Some(first) if first.eq_ignore_ascii_case("End") => {
+                    lines.extend(names.iter().filter(is_event).map(|n| line_of(n)));
+                    lines.push(line.to_owned());
+                }
+                _ => lines.push(line.to_owned()),
+            }
+        }
+        let wanted = names.iter().filter(is_event).map(|n| n.to_lowercase());
+        let wanted: Vec<String> = wanted.collect();
+        // Lines that are right stay as they are.
+        let sorted = |names: &[String]| {
+            let mut names = names.to_vec();
+            names.sort();
+            names
+        };
+        if sorted(&bound) != sorted(&wanted) {
+            bind.text = lines.join("\n");
+        }
+        Ok(wanted)
+    }
+
     /// The part that was read last.
     fn last_part(&mut self, in_options: bool) -> &mut String {
         match self.procedures.last_mut() {
@@ -51,31 +180,48 @@ impl Script {
 /// Divide source as the designer does. Statements that are not part of a
 /// procedure go to the declarations, and procedures and classes are declared
 /// ahead, so that they can be used in any order.
+///
+/// In the script of a form, field or button, `BindEvents` gets a line for each
+/// procedure of an event.
 pub(crate) fn designer_source(source: &str) -> Result<String, String> {
-    let script = divide(source)?;
+    let mut script = divide(source)?;
+    let events = script.bind_events()?;
     let mut out = String::new();
     let mut section = |name: &str, place: &str, text: &str| {
         out += &format!("{MARK}{name}:{place}\n{}\n\n", text.trim_matches('\n'));
     };
-    section("5:(Options)", "0:74", &script.options);
-    let declared = script.procedures.iter().map(|p| &p.header);
+    let with_text = |flags: u8, text: &str| match text.trim().is_empty() {
+        true => format!("0:{flags}"),
+        false => format!("0:{}", flags | HAS_TEXT),
+    };
+    let flags = with_text(OPTIONS, &script.options);
+    section("5:(Options)", &flags, &script.options);
+    let declared = script.procedures.iter().filter(|p| !p.is_bind_events());
+    let declared = declared.map(|p| &p.header);
     let forward: String = (script.classes.iter().chain(declared))
         .map(|header| format!("Declare {header}\n"))
         .collect();
     section("5:(Forward)", "0:1", &forward);
-    section("5:(Declarations)", "0:10", &script.declarations);
+    let flags = with_text(DECLARATIONS, &script.declarations);
+    section("5:(Declarations)", &flags, &script.declarations);
     for p in &script.procedures {
         let lower = p.name.to_lowercase();
-        let place = match &lower[..] {
-            "initialize" | "terminate" => "1:10",
-            _ => "1:8",
+        let flags = match &lower[..] {
+            _ if p.is_bind_events() => HIDDEN,
+            _ if events.contains(&lower) => HAS_TEXT | EVENT,
+            "initialize" | "terminate" => HAS_TEXT | PREDEFINED,
+            _ => HAS_TEXT,
         };
         let suffix = match p.kind {
             3 => " Get",
             4 => " Set",
             _ => "",
         };
-        section(&format!("{}:{}{suffix}", p.kind, p.name), place, &p.text);
+        section(
+            &format!("{}:{}{suffix}", p.kind, p.name),
+            &format!("1:{flags}"),
+            &p.text,
+        );
     }
     out.truncate(out.trim_end_matches('\n').len());
     out.push('\n');
@@ -320,6 +466,28 @@ mod tests {
         let out = designer_source(&source).unwrap();
         let lines = out.lines().filter(|l| !l.is_empty());
         assert!(lines.eq(expected.lines()), "{out}");
+    }
+
+    #[test]
+    fn events_are_bound() {
+        let bind = |lines: &str| {
+            format!(
+                "Private Sub BindEvents(Byval Objectname_ As String)\n\
+                 \tStatic Source As BUTTON\n\tSet Source = Bind(Objectname_)\n{lines}End Sub"
+            )
+        };
+        let click = "Sub Click(Source As Button)\nEnd Sub";
+        let line = "\tOn Event Click From Source Call Click\n";
+        for before in ["", line, "\tOn Event Old From Source Call Old\n"] {
+            let out = designer_source(&format!("{}\n\n{click}", bind(before))).unwrap();
+            assert!(out.contains(&format!("{MARK}2:BindEvents:1:129\n{}\n", bind(line))));
+            assert!(out.contains(&format!("{MARK}2:Click:1:12\n{click}\n")));
+            assert!(out.contains("(Options):0:66\n"));
+            assert!(out.contains("Declare Sub Click(Source As Button)\n\n'++"));
+            assert!(!out.contains("Declare Private"));
+        }
+        let unknown = bind("").replace("BUTTON", "X");
+        assert!(designer_source(&unknown).is_err());
     }
 
     #[test]

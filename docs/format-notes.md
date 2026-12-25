@@ -384,9 +384,14 @@ subform, none of them a form.
 **LotusScript** is text in `$ScriptLib`, `$DBScript`, `$Script` (globals of a form), `$$FormScript`, `$$` with the name of a
 field, `$ViewGlobalScript` and `$ViewScript`. Long scripts are spread over several items. A line such as
 `'++LotusScript Development Environment:2:5:(Options):0:74` begins each part: kind (1 function, 2 sub, 3 property get, 4 property
-set, 5 other), name (`P Get` for a property), line of the cursor, flags. The parts are `(Options)`, `(Forward)`,
+set, 5 other), name (`P Get` for a property), line of the cursor, flags (`0x01` hidden, `0x02` always
+there, `0x04` event, `0x08` has contents, `0x40` options, `0x80` not to be edited). The parts are `(Options)`, `(Forward)`,
 `(Declarations)` and then the procedures. `(Forward)` has declarations that Designer makes itself: `Declare` and the first line
-of each class and procedure. The text ends with a zero byte, and an item has up to 61,310 bytes. Items with `_O` at the end and `$SCRIPTOBJ_n` hold the compiled script.
+of each class and procedure. The text ends with a zero byte, and an item has up to 61,310 bytes. Items with `_O` at the end hold the compiled script,
+and `$SCRIPTOBJ_n` those of buttons, hotspots and actions. In shared actions, `n` is the number of the action, from 0.
+
+The script of a form, view, field, button or database has a hidden procedure `BindEvents`, with a line such as
+`On Event Click From Source Call Click` for each procedure of an event. It is not among the declarations of `(Forward)`.
 
 **JavaScript libraries** are in `$JavaScriptLibrary` or `$ServerJavaScriptLibrary` as an event of kind 22 (see below). The text
 ends with a zero byte. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8

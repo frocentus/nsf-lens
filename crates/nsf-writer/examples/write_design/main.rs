@@ -1,7 +1,7 @@
 //! Writes edited design files into a copy of a database: images, style sheets,
 //! themes, other files, XPages, custom controls and Java files from a folder that
 //! `nsf-lens design` has written. In the text files of forms, pages, views and
-//! similar elements, the formulas and the JavaScript can be edited, for views
+//! similar elements, the formulas and scripts can be edited, for views
 //! also those of the selection and the columns. Script libraries and agents can
 //! be edited as well. LotusScript has to be compiled by Notes afterwards, which
 //! `sign_design` does with `compile=new`.
@@ -30,8 +30,8 @@ use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Resolve
 use nsf_writer::edit::now;
 use nsf_writer::{
     design_text_changes, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_view_formulas, CompiledSource,
-    ViewFormulas,
+    replace_design_codes, replace_design_files, replace_view_formulas,
+    CompiledSource, ViewFormulas,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -266,6 +266,13 @@ fn write(
         let before = Database::open(&image)?;
         image = replace_view_formulas(&before, &new, &Locale::us(), now()?)?;
         report_names(&before, &Database::open(&image)?, &texts)?;
+    }
+    let is_script = |c: &Change| {
+        let mut codes = c.codes.iter().filter_map(|n| c.source.codes.get(n.0));
+        codes.any(|c| c.language == CodeLanguage::LotusScript)
+    };
+    if texts.iter().any(is_script) {
+        println!("LotusScript has to be compiled, for instance by sign_design compile=new");
     }
     if texts.iter().any(|c| !c.codes.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.codes.clone()))).collect();

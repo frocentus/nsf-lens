@@ -1,18 +1,19 @@
-//! Change the formulas and the JavaScript of forms, pages, views and other
-//! design elements, where they are stored.
+//! Change the formulas and scripts of forms, pages, views and other design
+//! elements, where they are stored.
 
 use std::collections::{BTreeMap, HashSet};
 
 use nsf_core::{
-    decode_lmbcs, walk_cd, CdRecord, CodeLanguage, Database, DesignCode, DesignKind, DesignSource,
-    FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate, ViewDesign,
+    decode_lmbcs, encode_lmbcs, walk_cd, CdRecord, CodeLanguage, Database, DesignCode, DesignKind,
+    DesignSource, FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate, ViewDesign,
 };
 
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
+use crate::lotusscript::designer_source;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
-use crate::scripts::script_parts;
+use crate::scripts::{encode_lotusscript, script_parts};
 use crate::view_formulas::ViewFormulas;
 
 // Records with formulas.
@@ -118,11 +119,12 @@ fn same_text(a: &str, b: &str) -> bool {
     lines(a) == lines(b)
 }
 
-/// Give design elements new formulas and JavaScript. Each has its note ID and
+/// Give design elements new formulas and scripts. Each has its note ID and
 /// the numbers of the codes in [`DesignSource::codes`], with their new text.
 ///
 /// Numbers and dates in the formulas follow `locale`, and JavaScript is not
-/// checked. The signature of the element is removed, as it no longer fits, and
+/// checked. LotusScript is not compiled: only Notes can do that, and it has to
+/// before the code runs. The compiled code of the element is removed. The signature of the element is removed, as it no longer fits, and
 /// that of a changed button.
 ///
 /// Returns an error, and never a partial result, if a formula cannot be compiled
@@ -167,10 +169,55 @@ pub fn replace_design_codes(
         }
         // Now the numbers of the items no longer matter.
         record.take_items(&["$Signature"]);
+        let compiled = compiled_scripts(db, note, source, codes)?;
+        let names: Vec<&str> = compiled.iter().map(|n| &n[..]).collect();
+        record.take_items(&names);
         store_in(&mut image, note, record)?;
     }
     design_changed(&mut image, changed)?;
     image.finish()
+}
+
+/// The names of the items with compiled LotusScript that no longer fit when
+/// these codes change.
+fn compiled_scripts(
+    db: &Database,
+    note: &ResolvedNote,
+    source: &DesignSource,
+    codes: &[(usize, String)],
+) -> Result<Vec<String>> {
+    let changed = codes.iter().filter_map(|c| source.codes.get(c.0));
+    let mut changed = changed.filter(|c| c.language == CodeLanguage::LotusScript);
+    let names = db.bucket_descriptor_block()?;
+    let items = db.note_items(note);
+    // Each shared action has compiled code of its own, with the number of the
+    // action. Some cannot be compiled again without the form that has them.
+    if source.kind == DesignKind::SharedActions {
+        let named = |i: &NoteItem<'_>| names.as_ref()?.name(i.name_id).map(str::to_owned);
+        let mut starts = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if named(item).as_deref() == Some(ACTIONS) {
+                let records = walk_cd(item.data()).records;
+                let actions = records.iter().filter(|r| r.signature == ACTION);
+                starts.extend(actions.map(|r| (i, offset(item.data(), r))));
+            }
+        }
+        let places = changed.filter_map(|c| c.location);
+        let numbers = places.map(|p| starts.partition_point(|s| *s <= (p.item, p.start)));
+        return Ok(numbers.map(|n| format!("$SCRIPTOBJ_{}", n - 1)).collect());
+    }
+    if changed.next().is_none() {
+        return Ok(Vec::new());
+    }
+    let named = items.iter().filter_map(|i| {
+        let names = names.as_ref()?;
+        let name = names.name(i.name_id)?;
+        let kind = i.effective_kind(names.field_kind(i.name_id));
+        let is_compiled =
+            name.starts_with("$SCRIPTOBJ_") || name.starts_with('$') && name.ends_with("_O");
+        (is_compiled && kind == FieldKind::Unknown).then(|| name.to_owned())
+    });
+    Ok(named.collect())
 }
 
 /// A piece of new data for a place in an item.
@@ -181,9 +228,12 @@ struct Change<'a> {
     data: New,
 }
 
+#[derive(Clone)]
 enum New {
     Formula(Vec<u8>),
-    Script(String),
+    LotusScript(String),
+    /// The JavaScript of an event, which has several records.
+    Event(String),
 }
 
 /// The items that change, the last one first, with their new data. That of rich
@@ -214,7 +264,11 @@ fn new_items(
                 New::Formula(formula.map_err(|e| fail(e.to_string()))?)
             }
             CodeLanguage::JavaScript if source.kind != DesignKind::ScriptLibrary => {
-                New::Script(text.replace("\r\n", "\n"))
+                New::Event(text.replace("\r\n", "\n"))
+            }
+            CodeLanguage::LotusScript => {
+                let text = text.replace("\r\n", "\n");
+                New::LotusScript(designer_source(&text).map_err(fail)?)
             }
             _ => return Err(fail("this code cannot be written yet".into())),
         };
@@ -223,15 +277,12 @@ fn new_items(
         if name(item).as_deref() == Some(ACTIONS) {
             let old = items.iter().enumerate();
             for (i, old) in old.filter(|i| name(i.1).as_deref() == Some(OLD_ACTIONS)) {
-                if let (New::Formula(new), Some(start)) = (
-                    &data,
-                    same_place(item.data(), old.data(), place.start, place.len),
-                ) {
+                if let Some(start) = same_place(item.data(), old.data(), place.start, place.len) {
                     changes.entry(i).or_default().push(Change {
                         code,
                         start,
                         len: place.len,
-                        data: New::Formula(new.clone()),
+                        data: data.clone(),
                     });
                 }
             }
@@ -252,12 +303,11 @@ fn new_items(
             .as_ref()
             .map_or(FieldKind::Unknown, |n| n.field_kind(item.name_id));
         let parts = match (item.effective_kind(kind), &changes[..]) {
-            (FieldKind::Formula, [change]) if change.len == item.data().len() => {
-                match &change.data {
-                    New::Formula(formula) => vec![formula.clone()],
-                    New::Script(_) => Vec::new(),
-                }
-            }
+            (kind, [change]) if change.len == item.data().len() => match (kind, &change.data) {
+                (FieldKind::Formula, New::Formula(formula)) => vec![formula.clone()],
+                (FieldKind::Text, New::LotusScript(text)) => encode_lotusscript(text),
+                _ => Vec::new(),
+            },
             (FieldKind::RichText, _) => rich_text(&source.title, item.data(), &changes)?,
             _ => Vec::new(),
         };
@@ -325,7 +375,7 @@ fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Result<Vec<Vec
         let mut records = match &new[..] {
             // With the byte that fills it up.
             [] => vec![data[start..data.len().min(end.next_multiple_of(2))].to_vec()],
-            [change] if matches!(change.data, New::Script(_)) => {
+            [change] if matches!(change.data, New::Event(_)) => {
                 done = change.start + change.len;
                 new_event(change, record, &data[start..done])?
             }
@@ -378,9 +428,15 @@ fn new_record(
     for change in changes.iter().rev() {
         let heading = change.code.heading();
         let unknown = || refuse(title, format!("{heading}: is stored in an unknown way"));
-        let New::Formula(new) = &change.data else {
-            return Err(unknown());
+        let mut new = match &change.data {
+            New::Formula(formula) => formula.clone(),
+            New::LotusScript(text) => [&encode_lmbcs(text)[..], &[0]].concat(),
+            New::Event(_) => return Err(unknown()),
         };
+        // The formula that hides an action comes after its script.
+        if record.signature == ACTION {
+            new.resize(new.len().next_multiple_of(2), 0);
+        }
         let at = (change.start.checked_sub(start + head)).ok_or_else(unknown)?;
         let size = size_field(record.signature, &body, at, change).ok_or_else(unknown)?;
         if let Some((size, extra)) = size {
@@ -397,7 +453,7 @@ fn new_record(
             body[HOTSPOT_FLAGS + 2..][..2].copy_from_slice(&(flags as u16).to_le_bytes());
             body.truncate(at + change.len);
         }
-        body.splice(at..at + change.len, new.iter().copied());
+        body.splice(at..at + change.len, new);
     }
     let len = u16::try_from(head + body.len());
     let len = len.map_err(|_| refuse(title, "a formula is too long"))?;
@@ -467,7 +523,7 @@ fn size_field(
 /// The records of an event with another script.
 fn new_event(change: &Change<'_>, record: &CdRecord<'_>, old: &[u8]) -> Result<Vec<Vec<u8>>> {
     let unknown = || refuse(&change.code.heading(), "is stored in an unknown way");
-    let New::Script(text) = &change.data else {
+    let New::Event(text) = &change.data else {
         return Err(unknown());
     };
     let data = match record.signature {
@@ -644,6 +700,104 @@ mod tests {
         // It can be changed again.
         let changed = change(&changed, id, vec![(4, "e();".into())]).unwrap();
         assert_eq!(source(&changed, id).codes[4].source, "e();");
+    }
+
+    const BUTTON_SCRIPT: &str = "Private Sub BindEvents(Byval Objectname_ As String)\n\
+        \tStatic Source As BUTTON\n\tSet Source = Bind(Objectname_)\n\
+        \tOn Event Click From Source Call Click\nEnd Sub\n\n\
+        Sub Click(Source As Button)\nEnd Sub";
+
+    /// An element with scripts in an item, a button and actions, and their
+    /// compiled code.
+    fn scripts(shared: bool) -> (Vec<u8>, u32) {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        // Notes ends a script with a zero byte, and fills up with any byte.
+        let mut script = designer_source(BUTTON_SCRIPT).unwrap().into_bytes();
+        script.push(0);
+        let sizes = [(0, 3), (2, 0x100), (6, script.len())];
+        let button = record(HOTSPOTS[0], 8, &sizes, &[&script]);
+        if script.len() % 2 == 1 {
+            script.push(b'K');
+        }
+        let hide = formula("1");
+        let sizes = [(2, 2), (10, 2), (12, hide.len())];
+        let scripted = record(ACTION, 18, &sizes, &[b"LS", &script, &hide]);
+        let actions = [action("A", "1", "2"), scripted.clone(), scripted].concat();
+        let title: &[u8] = if shared { b"$ACTIONS" } else { b"Form" };
+        let flags: &[u8] = if shared { b"y" } else { b"C" };
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, title.to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, flags.to_vec()),
+            ("$Script", 0x500, 0, b"Dim a As String\0".to_vec()),
+            ("$Body", 1, 0, button),
+            ("$V5ACTIONS", 1, 0, actions),
+            ("$$Script_O", 0, 0, vec![1; 4]),
+            ("$SCRIPTOBJ_1", 0, 0, vec![1; 4]),
+            ("$SCRIPTOBJ_2", 0, 0, vec![1; 4]),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        (image.finish().unwrap(), id)
+    }
+
+    /// The names of the items with compiled code.
+    fn compiled(raw: &[u8], id: u32) -> Vec<String> {
+        let db = Database::open(raw).unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let note = note(&db, id);
+        let items = db.note_items(&note);
+        let items = items.iter().filter_map(|i| names.name(i.name_id));
+        let found = items.filter(|n| n.starts_with("$SCRIPTOBJ") || n.ends_with("_O"));
+        found.map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn scripts_are_replaced() {
+        let (raw, id) = scripts(false);
+        let before = source(&raw, id);
+        let is_script = |c: &&DesignCode| c.language == CodeLanguage::LotusScript;
+        let found: Vec<_> = before.codes.iter().filter(is_script).collect();
+        let sources: Vec<&str> = found.iter().map(|c| &c.source[..]).collect();
+        let button = BUTTON_SCRIPT;
+        assert_eq!(sources, ["Dim a As String", button, button, button]);
+        let new = |i: usize| format!("Dim b{i} As String\n\n{button}");
+        for (i, code) in before.codes.iter().enumerate() {
+            if !is_script(&code) {
+                let changed = change(&raw, id, vec![(i, "3".into())]).unwrap();
+                assert_eq!(compiled(&changed, id).len(), 3);
+                continue;
+            }
+            let changed = change(&raw, id, vec![(i, new(i))]).unwrap();
+            let after = source(&changed, id);
+            assert_eq!(after.problems, before.problems);
+            for (j, code) in after.codes.iter().enumerate() {
+                let expected = if i == j {
+                    new(i)
+                } else {
+                    before.codes[j].source.clone()
+                };
+                assert_eq!(code.source, expected);
+            }
+            assert_eq!(compiled(&changed, id), [""; 0]);
+            let error = change(&raw, id, vec![(i, "Sub A\n".into())]).unwrap_err();
+            assert!(error.to_string().contains("LotusScript"), "{error}");
+        }
+    }
+
+    /// The compiled code of the other actions stays.
+    #[test]
+    fn scripts_of_shared_actions() {
+        let (raw, id) = scripts(true);
+        let before = source(&raw, id);
+        assert_eq!(before.kind, DesignKind::SharedActions);
+        let mut last = before.codes.iter().enumerate().filter(|(_, c)| {
+            c.language == CodeLanguage::LotusScript && c.place.starts_with("action")
+        });
+        let (last, _) = last.next_back().unwrap();
+        let changed = change(&raw, id, vec![(last, "Dim a As String".into())]).unwrap();
+        assert_eq!(compiled(&changed, id), ["$$Script_O", "$SCRIPTOBJ_1"]);
+        assert_eq!(source(&changed, id).codes[last].source, "Dim a As String");
     }
 
     #[test]

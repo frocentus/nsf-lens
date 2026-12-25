@@ -227,11 +227,15 @@ impl OpenDatabase<'_> {
         let mut errors: Vec<String> = Vec::new();
         let context = std::ptr::addr_of_mut!(errors).cast();
         let status = (notes.note_compile)(self.handle, note.handle, 0, add_error, context);
-        if !errors.is_empty() {
-            return Err(errors.join("; ").into());
+        if errors.is_empty() {
+            notes.check(status)?;
         }
-        notes.check(status)?;
-        notes.check((notes.note_update)(note.handle, NO_COMMIT))
+        // The caller decides whether scripts with errors matter.
+        notes.check((notes.note_update)(note.handle, NO_COMMIT))?;
+        match errors.is_empty() {
+            true => Ok(()),
+            false => Err(errors.join("; ").into()),
+        }
     }
 
     pub fn sign(&self, note_id: u32, mode: Mode) -> Result<()> {

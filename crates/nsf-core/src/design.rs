@@ -368,6 +368,13 @@ fn code_text(data: &[u8]) -> String {
     text.trim_end().to_owned()
 }
 
+/// The text of LotusScript in a record. A zero byte ends it, and one more byte
+/// with any value can fill up the record.
+fn record_script(data: &[u8]) -> String {
+    let end = data.iter().position(|b| *b == 0);
+    script(&code_text(&data[..end.unwrap_or(data.len())]))
+}
+
 /// A script as in the designer: without the lines that separate its parts, and
 /// without the declarations that the designer adds itself.
 fn script(text: &str) -> String {
@@ -553,10 +560,7 @@ impl DesignSource {
                 AGENT_SCRIPT if body.len() >= 8 => {
                     let len = u32_at(body, 4) as usize;
                     let text = &body[8..body.len().min(len.saturating_add(8))];
-                    // After the zero byte can be one more to fill up.
-                    let end = text.iter().position(|b| *b == 0);
-                    let text = script(&code_text(&text[..end.unwrap_or(text.len())]));
-                    self.code(place, "", CodeLanguage::LotusScript, text);
+                    self.code(place, "", CodeLanguage::LotusScript, record_script(text));
                 }
                 // Its source is in attached files.
                 AGENT_JAVA => {}
@@ -963,9 +967,10 @@ impl<'a, 'd> Contents<'a, 'd> {
         // Old buttons do not say that they have a formula.
         let is_formula = flags & HOTSPOT_FORMULA != 0 || matches!(kind, 2 | 3);
         if flags & HOTSPOT_SCRIPT != 0 {
-            let text = script(&code_text(data));
+            let text = record_script(data);
             let place = self.place.clone();
-            self.out.code(&place, "", CodeLanguage::LotusScript, text);
+            self.out
+                .stored(&place, "", CodeLanguage::LotusScript, text, data);
         } else if is_formula && !data.is_empty() {
             let event = match kind {
                 2 | 3 => "click",
@@ -1028,9 +1033,10 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
             2 => {
                 let len = data.len().saturating_sub(hide_len);
-                let text = script(&code_text(&data[..len]));
+                let text = record_script(&data[..len]);
                 let place = self.place.clone();
-                self.out.code(&place, "", CodeLanguage::LotusScript, text);
+                self.out
+                    .stored(&place, "", CodeLanguage::LotusScript, text, &data[..len]);
                 self.hide_when(Some(&data[len..]));
             }
             // The others are commands of Notes, or JavaScript that follows.
@@ -1103,9 +1109,10 @@ impl<'a, 'd> Contents<'a, 'd> {
         match action {
             1 if !data.is_empty() => self.formula(&name, data),
             3 if !data.is_empty() => {
-                let text = script(&code_text(data));
+                let text = record_script(data);
                 let place = self.place.clone();
-                self.out.code(&place, "", CodeLanguage::LotusScript, text);
+                self.out
+                    .stored(&place, "", CodeLanguage::LotusScript, text, data);
             }
             _ => {
                 self.event = Some(Event {
@@ -1345,7 +1352,7 @@ mod tests {
         };
         let out = read(&[
             action(1, b"New", FORMULA, FORMULA),
-            action(2, b"Go", b"Sub Click\0End Sub\0\0", &[]),
+            action(2, b"Go", b"Sub Click\nEnd Sub\0K", &[]),
             action(3, b"Clean", b"\x08\0\x81\x02\x88\x06\0\0\0\0", FORMULA),
         ]);
         assert_eq!(out.problems, [""; 0]);
