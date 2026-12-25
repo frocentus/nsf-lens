@@ -455,6 +455,9 @@ The client checks more than the programming interface. A person looked at these 
 | ten exported mails, opened as `.eml` files: seven from the internet; three with rich text, among it pictures, merged cells, tables in three levels and attached files | text, pictures, files, fonts, borders and colors are correct |
 | MIME messages with text, HTML, both, pictures, files, 1,500 paragraphs, and one that was replaced | everything is correct; the HTML is shown if there is also a text, and an attached text file opens |
 | seven imported mails in a copy of the mail template: text, HTML, pictures, files, a forwarded message, twelve recipients, an old character set | everything is correct: the mails, and sender, subject, date and paper clip in the view |
+| an XPage, a custom control and a Java file with edited sources and newly compiled classes | the page shows all three changes; Notes asks first whether code without a signature may run |
+| edited sources of an XPage, a custom control and a Java file with the old classes | the page looks as before, also after the database was open in Designer without "Build Automatically": Designer shows the edited XPage and leaves the classes as they are. After a build in Designer and a restart of the client, all three changes appear |
+| a form with a LotusScript button that reads a setting of Notes, without a signature and signed by `sign_design` | without a signature, Notes shows a security alert with "-No Signature-"; the signed button runs without an alert |
 
 ## Robustness
 
@@ -497,8 +500,6 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 | mails as `.eml` files | `nsf-lens mails`, `scripts/eml-oracle.ps1` |
 | signatures | `sign_design` |
 | writing | `scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`, `edit_sample` |
-| an XPage, a custom control and a Java file with edited sources and newly compiled classes | the page shows all three changes; Notes asks first whether code without a signature may run |
-| edited sources of an XPage, a custom control and a Java file with the old classes | the page looks as before, also after the database was open in Designer without "Build Automatically": Designer shows the edited XPage and leaves the classes as they are. After a build in Designer and a restart of the client, all three changes appear |
 
 Names without a path are examples in `crates/*/examples`. The first lines of each tool explain how to use it. The rules for
 working with Notes are on the [development page](development.md#compare-with-notes).
