@@ -1019,10 +1019,12 @@ paragraph follows.
   `0x0080` left column and top row, `0x0200` left column, `0x2000` right column and top row, `0x4000` right column,
   `0x0100` top row. The others have the second color. A color of the cell itself comes first. For merged cells, the last
   row and column that they cover count.
-- Frame around a table: `FC FF` between `FB FF` and `A3 0E`, enclosed by `DD` and `DE`. `u32` 0, `u16` style (0 none, 1
-  solid, 2 double, 3 inset, 4 outset, 5 ridge, 6 groove, 7 dotted, 8 dashed), `u16` width for each side, `u32` 0, `u16` 1
-  for a shadow, `u16` width of the shadow, `u16` inner and `u16` outer distance for each side, color (6 bytes). All sizes
-  are in pixels.
+- Frame around a table: `DD 06`, `FB FF`, `FC FF`, `DE 06`, then `A3 0E`. `DD` and `DE` contain `01 00 FB FF`. `FC FF`:
+  `u32` 0, `u16` style (0 none, 1 solid, 2 double, 3 inset, 4 outset, 5 ridge, 6 groove, 7 dotted, 8 dashed), `u16`
+  width for each side, `u32` 0, `u16` 1 for a shadow, `u16` width of the shadow (12 if there is none), `u16` inner and
+  `u16` outer distance for each side, color (`01 00`, red, green, blue, 0; all zeros for the default), 10 zeros. All
+  sizes are in pixels. The order of the sides is top, left, bottom, right. A shadow without a frame has the style 0 and
+  the width 0.
 - Label of a row, or of a tab: `E3 FF`, 128 bytes with the text.
 - A table inside of a table has the records `CF`, `D0` and `D1` instead of `A3`, `A4` and `A5`. Its left margin and the edges
   of its cells count from the edge of the window, as in the outer table. A text, if only an empty one, comes before it in
@@ -1139,6 +1141,9 @@ always a single byte, and distances are at most 4,766.
   `text/calendar` part.
 - For the internet, Notes writes the header fields in the order of the items, with name, delimiter and original text. That of
   a date has no line end. The parts follow with boundary, headers and data; a part that is stored decoded is encoded again.
+- In an address book, documents with `Type` `Person` have their names in `FullName`, those with `Group` in `ListName`. The
+  internet address is in `InternetAddress`. In a personal address book, `MailAddress` can have the internet address, which
+  Notes then copies to `InternetAddress`, or the name in Notes with its domain; `FullName` can be empty.
 - Of the HTML in a mail from the internet, the Notes client ignores the style sheet in the head and shows the styles of the
   elements. When Notes converts such a mail to rich text, it takes the borders and colors of tables only from the attributes
   `border` and `bgcolor`. A `border-width` of 0 in the style of the table removes them.

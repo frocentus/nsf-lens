@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use nsf_core::{Database, ResolvedNote, Settings};
+use std::collections::BTreeSet;
+
+use nsf_core::{AddressBook, Database, ResolvedNote, Settings};
 
 use crate::attachments;
 
@@ -14,6 +16,8 @@ pub struct Summary {
     pub others: usize,
     /// Mails in which something is missing.
     pub incomplete: usize,
+    /// Names for which no internet address is known.
+    pub unknown: BTreeSet<String>,
 }
 
 /// Write the mails, or only the note `only`, to a new or empty directory.
@@ -21,6 +25,7 @@ pub fn write_mails(
     db: &Database,
     only: Option<u32>,
     settings: &Settings,
+    addresses: &AddressBook,
     dir: &Path,
 ) -> Result<Summary, String> {
     let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
@@ -41,12 +46,13 @@ pub fn write_mails(
             summary.others += 1;
             continue;
         }
-        let mail = db.mail(note, Some(settings));
+        let mail = db.mail(note, Some(settings), addresses);
         let path = dir.join(format!("{:X}.eml", note.rrv_identifier));
         std::fs::write(&path, &mail.data)
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         summary.mails += 1;
         summary.incomplete += usize::from(!mail.problems.is_empty());
+        summary.unknown.extend(mail.names_without_address);
         for problem in &mail.problems {
             let problem = attachments::printable(problem);
             eprintln!("0x{:X}: {problem}", note.rrv_identifier);

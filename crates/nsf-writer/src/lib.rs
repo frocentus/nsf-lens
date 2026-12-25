@@ -44,8 +44,8 @@ pub use mime::{MimeImage, MimeMessage};
 pub use new::create_database;
 pub use nsf_core::{TimeEntry, Timedate};
 pub use richtext::{
-    Borders, CellColor, GradientDirection, Highlight, Link, LinkTarget, MergedCells, Picture,
-    RichTextPart, Section, Table, TableBorders, TextRun, TextStyle,
+    Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
+    Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};

@@ -10,6 +10,7 @@
 //! borrows the bytes supplied by the caller.
 
 mod acl;
+mod address_book;
 mod attachment;
 mod bdb;
 mod bitmap;
@@ -38,6 +39,7 @@ mod time;
 mod view;
 
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
+pub use address_book::AddressBook;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};

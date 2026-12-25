@@ -954,7 +954,9 @@ fn split_container<'a>(body: &'a [u8], boundary: &[u8]) -> Container<'a> {
 mod tests {
     use super::*;
     use crate::template::empty_seed_bytes;
-    use nsf_core::{Formula, Locale, MimeKind, ResolvedNote, Rfc822Value, Settings, Value};
+    use nsf_core::{
+        AddressBook, Formula, Locale, MimeKind, ResolvedNote, Rfc822Value, Settings, Value,
+    };
 
     const NOW: Timedate = Timedate {
         inner_0: 6_000_000,
@@ -1224,7 +1226,7 @@ mod tests {
         let db = Database::open(&image).unwrap();
         let note = note(&db, id);
         assert!(db.is_mail(&note));
-        let mail = db.mail(&note, None);
+        let mail = db.mail(&note, None, &AddressBook::default());
         assert_eq!(mail.problems, [""; 0]);
         String::from_utf8(mail.data).unwrap().replace("\r\n", "\n")
     }
@@ -1306,7 +1308,7 @@ mod tests {
         let db = Database::open(&new.image).unwrap();
         let note = note(&db, new.note_id);
         assert!(db.is_mail(&note));
-        let mail = String::from_utf8(db.mail(&note, None).data).unwrap();
+        let mail = String::from_utf8(db.mail(&note, None, &AddressBook::default()).data).unwrap();
         for part in [
             "From: \"Eva Muster/Acme\"\r\n",
             "To: a@example\r\n",
@@ -1317,5 +1319,82 @@ mod tests {
         ] {
             assert!(mail.contains(part), "{part:?} in {mail}");
         }
+    }
+
+    /// A database with one document for each list of fields, and their IDs.
+    fn documents(all: &[&[(&str, FieldValue<'_>)]]) -> (Vec<u8>, Vec<u32>) {
+        let mut image = empty_seed_bytes().unwrap();
+        let mut ids = Vec::new();
+        for fields in all {
+            let db = Database::open(&image).unwrap();
+            let new = crate::create_document(&db, fields, NOW).unwrap();
+            ids.push(new.note_id);
+            image = new.image;
+        }
+        (image, ids)
+    }
+
+    #[test]
+    fn addresses_from_an_address_book() {
+        let text = FieldValue::Text;
+        let person = |name, address| {
+            [
+                ("Type", text("Person")),
+                ("FullName", name),
+                ("InternetAddress", text(address)),
+            ]
+        };
+        let eva = FieldValue::TextList(&["CN=Eva Muster/O=Acme", "Eva Muster"]);
+        let (image, _) = documents(&[
+            &person(eva, "eva@example"),
+            &person(text("CN=Jo Doe/O=Acme"), "jo@example"),
+            &person(text("CN=Jo Doe/O=Acme"), "other@example"),
+            &[
+                ("Type", text("Person")),
+                ("FirstName", text("Max")),
+                ("LastName", text("Beispiel")),
+                ("MailAddress", text("CN=Max Beispiel/O=Acme@ACME")),
+                ("InternetAddress", text("max@example")),
+            ],
+            &[
+                ("Type", text("Group")),
+                ("ListName", text("West")),
+                ("InternetAddress", text("west@example")),
+            ],
+            &[("Type", text("Other")), ("FullName", text("Uwe"))],
+        ]);
+        let mut book = AddressBook::default();
+        book.add(&Database::open(&image).unwrap()).unwrap();
+        assert_eq!(book.address_of("eva muster/acme@ACME"), Some("eva@example"));
+        assert_eq!(book.address_of("Eva Muster"), Some("eva@example"));
+        assert_eq!(
+            book.address_of("CN=Max Beispiel/O=Acme"),
+            Some("max@example")
+        );
+        assert_eq!(book.address_of("Max Beispiel"), Some("max@example"));
+        assert_eq!(book.address_of("West"), Some("west@example"));
+        // It is not clear which one is meant.
+        assert_eq!(book.address_of("Jo Doe/Acme"), None);
+        assert_eq!(book.address_of("Eva Muster/Other"), None);
+
+        // Books that were added before have precedence.
+        let (other, _) = documents(&[
+            &person(text("Eva Muster"), "second@example"),
+            &person(text("Uwe"), "uwe@example"),
+        ]);
+        book.add(&Database::open(&other).unwrap()).unwrap();
+        assert_eq!(book.address_of("Eva Muster"), Some("eva@example"));
+        assert_eq!(book.address_of("Uwe"), Some("uwe@example"));
+
+        let (image, ids) = documents(&[&[
+            ("From", text("CN=Eva Muster/O=Acme")),
+            ("SendTo", text("CN=Jo Doe/O=Acme")),
+        ]]);
+        let db = Database::open(&image).unwrap();
+        let mail = db.mail(&note(&db, ids[0]), None, &book);
+        assert_eq!(mail.names_without_address, ["Jo Doe/Acme"]);
+        let mail = String::from_utf8(mail.data).unwrap();
+        assert!(mail.contains("From: \"Eva Muster/Acme\" <eva@example>\r\n"));
+        assert!(mail.contains("To: \"Jo Doe/Acme\"\r\n"));
     }
 }

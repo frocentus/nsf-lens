@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 
+use crate::address_book::AddressBook;
 use crate::database::{Database, ResolvedNote};
 use crate::formula::{abbreviate, Settings};
 use crate::html::{base64, RICH_TEXT_CSS};
@@ -29,6 +30,8 @@ pub struct Mail {
     pub data: Vec<u8>,
     /// What is missing in it, and why.
     pub problems: Vec<String>,
+    /// Names in Notes for which no internet address is known.
+    pub names_without_address: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,6 +86,13 @@ impl Database {
         note.header.note_class.is_document() && self.named_items(note).iter().any(is_typical)
     }
 
+    /// The entries of a field with text, or none.
+    pub(crate) fn texts_of(&self, note: &ResolvedNote, field: &str) -> Vec<String> {
+        let items = self.named_items(note);
+        let found = items.iter().find(|i| i.0.eq_ignore_ascii_case(field));
+        found.map(texts).unwrap_or_default()
+    }
+
     fn named_items(&self, note: &ResolvedNote) -> Vec<Item<'_>> {
         let Some(names) = self.cached_bdb() else {
             return Vec::new();
@@ -101,13 +111,22 @@ impl Database {
     /// `settings` are those for the formulas in the text, as in
     /// [`Database::rich_text_html`]. Paragraphs that Notes hides are left out.
     /// Fields that a mail does not have are not written.
-    pub fn mail(&self, note: &ResolvedNote, settings: Option<&Settings>) -> Mail {
+    ///
+    /// Names in Notes get the internet address that is stored in the mail, or
+    /// else the one in `addresses`.
+    pub fn mail(
+        &self,
+        note: &ResolvedNote,
+        settings: Option<&Settings>,
+        addresses: &AddressBook,
+    ) -> Mail {
         let mut out = Mail::default();
         if self.note_items_walk(note).stop != ItemWalkStop::Complete {
             out.problems.push("some fields could not be read".into());
         }
         let items = self.named_items(note);
-        let mut header = Header::new(&items);
+        let mut header = Header::new(&items, addresses);
+        out.names_without_address = std::mem::take(&mut header.unknown);
         let is_part = |item: &&Item<'_>| item.1 == FieldKind::MimePart;
         // All parts of a message have the same name.
         let name = items.iter().filter(is_part).map(|i| i.0);
@@ -291,10 +310,12 @@ struct Header {
     lines: Vec<u8>,
     date_is_missing: bool,
     has_version: bool,
+    /// Names without an address.
+    unknown: Vec<String>,
 }
 
 impl Header {
-    fn new(items: &[Item<'_>]) -> Self {
+    fn new(items: &[Item<'_>], addresses: &AddressBook) -> Self {
         let texts = |wanted: &str| -> Vec<String> {
             let found = items.iter().find(|i| i.0.eq_ignore_ascii_case(wanted));
             found.map(texts).unwrap_or_default()
@@ -306,6 +327,7 @@ impl Header {
                 .iter()
                 .any(|i| i.1 == FieldKind::Rfc822Text || i.0.eq_ignore_ascii_case(RECEIVED)),
             has_version: false,
+            unknown: Vec::new(),
         };
         let has_parts = items.iter().any(|i| i.1 == FieldKind::MimePart);
         for item in items {
@@ -340,8 +362,11 @@ impl Header {
             }
             if name.eq_ignore_ascii_case("From") {
                 // One who writes for another is only the sender.
-                let sender = mailboxes(&texts("From"), &texts("INetFrom"));
-                let mut from = mailboxes(&texts("Principal"), &texts("INetPrincipal"));
+                let mut boxes = |name: &str| {
+                    let known = texts(&format!("INet{name}"));
+                    mailboxes(&texts(name), &known, addresses, &mut out.unknown)
+                };
+                let (sender, mut from) = (boxes("From"), boxes("Principal"));
                 if from.is_empty() || texts("Principal") == texts("From") {
                     from = sender;
                 } else {
@@ -358,8 +383,9 @@ impl Header {
             let first = values.first().map_or("", |v| v.trim());
             match kind {
                 Kind::Address => {
-                    let addresses = mailboxes(&values, &texts(&format!("Inet{name}")));
-                    push_words(&mut out.lines, header, &addresses, ",");
+                    let known = texts(&format!("INet{name}"));
+                    let boxes = mailboxes(&values, &known, addresses, &mut out.unknown);
+                    push_words(&mut out.lines, header, &boxes, ",");
                 }
                 Kind::Date => {
                     let line = value.as_timestamp().and_then(|t| date_line(header, t));
@@ -493,8 +519,14 @@ fn text_words(text: &str) -> Vec<String> {
 }
 
 /// Names in Notes, or addresses, as they are written in the header of a mail.
-/// `internet` has the addresses that Notes knew for them, or `.`.
-fn mailboxes(names: &[String], internet: &[String]) -> Vec<String> {
+/// `internet` has the addresses that Notes knew for them, or `.`. Names for which
+/// there is no address are added to `unknown`.
+fn mailboxes(
+    names: &[String],
+    internet: &[String],
+    addresses: &AddressBook,
+    unknown: &mut Vec<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for (i, name) in names.iter().enumerate() {
         let name = clean(name);
@@ -513,7 +545,14 @@ fn mailboxes(names: &[String], internet: &[String]) -> Vec<String> {
             }
             _ => (abbreviate(name), String::new()),
         };
-        let address = if known.contains('@') { known } else { address };
+        let mut address = if known.contains('@') { known } else { address };
+        if address.is_empty() {
+            match addresses.address_of(&name) {
+                Some(found) => address = found.to_owned(),
+                None if unknown.contains(&name) => {}
+                None => unknown.push(name.clone()),
+            }
+        }
         let phrase = match name.is_ascii() && !name.contains("=?") {
             true if name.is_empty() => String::new(),
             true => {
@@ -873,6 +912,7 @@ mod tests {
 
     #[test]
     fn names_with_addresses() {
+        let mut unknown = Vec::new();
         let names = strings(&[
             "CN=Eva Muster/O=Acme",
             "CN=Max/O=Acme",
@@ -882,7 +922,13 @@ mod tests {
             "Say \"x\"",
             "",
         ]);
-        let boxes = mailboxes(&names, &strings(&["eva@example", "."]));
+        let boxes = mailboxes(
+            &names,
+            &strings(&["eva@example", "."]),
+            &AddressBook::default(),
+            &mut unknown,
+        );
+        assert_eq!(unknown, ["Max/Acme", "Say \"x\""]);
         let expected = [
             "\"Eva Muster/Acme\" <eva@example>",
             "\"Max/Acme\"",
@@ -899,7 +945,12 @@ mod tests {
         let mut out = Vec::new();
         push_line(&mut out, b"X-A: 1\r\n\r\nBcc: x\n\ty\r\n");
         push_words(&mut out, "Subject", &text_words("a\r\nBcc: b"), "");
-        let to = mailboxes(&strings(&["a@example>\r\nBcc: b"]), &[]);
+        let to = mailboxes(
+            &strings(&["a@example>\r\nBcc: b"]),
+            &[],
+            &AddressBook::default(),
+            &mut Vec::new(),
+        );
         push_words(&mut out, "To", &to, ",");
         let text = String::from_utf8(out).unwrap();
         assert_eq!(

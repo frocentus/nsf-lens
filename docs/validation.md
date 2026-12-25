@@ -199,6 +199,9 @@ Further checks:
   gets 20 of these messages as mails, it creates byte-identical MIME items and `$FILE` items, except for the times and IDs of
   the files. Notes converts all of them to rich text and finds all files; for the seven that were compared, the records are the
   same as for its own version of the message. `nfixup` and `ncompact` report nothing.
+- **Frames and colored lines:** for all eight styles, the records of the frame are byte-identical with those that the DXL import
+  of Notes creates. For 17 tables with all eight styles, shadows, distances, colored lines, merged cells and an inner table, the DXL
+  export of Notes has the values that were written. `nfixup` reports nothing.
 - **Imported mails:** Notes itself turned the same `.eml` files into documents, and the items of 122 mails were compared.
   All 16 mails of the usual kinds are byte-identical, except for times and IDs of the files: text and HTML in several
   character sets, attached files of up to 3 MB, nested containers and a forwarded message. The other 106 have rare or
@@ -209,6 +212,8 @@ Further checks:
 - **Imported mails in Notes:** Notes reads the same contents (size and SHA-256) as this library from 205 of 206 parts of 125
   mails; the library does not decode the one in `x-uuencode`. Converted to rich text, 116 mails have the same text and files
   as Notes' own version, apart from the differences above. `nfixup` and `ncompact` report nothing.
+- **Address book:** in seven mails that Notes wrote, names without an address got the one from a test address book that Notes
+  had created. Names that are not in it, or with a different address in several entries, stay without one.
 - **Exported mails:** the 122 mails above were written as `.eml` files again. In 111 of them, all header fields and the
   decoded contents of all parts are the same as in the original. The others lack what Notes does not keep, mainly repeated
   header fields and dates that cannot be read, or have containers without parts. From 52 documents that Notes itself had made of
@@ -407,13 +412,14 @@ The client checks more than the programming interface. A person looked at these 
 | tables without borders and with borders of 1, 3 and 10 pixels, also inside of a table | everything is correct |
 | borders of 1 to 4 pixels around single cells and a merged one, lines only below the rows | everything is correct, also the lines that only one of two neighbors was given |
 | gradients downwards and to the right, also in a merged cell and an inner table | everything is correct |
+| frames in all eight styles, with shadows and distances, colored lines, also with merged cells and an inner table | everything is correct; dotted and dashed frames of 6 pixels appear as a thin line next to the cells |
 | ten exported mails, opened as `.eml` files: seven from the internet; three with rich text, among it pictures, merged cells, tables in three levels and attached files | text, pictures, files, fonts, borders and colors are correct |
 | MIME messages with text, HTML, both, pictures, files, 1,500 paragraphs, and one that was replaced | everything is correct; the HTML is shown if there is also a text, and an attached text file opens |
 | seven imported mails in a copy of the mail template: text, HTML, pictures, files, a forwarded message, twelve recipients, an old character set | everything is correct: the mails, and sender, subject, date and paper clip in the view |
 
 ## Robustness
 
-- 330 tests pass, `clippy` has no warnings.
+- 333 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

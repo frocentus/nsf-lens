@@ -71,6 +71,14 @@ const MAX_SECTIONS: usize = 20;
 const PARAGRAPH_STYLE: [u8; 2] = [0x82, 0xFF];
 const PARAGRAPH_REFERENCE: [u8; 2] = [0x83, 4];
 const TABLE_PREFIX: [u8; 2] = [0xFB, 0xFF];
+/// The lines between the cells have a color.
+const COLORED_LINES: u32 = 0x20;
+/// The frame around a table, and what encloses it with the prefix.
+const TABLE_FRAME: [u8; 2] = [0xFC, 0xFF];
+const PROPERTIES_BEGIN: [u8; 6] = [0xDD, 6, 1, 0, 0xFB, 0xFF];
+const PROPERTIES_END: [u8; 6] = [0xDE, 6, 1, 0, 0xFB, 0xFF];
+/// Width of a shadow that Notes writes if there is none.
+const NO_SHADOW: u16 = 12;
 /// Begin, cell and end of a table, and of one inside of another.
 const TABLE: [[u8; 2]; 3] = [[0xA3, 14], [0xA4, 18], [0xA5, 6]];
 const INNER_TABLE: [[u8; 2]; 3] = [[0xCF, 14], [0xD0, 18], [0xD1, 6]];
@@ -214,6 +222,56 @@ pub struct Table<'a> {
     pub merged: &'a [MergedCells],
     /// Single lines around all cells if not given.
     pub borders: TableBorders<'a>,
+    /// Color of the lines around the cells as red, green and blue.
+    pub line_color: Option<[u8; 3]>,
+    /// A frame around the whole table, outside of the lines of its cells.
+    pub frame: Option<TableFrame>,
+}
+
+/// A frame around a table. All sizes are in pixels and apply to all sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableFrame {
+    pub style: FrameStyle,
+    /// 0 for no line, only a shadow.
+    pub width: u8,
+    /// Red, green and blue.
+    pub color: [u8; 3],
+    /// Distance between the frame and the table.
+    pub inside: u8,
+    /// Distance between the frame and what is around it.
+    pub outside: u8,
+    /// Width of the shadow at the right and at the bottom; 0 for none.
+    pub shadow: u8,
+}
+
+impl Default for TableFrame {
+    /// A black line of one pixel.
+    fn default() -> Self {
+        Self {
+            style: FrameStyle::Solid,
+            width: 1,
+            color: [0; 3],
+            inside: 0,
+            outside: 0,
+            shadow: 0,
+        }
+    }
+}
+
+/// The line of a frame around a table.
+///
+/// The client draws dotted and dashed ones as a thin line next to the cells. A
+/// larger width only gives them more space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameStyle {
+    Solid = 1,
+    Double,
+    Inset,
+    Outset,
+    Ridge,
+    Groove,
+    Dotted,
+    Dashed,
 }
 
 /// The background of a cell, as red, green and blue.
@@ -735,11 +793,26 @@ impl Records<'_> {
             style.extend([0x14, 4, 0xA0, 5, 0, 0, 0xA0, 5, 0, 0, 0, 0, 0x64, 0]);
             style
         };
-        let mut prefix = 1u32.to_le_bytes().to_vec(); // width by columns
+        let mut flags = 1; // width by columns
+        if table.line_color.is_some() {
+            flags |= COLORED_LINES;
+        }
+        let mut prefix = flags.to_le_bytes().to_vec();
         prefix.extend([rows as u8, columns as u8]);
         prefix.extend([0; 14]);
-        prefix.extend([0xC0, 0xC0, 0xC0, 0, 0x80, 0x80, 0x80, 0, 1]);
+        prefix.extend([0xC0, 0xC0, 0xC0, 0, 0x80, 0x80, 0x80, 0, 1, 0]);
+        prefix.extend(table.line_color.unwrap_or_default());
         prefix.resize(40, 0);
+        let mut prefix = word_record(TABLE_PREFIX, &prefix);
+        if let Some(frame) = &table.frame {
+            prefix = [
+                &PROPERTIES_BEGIN[..],
+                &prefix,
+                &frame_record(frame),
+                &PROPERTIES_END,
+            ]
+            .concat();
+        }
         let mut begin = begin.to_vec();
         for value in [left, CELL_SPACE[0], CELL_SPACE[1], 0, 0, 3] {
             begin.extend(value.to_le_bytes());
@@ -748,7 +821,7 @@ impl Records<'_> {
             &PARAGRAPH,
             &word_record(PARAGRAPH_STYLE, &style),
             &style_reference(first_style),
-            &word_record(TABLE_PREFIX, &prefix),
+            &prefix,
             &begin,
         ]);
         self.tables += 1;
@@ -930,6 +1003,29 @@ fn is_blank(cell: &[RichTextPart<'_>]) -> bool {
 }
 
 /// A record with a 16-bit length.
+fn frame_record(frame: &TableFrame) -> Vec<u8> {
+    let (style, color) = match frame.width {
+        0 => (0, [0; 6]),
+        _ => {
+            let [r, g, b] = frame.color;
+            (frame.style as u16, [1, 0, r, g, b, 0])
+        }
+    };
+    let (has_shadow, shadow) = match frame.shadow {
+        0 => (0, NO_SHADOW),
+        width => (1, width.into()),
+    };
+    let mut words = vec![0, 0, style];
+    words.extend([u16::from(frame.width); 4]);
+    words.extend([0, 0, has_shadow, shadow]);
+    words.extend([u16::from(frame.inside); 4]);
+    words.extend([u16::from(frame.outside); 4]);
+    let mut body: Vec<u8> = words.into_iter().flat_map(u16::to_le_bytes).collect();
+    body.extend(color);
+    body.resize(54, 0);
+    word_record(TABLE_FRAME, &body)
+}
+
 fn word_record(signature: [u8; 2], body: &[u8]) -> Vec<u8> {
     let len = (4 + body.len()) as u16;
     [&signature[..], &len.to_le_bytes(), body].concat()
@@ -1649,6 +1745,66 @@ mod tests {
         assert_eq!(records(&bytes, 0xD3), ["1100ff80000001000080ff00"; 2]);
         let read = parse_rich_text("Body", &[&bytes]);
         assert_eq!((read.unread_bytes, read.text.as_str()), (0, "a\tb\n"));
+    }
+
+    #[test]
+    fn frames_are_the_ones_notes_writes() {
+        let encode = |line_color, frame| {
+            let table = Table {
+                rows: &[&[&["a".into()], &["b".into()]]],
+                line_color,
+                frame,
+                ..Table::default()
+            };
+            let items = encode_rich_text("Body", &[RichTextPart::Table(table)]);
+            items.unwrap().remove(0)
+        };
+        let plain = encode(None, None);
+        assert_eq!(records(&plain, 0xFFFC), [""; 0]);
+        assert_eq!(records(&plain, 0xDD), [""; 0]);
+        let bytes = encode(Some([0, 128, 255]), None);
+        let prefix = &records(&bytes, 0xFFFB)[0];
+        assert_eq!(
+            (&prefix[..8], &prefix[56..68]),
+            ("21000000", "01000080ff00")
+        );
+
+        let frame = TableFrame {
+            style: FrameStyle::Dashed,
+            width: 3,
+            color: [255, 128, 0],
+            ..TableFrame::default()
+        };
+        let bytes = encode(None, Some(frame));
+        assert_eq!(records(&bytes, 0xDD), ["0100fbff"]);
+        assert_eq!(records(&bytes, 0xDE), ["0100fbff"]);
+        let none = "0".repeat(32);
+        let expected = format!(
+            "0000000008000300030003000300{}00000c00{none}0100ff800000{}",
+            "0".repeat(8),
+            "0".repeat(20)
+        );
+        assert_eq!(records(&bytes, 0xFFFC), [expected]);
+        let read = parse_rich_text("Body", &[&bytes]);
+        assert_eq!((read.unread_bytes, read.text.as_str()), (0, "a\tb\n"));
+
+        // Only a shadow, and distances.
+        let frame = TableFrame {
+            width: 0,
+            shadow: 7,
+            inside: 4,
+            outside: 5,
+            ..TableFrame::default()
+        };
+        let bytes = encode(None, Some(frame));
+        let expected = format!(
+            "{}01000700{}{}{}",
+            "0".repeat(36),
+            "0400".repeat(4),
+            "0500".repeat(4),
+            "0".repeat(32)
+        );
+        assert_eq!(records(&bytes, 0xFFFC), [expected]);
     }
 
     #[test]

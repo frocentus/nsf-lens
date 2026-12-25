@@ -8,6 +8,37 @@
 //! `nsf-lens inspect`.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const THREADS: usize = 4;
+
+/// What is wrong with a file.
+#[derive(Debug)]
+enum Case {
+    /// It ends after this many bytes.
+    Truncated(usize),
+    /// The byte at this place is another one.
+    Mutated(usize),
+}
+
+/// Whether the file can be opened, or an error after a panic.
+fn run(original: &[u8], case: &Case) -> std::thread::Result<bool> {
+    let mutated;
+    let bytes = match *case {
+        Case::Truncated(len) => &original[..len],
+        Case::Mutated(at) => {
+            let mut copy = original.to_vec();
+            copy[at] ^= 0xA5;
+            mutated = copy;
+            &mutated[..]
+        }
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        nsf_core::Database::open(bytes)
+            .map(|db| exercise(&db))
+            .is_ok()
+    }))
+}
 
 fn exercise(db: &nsf_core::Database) {
     let _ = db.inspect();
@@ -18,13 +49,15 @@ fn exercise(db: &nsf_core::Database) {
         user_name: String::new(),
     };
     let _ = db.access_control_list();
+    let mut addresses = nsf_core::AddressBook::default();
+    let _ = addresses.add(db);
     for note in db.enumerate_notes().map(|e| e.notes).unwrap_or_default() {
         for file in db.file_objects(&note) {
             let _ = db.read_file_object(&file);
         }
         let _ = db.rich_text(&note);
         let _ = db.rich_text_html(&note, Some(&settings), &|_| None);
-        let _ = db.mail(&note, Some(&settings));
+        let _ = db.mail(&note, Some(&settings), &addresses);
         if let Ok(Some(design)) = db.view_design(&note) {
             for formula in design.columns.iter().filter_map(|c| c.formula()).flatten() {
                 let _ = formula.source(&settings.locale);
@@ -68,8 +101,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     paths.sort();
 
     let mut cases = 0usize;
-    let mut panics = 0usize;
-    let mut opened = 0usize;
+    let panics = AtomicUsize::new(0);
+    let opened = AtomicUsize::new(0);
     for path in &paths {
         let original = std::fs::read(path)?;
         let len = original.len();
@@ -98,44 +131,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ];
         cuts.sort_unstable();
         cuts.dedup();
-        for cut in cuts.into_iter().filter(|&n| n <= len) {
-            let bytes = &original[..cut];
-            cases += 1;
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                if let Ok(db) = nsf_core::Database::open(bytes) {
-                    exercise(&db);
-                    true
-                } else {
-                    false
-                }
-            }));
-            match result {
-                Ok(did_open) => opened += usize::from(did_open),
-                Err(_) => {
-                    panics += 1;
-                    eprintln!("PANIC (truncated to {cut}) in {}", path.display());
-                }
-            }
-        }
-
+        let cuts = cuts.into_iter().filter(|&n| n <= len).map(Case::Truncated);
         // Mutate one byte at a time in the fixed header area and around the
         // Information2 block; a mutated file is allowed to error, never panic.
-        let mutation_points: Vec<usize> = (0..len.min(1024)).step_by(61).collect();
-        for offset in mutation_points {
-            let mut mutated = original.clone();
-            mutated[offset] ^= 0xA5;
-            cases += 1;
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                if let Ok(db) = nsf_core::Database::open(&mutated) {
-                    exercise(&db);
-                }
-            }));
-            if result.is_err() {
-                panics += 1;
-                eprintln!("PANIC (byte {offset} xor A5) in {}", path.display());
+        let mutations = (0..len.min(1024)).step_by(61).map(Case::Mutated);
+        let all: Vec<Case> = cuts.chain(mutations).collect();
+        cases += all.len();
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    while let Some(case) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        match (run(&original, case), case) {
+                            (Ok(true), Case::Truncated(_)) => {
+                                opened.fetch_add(1, Ordering::Relaxed);
+                            }
+                            (Ok(_), _) => {}
+                            (Err(_), _) => {
+                                panics.fetch_add(1, Ordering::Relaxed);
+                                eprintln!("PANIC ({case:?}) in {}", path.display());
+                            }
+                        }
+                    }
+                });
             }
-        }
+        });
     }
+    let (opened, panics) = (opened.into_inner(), panics.into_inner());
     println!(
         "robustness_smoke: files={} cases={} opened_after_truncation={} panics={}",
         paths.len(),

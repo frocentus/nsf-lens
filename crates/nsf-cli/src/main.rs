@@ -3,8 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use nsf_core::{
-    AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, Locale, ResolvedNote,
-    Settings, Timedate,
+    AddressBook, AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, Locale,
+    ResolvedNote, Settings, Timedate,
 };
 use serde_json::json;
 
@@ -183,6 +183,10 @@ enum Command {
         path: PathBuf,
         /// Directory for the files. It must be new or empty.
         output: PathBuf,
+        /// Address book such as `names.nsf`, for names whose internet address is
+        /// not in the mail. Can be repeated; the first one has precedence.
+        #[arg(long, value_name = "FILE")]
+        address_book: Vec<PathBuf>,
         /// Only this note, also if it is no mail: RRV identifier, decimal or
         /// 0x-prefixed hex.
         #[arg(long)]
@@ -757,17 +761,35 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Mails {
             path,
             output,
+            address_book,
             note,
             reader,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             let note = note.as_deref().map(parse_id).transpose()?;
-            let summary = eml::write_mails(&db, note, &reader.settings()?, &output)
+            let mut addresses = AddressBook::default();
+            for path in &address_book {
+                let bytes = read_file(path)?;
+                Database::open(&bytes)
+                    .and_then(|book| addresses.add(&book))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            let summary = eml::write_mails(&db, note, &reader.settings()?, &addresses, &output)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             println!("wrote {} mail(s) to {}", summary.mails, output.display());
             if summary.others > 0 {
                 println!("left out {} document(s) that are no mails", summary.others);
+            }
+            if !summary.unknown.is_empty() {
+                let names = summary.unknown.len();
+                println!("no internet address is known for {names} name(s):");
+                for name in summary.unknown.iter().take(20) {
+                    println!("  {}", attachments::printable(name));
+                }
+                if names > 20 {
+                    println!("  and {} more", names - 20);
+                }
             }
             if summary.incomplete > 0 {
                 return Err(format!(

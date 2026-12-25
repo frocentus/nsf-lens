@@ -152,6 +152,7 @@ nsf-lens mime mail.nsf --extract mails
 ```powershell
 nsf-lens mails mail.nsf mails
 nsf-lens mails mail.nsf letter --note 0x8FA
+nsf-lens mails mail.nsf mails --address-book names.nsf
 ```
 
 This writes a file `<note-id>.eml` for each mail that is not deleted and not in the trash. The folder must be new or empty.
@@ -162,7 +163,11 @@ first field with rich text is taken.
   texts, pictures and attached files. Signatures stay valid. Files that Notes stored decoded are encoded again.
 - For a mail that was written in Notes, the header is made from its fields: sender, recipients, subject, dates, importance
   and message ID. Without a date in `PostedDate`, it is the time of the last change. A name such as `Eva Muster/Acme` gets the
-  internet address if Notes stored it in the mail. Without one, other programs show the name but cannot answer.
+  internet address if Notes stored it in the mail. Without one, other programs show the name but cannot answer. The command
+  lists these names at the end.
+- `--address-book` looks for the missing addresses in an address book, which is only read. It finds people by their full name
+  or their Notes address, and groups that have an internet address. If several entries with different addresses have the
+  same name, none is taken. The option can be repeated; the first address book has precedence.
 - Its rich text becomes HTML as with [`html`](#write-html-pages), with the pictures and the attached files.
   Paragraphs that Notes hides are left out. The styles are written to each element, because many mail programs, also the
   Notes client, ignore the style sheet of a mail. `--region` and `--user` are for the formulas in the text.
@@ -171,7 +176,7 @@ first field with rich text is taken.
 - If something is missing in a mail, for example because it is encrypted by Notes, the command says so for each mail and ends
   with an error. The rest of the mail is written.
 
-In the library, the function is `Database::mail`.
+In the library, the function is `Database::mail`, with the type `AddressBook`.
 
 ## Writing with `nsf-writer`
 
@@ -405,9 +410,10 @@ This replaces the rich text field `Body`, or adds it if the document does not ha
 
 The library (`RichTextPart`) can do more: links to documents in other databases, a description for a picture, widths of
 the columns, borders from 0 to 10 pixels for each side of a cell (the wider one applies between two cells), colors and
-gradients, and formatted text, links, pictures, sections and other tables in the cells, up to 8 tables inside of each
-other. Sections can contain everything, also tables and other sections, and be open at first. A table is as wide as the
-window, or as the cell that it is in.
+gradients, a color for these lines, a frame around the whole table in eight styles, with distances and a shadow
+(`TableFrame`; the client draws dotted and dashed frames thin, whatever their width is), and formatted text, links,
+pictures, sections and other tables in the cells, up to 8 tables inside of each other. Sections can contain everything,
+also tables and other sections, and be open at first. A table is as wide as the window, or as the cell that it is in.
 
 ### Attach files
 
