@@ -1,7 +1,8 @@
 //! Writes edited design files into a copy of a database: images, style sheets,
 //! themes, other files, XPages, custom controls and Java files from a folder that
 //! `nsf-lens design` has written. For views and folders, the formulas of the
-//! selection and the columns can be edited, and those that hide columns.
+//! selection and the columns can be edited, and those that hide columns. Script
+//! libraries in JavaScript and agents with formulas can be edited as well.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
 //!
@@ -26,8 +27,8 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    record_author, replace_compiled_source, replace_design_files, replace_view_formulas,
-    CompiledSource, ViewFormulas,
+    record_author, replace_code, replace_compiled_source, replace_design_files,
+    replace_view_formulas, CompiledSource, ViewFormulas,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -46,6 +47,8 @@ const FOLDERS: [&str; 7] = [
 ];
 /// Those whose formulas can be written.
 const VIEWS: [&str; 2] = ["views", "folders"];
+/// Those that are a single file with code.
+const CODES: [&str; 2] = ["agents", "script-libraries"];
 /// Those with compiled classes.
 const COMPILED: [&str; 3] = ["xpages", "custom-controls", "java"];
 
@@ -133,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    for kind in FOLDERS.into_iter().chain(VIEWS) {
+    for kind in FOLDERS.into_iter().chain(VIEWS).chain(CODES) {
         report_new(folder, kind, &known)?;
     }
     if refused > 0 {
@@ -166,11 +169,16 @@ fn write(
     let is_compiled = |c: &Change| COMPILED.contains(&folder_of(c.source.kind));
     let mut classes: HashMap<u32, build::Classes> = HashMap::new();
     let mut files: HashMap<u32, Vec<Vec<u8>>> = HashMap::new();
+    let mut codes: Vec<Change> = Vec::new();
     let mut sources: Vec<Change> = Vec::new();
     let mut simple: Vec<Change> = Vec::new();
     let (views, changes): (Vec<_>, Vec<_>) =
         changes.into_iter().partition(|c| !c.formulas.is_empty());
     for change in changes {
+        if CODES.contains(&folder_of(change.source.kind)) {
+            codes.push(change);
+            continue;
+        }
         if is_compiled(&change) {
             classes.insert(change.id, change.source.classes.clone());
         }
@@ -217,6 +225,17 @@ fn write(
     if !new.is_empty() {
         image = replace_design_files(&Database::open(&image)?, &new, now()?)?;
     }
+    if !codes.is_empty() {
+        let mut new = Vec::new();
+        for change in &codes {
+            let text = std::str::from_utf8(&change.files[0])?;
+            new.push((change.id, text.trim_start_matches('\u{FEFF}')));
+        }
+        image = replace_code(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+        if codes.iter().any(|c| c.source.kind == DesignKind::Agent) {
+            println!("agents only run after they were signed again");
+        }
+    }
     if !views.is_empty() {
         let new: Vec<_> = (views.iter().map(|c| (c.id, c.formulas.clone()))).collect();
         let before = Database::open(&image)?;
@@ -224,11 +243,12 @@ fn write(
         report_names(&before, &Database::open(&image)?, &views)?;
     }
     if let Some(user) = &options.user {
-        for change in sources.iter().chain(&simple).chain(&views) {
+        let all = sources.iter().chain(&simple).chain(&codes).chain(&views);
+        for change in all {
             image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
         }
     }
-    let count = sources.len() + simple.len() + views.len();
+    let count = sources.len() + simple.len() + codes.len() + views.len();
     println!("{count} element(s) changed");
     if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
         println!("the classes are still the old ones: build the project in Designer");
@@ -310,6 +330,8 @@ fn folder_of(kind: DesignKind) -> &'static str {
         DesignKind::Java => "java",
         DesignKind::View => "views",
         DesignKind::Folder => "folders",
+        DesignKind::Agent => "agents",
+        DesignKind::ScriptLibrary => "script-libraries",
         _ => "",
     }
 }
@@ -356,7 +378,12 @@ fn edited(
     };
     let fail = |reason: &str| Err(format!("{file}: {reason}"));
     let is_view = VIEWS.contains(&entry.folder.as_str());
-    if !is_view && !FOLDERS.contains(&entry.folder.as_str()) {
+    let is_code = CODES.contains(&entry.folder.as_str())
+        && [".js", ".jss", ".formula"]
+            .iter()
+            .any(|e| file.ends_with(e))
+        && entry.files.len() == 1;
+    if !is_view && !is_code && !FOLDERS.contains(&entry.folder.as_str()) {
         return fail(&format!("{} cannot be written yet", entry.folder));
     }
 
@@ -405,10 +432,17 @@ fn edited(
     }
     let mut files = Vec::new();
     let mut changed = false;
-    for (i, (_, present)) in source.files.iter().enumerate() {
+    // The export writes the code with a line break at its end.
+    let code = source.codes.first().map(|c| format!("{}\n", c.source));
+    let code = code.filter(|_| is_code).map(String::into_bytes);
+    let present: Vec<&[u8]> = match &code {
+        Some(code) => vec![code],
+        None => source.files.iter().map(|f| &f.1[..]).collect(),
+    };
+    for (i, present) in present.into_iter().enumerate() {
         let (file, old) = entry.files.get(i).ok_or("the index does not fit")?;
         match new.get_mut(i).and_then(Option::take) {
-            Some(data) if data != *present => {
+            Some(data) if data != present => {
                 if !names.contains(file) && hash(present) != *old {
                     return fail("the element was changed in the database after the export");
                 }
@@ -420,13 +454,13 @@ fn edited(
                 // Named without an edit: only the classes are built.
                 println!("{:X} {file}", note.rrv_identifier);
                 changed = true;
-                files.push(present.clone());
+                files.push(present.to_vec());
             }
             Some(_) => {
                 println!("is in the database already: {file}");
-                files.push(present.clone());
+                files.push(present.to_vec());
             }
-            None => files.push(present.clone()),
+            None => files.push(present.to_vec()),
         }
     }
     if !changed {

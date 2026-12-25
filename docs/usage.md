@@ -330,14 +330,18 @@ cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf 
 
 ```powershell
 nsf-lens design source.nsf design
-# Edit files in design\images, style-sheets, themes, files, views, folders, xpages, custom-controls or java, then:
+# Edit files in design\images, style-sheets, themes, files, views, folders, agents, script-libraries, xpages,
+# custom-controls or java, then:
 cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design
 ```
 
 The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
 
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, and
-  [formulas of views and folders](#formulas-of-views). Forms, agents and script libraries cannot be written yet.
+  [formulas of views and folders](#formulas-of-views). So can script libraries in JavaScript (`.js`, `.jss`) and agents with a
+  formula (`.formula`). Forms and LotusScript cannot be written yet.
+- JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
+  [signed again](#sign-design-elements) before it runs.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
   their compiled classes.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
@@ -351,7 +355,7 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the functions are `replace_design_files`, `replace_view_formulas` and `replace_compiled_source`.
+In the library, the functions are `replace_design_files`, `replace_code`, `replace_view_formulas` and `replace_compiled_source`.
 
 #### Formulas of views
 

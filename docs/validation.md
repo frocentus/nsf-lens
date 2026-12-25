@@ -379,6 +379,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   formula of a column that shows a field, which the import leaves out.
 - Notes shows the same rows in both, also without `nfixup`: it builds the index anew. The folder keeps its documents.
 
+### Scripts and agents
+
+- 23 script libraries in JavaScript and 40 agents with a formula in 10 databases got other code and then their own again: the
+  text is the same, except for spaces at the ends of lines in formulas.
+- Notes exports an edited library with 145,000 characters and an edited formula agent to DXL with exactly the new code, and
+  `nfixup` reports nothing about them.
+
 ### Deleted design
 
 - A form, a view, a folder, an agent and a note with settings were deleted in copies of the same database, once by Notes

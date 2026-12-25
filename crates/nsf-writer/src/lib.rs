@@ -26,6 +26,7 @@ mod new;
 mod pages;
 mod record;
 mod richtext;
+mod scripts;
 pub mod template;
 pub mod trash;
 mod view_formulas;
@@ -50,6 +51,7 @@ pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
+pub use scripts::replace_code;
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
 pub use view_formulas::{replace_view_formulas, ViewFormulas};

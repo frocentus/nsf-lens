@@ -386,7 +386,9 @@ field, `$ViewGlobalScript` and `$ViewScript`. Long scripts are spread over sever
 `'++LotusScript Development Environment:2:5:(Options):0:74` begins each part. The part `(Forward)` has declarations that
 Designer makes itself. Items with `_O` at the end and `$SCRIPTOBJ_n` hold the compiled script.
 
-**JavaScript libraries** are in `$JavaScriptLibrary` as an event of kind 22 (see below).
+**JavaScript libraries** are in `$JavaScriptLibrary` or `$ServerJavaScriptLibrary` as an event of kind 22 (see below). The text
+ends with a zero byte. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8
+zero bytes, text. If a line break (`0D 0A`) is divided between two records, Notes reads two line breaks.
 
 **Agents:** `$AssistInfo` has at 2 what starts the agent (`u16`: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new
 or changed documents, 6 before new mail, 8 start of the server) and at 4 the documents (1 all, 3 new and changed, 4
