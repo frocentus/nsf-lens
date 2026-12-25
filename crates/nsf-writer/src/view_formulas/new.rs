@@ -13,6 +13,7 @@ use crate::edit::{put_u16, refuse};
 
 const TYPE_FORMULA: u16 = 0x0600;
 const TYPE_FORMAT: u16 = 0x0005;
+const TYPE_RICH_TEXT: u16 = 0x0001;
 
 /// What Notes writes for a view with a white background and no other settings:
 /// its start, a column, more about the view, more about a column, and even more
@@ -35,6 +36,26 @@ const MORE_ABOUT_VIEW: [u8; 74] = [
     0x42, 0, 0x10, 0, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 5, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 0, 0, 0,
     0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 1, 0,
+];
+/// What Notes writes for the bar with the actions: white, with transparent buttons.
+const ACTION_BAR: [u8; 28] = [
+    0xBD, 0x1C, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 9, 0, 0, 0, 0,
+];
+const MORE_ABOUT_BAR: u16 = 0xFF79;
+const MORE_ABOUT_BAR_SIZE: usize = 0x6C;
+const ACTION: u16 = 0xFFBE;
+const ACTION_HEADER: usize = 22;
+/// A command of Notes, only in the menu.
+const SYSTEM_ACTION: [u8; 10] = [0, 0, 5, 0, 0, 0, 0x9D, 1, 0, 0];
+/// The actions that Notes templates have in the menu of views and folders. Without
+/// them, the client has no command to remove a document from a folder.
+const SYSTEM_ACTIONS: [(&str, u16); 6] = [
+    ("Categori_ze", 0x7C4E),
+    ("_Edit Document", 0x0A02),
+    ("Send Docu_ment", 0x0A03),
+    ("_Forward", 0x0A04),
+    ("_Move to Folder...", 0x7C3D),
+    ("_Remove from Folder...", 0x7C3E),
 ];
 /// A formula hides the column.
 const HAS_HIDE_FORMULA: usize = 0x0008;
@@ -185,6 +206,7 @@ impl NewView {
         let text = |name, value: &str| (name, TYPE_TEXT, signed, encode_lmbcs(value));
         let mut items = vec![
             text("$FormulaClass", "1"),
+            ("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, system_actions()),
             text("$Index", ""),
             (FORMULA, TYPE_FORMULA, signed, formula),
             (VIEW_FORMAT, TYPE_FORMAT, signed, format.write()?),
@@ -279,6 +301,37 @@ impl NewView {
     }
 }
 
+/// The bar with the actions of [`SYSTEM_ACTIONS`].
+fn system_actions() -> Vec<u8> {
+    let mut out = ACTION_BAR.to_vec();
+    let mut more = [0; MORE_ABOUT_BAR_SIZE];
+    more[..2].copy_from_slice(&MORE_ABOUT_BAR.to_le_bytes());
+    more[2] = MORE_ABOUT_BAR_SIZE as u8;
+    // The colors of the bar, of its line and of the buttons; and the type of the border.
+    for (at, value) in [(4, 1), (10, 1), (16, 1), (22, 5), (30, 0x1F), (40, 3)] {
+        more[at] = value;
+    }
+    for at in [6, 24] {
+        more[at..at + 3].fill(0xFF);
+    }
+    out.extend(more);
+    for (id, (title, command)) in (1u16..).zip(SYSTEM_ACTIONS) {
+        let len = title.len() as u16;
+        out.extend(ACTION.to_le_bytes());
+        // The title fills an even number of bytes; the command is behind it.
+        let size = ACTION_HEADER as u16 + len.next_multiple_of(2) + 4;
+        out.extend(size.to_le_bytes());
+        out.extend(SYSTEM_ACTION);
+        out.extend(len.to_le_bytes());
+        out.extend([0; 6]);
+        out.extend(title.as_bytes());
+        out.resize(out.len().next_multiple_of(2), 0);
+        out.extend(id.to_le_bytes());
+        out.extend(command.to_le_bytes());
+    }
+    out
+}
+
 /// The names of the sortings. More of them would be more than Notes can use.
 const SORTINGS: [&str; 33] = [
     SORTING,
@@ -333,5 +386,35 @@ mod tests {
         let more = &rest[ABOUT_VIEW.len() + 2 * COLUMN_2..];
         assert_eq!((rest[2], rest[26]), (1, 1));
         assert_eq!((&more[..2], &more[8..11]), (&[0x42, 0][..], &[0xFF; 3][..]));
+    }
+
+    #[test]
+    fn documents_can_be_removed_from_new_folders() {
+        let text = "---- columns ----\ncolumn 1: A \"A\" (width 10)\n";
+        let time = Timedate {
+            inner_0: 6_000_000,
+            inner_1: 2_470_000,
+        };
+        let view = NewView::parse("a", text).unwrap();
+        let items = view.items(true, &Locale::us(), time).unwrap();
+        let actions = items.iter().find(|i| i.0 == "$V5ACTIONS").unwrap();
+        assert_eq!((actions.1, actions.2), (TYPE_RICH_TEXT, ITEM_SIGN));
+
+        // All records have the size that they say, and the commands are at their ends.
+        let mut rest = &actions.3[..];
+        let mut commands = Vec::new();
+        while !rest.is_empty() {
+            let size = match rest[1] {
+                0xFF => usize::from(u16::from_le_bytes([rest[2], rest[3]])),
+                size => usize::from(size),
+            };
+            let (record, next) = rest.split_at(size);
+            if record[..2] == ACTION.to_le_bytes() {
+                let end = [record[size - 2], record[size - 1]];
+                commands.push(u16::from_le_bytes(end));
+            }
+            rest = next;
+        }
+        assert_eq!(commands, SYSTEM_ACTIONS.map(|a| a.1));
     }
 }

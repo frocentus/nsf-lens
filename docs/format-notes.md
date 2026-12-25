@@ -1008,6 +1008,12 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
 - The color of the background is in `$ViewFormat` three times. Behind the texts of the columns, there are 38 bytes (`26 00`), 46
   bytes per column and 66 bytes (`42 00`). Two old color numbers are at +2 and +26 of the 38 bytes (0 black, 1 white), and red,
   green and blue are at +8 of the 66 bytes. A view that is imported from DXL without `bgcolor` has 0 there: black text on black.
+- The commands for documents in the menu of a view, such as "Remove from Folder", are actions of the view in `$V5ACTIONS`. They
+  are records `BE FF` with the type 5: title at 18, and on an even position behind it the `u16` number of the action and the `u16` command:
+  `7C4E` categorize, `0A02` edit, `0A03` send, `0A04` forward, `7C3D` move to a folder, `7C3E` remove from a folder. A view without
+  them opens as well.
+- If the bar of actions is imported from DXL without `bgcolor`, its buttons have the color `system`. The Notes client shows them as black
+  text on black.
 - `$Totals` is a list of texts with a digit per stored column, the kind of its total. It is missing if there is none.
 - If the formulas change, the stored index is outdated, and Notes builds it anew when the view is opened. A folder keeps its
   documents.

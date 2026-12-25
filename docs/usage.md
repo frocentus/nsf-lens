@@ -417,7 +417,9 @@ Without `--write`, the server only reads. With it, there are four more tools:
 - **Only databases with the ending `.work.nsf` are changed.** The original stays as it is, and a working copy that exists is
   not replaced.
 - A working copy has the same replica ID as the original. If both are on a server or in the data directory of Notes, they can
-  replicate with each other.
+  replicate with each other. The Notes client can also take one for the other: its dialog with the properties of a document looked
+  the document up in another file with the same replica ID, and showed the values from there. The same is true for every file
+  that is written from another one. Open only one of them at a time, or look at the path on the tab "Info".
 - A change is written to a new file first, which then replaces the working copy. Close the copy in Notes before; otherwise
   the change can fail.
 - For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
@@ -598,6 +600,8 @@ column 3: Total "Total" (width 12, right, sum)
 - `title:`, `alias:`, `comment:` and `selection:` are optional. Without a title, the name of the file is used; without a selection, the
   view shows all documents. A folder has no selection.
 - The view is plain, with black text on white. Fonts, colors and actions can be added in Designer.
+- It has the actions of Notes for its menu, as the views of the Notes templates: categorize, edit, send and forward a document, move it to a
+  folder, and remove it from a folder.
 - An existing view cannot be copied together with its actions or shared columns this way: these are refused.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
