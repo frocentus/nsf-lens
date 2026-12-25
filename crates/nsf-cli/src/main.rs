@@ -18,6 +18,7 @@ mod export;
 mod html;
 mod mail;
 mod overview;
+mod search;
 mod views;
 
 #[derive(Debug, Parser)]
@@ -142,6 +143,23 @@ enum Command {
         /// rows.
         #[arg(long, conflicts_with_all = ["calculate", "sorting", "region", "user"])]
         design: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the documents for which a formula is true.
+    ///
+    /// The formula is that of a selection, such as `Form = "Order" & Total > 5`.
+    /// Profile documents and those in the trash are not searched.
+    Search {
+        path: PathBuf,
+        /// The formula; `SELECT` can be left out.
+        formula: String,
+        /// A field or formula to show for each document. Can be repeated;
+        /// without it, the form is shown.
+        #[arg(long, value_name = "FORMULA")]
+        column: Vec<String>,
+        #[command(flatten)]
+        reader: Reader,
         #[arg(long)]
         json: bool,
     },
@@ -746,6 +764,26 @@ fn run(cli: Cli) -> Result<(), String> {
                 print!("{}", rows.text());
                 Ok(())
             }
+        }
+        Command::Search {
+            path,
+            formula,
+            column,
+            reader,
+            json,
+        } => {
+            let bytes = read_file(&path)?;
+            let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let found = search::search(&db, &formula, &column, &reader.settings()?)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            for warning in &found.warnings {
+                eprintln!("nsf-lens: {warning}");
+            }
+            match json {
+                true => print_json(&found.json())?,
+                false => print!("{}", found.text()),
+            }
+            Ok(())
         }
         Command::Html {
             path,

@@ -596,6 +596,41 @@ mod tests {
     }
 
     #[test]
+    fn a_search_finds_documents_and_their_responses() {
+        let mut image = embedded_seed_bytes().unwrap();
+        let mut ids: Vec<u32> = Vec::new();
+        for (form, parent) in [("a", None), ("b", Some(0)), ("c", Some(1)), ("b", None)] {
+            let fields = [("Form", FieldValue::Text(form))];
+            let db = Database::open(&image).unwrap();
+            let new = match parent {
+                Some(parent) => create_response(&db, ids[parent], &fields, TIME),
+                None => create_document(&db, &fields, TIME),
+            };
+            let new = new.unwrap();
+            ids.push(new.note_id);
+            image = new.image;
+        }
+        let db = Database::open(&image).unwrap();
+        let settings = nsf_core::Settings {
+            locale: nsf_core::Locale::us(),
+            now: TIME,
+            user_name: String::new(),
+        };
+        let found = |formula: &str| -> Vec<usize> {
+            let formula = nsf_core::Formula::parse(formula, &settings.locale).unwrap();
+            let notes = db.search(&formula, &settings).unwrap();
+            let at = |n: &ResolvedNote| ids.iter().position(|id| *id == n.rrv_identifier);
+            notes.iter().filter_map(at).collect()
+        };
+        assert_eq!(found("Form = \"b\""), [1, 3]);
+        assert_eq!(found("SELECT Form = \"a\" | @AllChildren"), [0, 1]);
+        assert_eq!(found("SELECT Form = \"a\" | @AllDescendants"), [0, 1, 2]);
+        assert_eq!(found("@AllDescendants"), [0; 0]);
+        let formula = nsf_core::Formula::parse("@DocNumber", &settings.locale).unwrap();
+        assert!(db.search(&formula, &settings).is_err());
+    }
+
+    #[test]
     fn responses_can_have_responses_and_be_deleted() {
         let mut raw = crate::template::empty_seed_bytes().unwrap();
         let mut ids = vec![];

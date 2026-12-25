@@ -424,8 +424,8 @@ fn placeholder(code: &str, arguments: &[Value]) -> Option<Value> {
     Some(Value::text(text + "\u{a0}"))
 }
 
-const ALL_CHILDREN: &str = "AllChildren";
-const ALL_DESCENDANTS: &str = "AllDescendants";
+pub(crate) const ALL_CHILDREN: &str = "AllChildren";
+pub(crate) const ALL_DESCENDANTS: &str = "AllDescendants";
 
 /// The items of a view note that matter here.
 struct Design {
@@ -497,10 +497,9 @@ impl<'a> ColumnValues<'a> {
     }
 }
 
-/// Can the note be in a view?
 /// The documents that are not selected themselves, but as responses to those
 /// that are, or as all of their descendants.
-fn responses_of(selected: &[bool], parents: &[Parent], descendants: bool) -> Vec<usize> {
+pub(crate) fn responses_of(selected: &[bool], parents: &[Parent], descendants: bool) -> Vec<usize> {
     let mut children = vec![Vec::new(); parents.len()];
     for (i, parent) in parents.iter().enumerate() {
         if let Parent::Known(parent) = parent {
@@ -524,7 +523,8 @@ fn responses_of(selected: &[bool], parents: &[Parent], descendants: bool) -> Vec
     added
 }
 
-fn is_visible(note: &ResolvedNote, trash: bool) -> bool {
+/// Can the note be in a view?
+pub(crate) fn is_visible(note: &ResolvedNote, trash: bool) -> bool {
     note.header.note_class.is_document()
         && !note.header.is_likely_deletion_stub()
         && note.in_trash == trash
@@ -533,7 +533,7 @@ fn is_visible(note: &ResolvedNote, trash: bool) -> bool {
 
 /// What is known about the parent of a document.
 #[derive(Clone, Copy, PartialEq)]
-enum Parent {
+pub(crate) enum Parent {
     /// The document is not a response.
     None,
     Missing,
@@ -849,7 +849,7 @@ impl Database {
         Ok(filed)
     }
 
-    fn parents(&self, notes: &[&ResolvedNote]) -> Vec<Parent> {
+    pub(crate) fn parents(&self, notes: &[&ResolvedNote]) -> Vec<Parent> {
         let ids = notes.iter().enumerate();
         let ids: HashMap<String, usize> = ids.map(|(i, n)| (n.header.unid_hex(), i)).collect();
         let parent = |note: &&ResolvedNote| match self.parent_unid(note) {
@@ -1584,7 +1584,7 @@ fn stored_text(text: &str) -> Vec<u8> {
 }
 
 /// The value as Notes stores it in the index.
-fn stored(value: &Value) -> Option<ViewValue> {
+pub(crate) fn stored(value: &Value) -> Option<ViewValue> {
     let is_list = !matches!(value, Value::Text(t) if t.len() == 1)
         && !matches!(value, Value::Number(n) if n.len() == 1)
         && !matches!(value, Value::Time(t) if matches!(t[..], [TimeEntry::One(_)]));

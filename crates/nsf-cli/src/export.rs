@@ -10,6 +10,15 @@ fn time_value(t: Timedate) -> Value {
     })
 }
 
+pub fn time_entry(entry: &TimeEntry) -> Value {
+    match *entry {
+        TimeEntry::One(t) => time_value(t),
+        TimeEntry::Range(start, end) => {
+            json!({"start": time_value(start), "end": time_value(end)})
+        }
+    }
+}
+
 pub fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
     match item.effective_kind(declared_kind) {
         FieldKind::Rfc822Text => match item.as_rfc822() {
@@ -27,15 +36,7 @@ pub fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
         FieldKind::Time => item.as_timestamp().map(time_value).unwrap_or(Value::Null),
         FieldKind::TimeRange => item
             .as_time_list()
-            .map(|entries| {
-                let entry = |entry: &TimeEntry| match *entry {
-                    TimeEntry::One(t) => time_value(t),
-                    TimeEntry::Range(start, end) => {
-                        json!({"start": time_value(start), "end": time_value(end)})
-                    }
-                };
-                entries.iter().map(entry).collect()
-            })
+            .map(|entries| entries.iter().map(time_entry).collect())
             .unwrap_or(Value::Null),
         FieldKind::Formula => json!(item.as_formula()),
         // Binary types, rich text, object references and number ranges

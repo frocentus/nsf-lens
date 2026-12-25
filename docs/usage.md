@@ -82,6 +82,24 @@ The view is given by its name, an alias or its note ID.
   update and, for each column, name, title and kind of total. Percentages are parts of 1. Values that the formula could
   not calculate are `null`. `calculated` tells where the rows come from, and `warnings` has the texts of the warnings.
 
+### Search with a formula
+
+```powershell
+nsf-lens search database.nsf 'Form = "Order" & Total > 1000'
+nsf-lens search database.nsf 'Form = "Order"' --column Customer --column 'Total * 1.2' --column @Created
+```
+
+This lists the documents for which the formula is true, by note ID. The formula is that of the selection of a view; `SELECT` can
+be left out. Windows PowerShell before version 7.3 needs `\"` in place of `"` within it. Each `--column` adds a field or a formula to the output; without it, the form is shown.
+
+- Profile documents and documents in the trash are not searched, as in Notes.
+- `@AllChildren` and `@AllDescendants` add responses: `SELECT Form = "Topic" | @AllDescendants`.
+- Numbers and dates in the formula are written as in the USA, or with `--region german` as in Germany. This also decides how
+  numbers and dates become text. `--user` gives the name that `@UserName` returns.
+- If the formula uses a function that is not supported, there is no result. If a column does, a warning says so, and its values
+  are missing.
+- With `--json`, lists are arrays, and errors are `null`.
+
 ### Export as JSON
 
 ```powershell

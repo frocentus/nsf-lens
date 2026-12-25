@@ -331,7 +331,7 @@ fn position(numbers: &[u32]) -> String {
     numbers.join(".")
 }
 
-fn value_json(value: &ViewValue) -> Value {
+pub fn value_json(value: &ViewValue) -> Value {
     if value.is_error() || value.is_unavailable() {
         return Value::Null;
     }

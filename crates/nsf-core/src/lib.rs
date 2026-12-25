@@ -36,6 +36,7 @@ mod note;
 mod reader;
 mod row_codes;
 mod rrv;
+mod search;
 mod superblock;
 mod time;
 mod view;

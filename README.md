@@ -17,6 +17,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Write mails as `.eml` files, which other mail programs can open
 - Export documents as JSON
 - Show the rows of views and folders as Notes last stored them, or calculate the current rows of a view
+- Find documents with a formula such as `Form = "Order" & Total > 1000`
 - Show the access control list
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
@@ -99,6 +100,12 @@ Calculate the rows from the documents instead of showing the ones Notes stored:
 
 ```powershell
 nsf-lens view database.nsf "Customers" --calculate
+```
+
+Find documents with a formula:
+
+```powershell
+nsf-lens search database.nsf "Total > 1000" --column Customer --column Total
 ```
 
 Write all documents with their attached files as pages for the browser, then open `pages\index.html`:
