@@ -351,6 +351,9 @@ The result is `source.nsf` with all files that were edited since the export. The
 In the library, the function is `replace_design_files`. `replace_compiled_source` writes XPages, custom controls and Java
 files; it needs the edited source together with the classes compiled from it.
 
+With Designer, the old classes can be written along with the edited source, as `Project > Clean...` and a build in Designer
+replace them and sign the elements. The Notes client keeps classes in memory: restart it to see the new ones.
+
 ### Set the access control list and the icon
 
 ```powershell

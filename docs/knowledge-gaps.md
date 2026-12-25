@@ -136,7 +136,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Create forms and views without a source.
 - Write edited formulas, scripts, forms or views of the design; add new design files.
 - `replace_compiled_source` writes XPages, custom controls and Java files with their classes. The classes have to be compiled
-  by other means. The client runs them, but how Designer treats these elements has not been tested.
+  by other means.
 - Create the states of an image one by one for browsers (`$ImageData0000` and so on). Whether browsers show such an image
   correctly without them was not checked.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.

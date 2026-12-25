@@ -79,6 +79,8 @@ The databases are not part of the repository. This page only contains counts.
 - The sources of App-A and App-B were compiled without Designer, with the Eclipse compiler and the XPages libraries that Notes
   installs. All 49 classes of Java files are identical to those in the databases. The 14 XPages and custom controls became the
   same Java source as in Designer, and their 28 classes are identical as well.
+- After three sources were edited in a copy of App-B, Designer built the same 36 classes from the sources in the database as
+  were compiled without it. Only the class that Designer generates for the project differs; it contains the file name.
 - Notes does not return 35 elements of App-B that were deleted, and the reader leaves them out.
 - The design of 20 databases is written without an error, that of the mail template in three seconds.
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
@@ -486,8 +488,8 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 | rich text | `richtext_dump`, `scripts/richtext-oracle.ps1` |
 | mails as `.eml` files | `nsf-lens mails`, `scripts/eml-oracle.ps1` |
 | writing | `scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`, `edit_sample` |
-| an XPage and a Java file with edited sources and newly compiled classes | the page shows the edited text and the text from the Java class; Notes asks first whether code without a signature may run |
-| the same edited sources with the old classes | the page looks as before |
+| an XPage, a custom control and a Java file with edited sources and newly compiled classes | the page shows all three changes; Notes asks first whether code without a signature may run |
+| edited sources of an XPage, a custom control and a Java file with the old classes | the page looks as before, also after the database was open in Designer without "Build Automatically": Designer shows the edited XPage and leaves the classes as they are. After a build in Designer and a restart of the client, all three changes appear |
 
 Names without a path are examples in `crates/*/examples`. The first lines of each tool explain how to use it. The rules for
 working with Notes are on the [development page](development.md#compare-with-notes).
