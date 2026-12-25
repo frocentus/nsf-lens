@@ -592,6 +592,13 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 
 - For five databases, the server listed the same 5,166 design files as `nsf-lens design` wrote, and each had the same bytes.
 - Visual Studio Code 1.151 with the extension showed the same 3,064 files with the same bytes for the largest of them.
+- All design files of two templates in ODS 55 were written back unchanged through the server. Those it can write counted as
+  the same; it refused the others, such as the help documents and the script of the database.
+- In a working copy, the server changed the formulas of a view and an outline, created a view, an agent and a style sheet,
+  and changed and created a document. `nfixup` found no error, and Notes showed the rows of the views, the documents and
+  the formulas as expected. It returned the new agent after the copy was signed.
+- In Visual Studio Code, a formula of a view was edited and saved, a wrong one was refused, and an agent was created and
+  deleted. The original had the same bytes afterwards.
 - Its messages were compared with the specification of the protocol, also those of older versions. It was not tried with all
   programs that support the protocol.
 

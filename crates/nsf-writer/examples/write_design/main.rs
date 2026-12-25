@@ -199,7 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !options.add {
             println!("is new, new=add would create it: {file}");
         } else if names.is_empty() || names.contains(file) {
-            match new_element(file) {
+            match NewKind::of_file(file) {
                 Some((kind, title)) => added.push(Added {
                     kind,
                     title,
@@ -712,37 +712,4 @@ fn new_files(
         }
     }
     Ok(())
-}
-
-/// What becomes of a new file, and its name.
-fn new_element(file: &str) -> Option<(NewKind, String)> {
-    let (folder, name) = file.split_once('/')?;
-    let kind = match folder {
-        "images" => NewKind::Image,
-        "style-sheets" => NewKind::StyleSheet,
-        "themes" => NewKind::Theme,
-        "files" => NewKind::File,
-        "views" | "folders" if !name.contains('/') => {
-            let kind = match folder {
-                "views" => NewKind::View,
-                _ => NewKind::Folder,
-            };
-            return Some((kind, name.strip_suffix(".txt")?.to_owned()));
-        }
-        // Their names have no extension, and no folders.
-        "agents" | "script-libraries" if !name.contains('/') => {
-            let (name, extension) = name.rsplit_once('.')?;
-            let kind = match (folder, extension) {
-                ("agents", "lss") => NewKind::LotusScriptAgent,
-                ("agents", "formula") => NewKind::FormulaAgent,
-                ("script-libraries", "lss") => NewKind::LotusScriptLibrary,
-                ("script-libraries", "js") => NewKind::JavaScriptLibrary,
-                ("script-libraries", "jss") => NewKind::ServerJavaScriptLibrary,
-                _ => return None,
-            };
-            return Some((kind, name.to_owned()));
-        }
-        _ => return None,
-    };
-    Some((kind, name.to_owned()))
 }

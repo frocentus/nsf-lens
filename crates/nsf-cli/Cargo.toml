@@ -12,10 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 nsf-core = { path = "../nsf-core" }
+nsf-writer = { path = "../nsf-writer" }
 clap.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 sha2.workspace = true
-
-[dev-dependencies]
-nsf-writer = { path = "../nsf-writer" }

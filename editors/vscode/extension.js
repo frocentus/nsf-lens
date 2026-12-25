@@ -38,7 +38,13 @@ class DesignFiles {
     let known = this.designs.get(database);
     if (!known) {
       const program = () => vscode.workspace.getConfiguration('nsfLens').get('program');
-      known = { design: new Design(program, database), time: state.mtimeMs, size: state.size };
+      known = {
+        design: new Design(program, database),
+        time: state.mtimeMs,
+        size: state.size,
+        // New files without contents, which are no design elements yet.
+        empty: new Set(),
+      };
       this.designs.set(database, known);
     } else if (known.time !== state.mtimeMs || known.size !== state.size) {
       known.design.forget();
@@ -51,7 +57,10 @@ class DesignFiles {
   async entry(uri) {
     const { database, inside } = split(uri);
     const known = await this.design(database, uri);
-    const entry = (await this.read(() => known.design.entries())).get(inside);
+    let entry = (await this.read(() => known.design.entries())).get(inside);
+    if (!entry && known.empty.has(inside)) {
+      entry = { size: 0 };
+    }
     if (!entry) {
       throw vscode.FileSystemError.FileNotFound(uri);
     }
@@ -74,7 +83,7 @@ class DesignFiles {
       ctime: known.time,
       mtime: known.time,
       size: entry.children ? 0 : entry.size,
-      permissions: vscode.FilePermission.Readonly,
+      permissions: known.design.canWrite ? undefined : vscode.FilePermission.Readonly,
     };
   }
 
@@ -84,16 +93,21 @@ class DesignFiles {
       throw vscode.FileSystemError.FileNotADirectory(uri);
     }
     const entries = await known.design.entries();
-    return [...entry.children].map((name) => {
+    const found = [...entry.children].map((name) => {
       const child = entries.get(inside ? `${inside}/${name}` : name);
       return [name, child.children ? vscode.FileType.Directory : vscode.FileType.File];
     });
+    const empty = [...known.empty].filter((file) => path.posix.dirname(file) === (inside || '.'));
+    return [...found, ...empty.map((file) => [path.posix.basename(file), vscode.FileType.File])];
   }
 
   async readFile(uri) {
     const { entry, inside, known } = await this.entry(uri);
     if (entry.children) {
       throw vscode.FileSystemError.FileIsADirectory(uri);
+    }
+    if (known.empty.has(inside)) {
+      return new Uint8Array();
     }
     return this.read(() => known.design.file(inside));
   }
@@ -110,18 +124,76 @@ class DesignFiles {
     return new vscode.Disposable(() => fs.unwatchFile(database, listener));
   }
 
-  // Databases are only read.
-  createDirectory(uri) {
-    throw vscode.FileSystemError.NoPermissions(uri);
+  /** A database that can be changed. */
+  async writable(uri) {
+    const { database, inside } = split(uri);
+    const known = await this.design(database, uri);
+    if (!known.design.canWrite) {
+      throw vscode.FileSystemError.NoPermissions('Only working copies (.work.nsf) can be changed.');
+    }
+    return { inside, known };
   }
-  writeFile(uri) {
-    throw vscode.FileSystemError.NoPermissions(uri);
+
+  /** Reads the state of the file, so that the own change is not taken for another. */
+  async written(uri, type) {
+    const { database } = split(uri);
+    const known = this.designs.get(database);
+    const state = await fs.promises.stat(database);
+    known.time = state.mtimeMs;
+    known.size = state.size;
+    this.changed.fire([{ type, uri }]);
   }
-  delete(uri) {
-    throw vscode.FileSystemError.NoPermissions(uri);
+
+  async writeFile(uri, data, options) {
+    const { inside, known } = await this.writable(uri);
+    const entry = (await this.read(() => known.design.entries())).get(inside);
+    if (entry && entry.children) {
+      throw vscode.FileSystemError.FileIsADirectory(uri);
+    }
+    const isNew = !entry;
+    if (isNew && !options.create && !known.empty.has(inside)) {
+      throw vscode.FileSystemError.FileNotFound(uri);
+    }
+    if (!isNew && options.create && !options.overwrite) {
+      throw vscode.FileSystemError.FileExists(uri);
+    }
+    if (isNew && data.length === 0) {
+      known.empty.add(inside);
+      this.changed.fire([{ type: vscode.FileChangeType.Created, uri }]);
+      return;
+    }
+    const notes = await this.read(() => known.design.write(inside, Buffer.from(data), isNew));
+    known.empty.delete(inside);
+    await this.written(uri, isNew ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed);
+    if (notes.length > 0) {
+      vscode.window.setStatusBarMessage(`NSF-Lens: ${notes.join('; ')}`, 15000);
+    }
   }
-  rename(uri) {
-    throw vscode.FileSystemError.NoPermissions(uri);
+
+  async delete(uri) {
+    const { inside, known } = await this.writable(uri);
+    if (known.empty.delete(inside)) {
+      this.changed.fire([{ type: vscode.FileChangeType.Deleted, uri }]);
+      return;
+    }
+    const { entry } = await this.entry(uri);
+    if (entry.children) {
+      throw vscode.FileSystemError.NoPermissions('Folders cannot be deleted, only elements.');
+    }
+    await this.read(() => known.design.delete(inside));
+    await this.written(uri, vscode.FileChangeType.Deleted);
+  }
+
+  async createDirectory(uri) {
+    const { inside, known } = await this.writable(uri);
+    if (!known.design.createFolder(inside)) {
+      throw vscode.FileSystemError.NoPermissions('There are no such folders in databases.');
+    }
+    this.changed.fire([{ type: vscode.FileChangeType.Created, uri }]);
+  }
+
+  rename() {
+    throw vscode.FileSystemError.NoPermissions('Design elements cannot be renamed yet.');
   }
 
   dispose() {
@@ -132,19 +204,37 @@ class DesignFiles {
   }
 }
 
+/** Copies a database, so that it can be changed, and opens the copy. */
+async function createWorkingCopy(files, uri) {
+  uri = uri || (await chooseFile('Create Working Copy'));
+  if (!uri) {
+    return;
+  }
+  const database = uri.fsPath;
+  let copy;
+  try {
+    const { design } = await files.design(database, uri);
+    copy = await design.createWorkingCopy();
+  } catch (error) {
+    vscode.window.showErrorMessage(`NSF-Lens: ${error.message}`);
+    return;
+  }
+  await open(vscode.Uri.file(copy));
+}
+
+async function chooseFile(openLabel) {
+  const filters = { 'Notes databases': ['nsf', 'ntf'] };
+  const chosen = await vscode.window.showOpenDialog({ filters, openLabel });
+  return chosen && chosen[0];
+}
+
 /** The folder for a database. */
 function folder(database) {
   return vscode.Uri.file(database).with({ scheme: SCHEME });
 }
 
 async function open(uri) {
-  if (!uri) {
-    const chosen = await vscode.window.showOpenDialog({
-      filters: { 'Notes databases': ['nsf', 'ntf'] },
-      openLabel: 'Open as Folder',
-    });
-    uri = chosen && chosen[0];
-  }
+  uri = uri || (await chooseFile('Open as Folder'));
   if (!uri) {
     return;
   }
@@ -218,6 +308,7 @@ function activate(context) {
     files,
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     vscode.commands.registerCommand('nsfLens.open', open),
+    vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),
   );
 }

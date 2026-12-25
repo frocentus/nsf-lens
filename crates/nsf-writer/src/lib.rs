@@ -16,6 +16,7 @@ pub mod create;
 pub mod delete;
 pub mod design;
 pub mod edit;
+mod element;
 pub mod files;
 pub mod icon;
 mod import;
@@ -49,6 +50,7 @@ pub use design::{
     DesignElement, DesignUpdate,
 };
 pub use edit::{add_field, set_field, FieldValue};
+pub use element::{replace_element_file, ReplacedFile};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{

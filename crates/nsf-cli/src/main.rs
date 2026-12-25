@@ -29,7 +29,7 @@ mod views;
 #[command(
     name = "nsf-lens",
     version,
-    about = "Read-only inspector for Lotus Notes NSF databases"
+    about = "Reads Lotus Notes NSF databases without Notes"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -271,6 +271,10 @@ enum Command {
         /// Databases, or directories with databases. Nothing else can be read.
         #[arg(required = true)]
         paths: Vec<PathBuf>,
+        /// Also offer tools that write. They only change working copies, which
+        /// they create next to a database with the ending `.work.nsf`.
+        #[arg(long)]
+        write: bool,
         #[command(flatten)]
         reader: Reader,
     },
@@ -901,8 +905,12 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Mcp { paths, reader } => {
-            let tools = tools::Tools::new(&paths, reader)?;
+        Command::Mcp {
+            paths,
+            write,
+            reader,
+        } => {
+            let tools = tools::Tools::new(&paths, reader, write)?;
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
             let served = mcp::Server::new(tools).run(input, output);
             served.map_err(|e| e.to_string())

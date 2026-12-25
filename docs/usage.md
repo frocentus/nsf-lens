@@ -352,7 +352,7 @@ In the library, the function is `Database::design_source`.
 ### Browse the design in Visual Studio Code
 
 The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
-to the disk. It starts the server of the next section itself.
+to the disk. Files of working copies can be edited and saved. It starts the server of the next section itself.
 
 ### Use databases with AI programs
 
@@ -394,8 +394,39 @@ Many other programs have a file with such an entry:
   applied: it can read all documents that are not encrypted.
 - Texts in a database can try to give the AI model instructions. The server tells it not to follow them, which is no
   guarantee.
-- The server only reads. If a database changes, the next request reads it again.
+- If a database changes, the next request reads it again.
 - It works with the version 2026-07-28 of the protocol and with older ones from 2024-11-05 on.
+
+#### Let AI programs write
+
+> **Experimental.** Check the result in Notes before you use it.
+
+```powershell
+nsf-lens mcp C:\Databases --write
+```
+
+Without `--write`, the server only reads. With it, there are four more tools:
+
+| Tool | Does |
+|---|---|
+| `create_working_copy` | copies `orders.nsf` to `orders.work.nsf`, in the same directory |
+| `write_design_file` | replaces a design file, or creates an element with `create` |
+| `delete_design_element` | deletes the element of a design file |
+| `write_documents` | creates and changes documents, from the JSON of `read_document` |
+
+- **Only databases with the ending `.work.nsf` are changed.** The original stays as it is, and a working copy that exists is
+  not replaced.
+- A working copy has the same replica ID as the original. If both are on a server or in the data directory of Notes, they can
+  replicate with each other.
+- A change is written to a new file first, which then replaces the working copy. Close the copy in Notes before; otherwise
+  the change can fail.
+- For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
+  formulas and scripts can be changed. Formulas are compiled, and a mistake is reported without a change.
+- LotusScript has to be compiled by Notes, and agents have to be signed, before they run:
+  [`sign_design`](#sign-design-elements) does both. XPages, custom controls and Java files keep their old compiled classes until
+  Designer builds the project.
+- With `--user`, the changed elements and documents record this name.
+- Only databases in the format ODS 55 can be written.
 
 ## Writing with `nsf-writer`
 

@@ -1,7 +1,7 @@
 {
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
-  "description": "Browse the design of HCL Notes databases as files, without Notes",
+  "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
   "version": "0.1.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
@@ -22,11 +22,13 @@
   "contributes": {
     "commands": [
       { "command": "nsfLens.open", "title": "Open Notes Database as Folder", "category": "NSF-Lens" },
+      { "command": "nsfLens.copy", "title": "Create Working Copy of a Notes Database", "category": "NSF-Lens" },
       { "command": "nsfLens.search", "title": "Search the Design of a Notes Database", "category": "NSF-Lens" }
     ],
     "menus": {
       "explorer/context": [
         { "command": "nsfLens.open", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
+        { "command": "nsfLens.copy", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
         { "command": "nsfLens.search", "when": "resourceScheme == nsf", "group": "4_search" }
       ]
     },

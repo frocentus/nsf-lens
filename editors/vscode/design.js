@@ -18,10 +18,35 @@ function rows(text) {
   return text.split('\n').slice(2).filter((line) => line !== '');
 }
 
+function notes(text) {
+  return text.split('\n').flatMap((line) => (line.startsWith('Note: ') ? [line.slice(6)] : []));
+}
+
+/** Only databases with this ending can be changed. */
+const WORKING_COPY = '.work.nsf';
+
+/** New elements can be created in these; the first ones can have folders. */
+const WITH_FOLDERS = ['files', 'images', 'style-sheets', 'themes'];
+const NEW = [...WITH_FOLDERS, 'agents', 'folders', 'script-libraries', 'views'];
+
 class Design {
   constructor(program, database) {
+    this.database = database;
     this.server = new Server(program, database);
     this.tree = undefined;
+    this.canWrite = database.toLowerCase().endsWith(WORKING_COPY);
+    // They are shown even if they are empty, so that files can be added.
+    this.folders = new Set(this.canWrite ? NEW : []);
+  }
+
+  /** Returns false if there cannot be such a folder. */
+  createFolder(path) {
+    if (!WITH_FOLDERS.includes(path.split('/')[0])) {
+      return false;
+    }
+    this.folders.add(path);
+    this.forget();
+    return true;
   }
 
   /** Forget what was read, because the database was changed. */
@@ -47,8 +72,9 @@ class Design {
   async read() {
     const list = await this.server.call('list_design', { limit: ALL });
     const entries = new Map([['', { children: new Set() }]]);
-    for (const row of rows(list.text)) {
-      const [path, size] = row.split('\t');
+    const files = rows(list.text).map((row) => row.split('\t'));
+    const folders = [...this.folders].map((folder) => [folder, undefined]);
+    for (const [path, size] of [...files, ...folders]) {
       const parts = path.split('/');
       for (let i = 0; i < parts.length; i++) {
         const below = parts.slice(0, i + 1).join('/');
@@ -57,7 +83,7 @@ class Design {
           break;
         }
         parent.children.add(parts[i]);
-        if (i === parts.length - 1) {
+        if (i === parts.length - 1 && size !== undefined) {
           entries.set(below, { size: Number(size) });
         } else if (!entries.has(below)) {
           entries.set(below, { children: new Set() });
@@ -69,6 +95,28 @@ class Design {
 
   async file(path) {
     return bytes(await this.server.call('read_design_file', { path, limit: ALL }));
+  }
+
+  /** Returns what the user has to know, such as that a script has to be compiled. */
+  async write(path, data, create) {
+    const text = data.toString('utf8');
+    const isText = Buffer.from(text, 'utf8').equals(data);
+    const contents = isText ? text : data.toString('base64');
+    const args = { path, contents, base64: !isText, create };
+    const answer = await this.server.call('write_design_file', args);
+    this.forget();
+    return notes(answer.text);
+  }
+
+  async delete(path) {
+    await this.server.call('delete_design_element', { path });
+    this.forget();
+  }
+
+  /** Returns the full path of the copy. */
+  async createWorkingCopy() {
+    await this.server.call('create_working_copy', {});
+    return this.database.replace(/\.[^.]*$/, WORKING_COPY);
   }
 
   /** The lines with a text, each with its file and number. */

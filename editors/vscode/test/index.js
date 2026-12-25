@@ -48,7 +48,71 @@ async function test() {
   }
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('nsfLens.open') && commands.includes('nsfLens.search'));
-  return `${files.length} files are the same`;
+  await assert.rejects(async () => vscode.workspace.fs.writeFile(first, Buffer.from('x')));
+  return `${files.length} files are the same; ${await testWriting(files.map(inside))}`;
+}
+
+/** In a working copy: edits a formula, creates an agent and deletes it. */
+async function testWriting(files) {
+  const before = fs.readFileSync(NSF_LENS_DATABASE);
+  const added = new Promise((resolve, reject) => {
+    vscode.workspace.onDidChangeWorkspaceFolders(resolve);
+    setTimeout(() => reject(new Error('the working copy was not opened')), 20000);
+  });
+  await vscode.commands.executeCommand('nsfLens.copy', vscode.Uri.file(NSF_LENS_DATABASE));
+  const copy = NSF_LENS_DATABASE.replace(/\.[^.]*$/, '.work.nsf');
+  if (!fs.existsSync(copy)) {
+    return 'not written, as the database is not in ODS 55';
+  }
+  await added;
+  const root = vscode.Uri.file(copy).with({ scheme: 'nsf' });
+  assert.ok(vscode.workspace.workspaceFolders.some((f) => f.uri.toString() === root.toString()));
+  const read = async (uri) => Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();
+
+  // Like a user: open, edit, save.
+  let view, document, place;
+  for (const file of files.filter((f) => /^views\/.*\.txt$/.test(f))) {
+    view = vscode.Uri.joinPath(root, file);
+    document = await vscode.workspace.openTextDocument(view);
+    place = /^selection:\n.*$/m.exec(document.getText());
+    if (place) {
+      break;
+    }
+  }
+  assert.ok(place, 'no view with a selection formula');
+  const edit = new vscode.WorkspaceEdit();
+  const range = new vscode.Range(
+    document.positionAt(place.index),
+    document.positionAt(place.index + place[0].length),
+  );
+  edit.replace(view, range, 'selection:\n    SELECT Form = "Written"');
+  assert.ok(await vscode.workspace.applyEdit(edit));
+  assert.ok(await document.save());
+  assert.strictEqual(await read(view), document.getText());
+  assert.ok((await read(view)).includes('SELECT Form = "Written"'));
+
+  // A mistake is not saved.
+  const good = fs.readFileSync(copy);
+  const wrong = document.getText().replace('"Written"', '');
+  await assert.rejects(async () => vscode.workspace.fs.writeFile(view, Buffer.from(wrong)));
+  assert.ok(fs.readFileSync(copy).equals(good));
+
+  const agent = vscode.Uri.joinPath(root, 'agents', 'Made in the editor.formula');
+  await vscode.workspace.fs.writeFile(agent, new Uint8Array());
+  assert.strictEqual(await read(agent), '');
+  await vscode.workspace.fs.writeFile(agent, Buffer.from('SELECT @All;\nFIELD A := 1'));
+  assert.ok((await read(agent)).includes('FIELD A := 1'));
+  await vscode.workspace.fs.delete(agent);
+  await assert.rejects(async () => vscode.workspace.fs.stat(agent));
+
+  const css = vscode.Uri.joinPath(root, 'style-sheets', 'made', 'editor.css');
+  await vscode.workspace.fs.writeFile(css, Buffer.from('body {}'));
+  assert.strictEqual(await read(css), 'body {}');
+  const other = vscode.Uri.joinPath(root, 'something else');
+  await assert.rejects(async () => vscode.workspace.fs.createDirectory(other));
+
+  assert.ok(fs.readFileSync(NSF_LENS_DATABASE).equals(before));
+  return 'a working copy was changed';
 }
 
 async function run() {

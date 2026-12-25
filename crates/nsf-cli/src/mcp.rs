@@ -246,12 +246,12 @@ mod tests {
             Self(dir)
         }
 
-        fn server(&self) -> Server {
+        fn server(&self, write: bool) -> Server {
             let reader = Reader {
                 region: Region::Us,
                 user: String::new(),
             };
-            Server::new(Tools::new(&[self.0.join("inside")], reader).unwrap())
+            Server::new(Tools::new(&[self.0.join("inside")], reader, write).unwrap())
         }
     }
 
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn old_and_new_clients_are_answered() {
         let place = Place::new("mcp-versions");
-        let mut server = place.server();
+        let mut server = place.server(false);
         let found = send(&mut server, &request("server/discover", json!({})));
         assert_eq!(found["result"]["supportedVersions"], json!([VERSION]));
         assert_eq!(found["result"]["resultType"], "complete");
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn tools_read_only_the_given_databases() {
         let place = Place::new("mcp-tools");
-        let mut server = place.server();
+        let mut server = place.server(false);
         let mut text = |tool: &str, arguments: Value| {
             let (content, is_error) = call(&mut server, tool, arguments);
             (
@@ -388,5 +388,92 @@ mod tests {
         let binary = json!({ "database": "a.nsf", "path": "files/x.bin" });
         let (content, _) = call(&mut server, "read_design_file", binary);
         assert_eq!(content["resource"]["blob"], "AAEC");
+    }
+
+    #[test]
+    fn only_working_copies_are_changed() {
+        let place = Place::new("mcp-write");
+        let file = |name: &str| std::fs::read(place.0.join("inside").join(name));
+        let before = file("a.nsf").unwrap();
+        // Without the option, there are no such tools.
+        let params = json!({ "name": "create_working_copy", "arguments": { "database": "a.nsf" } });
+        let request = request("tools/call", params);
+        let answer = send(&mut place.server(false), &request);
+        assert_eq!(answer["error"]["code"], INVALID_PARAMS);
+
+        let mut server = place.server(true);
+        let mut text = |tool: &str, arguments: Value| {
+            let (content, is_error) = call(&mut server, tool, arguments);
+            let text = content["text"].as_str().unwrap_or_default().to_owned();
+            assert!(!text.contains("has an error"), "{text}");
+            match is_error {
+                true => Err(text),
+                false => Ok(text),
+            }
+        };
+        let css = "style-sheets/a/b.css";
+        let write = |db: &str, path: &str, contents: &str, create: bool| json!({ "database": db, "path": path, "contents": contents, "create": create });
+        assert!(text("write_design_file", write("a.nsf", css, "b {}", false)).is_err());
+        let copy = json!({ "database": "a.nsf" });
+        let created = text("create_working_copy", copy.clone());
+        assert_eq!(created, Ok("created a.work.nsf".into()));
+        assert!(text("create_working_copy", copy).is_err());
+
+        let db = "a.work.nsf";
+        text("write_design_file", write(db, css, "b {}", false)).unwrap();
+        let read = |path: &str| json!({ "database": db, "path": path });
+        assert_eq!(text("read_design_file", read(css)).unwrap(), "b {}");
+        let mut binary = write(db, "files/x.bin", "/wAB", false);
+        binary["base64"] = json!(true);
+        text("write_design_file", binary.clone()).unwrap();
+        binary["contents"] = json!("/w=B");
+        assert!(text("write_design_file", binary).is_err());
+
+        let agent = "agents/Mark.formula";
+        assert!(text("write_design_file", write(db, agent, "@All", false)).is_err());
+        assert!(text("write_design_file", write(db, agent, "@Al(", true)).is_err());
+        let made = text("write_design_file", write(db, agent, "@All", true)).unwrap();
+        assert!(
+            made.starts_with("agents/Mark.formula was created\nNote: "),
+            "{made}"
+        );
+        assert!(text("write_design_file", write(db, agent, "@All", true)).is_err());
+        text("delete_design_element", read(agent)).unwrap();
+        assert!(text("read_design_file", read(agent)).is_err());
+
+        let find = json!({ "database": db, "formula": "N = 3" });
+        let id = |rows: String| {
+            rows.lines()
+                .last()
+                .unwrap()
+                .split('\t')
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let found = id(text("search_documents", find.clone()).unwrap());
+        let one = json!({ "database": db, "id": found });
+        let mut document: Value =
+            serde_json::from_str(&text("read_document", one.clone()).unwrap()).unwrap();
+        let documents = |list: Value| json!({ "database": db, "documents": list });
+        let same = text("write_documents", documents(json!([document]))).unwrap();
+        assert!(same.ends_with("has these values already\n"), "{same}");
+        document["N"] = json!([4, 5]);
+        let new = documents(json!([document, { "Form": "C", "N": 3 }]));
+        let states = text("write_documents", new).unwrap();
+        let states: Vec<_> = states.lines().map(|l| l.rsplit('\t').next()).collect();
+        assert_eq!(states, [Some("changed"), Some("created")]);
+        let changed = text("read_document", one).unwrap();
+        assert!(
+            changed.contains("4,") && changed.contains("\"Form\": \"B\""),
+            "{changed}"
+        );
+        assert_ne!(id(text("search_documents", find).unwrap()), found);
+        assert!(text("write_documents", documents(json!([{ "@unid": "1" }]))).is_err());
+        assert!(text("write_documents", documents(json!({}))).is_err());
+
+        assert_eq!(file("a.nsf").unwrap(), before);
+        let names = std::fs::read_dir(place.0.join("inside")).unwrap();
+        assert_eq!(names.count(), 2);
     }
 }

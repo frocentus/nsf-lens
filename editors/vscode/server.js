@@ -23,7 +23,7 @@ class Server {
   }
 
   start() {
-    const child = spawn(this.program(), ['mcp', this.database], {
+    const child = spawn(this.program(), ['mcp', '--write', this.database], {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

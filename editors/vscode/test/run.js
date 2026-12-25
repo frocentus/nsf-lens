@@ -14,19 +14,26 @@ if (!database) {
   process.exit(2);
 }
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nsf-lens-vscode-'));
+// The test creates a working copy next to it.
+const copy = path.join(work, path.basename(database));
 const design = path.join(work, 'design');
 const result = path.join(work, 'result.txt');
 let text = 'failed: VS Code did not run the test\n';
 try {
+  fs.copyFileSync(database, copy);
   spawnSync(program, ['design', database, design], { stdio: 'ignore' });
   const env = { ...process.env };
   // Set in a terminal of VS Code; the editor would run as plain Node.
   delete env.ELECTRON_RUN_AS_NODE;
   env.NSF_LENS_PROGRAM = program;
-  env.NSF_LENS_DATABASE = database;
+  env.NSF_LENS_DATABASE = copy;
   env.NSF_LENS_DESIGN = design;
   env.NSF_LENS_RESULT = result;
+  // In an open workspace, another folder does not restart the extensions.
+  const workspace = path.join(work, 'test.code-workspace');
+  fs.writeFileSync(workspace, JSON.stringify({ folders: [{ path: 'design' }] }));
   const args = [
+    workspace,
     `--extensionDevelopmentPath=${path.dirname(__dirname)}`,
     `--extensionTestsPath=${__dirname}`,
     `--user-data-dir=${path.join(work, 'user')}`,
@@ -36,7 +43,7 @@ try {
     '--skip-welcome',
     '--skip-release-notes',
   ];
-  spawnSync(code, args, { env, stdio: 'ignore', timeout: 300000 });
+  spawnSync(code, args, { env, stdio: 'ignore', timeout: 200000 });
   if (fs.existsSync(result)) {
     text = fs.readFileSync(result, 'utf8');
   }
