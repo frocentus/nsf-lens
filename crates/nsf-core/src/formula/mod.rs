@@ -29,6 +29,7 @@ pub(crate) use evaluate::{evaluate_columns, Column};
 pub(crate) use names::abbreviate;
 pub(crate) use unicode::unknown_character;
 
+pub(crate) use document::item_value;
 pub use document::NoteDocument;
 pub use evaluate::{Evaluation, FormulaDocument, Settings};
 pub use locale::{DateOrder, Locale, SummerTime, Zone};

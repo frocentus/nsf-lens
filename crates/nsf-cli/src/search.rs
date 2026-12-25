@@ -1,13 +1,14 @@
 //! Documents that fit a formula, with the values of others.
 
-use nsf_core::{Database, Formula, Settings, Value, ViewValue};
+use nsf_core::{Database, Formula, Locale, Settings, Value, ViewValue};
 use serde_json::json;
 
 use crate::attachments::printable;
+use crate::csv::Table;
 use crate::export::time_entry;
 
 pub struct Found {
-    /// The formulas as the user wrote them.
+    /// The titles, or else the formulas as the user wrote them.
     columns: Vec<String>,
     documents: Vec<Document>,
     pub warnings: Vec<String>,
@@ -34,8 +35,17 @@ pub fn search(
         [] => vec!["Form".to_owned()],
         columns => columns.to_vec(),
     };
-    let parsed = columns.iter().map(|c| parse(c));
-    let parsed = parsed.collect::<Result<Vec<_>, _>>()?;
+    // `TITLE := FORMULA` alone would be no formula, as it has no value.
+    let titled = |column: &String| match (parse(column), column.split_once(":=")) {
+        (Err(e), Some((title, formula))) => match parse(formula) {
+            Ok(formula) => Ok((title.trim().to_owned(), formula)),
+            Err(_) => Err(e),
+        },
+        (formula, _) => Ok((column.clone(), formula?)),
+    };
+    let columns = columns.iter().map(titled);
+    let columns = columns.collect::<Result<Vec<_>, String>>()?;
+    let (columns, parsed): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
     let mut warnings: Vec<Option<String>> = vec![None; columns.len()];
     let notes = db.search(&formula, settings).map_err(|e| e.to_string())?;
     let documents = notes.iter().map(|note| {
@@ -80,6 +90,17 @@ impl Found {
             out.push('\n');
         }
         out
+    }
+
+    pub fn table<'a>(&self, locale: &'a Locale) -> Table<'a> {
+        let titles = ["Note"]
+            .into_iter()
+            .chain(self.columns.iter().map(|c| &c[..]));
+        let mut table = Table::new(locale, &titles.collect::<Vec<_>>());
+        for document in &self.documents {
+            table.row(document.note_id, document.values.iter().map(Option::as_ref));
+        }
+        table
     }
 
     pub fn json(&self) -> serde_json::Value {

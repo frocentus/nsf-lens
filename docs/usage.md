@@ -86,11 +86,12 @@ The view is given by its name, an alias or its note ID.
 
 ```powershell
 nsf-lens search database.nsf 'Form = "Order" & Total > 1000'
-nsf-lens search database.nsf 'Form = "Order"' --column Customer --column 'Total * 1.2' --column @Created
+nsf-lens search database.nsf 'Form = "Order"' --column Customer --column 'With tax := Total * 1.2' --column @Created
 ```
 
 This lists the documents for which the formula is true, by note ID. The formula is that of the selection of a view; `SELECT` can
-be left out. Windows PowerShell before version 7.3 needs `\"` in place of `"` within it. Each `--column` adds a field or a formula to the output; without it, the form is shown.
+be left out. Windows PowerShell before version 7.3 needs `\"` in place of `"` within it. Each `--column` adds a field or a formula to the output, which can have a title and `:=` before
+it; without it, the form is shown.
 
 - Profile documents and documents in the trash are not searched, as in Notes.
 - `@AllChildren` and `@AllDescendants` add responses: `SELECT Form = "Topic" | @AllDescendants`.
@@ -99,6 +100,23 @@ be left out. Windows PowerShell before version 7.3 needs `\"` in place of `"` wi
 - If the formula uses a function that is not supported, there is no result. If a column does, a warning says so, and its values
   are missing.
 - With `--json`, lists are arrays, and errors are `null`.
+
+### Tables for spreadsheets
+
+```powershell
+nsf-lens view database.nsf Customers --csv customers.csv --region german
+nsf-lens search database.nsf 'Form = "Order"' --column Customer --column Total --csv orders.csv
+```
+
+`--csv` writes the documents of a view or a search into a new file that Excel and other programs open as a table.
+
+- With `--region german`, there are semicolons between the columns and commas in numbers, as Excel expects it on a German
+  computer. Without it, these are commas and points. Dates look like `2026-12-24 13:05:00` in both cases, which Excel recognizes.
+  They are in the time zone of the region: UTC, or Central European Time.
+- The first column has the note IDs. From a view, the file gets the columns that are not hidden. It has no rows for categories
+  and totals, but each document has the values of its categories.
+- Several values are in one cell with `; ` between them. Errors leave the cell empty.
+- Texts are not changed. Excel calculates a text that starts with `=`: be careful with documents from people you do not know.
 
 ### Export as JSON
 

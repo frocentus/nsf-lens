@@ -1,10 +1,10 @@
 //! Documents that fit a formula.
 
 use crate::calculated_view::{is_visible, responses_of, stored, ALL_CHILDREN, ALL_DESCENDANTS};
-use crate::formula::Function;
+use crate::formula::{item_value, Function};
 use crate::{
-    Database, Error, EvaluationError, Formula, FormulaDocument, NoteDocument, ResolvedNote, Result,
-    Settings, Value, ViewValue,
+    Database, Error, EvaluationError, FieldKind, Formula, FormulaDocument, NoteDocument,
+    ResolvedNote, Result, Settings, Value, ViewValue,
 };
 
 /// A document outside of a view.
@@ -73,5 +73,13 @@ impl ViewValue {
     /// are too large for it, and for those that views do not have.
     pub fn new(value: &Value) -> Option<Self> {
         stored(value)
+    }
+
+    /// The value as formulas see it. `None` if it is damaged.
+    pub fn value(&self) -> Option<Value> {
+        match self.is_unavailable() {
+            true => Some(Value::Unavailable),
+            false => item_value(&self.item(), FieldKind::Unknown),
+        }
     }
 }

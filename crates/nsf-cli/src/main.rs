@@ -12,6 +12,7 @@ use attachments::Selection;
 
 mod access;
 mod attachments;
+mod csv;
 mod design;
 mod eml;
 mod export;
@@ -141,10 +142,13 @@ enum Command {
         calculate: bool,
         /// Show the selection and the columns with their formulas instead of the
         /// rows.
-        #[arg(long, conflicts_with_all = ["calculate", "sorting", "region", "user"])]
+        #[arg(long, conflicts_with_all = ["calculate", "sorting", "region", "user", "csv"])]
         design: bool,
         #[arg(long)]
         json: bool,
+        /// Write the documents as a table for spreadsheets into this new file.
+        #[arg(long, value_name = "FILE", conflicts_with = "json")]
+        csv: Option<PathBuf>,
     },
     /// List the documents for which a formula is true.
     ///
@@ -154,14 +158,18 @@ enum Command {
         path: PathBuf,
         /// The formula; `SELECT` can be left out.
         formula: String,
-        /// A field or formula to show for each document. Can be repeated;
-        /// without it, the form is shown.
+        /// A field or formula to show for each document, also with a title as in
+        /// `Net price := Total / 1.2`. Can be repeated; without it, the form is
+        /// shown.
         #[arg(long, value_name = "FORMULA")]
         column: Vec<String>,
         #[command(flatten)]
         reader: Reader,
         #[arg(long)]
         json: bool,
+        /// Write the documents as a table for spreadsheets into this new file.
+        #[arg(long, value_name = "FILE", conflicts_with = "json")]
+        csv: Option<PathBuf>,
     },
     /// Export live documents (or all verified notes) as versioned JSON.
     ///
@@ -740,6 +748,7 @@ fn run(cli: Cli) -> Result<(), String> {
             calculate,
             design,
             json,
+            csv,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -758,7 +767,9 @@ fn run(cli: Cli) -> Result<(), String> {
             for warning in rows.warnings() {
                 eprintln!("nsf-lens: {warning}");
             }
-            if json {
+            if let Some(csv) = csv {
+                rows.table(&reader.settings()?.locale).write(&csv)
+            } else if json {
                 print_json(&rows.json())
             } else {
                 print!("{}", rows.text());
@@ -771,6 +782,7 @@ fn run(cli: Cli) -> Result<(), String> {
             column,
             reader,
             json,
+            csv,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -778,6 +790,9 @@ fn run(cli: Cli) -> Result<(), String> {
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             for warning in &found.warnings {
                 eprintln!("nsf-lens: {warning}");
+            }
+            if let Some(csv) = csv {
+                return found.table(&reader.settings()?.locale).write(&csv);
             }
             match json {
                 true => print_json(&found.json())?,

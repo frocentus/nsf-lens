@@ -8,6 +8,7 @@ use nsf_core::{
 use serde_json::{json, Value};
 
 use crate::attachments::printable;
+use crate::csv::Table;
 use crate::{export, field_value, fmt_time, parse_id, time_json, Reader};
 
 /// A view or folder and what is known about its index.
@@ -182,16 +183,37 @@ fn calculated(
 }
 
 impl Rows {
+    /// The columns that are not hidden, with their titles.
+    fn shown(&self) -> (Vec<usize>, Vec<&str>) {
+        let columns = self.columns.iter().enumerate().filter(|(_, c)| !c.hidden);
+        let columns = columns.map(|(i, column)| match column.title.trim() {
+            "" => (i, &column.name[..]),
+            title => (i, title),
+        });
+        columns.unzip()
+    }
+
+    /// The documents without categories and totals, whose values the documents
+    /// have as well or a spreadsheet can calculate.
+    pub fn table<'a>(&self, locale: &'a Locale) -> Table<'a> {
+        let (shown, titles) = self.shown();
+        let titles: Vec<&str> = ["Note"].into_iter().chain(titles).collect();
+        let mut table = Table::new(locale, &titles);
+        for row in &self.rows {
+            if let ViewEntry::Document { note_id, .. } = row.entry {
+                let values = shown.iter().map(|&i| row.values[i].as_ref()?.value());
+                let values: Vec<_> = values.collect();
+                table.row(note_id, values.iter().map(Option::as_ref));
+            }
+        }
+        table
+    }
+
     /// A line with the column titles and one per row, separated by tabs.
     pub fn text(&self) -> String {
-        let columns = &self.columns;
-        let shown: Vec<usize> = (0..columns.len()).filter(|&i| !columns[i].hidden).collect();
+        let (shown, titles) = self.shown();
         let mut out = "Position\tNote".to_owned();
-        for &i in &shown {
-            let title = match columns[i].title.trim() {
-                "" => &columns[i].name,
-                title => title,
-            };
+        for title in titles {
             out += &format!("\t{}", printable(title));
         }
         out.push('\n');

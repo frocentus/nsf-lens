@@ -49,6 +49,7 @@ The databases are not part of the repository. This page only contains counts.
 | rows of 238 calculated views in 6 databases made for lists in pairs, separate entries, categories and unique keys | 30,688 of 30,688 |
 | column values and totals in these rows | 136,460 of 136,460 |
 | documents that `search` finds with 27 formulas in 10 databases, compared with `NotesDatabase.Search` | same in 198 of 198 searches |
+| values in the CSV files of 49 views, compared with the rows as JSON | same in 186,384 of 186,390; the others are dates before 1752, which JSON leaves as bytes |
 | rows of 33 calculated views of documents that are in no folder, in 5 databases | 728 of 728 |
 | functions about the place of a row (`@DocNumber`, `@DocChildren` and others) in seven views, compared with the Notes client: all values that it shows, also for categories | 756 of 756 |
 | `@WhichFolders` in 8 views of 5 local databases, compared with the Notes client: empty in all rows | 209 of 209 |

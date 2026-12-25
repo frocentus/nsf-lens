@@ -110,6 +110,24 @@ impl Locale {
         parts.join(" ")
     }
 
+    /// The moment in local time as `2026-12-24 13:05:00`, which can be sorted
+    /// and which spreadsheets understand everywhere. A date without a time or a
+    /// time without a date has only this part.
+    pub fn sortable_time(&self, time: Timedate) -> String {
+        let local = Local::new(time, self.zone);
+        let day = local.day.map(|day| {
+            let (year, month, day) = civil_from_julian(day);
+            format!("{year:04}-{month:02}-{day:02}")
+        });
+        let clock = local.ticks.map(|ticks| {
+            let seconds = ticks / 100;
+            let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+            format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
+        });
+        let parts: Vec<String> = day.into_iter().chain(clock).collect();
+        parts.join(" ")
+    }
+
     pub(super) fn entry(&self, entry: TimeEntry) -> String {
         match entry {
             TimeEntry::One(time) => self.time(time),
