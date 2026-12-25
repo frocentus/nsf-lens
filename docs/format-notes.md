@@ -443,14 +443,15 @@ has a formula with HTML attributes at 20.
 | Record | Contents after the header |
 |---|---|
 | `BB FF` | hides paragraphs: `u16` number of the style, formula at 10 |
-| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript), `u16` length, code at 8 |
+| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
 | `7E FF` | computed subform: the same |
 | `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple action, 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
 | `5E FF` | more about an action: `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
 | `F6 FF`, `71 FF`, `78 FF` | resource: `u16` 1 = formula, `u16` kind at 4, `u16` length at 8; formula at 22 for an address, else at 30 |
 | `F2 FF` | target frame: `u16` length, `u16` 1 = formula, name or formula at 8 |
-| `ED FF` | single category of an embedded view: formula at 28 |
+| `ED FF` | single category of an embedded view: `u16` length at 8, formula at 28 |
 | `F1 FF` | frame: `u32` flags at 2 (`0x20000000` = caption), `u16` lengths of name and target at 18 and 22, both texts from 32, `u16` length and formula of the caption |
+| `B0 FF` | HTML attributes of the field that follows: `u16` length at 16, formula at 20 |
 | `F9 FF`, `66 FF` | event in the browser, in the client: `u16` kind at 4, `u16` language at 6 (1 formula, 3 LotusScript, 4 JavaScript), `u32` length at 8; code at 28 or in the records that follow |
 | `DC FF`, `65 FF` | their code: `u16` length at 2, text at 14 |
 

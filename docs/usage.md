@@ -330,16 +330,16 @@ cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf 
 
 ```powershell
 nsf-lens design source.nsf design
-# Edit files in design\images, style-sheets, themes, files, views, folders, agents, script-libraries, xpages,
-# custom-controls or java, then:
+# Edit files in design\forms, views, agents, script-libraries, images, xpages and so on, then:
 cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design
 ```
 
 The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
 
-- Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, and
-  [formulas of views and folders](#formulas-of-views). So can script libraries (`.lss`, `.js`, `.jss`) and agents
-  (`.lss`, `.formula`). Forms cannot be written yet.
+- Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
+  `.js`, `.jss`) and agents (`.lss`, `.formula`).
+- In the text files of forms, subforms, pages, framesets, views, folders, shared fields, shared actions and shared columns, the
+  [formulas and JavaScript](#formulas-and-javascript-of-forms) can be edited.
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
@@ -357,7 +357,25 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the functions are `replace_design_files`, `replace_code`, `replace_view_formulas` and `replace_compiled_source`.
+In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas` and `replace_compiled_source`.
+
+#### Formulas and JavaScript of forms
+
+The text file of a form has a section for each formula and script. The lines below the heading can be edited:
+
+```text
+---- field Status, default value (formula) ----
+@If(Total > 1000; "check"; "new")
+
+---- button Close, onClick (JavaScript) ----
+window.close();
+```
+
+- The headings and all other lines, such as the text and the list of fields, have to stay as they are. A section cannot be
+  added or removed.
+- LotusScript, simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
+- A button can have a signature of its own. It is removed if its formula changes.
+- If an element has a copy of its actions for older clients, the copy gets the same formula.
 
 #### Formulas of views
 

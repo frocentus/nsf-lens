@@ -98,6 +98,13 @@ fn view_text(design: &ViewDesign) -> String {
     out
 }
 
+impl DesignCode {
+    /// Its place, event and language, as in the text of the element.
+    pub fn heading(&self) -> String {
+        heading(self)
+    }
+}
+
 fn heading(code: &DesignCode) -> String {
     let language = match code.language {
         CodeLanguage::Formula => "formula",
@@ -168,6 +175,7 @@ mod tests {
                 event: event.into(),
                 language: CodeLanguage::Formula,
                 source: String::new(),
+                location: None,
             })
         };
         let expected = "field A, default value (formula)";

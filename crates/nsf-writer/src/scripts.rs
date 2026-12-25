@@ -33,7 +33,7 @@ const EVENT: [u8; 12] = [0xF9, 0xFF, 32, 0, 0, 0, 0, 0, 0x16, 0, 4, 0];
 const EVENT_SIZE: usize = 12;
 const EVENT_LEN: usize = 32;
 /// A part of the script.
-const PART: [u8; 2] = [0xDC, 0xFF];
+const PART: u16 = 0xFFDC;
 const PART_LEN: usize = 18;
 /// Notes stores up to this much in a part. An item gets two of them here.
 const PART_DATA: usize = 20_000;
@@ -206,9 +206,28 @@ fn encode_lotusscript(code: &str) -> Vec<Vec<u8>> {
     text.chunks(SCRIPT_DATA).map(<[u8]>::to_vec).collect()
 }
 
-/// The items of a script. It ends with a zero byte.
+/// The items of a script.
 fn encode_script(code: &str) -> Vec<Vec<u8>> {
-    let code = code.replace('\n', "\r\n");
+    let owner = u16::from_le_bytes([EVENT[0], EVENT[1]]);
+    let (len, parts) = script_parts(code, "\r\n", owner, PART);
+    let mut event = EVENT.to_vec();
+    event.resize(EVENT_LEN, 0);
+    put_u32(&mut event, EVENT_SIZE, len as u32);
+    let mut items: Vec<Vec<u8>> = parts.chunks(PARTS).map(|p| p.concat()).collect();
+    items[0].splice(..0, event);
+    items
+}
+
+/// The size of a script, which ends with a zero byte, and the records with its
+/// parts. `owner` is the signature of the record in front of them.
+pub(crate) fn script_parts(
+    code: &str,
+    line_end: &str,
+    owner: u16,
+    signature: u16,
+) -> (usize, Vec<Vec<u8>>) {
+    let code = code.replace('\n', line_end);
+    let part = |data: &[u8]| part(data, owner, signature);
     let mut text = Vec::new();
     let mut parts = Vec::new();
     // Where the current part starts, and the last place where it can end.
@@ -231,20 +250,15 @@ fn encode_script(code: &str) -> Vec<Vec<u8>> {
     }
     text.push(0);
     parts.push(part(&text[start..]));
-    let mut event = EVENT.to_vec();
-    event.resize(EVENT_LEN, 0);
-    put_u32(&mut event, EVENT_SIZE, text.len() as u32);
-    let mut items: Vec<Vec<u8>> = parts.chunks(PARTS).map(|p| p.concat()).collect();
-    items[0].splice(..0, event);
-    items
+    (text.len(), parts)
 }
 
 /// The sizes count the byte that fills up the last part.
-fn part(data: &[u8]) -> Vec<u8> {
+fn part(data: &[u8], owner: u16, signature: u16) -> Vec<u8> {
     let filled = data.len().next_multiple_of(2);
-    let mut out = PART.to_vec();
+    let mut out = signature.to_le_bytes().to_vec();
     out.extend(((PART_LEN + filled) as u16).to_le_bytes());
-    out.extend([0xF9, 0xFF]);
+    out.extend(owner.to_le_bytes());
     out.extend((filled as u16).to_le_bytes());
     out.extend((PART_DATA as u16).to_le_bytes());
     out.resize(PART_LEN, 0);
@@ -323,7 +337,7 @@ mod tests {
             let parts: Vec<Vec<u8>> = encode_script(&code)
                 .iter()
                 .flat_map(|item| walk_cd(item).records.into_iter())
-                .filter(|r| r.signature == u16::from_le_bytes(PART))
+                .filter(|r| r.signature == PART)
                 .map(|r| r.body[14..].to_vec())
                 .collect();
             assert!(parts.len() > 2);

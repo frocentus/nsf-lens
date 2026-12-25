@@ -1,0 +1,668 @@
+//! Change the formulas and the JavaScript of forms, pages, views and other
+//! design elements, where they are stored.
+
+use std::collections::{BTreeMap, HashSet};
+
+use nsf_core::{
+    decode_lmbcs, walk_cd, CdRecord, CodeLanguage, Database, DesignCode, DesignKind, DesignSource,
+    FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate, ViewDesign,
+};
+
+use crate::design::design_changed;
+use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
+use crate::record::Record;
+use crate::reencode_nibble_layer;
+use crate::scripts::script_parts;
+use crate::view_formulas::ViewFormulas;
+
+// Records with formulas.
+const FIELD: u16 = 0xFF8A;
+const FIELD_EXTENSION: u16 = 0xFFFE;
+const HTML_ATTRIBUTES: u16 = 0xFFB0;
+const STYLE_FORMULA: u16 = 0xFFBB;
+const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
+const LINK: u16 = 0xFF7E;
+const RESOURCES: [u16; 3] = [0xFFF6, 0xFF71, 0xFF78];
+const TARGET_FRAME: u16 = 0xFFF2;
+const EMBEDDED_VIEW: u16 = 0xFFED;
+const FRAME: u16 = 0xFFF1;
+const ACTION: u16 = 0xFFBE;
+const ACTION_EXTENSION: u16 = 0xFF5E;
+const EVENT: u16 = 0xFFF9;
+const CLIENT_EVENT: u16 = 0xFF66;
+/// The records with the script of such an event.
+const EVENT_DATA: u16 = 0xFFDC;
+const CLIENT_EVENT_DATA: u16 = 0xFF65;
+
+const HOTSPOT_SIGNED: usize = 0x1_0000;
+const HOTSPOT_FLAGS: usize = 2;
+const HOTSPOT_SIZE: usize = 6;
+const HOTSPOT_DATA: usize = 8;
+
+const ACTION_KIND: usize = 2;
+const ACTION_TITLE_SIZE: usize = 10;
+const ACTION_HIDE_SIZE: usize = 12;
+const ACTION_TITLE: usize = 18;
+const SIMPLE_ACTIONS: usize = 3;
+
+const EVENT_SIZE: usize = 8;
+const EVENT_LEN: usize = 28;
+
+/// Notes has at most 64 KB in an item.
+const MAX_VALUE: usize = 64_000;
+
+/// The actions of an element, and the same for older clients.
+const ACTIONS: &str = "$V5ACTIONS";
+const OLD_ACTIONS: &str = "$ACTIONS";
+
+/// Compares the text of a design element, as [`DesignSource::text`] returns it,
+/// with an edited one. Returns the numbers of the codes that were edited, with
+/// their new text, and the edited formulas of the columns of a view.
+///
+/// Returns an error if something else was edited.
+pub fn design_text_changes(
+    source: &DesignSource,
+    view: Option<&ViewDesign>,
+    edited: &str,
+) -> Result<(ViewFormulas, Vec<(usize, String)>)> {
+    let fail = |detail: String| Err(refuse(&source.title, detail));
+    let without_codes = DesignSource {
+        codes: Vec::new(),
+        ..source.clone()
+    };
+    let head = without_codes.text(view);
+    let edited = edited.replace("\r\n", "\n");
+    let mut rest = &edited[..];
+    let mut parts = Vec::new();
+    for code in &source.codes {
+        let heading = format!("---- {} ----", code.heading());
+        let mut at = 0;
+        let found = rest.split_inclusive('\n').find_map(|line| {
+            at += line.len();
+            (line.trim_end() == heading).then_some((at - line.len(), at))
+        });
+        let Some((start, end)) = found else {
+            return fail(format!("the line '{heading}' is missing"));
+        };
+        parts.push(&rest[..start]);
+        rest = &rest[end..];
+    }
+    parts.push(rest);
+
+    let mut columns = ViewFormulas::default();
+    if view.is_some() {
+        columns = ViewFormulas::from_text(&head, parts[0])?;
+    } else if !same_text(&head, parts[0]) {
+        return fail("only formulas and scripts can be changed, in their sections".into());
+    }
+    let mut changes = Vec::new();
+    for (i, (code, text)) in source.codes.iter().zip(&parts[1..]).enumerate() {
+        if same_text(&code.source, text) {
+            continue;
+        }
+        if text.trim().is_empty() {
+            let heading = code.heading();
+            return fail(format!("{heading}: the code is missing"));
+        }
+        changes.push((i, text.trim_end().to_owned()));
+    }
+    Ok((columns, changes))
+}
+
+/// Some editors remove white space at the end of lines.
+fn same_text(a: &str, b: &str) -> bool {
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.trim_end().lines();
+        lines.map(|l| l.trim_end().to_owned()).collect()
+    };
+    lines(a) == lines(b)
+}
+
+/// Give design elements new formulas and JavaScript. Each has its note ID and
+/// the numbers of the codes in [`DesignSource::codes`], with their new text.
+///
+/// Numbers and dates in the formulas follow `locale`, and JavaScript is not
+/// checked. The signature of the element is removed, as it no longer fits, and
+/// that of a changed button.
+///
+/// Returns an error, and never a partial result, if a formula cannot be compiled
+/// or a code is not of a kind that can be written. Only ODS 55 can be written.
+pub fn replace_design_codes(
+    db: &Database,
+    elements: &[(u32, Vec<(usize, String)>)],
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<Vec<u8>> {
+    check_version(db, "design element")?;
+    let notes = db.enumerate_notes()?.notes;
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for (id, codes) in elements {
+        let note = notes.iter().find(|n| n.rrv_identifier == *id);
+        let note = note.filter(|n| !n.in_trash && !n.header.is_likely_deletion_stub());
+        let source = note.and_then(|n| Some((n, db.design_source(n)?)));
+        let (note, source) =
+            source.ok_or_else(|| refuse("code", format!("note {id:X} is no design element")))?;
+        if !seen.insert(id) {
+            return Err(refuse(&source.title, "is given twice"));
+        }
+        if !codes.is_empty() {
+            found.push((note, source, codes));
+        }
+    }
+    if found.is_empty() {
+        return reencode_nibble_layer(db, None);
+    }
+
+    let mut changed = next_time(db, changed)?;
+    let mut image = Image::new(db, Some(changed))?;
+    for (n, (note, source, codes)) in found.iter().enumerate() {
+        if n > 0 {
+            changed = image.tick().unwrap_or(changed);
+        }
+        let mut record = Record::read(db, note, &source.title)?;
+        record.count_version(changed);
+        for (item, parts) in new_items(db, note, source, codes, locale, changed)? {
+            record.replace_at(item, &source.title, parts)?;
+        }
+        // Now the numbers of the items no longer matter.
+        record.take_items(&["$Signature"]);
+        store_in(&mut image, note, record)?;
+    }
+    design_changed(&mut image, changed)?;
+    image.finish()
+}
+
+/// A piece of new data for a place in an item.
+struct Change<'a> {
+    code: &'a DesignCode,
+    start: usize,
+    len: usize,
+    data: New,
+}
+
+enum New {
+    Formula(Vec<u8>),
+    Script(String),
+}
+
+/// The items that change, the last one first, with their new data. That of rich
+/// text can need more than one item.
+fn new_items(
+    db: &Database,
+    note: &ResolvedNote,
+    source: &DesignSource,
+    codes: &[(usize, String)],
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<Vec<(usize, Vec<Vec<u8>>)>> {
+    let names = db.bucket_descriptor_block()?;
+    let items = db.note_items(note);
+    let name = |i: &NoteItem<'_>| Some(names.as_ref()?.name(i.name_id)?.to_owned());
+    let mut changes: BTreeMap<usize, Vec<Change<'_>>> = BTreeMap::new();
+    for (index, text) in codes {
+        let code = source.codes.get(*index);
+        let code = code.ok_or_else(|| refuse(&source.title, format!("has no code {index}")))?;
+        let fail = |detail: String| refuse(&source.title, format!("{}: {detail}", code.heading()));
+        let Some(place) = code.location else {
+            return Err(fail("this code cannot be written yet".into()));
+        };
+        let data = match code.language {
+            CodeLanguage::Formula => {
+                let formula = Formula::parse(text, locale).map_err(|e| fail(e.to_string()))?;
+                let formula = formula.compile(locale, changed);
+                New::Formula(formula.map_err(|e| fail(e.to_string()))?)
+            }
+            CodeLanguage::JavaScript if source.kind != DesignKind::ScriptLibrary => {
+                New::Script(text.replace("\r\n", "\n"))
+            }
+            _ => return Err(fail("this code cannot be written yet".into())),
+        };
+        let item = &items[place.item];
+        // Older clients have a copy of the actions.
+        if name(item).as_deref() == Some(ACTIONS) {
+            let old = items.iter().enumerate();
+            for (i, old) in old.filter(|i| name(i.1).as_deref() == Some(OLD_ACTIONS)) {
+                if let (New::Formula(new), Some(start)) = (
+                    &data,
+                    same_place(item.data(), old.data(), place.start, place.len),
+                ) {
+                    changes.entry(i).or_default().push(Change {
+                        code,
+                        start,
+                        len: place.len,
+                        data: New::Formula(new.clone()),
+                    });
+                }
+            }
+        }
+        changes.entry(place.item).or_default().push(Change {
+            code,
+            start: place.start,
+            len: place.len,
+            data,
+        });
+    }
+
+    let mut out = Vec::new();
+    for (index, mut changes) in changes.into_iter().rev() {
+        changes.sort_by_key(|c| c.start);
+        let item = &items[index];
+        let kind = names
+            .as_ref()
+            .map_or(FieldKind::Unknown, |n| n.field_kind(item.name_id));
+        let parts = match (item.effective_kind(kind), &changes[..]) {
+            (FieldKind::Formula, [change]) if change.len == item.data().len() => {
+                match &change.data {
+                    New::Formula(formula) => vec![formula.clone()],
+                    New::Script(_) => Vec::new(),
+                }
+            }
+            (FieldKind::RichText, _) => rich_text(&source.title, item.data(), &changes)?,
+            _ => Vec::new(),
+        };
+        if parts.is_empty() {
+            let heading = changes[0].code.heading();
+            let detail = format!("{heading}: this code cannot be written yet");
+            return Err(refuse(&source.title, detail));
+        }
+        out.push((index, parts));
+    }
+    Ok(out)
+}
+
+fn offset(data: &[u8], record: &CdRecord<'_>) -> usize {
+    record.bytes.as_ptr() as usize - data.as_ptr() as usize
+}
+
+/// Where a formula of an action is in the actions for older clients.
+fn same_place(data: &[u8], old: &[u8], start: usize, len: usize) -> Option<usize> {
+    let title = |r: &CdRecord<'_>| {
+        let size = u16_of(r.body.get(..ACTION_TITLE)?, ACTION_TITLE_SIZE);
+        Some(r.body.get(ACTION_TITLE..ACTION_TITLE + size)?.to_vec())
+    };
+    let records = walk_cd(data).records;
+    let mut actions = records.iter().filter(|r| r.signature == ACTION);
+    let holds = |r: &&CdRecord<'_>| {
+        let at = offset(data, r);
+        (at..at + r.bytes.len()).contains(&start)
+    };
+    let action = actions.clone().find(holds)?;
+    // Several actions can have the same title.
+    let before = actions.by_ref().take_while(|r| !holds(r));
+    let before = before.filter(|r| title(r) == title(action)).count();
+    let from_end = offset(data, action) + action.bytes.len() - start;
+    let formula = &data[start..start + len];
+    let records = walk_cd(old).records;
+    let same = records.iter().filter(|r| r.signature == ACTION);
+    let mut same = same.filter(|r| title(r).is_some() && title(r) == title(action));
+    let same = same.nth(before)?;
+    let place = (offset(old, same) + same.bytes.len()).checked_sub(from_end)?;
+    (old.get(place..place + len) == Some(formula)).then_some(place)
+}
+
+/// The records of an item with new code, for one or more items.
+fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Result<Vec<Vec<u8>>> {
+    let walk = walk_cd(data);
+    if walk.unread > 0 {
+        return Err(refuse(title, "has contents that are not readable"));
+    }
+    let mut left = changes.iter().peekable();
+    // Records that belong together, such as an event and its script.
+    let mut groups: Vec<Vec<Vec<u8>>> = Vec::new();
+    // Up to here, the old records are replaced.
+    let mut done = 0;
+    for record in &walk.records {
+        let start = offset(data, record);
+        let end = start + record.bytes.len();
+        if start < done {
+            continue;
+        }
+        let mut new = Vec::new();
+        while let Some(change) = left.next_if(|c| c.start < end) {
+            new.push(change);
+        }
+        let mut records = match &new[..] {
+            // With the byte that fills it up.
+            [] => vec![data[start..data.len().min(end.next_multiple_of(2))].to_vec()],
+            [change] if matches!(change.data, New::Script(_)) => {
+                done = change.start + change.len;
+                new_event(change, record, &data[start..done])?
+            }
+            _ => vec![new_record(title, record, start, &new)?],
+        };
+        for record in &mut records {
+            record.resize(record.len().next_multiple_of(2), 0);
+        }
+        let continues = [EVENT_DATA, CLIENT_EVENT_DATA].contains(&record.signature);
+        match groups.last_mut().filter(|_| continues) {
+            Some(group) => group.append(&mut records),
+            None => groups.push(records),
+        }
+    }
+    // One item, if there is enough space.
+    let size = |records: &[Vec<u8>]| records.iter().map(Vec::len).sum::<usize>();
+    let mut out = vec![Vec::new()];
+    for group in groups {
+        let pieces = match size(&group) {
+            0..=MAX_VALUE => vec![group.concat()],
+            _ => group,
+        };
+        for piece in pieces {
+            match out.last_mut() {
+                Some(last) if last.len() + piece.len() <= MAX_VALUE => last.extend(piece),
+                _ => out.push(piece),
+            }
+        }
+    }
+    // Whether the last record is filled up is left as it was.
+    if let (true, Some(last)) = (data.len() % 2 == 1, out.last_mut()) {
+        last.pop();
+    }
+    Ok(out)
+}
+
+/// A record with other formulas.
+fn new_record(
+    title: &str,
+    record: &CdRecord<'_>,
+    start: usize,
+    changes: &[&Change<'_>],
+) -> Result<Vec<u8>> {
+    let head = record.body.as_ptr() as usize - record.bytes.as_ptr() as usize;
+    // Only these records have a length of 16 bits.
+    if record.signature & 0xFF00 != 0xFF00 || head != 4 {
+        return Err(refuse(title, "a formula is in an unknown record"));
+    }
+    let mut body = record.body.to_vec();
+    for change in changes.iter().rev() {
+        let heading = change.code.heading();
+        let unknown = || refuse(title, format!("{heading}: is stored in an unknown way"));
+        let New::Formula(new) = &change.data else {
+            return Err(unknown());
+        };
+        let at = (change.start.checked_sub(start + head)).ok_or_else(unknown)?;
+        let size = size_field(record.signature, &body, at, change).ok_or_else(unknown)?;
+        if let Some((size, extra)) = size {
+            if u16_of(&body, size) != change.len + extra {
+                return Err(unknown());
+            }
+            let new = u16::try_from(new.len() + extra).ok();
+            let new = new.ok_or_else(|| refuse(title, format!("{heading}: is too long")))?;
+            body[size..size + 2].copy_from_slice(&new.to_le_bytes());
+        }
+        if HOTSPOTS.contains(&record.signature) {
+            // Without the signature behind the formula.
+            let flags = u16_of(&body, HOTSPOT_FLAGS + 2) & !(HOTSPOT_SIGNED >> 16);
+            body[HOTSPOT_FLAGS + 2..][..2].copy_from_slice(&(flags as u16).to_le_bytes());
+            body.truncate(at + change.len);
+        }
+        body.splice(at..at + change.len, new.iter().copied());
+    }
+    let len = u16::try_from(head + body.len());
+    let len = len.map_err(|_| refuse(title, "a formula is too long"))?;
+    let mut out = record.signature.to_le_bytes().to_vec();
+    out.extend(len.to_le_bytes());
+    out.extend(body);
+    Ok(out)
+}
+
+/// Where the body of a record has the size of the formula at `at`: `Some(None)`
+/// if it has none, `None` if the record is not known.
+///
+/// The second number is what the size counts in addition.
+#[allow(clippy::option_option)]
+fn size_field(
+    signature: u16,
+    body: &[u8],
+    at: usize,
+    change: &Change<'_>,
+) -> Option<Option<(usize, usize)>> {
+    let size = match signature {
+        STYLE_FORMULA => return Some(None),
+        FIELD => {
+            // These sizes are in the order of the contents. The list of choices has
+            // a word in front of its formula.
+            let mut start = 32;
+            for size in [18, 20, 24, 26, 28, 30] {
+                let len = u16_of(body, size);
+                let extra = if size == 30 { 2 } else { 0 };
+                if at == start + extra && len == change.len + extra {
+                    return Some(Some((size, extra)));
+                }
+                start += len;
+            }
+            return None;
+        }
+        FIELD_EXTENSION => match &change.code.event[..] {
+            "group label" => 74,
+            "online name" => 41,
+            "input enabled" => 72,
+            _ => return None,
+        },
+        HTML_ATTRIBUTES => 16,
+        LINK => HOTSPOT_SIZE,
+        s if HOTSPOTS.contains(&s) && at == HOTSPOT_DATA => HOTSPOT_SIZE,
+        s if RESOURCES.contains(&s) => 8,
+        TARGET_FRAME => 0,
+        EMBEDDED_VIEW => 8,
+        FRAME => at.checked_sub(2)?,
+        ACTION if u16_of(body, ACTION_KIND) == SIMPLE_ACTIONS && change.code.event == "click" => {
+            return None;
+        }
+        ACTION if change.code.event == "hide when" => ACTION_HIDE_SIZE,
+        ACTION => return Some(None),
+        ACTION_EXTENSION => match &change.code.event[..] {
+            "value" => 6,
+            "label" => 8,
+            "parent label" => 10,
+            _ => return None,
+        },
+        EVENT | CLIENT_EVENT => EVENT_SIZE,
+        _ => return None,
+    };
+    Some(Some((size, 0)))
+}
+
+/// The records of an event with another script.
+fn new_event(change: &Change<'_>, record: &CdRecord<'_>, old: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let unknown = || refuse(&change.code.heading(), "is stored in an unknown way");
+    let New::Script(text) = &change.data else {
+        return Err(unknown());
+    };
+    let data = match record.signature {
+        EVENT => EVENT_DATA,
+        CLIENT_EVENT => CLIENT_EVENT_DATA,
+        _ => return Err(unknown()),
+    };
+    if record.body.len() != EVENT_LEN {
+        return Err(unknown());
+    }
+    // The script in the stored form tells how its lines end.
+    let has = |text: &str| decode_lmbcs(old).contains(text);
+    let line_end = if has("\r\n") { "\r\n" } else { "\r" };
+    let (len, parts) = script_parts(text, line_end, record.signature, data);
+    let mut event = record.bytes.to_vec();
+    put_u32(&mut event, 4 + EVENT_SIZE, len as u32);
+    Ok([vec![event], parts].concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::create_database;
+    use crate::design::insert_own_note;
+    use nsf_core::{NoteClass, ITEM_SUMMARY};
+
+    const TIME: Timedate = Timedate {
+        inner_0: 6_000_000,
+        inner_1: 2_470_000,
+    };
+
+    fn formula(text: &str) -> Vec<u8> {
+        let formula = Formula::parse(text, &Locale::us()).unwrap();
+        formula.compile(&Locale::us(), TIME).unwrap()
+    }
+
+    /// A record from its body: sizes at places, then the contents behind `len`.
+    fn record(signature: u16, len: usize, sizes: &[(usize, usize)], data: &[&[u8]]) -> Vec<u8> {
+        let mut body = vec![0; len];
+        for &(at, size) in sizes {
+            body[at..at + 2].copy_from_slice(&(size as u16).to_le_bytes());
+        }
+        body.extend(data.concat());
+        let mut out = signature.to_le_bytes().to_vec();
+        out.extend((4 + body.len() as u16).to_le_bytes());
+        out.extend(body);
+        // Notes fills up with any byte.
+        out.resize(out.len().next_multiple_of(2), 0xDD);
+        out
+    }
+
+    fn action(title: &str, click: &str, hide: &str) -> Vec<u8> {
+        let (click, hide) = (formula(click), formula(hide));
+        let title = title.as_bytes();
+        let sizes = [(2, 1), (10, title.len()), (12, hide.len())];
+        let fill = &[0][..title.len() % 2];
+        record(ACTION, 18, &sizes, &[title, fill, &click, &hide])
+    }
+
+    /// A form with a field, a signed button, an event and actions.
+    fn form() -> (Vec<u8>, u32) {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let (value, choices) = (formula("\"a\""), formula("\"x\" : \"y\""));
+        let sizes = [
+            (0, 0x200 | 2),
+            (2, 0x500),
+            (18, value.len()),
+            (26, 1),
+            (30, choices.len() + 2),
+        ];
+        let field = record(FIELD, 32, &sizes, &[&value, b"F", &[0, 0], &choices]);
+        let sizes = [(0, 3), (2, 0x10), (4, 1), (6, value.len())];
+        let button = record(HOTSPOTS[0], 8, &sizes, &[&value, &[4, 0, 1, 2, 3, 4]]);
+        let (len, script) = script_parts("a();\nb();", "\r", CLIENT_EVENT, CLIENT_EVENT_DATA);
+        let event = record(CLIENT_EVENT, 28, &[(4, 1), (6, 4), (8, len)], &[]);
+        let body = [field, button, event, script.concat(), vec![0xAA, 2]].concat();
+        let actions = [action("A", "1", "2"), action("A", "3", "4")].concat();
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, b"C".to_vec()),
+            ("$Signature", 0x500, ITEM_SUMMARY, b"x".to_vec()),
+            ("$WINDOWTITLE", 0x600, 0, formula("\"Title\"")),
+            ("$Body", 1, 0, body),
+            ("$V5ACTIONS", 1, 0, actions.clone()),
+            ("$ACTIONS", 1, 0, actions),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        (image.finish().unwrap(), id)
+    }
+
+    fn note(db: &Database, id: u32) -> ResolvedNote {
+        crate::edit::find_note(db, id, "").unwrap()
+    }
+
+    fn source(raw: &[u8], id: u32) -> DesignSource {
+        let db = Database::open(raw).unwrap();
+        db.design_source(&note(&db, id)).unwrap()
+    }
+
+    fn change(raw: &[u8], id: u32, codes: Vec<(usize, String)>) -> Result<Vec<u8>> {
+        let db = Database::open(raw).unwrap();
+        replace_design_codes(&db, &[(id, codes)], &Locale::us(), TIME)
+    }
+
+    #[test]
+    fn codes_are_replaced_where_they_are() {
+        let (raw, id) = form();
+        let before = source(&raw, id);
+        assert_eq!(before.problems, [""; 0]);
+        let headings: Vec<String> = before.codes.iter().map(DesignCode::heading).collect();
+        let expected = [
+            "window title (formula)",
+            "field F, default value (formula)",
+            "field F, choices (formula)",
+            "button, click (formula)",
+            "button, onClick (client) (JavaScript)",
+            "action A, click (formula)",
+            "action A, hide when (formula)",
+            "action A, click (formula)",
+            "action A, hide when (formula)",
+        ];
+        assert_eq!(headings, expected);
+
+        // Each one alone, and all of them.
+        let new = |i: usize| match before.codes[i].language {
+            CodeLanguage::Formula => format!("\"longer than before {i}\""),
+            _ => "c();\nd(\"ä\");\n".repeat(4000).trim_end().to_owned(),
+        };
+        let count = expected.len();
+        let mut wanted: Vec<Vec<usize>> = (0..count).map(|i| vec![i]).collect();
+        wanted.push((0..count).collect());
+        for wanted in wanted {
+            let codes = wanted.iter().map(|&i| (i, new(i))).collect();
+            let changed = change(&raw, id, codes).unwrap();
+            let after = source(&changed, id);
+            for (i, code) in after.codes.iter().enumerate() {
+                match wanted.contains(&i) {
+                    true => assert_eq!(code.source, new(i)),
+                    false => assert_eq!(code.source, before.codes[i].source),
+                }
+            }
+            assert_eq!((&after.fields, &after.text), (&before.fields, &before.text));
+            assert_eq!(after.problems, before.problems);
+            // The same actions for older clients, and no signature.
+            let db = Database::open(&changed).unwrap();
+            let names = db.bucket_descriptor_block().unwrap().unwrap();
+            let note = note(&db, id);
+            let items = db.note_items(&note);
+            let item = |name: &str| items.iter().find(|i| names.name(i.name_id) == Some(name));
+            let data = |name: &str| item(name).unwrap().data();
+            assert_eq!(data(ACTIONS), data(OLD_ACTIONS));
+            assert!(item("$Signature").is_none());
+        }
+        assert!(change(&raw, id, vec![(0, "@If(1".into())]).is_err());
+        assert!(change(&raw, id, vec![(count, "1".into())]).is_err());
+        assert_eq!(change(&raw, id, Vec::new()).unwrap(), raw);
+    }
+
+    /// More than fits in one item.
+    #[test]
+    fn long_contents_get_more_items() {
+        let (raw, id) = form();
+        let long = "e();\n".repeat(11_000);
+        let codes = vec![(1, "\"a\"".into()), (4, long.clone())];
+        let changed = change(&raw, id, codes).unwrap();
+        let text = "1".repeat(9_000);
+        let codes = vec![(1, format!("\"{text}\"")), (3, format!("\"{text}\""))];
+        let changed = change(&changed, id, codes).unwrap();
+        let after = source(&changed, id);
+        assert!(after.codes[4].source == long.trim_end());
+        assert_eq!(after.codes[1].source.len(), 9_002);
+        // It can be changed again.
+        let changed = change(&changed, id, vec![(4, "e();".into())]).unwrap();
+        assert_eq!(source(&changed, id).codes[4].source, "e();");
+    }
+
+    #[test]
+    fn edited_text() {
+        let (raw, id) = form();
+        let source = source(&raw, id);
+        let text = source.text(None);
+        let changes = |text: &str| design_text_changes(&source, None, text);
+        assert_eq!(changes(&text).unwrap().1, []);
+        let edited = text.replace("\"Title\"", "\"Title\" + \n \"b\"  \n");
+        let expected = vec![(0, "\"Title\" + \n \"b\"".to_owned())];
+        assert_eq!(changes(&edited).unwrap().1, expected);
+        assert_eq!(changes(&edited.replace('\n', "\r\n")).unwrap().1, expected);
+        for (from, to) in [
+            ("title: Form", "title: Other"),
+            ("\"Title\"", ""),
+            ("---- window title", "---- title"),
+        ] {
+            assert!(changes(&text.replace(from, to)).is_err(), "{from}");
+        }
+    }
+}

@@ -1,9 +1,10 @@
 //! Writes edited design files into a copy of a database: images, style sheets,
 //! themes, other files, XPages, custom controls and Java files from a folder that
-//! `nsf-lens design` has written. For views and folders, the formulas of the
-//! selection and the columns can be edited, and those that hide columns. Script
-//! libraries and agents can be edited as well. LotusScript has to be compiled by
-//! Notes afterwards, which `sign_design` does with `compile=new`.
+//! `nsf-lens design` has written. In the text files of forms, pages, views and
+//! similar elements, the formulas and the JavaScript can be edited, for views
+//! also those of the selection and the columns. Script libraries and agents can
+//! be edited as well. LotusScript has to be compiled by Notes afterwards, which
+//! `sign_design` does with `compile=new`.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
 //!
@@ -28,8 +29,9 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    record_author, replace_code, replace_compiled_source, replace_design_files,
-    replace_view_formulas, CompiledSource, ViewFormulas,
+    design_text_changes, record_author, replace_code, replace_compiled_source,
+    replace_design_codes, replace_design_files, replace_view_formulas, CompiledSource,
+    ViewFormulas,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -46,8 +48,20 @@ const FOLDERS: [&str; 7] = [
     "custom-controls",
     "java",
 ];
-/// Those whose formulas can be written.
-const VIEWS: [&str; 2] = ["views", "folders"];
+/// Those that are a text with several formulas and scripts.
+const TEXTS: [&str; 9] = [
+    "forms",
+    "subforms",
+    "pages",
+    "framesets",
+    "shared-fields",
+    "shared-actions",
+    "views",
+    "folders",
+    "shared-columns",
+];
+/// Those that have columns.
+const VIEWS: [&str; 3] = ["views", "folders", "shared-columns"];
 /// Those that are a single file with code.
 const CODES: [&str; 2] = ["agents", "script-libraries"];
 /// Those with compiled classes.
@@ -79,9 +93,12 @@ struct Options {
 struct Change {
     id: u32,
     source: DesignSource,
-    /// Empty for views.
+    /// Empty for those that are a text.
     files: Vec<Vec<u8>>,
+    /// Of the selection and the columns of a view.
     formulas: ViewFormulas,
+    /// The numbers of the other formulas and scripts with their new text.
+    codes: Vec<(usize, String)>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -137,7 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    for kind in FOLDERS.into_iter().chain(VIEWS).chain(CODES) {
+    for kind in FOLDERS.into_iter().chain(TEXTS).chain(CODES) {
         report_new(folder, kind, &known)?;
     }
     if refused > 0 {
@@ -173,8 +190,7 @@ fn write(
     let mut codes: Vec<Change> = Vec::new();
     let mut sources: Vec<Change> = Vec::new();
     let mut simple: Vec<Change> = Vec::new();
-    let (views, changes): (Vec<_>, Vec<_>) =
-        changes.into_iter().partition(|c| !c.formulas.is_empty());
+    let (texts, changes): (Vec<_>, Vec<_>) = changes.into_iter().partition(|c| c.files.is_empty());
     for change in changes {
         if CODES.contains(&folder_of(change.source.kind)) {
             codes.push(change);
@@ -199,12 +215,12 @@ fn write(
                 let source = element.ok_or("unknown element")?.source.clone();
                 println!("{id:X} {} (only its classes change)", source.title);
                 let files = source.files.iter().map(|f| f.1.clone()).collect();
-                let formulas = ViewFormulas::default();
                 sources.push(Change {
                     id,
                     source,
                     files,
-                    formulas,
+                    formulas: ViewFormulas::default(),
+                    codes: Vec::new(),
                 });
             }
         }
@@ -245,19 +261,23 @@ fn write(
             println!("LotusScript has to be compiled, for instance by sign_design compile=new");
         }
     }
-    if !views.is_empty() {
-        let new: Vec<_> = (views.iter().map(|c| (c.id, c.formulas.clone()))).collect();
+    if texts.iter().any(|c| !c.formulas.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.formulas.clone()))).collect();
         let before = Database::open(&image)?;
         image = replace_view_formulas(&before, &new, &Locale::us(), now()?)?;
-        report_names(&before, &Database::open(&image)?, &views)?;
+        report_names(&before, &Database::open(&image)?, &texts)?;
+    }
+    if texts.iter().any(|c| !c.codes.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.codes.clone()))).collect();
+        image = replace_design_codes(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
     if let Some(user) = &options.user {
-        let all = sources.iter().chain(&simple).chain(&codes).chain(&views);
+        let all = sources.iter().chain(&simple).chain(&codes).chain(&texts);
         for change in all {
             image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
         }
     }
-    let count = sources.len() + simple.len() + codes.len() + views.len();
+    let count = sources.len() + simple.len() + codes.len() + texts.len();
     println!("{count} element(s) changed");
     if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
         println!("the classes are still the old ones: build the project in Designer");
@@ -339,6 +359,13 @@ fn folder_of(kind: DesignKind) -> &'static str {
         DesignKind::Java => "java",
         DesignKind::View => "views",
         DesignKind::Folder => "folders",
+        DesignKind::SharedColumn => "shared-columns",
+        DesignKind::Form => "forms",
+        DesignKind::Subform => "subforms",
+        DesignKind::Page => "pages",
+        DesignKind::Frameset => "framesets",
+        DesignKind::SharedField => "shared-fields",
+        DesignKind::SharedActions => "shared-actions",
         DesignKind::Agent => "agents",
         DesignKind::ScriptLibrary => "script-libraries",
         _ => "",
@@ -386,13 +413,13 @@ fn edited(
         return Ok(None);
     };
     let fail = |reason: &str| Err(format!("{file}: {reason}"));
-    let is_view = VIEWS.contains(&entry.folder.as_str());
+    let is_text = TEXTS.contains(&entry.folder.as_str());
     let is_code = CODES.contains(&entry.folder.as_str())
         && [".js", ".jss", ".formula", ".lss"]
             .iter()
             .any(|e| file.ends_with(e))
         && entry.files.len() == 1;
-    if !is_view && !is_code && !FOLDERS.contains(&entry.folder.as_str()) {
+    if !is_text && !is_code && !FOLDERS.contains(&entry.folder.as_str()) {
         return fail(&format!("{} cannot be written yet", entry.folder));
     }
 
@@ -407,15 +434,18 @@ fn edited(
     if (folder_of(source.kind), &source.title) != (&entry.folder, &entry.title) {
         return fail("the element has another name or kind in the database");
     }
-    if is_view {
-        // Files that are attached to the view come after its text.
+    if is_text {
+        // Attached files come after the text.
         let [Some(new), others @ ..] = &new[..] else {
-            return fail("only the text of a view can be written");
+            return fail("only the text of this element can be written");
         };
         if others.iter().any(Option::is_some) {
-            return fail("only the text of a view can be written");
+            return fail("only the text of this element can be written");
         }
-        let design = db.view_design(note).map_err(|e| format!("{file}: {e}"))?;
+        let design = match VIEWS.contains(&entry.folder.as_str()) {
+            true => db.view_design(note).map_err(|e| format!("{file}: {e}"))?,
+            false => None,
+        };
         let present = source.text(design.as_ref());
         if !names.contains(file) && hash(present.as_bytes()) != entry.files[0].1 {
             return fail("the element was changed in the database after the export");
@@ -424,10 +454,10 @@ fn edited(
             return fail("is not in UTF-8");
         };
         let new = new.trim_start_matches('\u{FEFF}');
-        let formulas =
-            ViewFormulas::from_text(&present, new).map_err(|e| format!("{file}: {e}"))?;
-        if formulas.is_empty() {
-            println!("has no other formulas: {file}");
+        let (formulas, codes) = design_text_changes(&source, design.as_ref(), new)
+            .map_err(|e| format!("{file}: {e}"))?;
+        if formulas.is_empty() && codes.is_empty() {
+            println!("has no other formulas or scripts: {file}");
             return Ok(None);
         }
         let id = note.rrv_identifier;
@@ -437,6 +467,7 @@ fn edited(
             source,
             files: Vec::new(),
             formulas,
+            codes,
         }));
     }
     let mut files = Vec::new();
@@ -487,6 +518,7 @@ fn edited(
         source,
         files,
         formulas: ViewFormulas::default(),
+        codes: Vec::new(),
     }))
 }
 

@@ -379,6 +379,15 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   formula of a column that shows a field, which the import leaves out.
 - Notes shows the same rows in both, also without `nfixup`: it builds the index anew. The folder keeps its documents.
 
+### Formulas and JavaScript of forms
+
+- 99.5 % of 45,000 formulas in forms, pages, views and other elements of the test databases have exactly the stored bytes when their
+  source is compiled again. The others were compiled by older versions.
+- About 39,000 formulas and 1,000 scripts in 1,100 elements of 10 databases got other code, and then their own again. Each was
+  read as written, and nothing else in the element was different.
+- 1,748 formulas and 104 scripts of a template were edited in its text files. Notes exports exactly these changes to DXL; the
+  other 101,000 pieces of the export are the same. `nfixup` reports nothing.
+
 ### Scripts and agents
 
 - 23 script libraries in JavaScript and 40 agents with a formula in 10 databases got other code and then their own again: the

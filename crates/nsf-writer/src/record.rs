@@ -103,6 +103,7 @@ enum Place {
     SharedBucket,
 }
 
+#[derive(Clone)]
 pub(crate) struct Item {
     name: u16,
     flags: u16,
@@ -973,6 +974,41 @@ impl Record {
         item.value.extend(data);
         item.sequence = self.sequence.unwrap_or(item.sequence);
         self.non_summary_changed |= !item.summary;
+        Ok(())
+    }
+
+    /// Replace the data of the item with this number by those of one or more items.
+    pub(crate) fn replace_at(
+        &mut self,
+        index: usize,
+        field: &str,
+        data: Vec<Vec<u8>>,
+    ) -> Result<()> {
+        let old = self.items.get(index);
+        let old = old.ok_or_else(|| refuse(field, "has fewer items than expected"))?;
+        let is_damaged = NoteItem::new(old.name, old.flags, &old.value).is_damaged();
+        if old.flags & (ITEM_SEALED | ITEM_PLACEHOLDER) != 0 || is_damaged {
+            return Err(refuse(field, "is encrypted, damaged or a placeholder"));
+        }
+        let name = old.name;
+        self.non_summary_changed |= !old.summary;
+        let start = if old.typed { 2 } else { 0 };
+        let new = data.into_iter().map(|data| Item {
+            flags: old.flags & !ITEM_COMPRESSED,
+            sequence: self.sequence.unwrap_or(old.sequence),
+            value: [&old.value[..start], &data].concat(),
+            ..old.clone()
+        });
+        let new: Vec<Item> = new.collect();
+        let is_several = new.len() > 1;
+        self.items.splice(index..=index, new);
+        if is_several {
+            let named = self.items.iter_mut().filter(|i| i.name == name);
+            for (number, item) in named.enumerate() {
+                item.duplicate =
+                    u8::try_from(number).map_err(|_| refuse(field, "needs more than 255 items"))?;
+            }
+        }
         Ok(())
     }
 

@@ -115,6 +115,30 @@ pub struct DesignCode {
     pub event: String,
     pub language: CodeLanguage,
     pub source: String,
+    /// Where it is stored, if it is in one place that can be replaced.
+    pub location: Option<CodeLocation>,
+}
+
+/// Where a formula or script is stored in its note. For JavaScript of an event,
+/// this includes all of its records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeLocation {
+    /// The number of the item in [`Database::note_items`].
+    pub item: usize,
+    /// Where it begins in the data of the item.
+    pub start: usize,
+    pub len: usize,
+}
+
+impl CodeLocation {
+    /// The place in memory, for [`DesignSource::locate`] to find the item.
+    fn in_memory(data: &[u8]) -> Self {
+        Self {
+            item: 0,
+            start: data.as_ptr() as usize,
+            len: data.len(),
+        }
+    }
 }
 
 /// A field of a form.
@@ -242,6 +266,7 @@ impl Database {
         }
         let known: Vec<String> = out.fields.iter().map(|f| f.name.to_lowercase()).collect();
         out.read_field_scripts(&items, &known);
+        out.locate(&items);
         Some(out)
     }
 }
@@ -416,7 +441,11 @@ impl DesignSource {
             let Some(text) = items.long_text(name) else {
                 continue;
             };
-            self.code(place, event, CodeLanguage::LotusScript, script(&text));
+            let text = script(&text);
+            match items.named(name).count() {
+                1 => self.stored(place, event, CodeLanguage::LotusScript, text, item.data()),
+                _ => self.code(place, event, CodeLanguage::LotusScript, text),
+            }
         }
     }
 
@@ -430,9 +459,40 @@ impl DesignSource {
                 let text = code_text(item.data());
                 if text.starts_with(SCRIPT_MARK) {
                     let place = format!("field {field}");
-                    self.code(&place, "", CodeLanguage::LotusScript, script(&text));
+                    let text = script(&text);
+                    self.stored(&place, "", CodeLanguage::LotusScript, text, item.data());
                 }
             }
+        }
+    }
+
+    /// Find the items of the codes, whose places in memory are known.
+    fn locate(&mut self, items: &Items<'_>) {
+        for code in &mut self.codes {
+            code.location = code.location.and_then(|found| {
+                items.0.iter().enumerate().find_map(|(item, i)| {
+                    let data = i.2.data();
+                    let start = found.start.checked_sub(data.as_ptr() as usize)?;
+                    let len = found.len;
+                    (start + len <= data.len()).then_some(CodeLocation { item, start, len })
+                })
+            });
+        }
+    }
+
+    /// `data` is what is stored, for its location.
+    fn stored(
+        &mut self,
+        place: &str,
+        event: &str,
+        language: CodeLanguage,
+        source: String,
+        data: &[u8],
+    ) {
+        let count = self.codes.len();
+        self.code(place, event, language, source);
+        if let Some(code) = self.codes.get_mut(count) {
+            code.location = Some(CodeLocation::in_memory(data));
         }
     }
 
@@ -443,13 +503,14 @@ impl DesignSource {
                 event: event.to_owned(),
                 language,
                 source,
+                location: None,
             });
         }
     }
 
     fn formula(&mut self, place: &str, event: &str, data: &[u8]) {
         match source(data) {
-            Ok(source) => self.code(place, event, CodeLanguage::Formula, source),
+            Ok(source) => self.stored(place, event, CodeLanguage::Formula, source, data),
             Err(e) => self.problem(place, &format!("{event}: {e}")),
         }
     }
@@ -680,18 +741,25 @@ struct Hotspot {
 }
 
 /// Reads the records of a form, page or bar of actions.
-struct Contents<'a> {
+struct Contents<'a, 'd> {
     out: &'a mut DesignSource,
     text: String,
     place: String,
     hotspots: Vec<Hotspot>,
     /// Codes of the next field, whose name is not known yet.
-    pending: Vec<(&'static str, Vec<u8>)>,
+    pending: Vec<(&'static str, &'d [u8])>,
     /// An event whose script comes in the next records.
-    event: Option<(String, usize, Vec<u8>)>,
+    event: Option<Event>,
 }
 
-impl<'a> Contents<'a> {
+struct Event {
+    name: String,
+    len: usize,
+    data: Vec<u8>,
+    location: CodeLocation,
+}
+
+impl<'a, 'd> Contents<'a, 'd> {
     fn new(out: &'a mut DesignSource) -> Self {
         Self {
             out,
@@ -703,7 +771,7 @@ impl<'a> Contents<'a> {
         }
     }
 
-    fn read(&mut self, items: &Items<'_>, name: &str) {
+    fn read(&mut self, items: &'d Items<'_>, name: &'static str) {
         self.place = match name {
             "$BackgroundR5" => "background".to_owned(),
             _ => String::new(),
@@ -729,7 +797,7 @@ impl<'a> Contents<'a> {
         self.out.formula(&place, event, data);
     }
 
-    fn record(&mut self, record: &CdRecord<'_>) {
+    fn record(&mut self, record: &CdRecord<'d>) {
         let body = record.body;
         if ![EVENT_DATA, CLIENT_EVENT_DATA].contains(&record.signature) {
             self.end_event();
@@ -748,7 +816,7 @@ impl<'a> Contents<'a> {
             FIELD if body.len() >= 32 => self.field(body),
             FIELD_EXTENSION if body.len() >= 76 => self.field_extension(body),
             HTML_ATTRIBUTES if body.len() > 20 => {
-                self.pending.push(("HTML attributes", body[20..].to_vec()));
+                self.pending.push(("HTML attributes", &body[20..]));
             }
             STYLE_FORMULA if body.len() > 10 => {
                 let place = std::mem::replace(
@@ -792,11 +860,13 @@ impl<'a> Contents<'a> {
             FRAME if body.len() >= 34 => self.frame(body),
             ACTION if body.len() >= 18 => self.action(body),
             ACTION_EXTENSION if body.len() >= 24 => self.action_extension(body),
-            EVENT | CLIENT_EVENT if body.len() >= 28 => self.begin_event(record.signature, body),
+            EVENT | CLIENT_EVENT if body.len() >= 28 => self.begin_event(record),
             EVENT_DATA | CLIENT_EVENT_DATA if body.len() >= 14 => {
                 if let Some(event) = &mut self.event {
                     let len = usize::from(u16_at(body, 2));
-                    event.2.extend(&body[14..body.len().min(14 + len)]);
+                    event.data.extend(&body[14..body.len().min(14 + len)]);
+                    let end = record.bytes.as_ptr() as usize + record.bytes.len();
+                    event.location.len = end - event.location.start;
                 }
             }
             _ => {}
@@ -852,11 +922,11 @@ impl<'a> Contents<'a> {
             choices: list,
         });
         for (event, formula) in std::mem::take(&mut self.pending) {
-            self.formula(event, &formula);
+            self.formula(event, formula);
         }
     }
 
-    fn field_extension(&mut self, body: &[u8]) {
+    fn field_extension(&mut self, body: &'d [u8]) {
         let lengths = [
             ("group label", usize::from(u16_at(body, 74))),
             ("online name", usize::from(u16_at(body, 41))),
@@ -872,7 +942,7 @@ impl<'a> Contents<'a> {
             return;
         };
         for (event, len) in lengths.into_iter().filter(|l| l.1 > 0) {
-            self.pending.push((event, body[at..at + len].to_vec()));
+            self.pending.push((event, &body[at..at + len]));
             at += len;
         }
     }
@@ -1021,32 +1091,44 @@ impl<'a> Contents<'a> {
         }
     }
 
-    fn begin_event(&mut self, signature: u16, body: &[u8]) {
+    fn begin_event(&mut self, record: &CdRecord<'_>) {
+        let body = record.body;
         let (number, action) = (u16_at(body, 4), u16_at(body, 6));
         let mut name = event_name(number);
-        if signature == CLIENT_EVENT {
+        if record.signature == CLIENT_EVENT {
             name += " (client)";
         }
         let len = u32_at(body, 8) as usize;
         let data = &body[28..];
         match action {
-            _ if data.is_empty() => self.event = Some((name, len, Vec::new())),
-            1 => self.formula(&name, data),
-            3 => {
+            1 if !data.is_empty() => self.formula(&name, data),
+            3 if !data.is_empty() => {
                 let text = script(&code_text(data));
                 let place = self.place.clone();
                 self.out.code(&place, "", CodeLanguage::LotusScript, text);
             }
-            _ => self.event = Some((name, len, data.to_vec())),
+            _ => {
+                self.event = Some(Event {
+                    name,
+                    len,
+                    data: data.to_vec(),
+                    location: CodeLocation::in_memory(record.bytes),
+                });
+            }
         }
     }
 
     fn end_event(&mut self) {
-        if let Some((name, len, mut data)) = self.event.take() {
-            data.truncate(len);
+        if let Some(mut event) = self.event.take() {
+            event.data.truncate(event.len);
+            let count = self.out.codes.len();
             let place = self.place.clone();
-            let text = code_text(&data);
-            self.out.code(&place, &name, CodeLanguage::JavaScript, text);
+            let text = code_text(&event.data);
+            self.out
+                .code(&place, &event.name, CodeLanguage::JavaScript, text);
+            if let Some(code) = self.out.codes.get_mut(count) {
+                code.location = Some(event.location);
+            }
         }
     }
 }
@@ -1169,8 +1251,9 @@ mod tests {
             classes: Vec::new(),
             problems: Vec::new(),
         };
+        let records = records.concat();
         let mut reader = Contents::new(&mut out);
-        for record in walk_cd(&records.concat()).records {
+        for record in walk_cd(&records).records {
             reader.record(&record);
         }
         reader.end_event();
