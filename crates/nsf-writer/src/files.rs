@@ -1,12 +1,13 @@
 //! Replace the contents of design elements that Notes stores as files: images,
-//! style sheets, themes and other files.
+//! style sheets, themes and other files, and XPages and Java files together with
+//! their compiled classes.
 
 use std::collections::HashSet;
 
 use nsf_core::{Database, DesignKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_SUMMARY};
 
 use crate::design::{add_own_items, design_changed, OwnItem};
-use crate::edit::{check_version, next_time, refuse, store_in, Image};
+use crate::edit::{check_version, encode_value, next_time, refuse, store_in, FieldValue, Image};
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
@@ -17,7 +18,13 @@ const FILE_TIME: &str = "$FileModDT";
 const IMAGE_DATA: &str = "$ImageData";
 const IMAGE_TYPE: &str = "$MimeType";
 /// Paths of compiled Java classes, which belong to the source in the same note.
+/// `$ClassData0` and `$ClassSize0` belong to the first path, and so on.
 const CLASSES: &str = "$ClassIndexItem";
+const CLASS_DATA: &str = "$ClassData";
+const CLASS_SIZE: &str = "$ClassSize";
+/// The properties of a custom control.
+const CONFIG_DATA: &str = "$ConfigData";
+const CONFIG_SIZE: &str = "$ConfigSize";
 /// What describes the contents, and the signature that covers it.
 const REPLACED: [&str; 4] = [FILE_DATA, FILE_SIZE, FILE_TIME, "$Signature"];
 
@@ -25,6 +32,7 @@ const TYPE_RICH_TEXT: u16 = 0x0001;
 const TYPE_NUMBER: u16 = 0x0300;
 const TYPE_TIME: u16 = 0x0400;
 const TYPE_TEXT: u16 = 0x0500;
+const TYPE_TEXT_LIST: u16 = 0x0501;
 const ITEM_SIGN: u16 = 0x0001;
 
 /// The signature of a record, followed by its length.
@@ -54,19 +62,68 @@ pub fn replace_design_files(
     files: &[(u32, &[u8])],
     changed: Timedate,
 ) -> Result<Vec<u8>> {
+    let files: Vec<_> = files.iter().map(|&(id, c)| (id, New::File(c))).collect();
+    replace(db, &files, changed)
+}
+
+/// An XPage, a custom control or a Java file with what was compiled from it.
+#[derive(Debug, Clone, Copy)]
+pub struct CompiledSource<'a> {
+    pub source: &'a [u8],
+    /// The properties of a custom control (`.xsp-config`).
+    pub config: Option<&'a [u8]>,
+    /// All classes with their paths, such as `WEB-INF/classes/xsp/Home.class`.
+    pub classes: &'a [(String, Vec<u8>)],
+}
+
+/// Like [`replace_design_files`], for XPages, custom controls and Java files.
+///
+/// It is not checked whether the classes belong to the source. The server and
+/// the client only run the classes, Designer shows the source. The classes that
+/// the element had before are removed.
+pub fn replace_compiled_source(
+    db: &Database,
+    elements: &[(u32, CompiledSource<'_>)],
+    changed: Timedate,
+) -> Result<Vec<u8>> {
+    let elements: Vec<_> = elements
+        .iter()
+        .map(|&(id, c)| (id, New::Compiled(c)))
+        .collect();
+    replace(db, &elements, changed)
+}
+
+#[derive(Clone, Copy)]
+enum New<'a> {
+    File(&'a [u8]),
+    Compiled(CompiledSource<'a>),
+}
+
+fn replace(db: &Database, files: &[(u32, New<'_>)], changed: Timedate) -> Result<Vec<u8>> {
     check_version(db, "design element")?;
     let mut seen = HashSet::new();
     let mut changes = Vec::new();
     let notes = db.enumerate_notes()?.notes;
-    for &(id, contents) in files {
+    for &(id, new) in files {
         let note = notes.iter().find(|n| n.rrv_identifier == id);
         let note = note.ok_or_else(|| refuse(FILE_DATA, format!("no note {id:X}")))?;
-        let element = check(db, note)?;
+        let element = check(db, note, matches!(new, New::Compiled(_)))?;
         if !seen.insert(id) {
             return Err(refuse(&element.title, "is given twice"));
         }
-        if element.contents != contents {
-            changes.push((note, element.title, element.is_image, contents));
+        let same = match new {
+            New::File(contents) => element.contents == contents,
+            New::Compiled(new) => {
+                let same = element.contents == new.source && element.classes == new.classes;
+                if element.config.is_some() != new.config.is_some() {
+                    let detail = "only custom controls have properties, and they need them";
+                    return Err(refuse(&element.title, detail));
+                }
+                same && element.config.as_deref() == new.config
+            }
+        };
+        if !same {
+            changes.push((note, element.title, element.is_image, new));
         }
     }
     if changes.is_empty() {
@@ -76,7 +133,7 @@ pub fn replace_design_files(
     let mut changed = next_time(db, changed)?;
     let mut image = Image::new(db, Some(changed))?;
     let names = db.bucket_descriptor_block()?;
-    for (n, (note, title, is_image, contents)) in changes.iter().enumerate() {
+    for (n, (note, title, is_image, change)) in changes.iter().enumerate() {
         if n > 0 {
             changed = image.tick().unwrap_or(changed);
         }
@@ -88,8 +145,11 @@ pub fn replace_design_files(
             items.iter().find(named)
         };
         let signed = ITEM_SUMMARY | ITEM_SIGN;
-        let size = (contents.len() as f64).to_le_bytes().to_vec();
-        let mut new: Vec<OwnItem<'_>> = vec![(FILE_SIZE, TYPE_NUMBER, signed, size)];
+        let (contents, more) = match change {
+            New::File(contents) => (*contents, Vec::new()),
+            New::Compiled(new) => (new.source, compiled_items(title, new)?),
+        };
+        let mut new: Vec<OwnItem<'_>> = vec![size(FILE_SIZE, contents)];
         if item(FILE_TIME).is_some() {
             let time = [changed.inner_0, changed.inner_1].map(u32::to_le_bytes);
             new.push((FILE_TIME, TYPE_TIME, signed, time.concat()));
@@ -106,6 +166,7 @@ pub fn replace_design_files(
             data.into_iter()
                 .map(|d| (name, TYPE_RICH_TEXT, ITEM_SIGN, d)),
         );
+        new.extend(more.iter().map(|(n, w, f, d)| (&n[..], *w, *f, d.clone())));
 
         let mut record = Record::read(db, note, title)?;
         record.take_items(&REPLACED);
@@ -118,6 +179,15 @@ pub fn replace_design_files(
             old.push(IMAGE_TYPE);
             record.take_items(&old);
         }
+        if matches!(change, New::Compiled(_)) {
+            let names = names.as_ref();
+            let names = items.iter().filter_map(|i| names?.name(i.name_id));
+            let replaced = [CLASSES, CLASS_DATA, CLASS_SIZE, CONFIG_DATA, CONFIG_SIZE];
+            let old: Vec<&str> = names
+                .filter(|n| replaced.iter().any(|r| n.starts_with(r)))
+                .collect();
+            record.take_items(&old);
+        }
         record.count_version(changed);
         let sequence = record.sequence_number();
         add_own_items(&mut image, &mut record, &new, sequence)?;
@@ -127,14 +197,63 @@ pub fn replace_design_files(
     image.finish()
 }
 
+fn size<'a>(name: &'a str, contents: &[u8]) -> OwnItem<'a> {
+    let size = (contents.len() as f64).to_le_bytes().to_vec();
+    (name, TYPE_NUMBER, ITEM_SUMMARY | ITEM_SIGN, size)
+}
+
+/// Name, type, flags and value of an item.
+type NamedItem = (String, u16, u16, Vec<u8>);
+
+/// The items for the properties and the classes.
+fn compiled_items(title: &str, new: &CompiledSource<'_>) -> Result<Vec<NamedItem>> {
+    let mut out = Vec::new();
+    let mut add = |size_name: String, data_name: String, data: &[u8]| -> Result<()> {
+        let (_, word, flags, value) = size("", data);
+        out.push((size_name, word, flags, value));
+        for data in encode_file(title, data, &[])? {
+            out.push((data_name.clone(), TYPE_RICH_TEXT, ITEM_SIGN, data));
+        }
+        Ok(())
+    };
+    if let Some(config) = new.config {
+        add(CONFIG_SIZE.into(), CONFIG_DATA.into(), config)?;
+    }
+    for (i, (_, class)) in new.classes.iter().enumerate() {
+        add(
+            format!("{CLASS_SIZE}{i}"),
+            format!("{CLASS_DATA}{i}"),
+            class,
+        )?;
+    }
+    let paths: Vec<&str> = new.classes.iter().map(|c| &c.0[..]).collect();
+    let (word, value) = match paths[..] {
+        [] => return Ok(out),
+        [path] => (TYPE_TEXT, encode_value(CLASSES, FieldValue::Text(path))?),
+        _ => (
+            TYPE_TEXT_LIST,
+            encode_value(CLASSES, FieldValue::TextList(&paths))?,
+        ),
+    };
+    out.push((
+        CLASSES.into(),
+        word,
+        ITEM_SUMMARY | ITEM_SIGN,
+        value.values.concat(),
+    ));
+    Ok(out)
+}
+
 struct Element {
     title: String,
     is_image: bool,
     contents: Vec<u8>,
+    config: Option<Vec<u8>>,
+    classes: Vec<(String, Vec<u8>)>,
 }
 
 /// Read an element whose contents can be replaced.
-fn check(db: &Database, note: &ResolvedNote) -> Result<Element> {
+fn check(db: &Database, note: &ResolvedNote, compiled: bool) -> Result<Element> {
     let no_file = || {
         let detail = format!("note {:X} is no design element", note.rrv_identifier);
         refuse(FILE_DATA, detail)
@@ -146,6 +265,8 @@ fn check(db: &Database, note: &ResolvedNote) -> Result<Element> {
     let title = source.title;
     let record = Record::read(db, note, &title)?;
     let is_image = match source.kind {
+        DesignKind::XPage | DesignKind::CustomControl | DesignKind::Java if compiled => false,
+        _ if compiled => return Err(refuse(&title, "this kind of element is not compiled")),
         DesignKind::Image => true,
         DesignKind::StyleSheet | DesignKind::Theme | DesignKind::File => false,
         DesignKind::XPage | DesignKind::CustomControl | DesignKind::Java => {
@@ -159,9 +280,11 @@ fn check(db: &Database, note: &ResolvedNote) -> Result<Element> {
             ))
         }
     };
-    if record.has(|name| name == CLASSES) {
+    if !compiled && record.has(|name| name == CLASSES) {
         return Err(refuse(&title, "has compiled classes"));
     }
+    let is_control = source.kind == DesignKind::CustomControl && source.files.len() == 2;
+    let config = is_control.then(|| source.files.pop()).flatten();
     let contents = match source.files.pop() {
         Some((_, contents)) if source.files.is_empty() && source.problems.is_empty() => contents,
         _ => return Err(refuse(&title, "its present contents cannot be read")),
@@ -170,6 +293,8 @@ fn check(db: &Database, note: &ResolvedNote) -> Result<Element> {
         title,
         is_image,
         contents,
+        config: config.map(|c| c.1),
+        classes: source.classes,
     })
 }
 
@@ -339,6 +464,48 @@ mod tests {
         let kept = ["$TITLE", "$Flags", "$ImageNames"];
         let added = [FILE_SIZE, IMAGE_TYPE, IMAGE_DATA, IMAGE_DATA];
         assert_eq!(names, [&kept[..], &added].concat());
+    }
+
+    #[test]
+    fn a_source_gets_new_classes() {
+        let class = |name: &str, len: usize| {
+            let mut data = b"\xCA\xFE\xBA\xBE".to_vec();
+            data.resize(len, 9);
+            (format!("WEB-INF/classes/{name}.class"), data)
+        };
+        let write = |raw: &[u8], id, source: &[u8], config: Option<&[u8]>, classes: &[_]| {
+            let new = CompiledSource {
+                source,
+                config,
+                classes,
+            };
+            replace_compiled_source(&Database::open(raw).unwrap(), &[(id, new)], TIME)
+        };
+        let (raw, id) = database("34567Cg~[", file(b"class A {}", b""));
+        assert!(write(&raw, id, b"class A {}", Some(b"<a/>"), &[]).is_err());
+        assert_eq!(write(&raw, id, b"class A {}", None, &[]).unwrap(), raw);
+
+        let mut last = raw;
+        // The number of classes can grow and shrink.
+        for count in [2usize, 12, 1, 0] {
+            let classes: Vec<_> = (0..count)
+                .map(|i| class(&format!("A${i}"), 50 + i * 20_000))
+                .collect();
+            last = write(&last, id, b"class A { }", None, &classes).unwrap();
+            let db = Database::open(&last).unwrap();
+            let note = crate::edit::find_note(&db, id, "").unwrap();
+            let source = db.design_source(&note).unwrap();
+            assert_eq!(source.classes, classes);
+            assert_eq!(source.files[0].1, b"class A { }");
+            assert!(source.problems.is_empty());
+            let items = read(&last, id).1;
+            let sizes = items.iter().filter(|i| i.0.starts_with(CLASS_SIZE)).count();
+            assert_eq!(sizes, count);
+            assert!(!items.iter().any(|i| i.0 == "$Signature"));
+        }
+        // Style sheets are not compiled.
+        let (raw, id) = database("34C=Q", file(b"a", b"css"));
+        assert!(write(&raw, id, b"b", None, &[]).is_err());
     }
 
     #[test]

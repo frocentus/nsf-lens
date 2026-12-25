@@ -39,7 +39,7 @@ pub use design::{
     DesignElement, DesignUpdate,
 };
 pub use edit::{add_field, set_field, FieldValue};
-pub use files::replace_design_files;
+pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};

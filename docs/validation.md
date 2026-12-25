@@ -76,6 +76,9 @@ The databases are not part of the repository. This page only contains counts.
   for the comparison.
 - The path of each of the 81 compiled classes in four databases agrees with the name in the class itself, and all XPages,
   properties and themes are well-formed XML.
+- The sources of App-A and App-B were compiled without Designer, with the Eclipse compiler and the XPages libraries that Notes
+  installs. All 49 classes of Java files are identical to those in the databases. The 14 XPages and custom controls became the
+  same Java source as in Designer, and their 28 classes are identical as well.
 - Notes does not return 35 elements of App-B that were deleted, and the reader leaves them out.
 - The design of 20 databases is written without an error, that of the mail template in three seconds.
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
@@ -445,7 +448,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 348 tests pass, `clippy` has no warnings.
+- 349 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
@@ -483,6 +486,8 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 | rich text | `richtext_dump`, `scripts/richtext-oracle.ps1` |
 | mails as `.eml` files | `nsf-lens mails`, `scripts/eml-oracle.ps1` |
 | writing | `scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`, `edit_sample` |
+| an XPage and a Java file with edited sources and newly compiled classes | the page shows the edited text and the text from the Java class; Notes asks first whether code without a signature may run |
+| the same edited sources with the old classes | the page looks as before |
 
 Names without a path are examples in `crates/*/examples`. The first lines of each tool explain how to use it. The rules for
 working with Notes are on the [development page](development.md#compare-with-notes).

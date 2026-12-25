@@ -348,7 +348,8 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the function is `replace_design_files`.
+In the library, the function is `replace_design_files`. `replace_compiled_source` writes XPages, custom controls and Java
+files; it needs the edited source together with the classes compiled from it.
 
 ### Set the access control list and the icon
 

@@ -134,7 +134,9 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
-- Write edited formulas, scripts, forms, views, XPages, custom controls or Java files of the design; add new design files.
+- Write edited formulas, scripts, forms or views of the design; add new design files.
+- `replace_compiled_source` writes XPages, custom controls and Java files with their classes. The classes have to be compiled
+  by other means. The client runs them, but how Designer treats these elements has not been tested.
 - Create the states of an image one by one for browsers (`$ImageData0000` and so on). Whether browsers show such an image
   correctly without them was not checked.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.

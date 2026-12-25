@@ -410,7 +410,9 @@ number, 8 zeros, data). A segment has up to 10,240 bytes, an item two segments. 
 length of the header counts the byte that fills up the extension, that of a segment does not count the one after the data.
 `$FileSize` is the size as a number, `$FileModDT` a time.
 `$FileNames` has the name, the title can have the path. The properties of a custom control are in `$ConfigData` in the same
-way. Compiled classes are in `$ClassData0`, `$ClassData1` and so on; `$ClassIndexItem` lists their paths in this order. Images are in `$ImageData` nearly as in [rich text](#pictures):
+way. Compiled classes are in `$ClassData0`, `$ClassData1` and so on; `$ClassIndexItem` lists their paths in this order,
+as a text if there is only one, and `$ClassSize0` and so on are their sizes. An XPage or a custom control has two classes,
+`xsp/Name` and `xsp/Name$NamePage`. Images are in `$ImageData` nearly as in [rich text](#pictures):
 the length of a segment does not count the byte that fills it up. `$ImagesWide` and `$ImagesHigh` tell how many states a
 picture has next to each other. With the flag `v`, `$ImageData0000`, `$ImageData0001` and so on have them one by one for
 browsers.
