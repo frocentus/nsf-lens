@@ -35,6 +35,8 @@ mod mime;
 mod note;
 mod plain;
 pub use plain::PlainValue;
+mod profile;
+pub use profile::{profile_key, ProfileDocument};
 mod reader;
 mod row_codes;
 mod rrv;

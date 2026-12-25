@@ -198,6 +198,18 @@ impl Numbers {
         image: &mut Image<'_>,
         fields: impl Iterator<Item = (&'a str, FieldKind)>,
     ) -> Result<Self> {
+        let fields: Vec<_> = fields.collect();
+        match fields.iter().find(|f| f.0.starts_with('$')) {
+            Some((field, _)) => Err(refuse(field, "is reserved for Notes")),
+            None => Self::all(image, fields.into_iter()),
+        }
+    }
+
+    /// Like [`Numbers::new`], but also for names of Notes itself.
+    pub(crate) fn all<'a>(
+        image: &mut Image<'_>,
+        fields: impl Iterator<Item = (&'a str, FieldKind)>,
+    ) -> Result<Self> {
         let mut keys = Vec::new();
         let mut names = Vec::new();
         let mut seen = HashSet::new();
@@ -208,7 +220,7 @@ impl Numbers {
                 names.push((field, kind));
             }
         }
-        let numbers = image.name_numbers(&names)?;
+        let numbers = image.all_name_numbers(&names)?;
         Ok(Self(keys.into_iter().zip(numbers).collect()))
     }
 

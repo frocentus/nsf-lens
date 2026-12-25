@@ -8,6 +8,7 @@ use crate::import::{DocumentInput, InputValue};
 const UNIVERSAL_ID: &str = "@unid";
 const NAME: &str = "@id";
 const PARENT: &str = "@response_to";
+const PROFILE: &str = "@profile";
 const OMITTED: &str = "@omitted";
 const FILES: &str = "@files";
 
@@ -25,7 +26,8 @@ const FILES: &str = "@files";
 /// | `null` | the field is removed |
 ///
 /// `@unid` is the universal ID of a document, `@id` any name for a new one, and
-/// `@response_to` one of the two of another document. Nothing is done with
+/// `@response_to` one of the two of another document. `@profile` is the name of a
+/// profile document, or an array with its name and its user. Nothing is done with
 /// `@omitted` and `@files`, the names of fields and files that are not in the JSON.
 pub fn documents_from_json(json: &str) -> Result<Vec<DocumentInput>, String> {
     let json = json.trim_start_matches('\u{FEFF}');
@@ -49,6 +51,13 @@ fn document(map: Map<String, Value>) -> Result<DocumentInput, String> {
             (UNIVERSAL_ID, Value::String(id)) => out.universal_id = Some(id),
             (NAME, Value::String(id)) => out.name = Some(id),
             (PARENT, Value::String(id)) => out.parent = Some(id),
+            (PROFILE, Value::String(name)) => out.profile = Some((name, String::new())),
+            (PROFILE, Value::Array(names)) => match &names[..] {
+                [Value::String(name), Value::String(user)] => {
+                    out.profile = Some((name.clone(), user.clone()));
+                }
+                _ => return Err(format!("'{PROFILE}' needs a name, or a name and a user")),
+            },
             (OMITTED, Value::Array(names)) => {
                 let names = names.iter().filter_map(Value::as_str);
                 out.omitted.extend(names.map(String::from));

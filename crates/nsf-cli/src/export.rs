@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use nsf_core::{
-    Database, FieldKind, Formula, NameKind, NoteItem, PlainValue, Rfc822Value, Settings, TimeEntry,
-    Timedate,
+    Database, FieldKind, Formula, NameKind, NoteItem, PlainValue, ResolvedNote, Rfc822Value,
+    Settings, TimeEntry, Timedate,
 };
 use serde_json::{json, Map, Value};
 
@@ -49,19 +50,27 @@ pub fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
 }
 
 /// The documents with plain values, as `import_documents` of the writer reads
-/// them, or only those for which a formula is true.
+/// them, or only those for which a formula is true, or only profile documents.
 pub fn build_plain(
     db: &Database,
     select: Option<&Formula>,
+    only_profiles: bool,
     settings: &Settings,
 ) -> Result<Vec<Value>, String> {
+    let profiles = db.profile_documents().map_err(|e| e.to_string())?;
+    let places: HashMap<u32, usize> = (profiles.iter().enumerate())
+        .map(|(i, p)| (p.note.rrv_identifier, i))
+        .collect();
+    let profile_of = |note: &ResolvedNote| Some(&profiles[*places.get(&note.rrv_identifier)?]);
     let notes = match select {
+        _ if only_profiles => profiles.iter().map(|p| p.note).collect(),
         Some(formula) => db.search(formula, settings).map_err(|e| e.to_string())?,
         None => {
             let mut notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
             notes.retain(|n| {
                 let is_live = !n.in_trash && !n.header.is_likely_deletion_stub();
-                n.header.note_class.is_document() && is_live
+                let is_complete = !n.is_profile() || profile_of(n).is_some();
+                n.header.note_class.is_document() && is_live && is_complete
             });
             notes
         }
@@ -71,6 +80,13 @@ pub fn build_plain(
         .map(|note| {
             let mut out = Map::new();
             out.insert("@unid".into(), json!(note.header.unid_hex()));
+            if let Some(profile) = profile_of(note) {
+                let name = match profile.user.is_empty() {
+                    true => json!(profile.name),
+                    false => json!([profile.name, profile.user]),
+                };
+                out.insert("@profile".into(), name);
+            }
             if let Some(parent) = db.parent_unid(note) {
                 out.insert("@response_to".into(), json!(parent));
             }
@@ -253,7 +269,7 @@ mod tests {
             now,
             user_name: String::new(),
         };
-        let plain = Value::from(build_plain(&db, None, &settings).unwrap());
+        let plain = Value::from(build_plain(&db, None, false, &settings).unwrap());
         let mut expected: Value = serde_json::from_str(json).unwrap();
         for (n, document) in new.documents.iter().enumerate() {
             let map = expected[n].as_object_mut().unwrap();
@@ -267,6 +283,11 @@ mod tests {
         assert!(states.all(|s| s == ImportState::Same));
 
         let select = Formula::parse("Number > 0", &settings.locale).unwrap();
-        assert_eq!(build_plain(&db, Some(&select), &settings).unwrap().len(), 1);
+        assert_eq!(
+            build_plain(&db, Some(&select), false, &settings)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

@@ -469,9 +469,33 @@ impl IdIndex {
         self.store(image, originator_id, |n| n == note, note)
     }
 
-    /// Like [`IdIndex::update`], for a note that is deleted now. Profile notes
-    /// have the mark all the time.
-    /// The note was in the trash.
+    /// Like [`IdIndex::update`], for a profile document. These have the mark of
+    /// deleted notes all the time; without it, Notes cannot save them.
+    pub(crate) fn update_profile(
+        &self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+    ) -> Result<()> {
+        self.store(
+            image,
+            originator_id,
+            |n| n & !DELETED == note,
+            note | DELETED,
+        )
+    }
+
+    /// Like [`IdIndex::insert`], for a profile document.
+    pub(crate) fn insert_profile(
+        &mut self,
+        image: &mut Image<'_>,
+        originator_id: &[u8],
+        note: u32,
+    ) -> Result<()> {
+        self.insert(image, originator_id, note | DELETED)
+    }
+
+    /// Like [`IdIndex::update`], for a note that was in the trash.
     pub(crate) fn mark_restored(
         &self,
         image: &mut Image<'_>,
@@ -480,6 +504,7 @@ impl IdIndex {
     ) -> Result<()> {
         self.store(image, originator_id, |n| n & !DELETED == note, note)
     }
+    /// Like [`IdIndex::update`], for a note that is deleted now.
     pub(crate) fn mark_deleted(
         &self,
         image: &mut Image<'_>,

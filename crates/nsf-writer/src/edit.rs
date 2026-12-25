@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::delete::{release_file, shares_files};
-use crate::index::IdIndex;
+use crate::index::{invalidate_names, IdIndex};
 use crate::mime::{complete, encode_mime, MimeMessage, PartFile};
 use crate::names::fold;
 use crate::pages::HEADER_USED_BUCKETS;
@@ -31,6 +31,9 @@ const TICKS_PER_DAY: u32 = 8_640_000;
 const MAX_SLOTS: usize = 0x7FF;
 /// Notes refuses to store longer values, counted with their type word.
 const MAX_VALUE: usize = 0x7FFF;
+/// In the status of a note: a profile document, and a deleted note.
+const PROFILE: usize = 0x0040;
+const DELETED: usize = 0x0001;
 /// The longest text outside of the record that was tested with Notes.
 const MAX_LONG_TEXT: usize = 64_968;
 
@@ -466,7 +469,14 @@ pub(crate) fn store_in(image: &mut Image<'_>, note: &ResolvedNote, record: Recor
             mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, time)?;
         }
         image.log_change(record, false, parent.as_ref())?;
-        IdIndex::locate(image)?.update(image, &record[10..38], note.rrv_identifier)?;
+        let index = IdIndex::locate(image)?;
+        if note.is_profile() {
+            index.update_profile(image, &record[10..38], note.rrv_identifier)?;
+            // The index of names has the time of the version.
+            invalidate_names(image)?;
+        } else {
+            index.update(image, &record[10..38], note.rrv_identifier)?;
+        }
     }
     Ok(())
 }
@@ -808,7 +818,12 @@ impl<'a> Image<'a> {
         parent: Option<&[u8; 16]>,
     ) -> Result<()> {
         let design = u16_of(record, 40) & 0x7FFF != 1;
-        let kind = if design { 0x10 } else { 0 } | if new { 0 } else { 0x02 };
+        let is_profile = u16_of(record, 38) & (PROFILE | DELETED) == PROFILE;
+        let kind = match (design, is_profile) {
+            (true, _) => 0x10,
+            (_, true) => 0x0408,
+            _ => 0,
+        } | if new { 0 } else { 0x02 };
         self.log(record, kind, parent)
     }
 

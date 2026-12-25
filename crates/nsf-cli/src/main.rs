@@ -206,6 +206,9 @@ enum Command {
         /// Only documents for which this formula is true.
         #[arg(long, requires = "plain", value_name = "FORMULA")]
         select: Option<String>,
+        /// Only profile documents, which hold settings of the application.
+        #[arg(long, requires = "plain", conflicts_with = "select")]
+        profiles: bool,
         #[command(flatten)]
         reader: Reader,
     },
@@ -708,6 +711,7 @@ fn run(cli: Cli) -> Result<(), String> {
             all_notes,
             plain,
             select,
+            profiles,
             reader,
         } => {
             let bytes = read_file(&path)?;
@@ -719,7 +723,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     formula.map_err(|e| format!("the formula '{text}' is wrong: {e}"))
                 };
                 let select = select.map(parse).transpose()?;
-                let documents = export::build_plain(&db, select.as_ref(), &settings)
+                let documents = export::build_plain(&db, select.as_ref(), profiles, &settings)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 let count = documents.len() as u64;
                 (serde_json::Value::from(documents), count)

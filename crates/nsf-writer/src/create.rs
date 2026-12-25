@@ -17,7 +17,7 @@ use crate::edit::{
     check_version, damaged, encode_value, mark_time, next_time, put_time, put_u16, put_u32, refuse,
     u16_of, u32_of, with_zone, Encoded, Image, HEADER_DOCUMENT_TIME,
 };
-use crate::index::IdIndex;
+use crate::index::{invalidate_names, IdIndex};
 use crate::record::{Record, REFERENCE_FIELD};
 use crate::FieldValue;
 
@@ -160,6 +160,8 @@ pub(crate) struct Place {
     pub(crate) universal_id: Option<[u8; 16]>,
     /// Note ID of the document this is a response to.
     pub(crate) parent: Option<u32>,
+    /// Is it a profile document? `fill` adds its name.
+    pub(crate) is_profile: bool,
     /// Number of the field [`REFERENCE_FIELD`], and whether it implies the type;
     /// for responses only.
     pub(crate) reference: (u16, bool),
@@ -184,6 +186,9 @@ pub(crate) fn store_new<'a>(
     };
     let id = take_note_id(image)?;
     let mut record = Record::new(id, &unid, created)?;
+    if place.is_profile {
+        record.set_profile();
+    }
     fill(&mut record, image)?;
     let lists = parents.db.bytes()[HEADER_OPTIONS] & NO_RESPONSE_LISTS == 0;
     let mut reference = None;
@@ -210,9 +215,15 @@ pub(crate) fn store_new<'a>(
     let (bucket, slot) = image.insert_record(&record, None)?;
     image.count_record(0, record.len());
     image.set_rrv_entry(id, None, bucket, slot)?;
-    add_to_id_table(image, id)?;
     image.log_change(&record, true, reference.as_ref())?;
-    index.insert(image, &record[10..38], id)?;
+    if place.is_profile {
+        index.insert_profile(image, &record[10..38], id)?;
+        // Notes finds it by its name.
+        invalidate_names(image)?;
+    } else {
+        add_to_id_table(image, id)?;
+        index.insert(image, &record[10..38], id)?;
+    }
     mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
     Ok((id, nsf_core::NoteHeader::parse_modern(&record)?.unid_hex()))
 }
@@ -236,6 +247,7 @@ pub(crate) fn create(
     let place = Place {
         universal_id: Some(new_universal_id(&image, &index, universal)?),
         parent,
+        is_profile: false,
         reference: match parent {
             Some(_) => image.all_name_numbers(&[(REFERENCE_FIELD, FieldKind::NoteRefList)])?[0],
             None => (0, false),

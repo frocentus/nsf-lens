@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nsf_core::{Database, FieldKind, NameKind, PlainValue, ResolvedNote, Result, Timedate, Value};
+use nsf_core::{
+    profile_key, Database, FieldKind, NameKind, PlainValue, ResolvedNote, Result, Timedate, Value,
+};
 
 use crate::author::{check_user, enter, enter_first, limits};
 use crate::create::{store_new, Parents, Place};
@@ -38,6 +40,10 @@ pub struct DocumentInput {
     /// The universal ID or the name of the document this is a response to. A
     /// document that exists already stays where it is.
     pub parent: Option<String>,
+    /// The name and the user of a profile document; the user is empty if it is for
+    /// all. It is found by them and not by its universal ID, and it is created if
+    /// there is none.
+    pub profile: Option<(String, String)>,
     /// All others stay as they are. Names with `$` are reserved for Notes.
     pub fields: Vec<(String, InputValue)>,
     /// Names of fields whose values are missing here; only for the caller.
@@ -150,6 +156,7 @@ struct Plan<'a> {
     note: Option<ResolvedNote>,
     universal_id: Option<[u8; 16]>,
     parent: Parent,
+    is_profile: bool,
     /// `None` removes a field.
     fields: Vec<(&'a str, Option<Encoded>)>,
 }
@@ -176,6 +183,29 @@ fn plan<'a>(
             }
         }
     }
+    let profiles: HashMap<String, ResolvedNote> =
+        match documents.iter().any(|d| d.profile.is_some()) {
+            true => (db.profile_documents().map_err(|e| (0, e))?.into_iter())
+                .map(|p| (profile_key(&p.name, &p.user), p.note))
+                .collect(),
+            false => HashMap::new(),
+        };
+    let mut keys = HashSet::new();
+    for (n, document) in documents.iter().enumerate() {
+        let Some((name, user)) = &document.profile else {
+            continue;
+        };
+        let problem = if name.is_empty() {
+            "needs a name".into()
+        } else if document.parent.is_some() {
+            format!("'{name}' cannot be a response")
+        } else if !keys.insert(profile_key(name, user)) {
+            format!("'{name}' is given twice")
+        } else {
+            continue;
+        };
+        return Err((n, refuse("@profile", problem)));
+    }
     let one = |document: &'a DocumentInput| -> Result<Plan<'a>> {
         let mut seen = HashSet::new();
         for (field, _) in &document.fields {
@@ -193,10 +223,16 @@ fn plan<'a>(
             })
             .transpose()?;
         let note = unid.and_then(|id| ids.get(&id.to_uppercase()).copied());
+        let key = (document.profile.as_ref()).map(|(name, user)| profile_key(name, user));
+        let is_new_id = note.is_none();
+        let note = match &key {
+            Some(key) => profiles.get(key),
+            None => note,
+        };
         if let Some(note) = note {
             return existing(db, document, note);
         }
-        if let Some(id) = unid.filter(|_| !create_missing) {
+        if let Some(id) = unid.filter(|_| !create_missing && key.is_none()) {
             return Err(refuse("@unid", format!("there is no document {id}")));
         }
         let parent = match document.parent.as_ref().map(|p| (p, p.to_uppercase())) {
@@ -216,11 +252,27 @@ fn plan<'a>(
             let value = encode_input(field, value).transpose()?;
             Some(value.map(|v| (field.as_str(), Some(v))))
         });
+        let mut all = Vec::new();
+        if let Some(key) = &key {
+            // The fields that Notes gives to a profile document.
+            for (field, text) in [
+                ("$Name", &key[..]),
+                ("$NoPurge", " "),
+                ("$ConflictAction", "2"),
+            ] {
+                let value = encode_value(field, FieldValue::Text(text))?;
+                all.push((field, Some(value)));
+            }
+        }
+        for field in fields {
+            all.push(field?);
+        }
         Ok(Plan {
             note: None,
-            universal_id,
+            universal_id: universal_id.filter(|_| create_missing && is_new_id),
             parent,
-            fields: fields.collect::<Result<_>>()?,
+            is_profile: key.is_some(),
+            fields: all,
         })
     };
     let plans = documents.iter().enumerate();
@@ -293,6 +345,7 @@ fn existing<'a>(
         note: Some(*note),
         universal_id: None,
         parent: Parent::None,
+        is_profile: false,
         fields,
     })
 }
@@ -399,7 +452,7 @@ fn create(
     let fields = round.iter().flat_map(|&(n, _)| &plans[n].fields);
     let kinds = fields.filter_map(|(field, value)| Some((*field, value.as_ref()?.kind)));
     let kinds: Vec<_> = kinds.collect();
-    let numbers = Numbers::new(&mut image, kinds.into_iter())?;
+    let numbers = Numbers::all(&mut image, kinds.into_iter())?;
     let reference = match round.iter().any(|r| r.1.is_some()) {
         true => image.all_name_numbers(&[(REFERENCE_FIELD, FieldKind::NoteRefList)])?[0],
         false => (0, false),
@@ -414,6 +467,7 @@ fn create(
         let place = Place {
             universal_id: plan.universal_id,
             parent,
+            is_profile: plan.is_profile,
             reference,
         };
         let new = store_new(
@@ -501,6 +555,54 @@ mod tests {
         let db = Database::open(image).unwrap();
         let note = crate::edit::find_note(&db, id, "").unwrap();
         db.plain_fields(&note).into_iter().collect()
+    }
+
+    #[test]
+    fn profile_documents_are_found_by_name_and_user() {
+        let seed = import(
+            &create_database("Test", TIME).unwrap(),
+            r#"[{"@profile": "Settings", "Color": "red"},
+                {"@profile": ["Settings", "CN=Jane Doe/O=Acme"], "Color": "blue"}]"#,
+            false,
+        )
+        .unwrap();
+        let ids: Vec<u32> = seed.documents.iter().map(|d| d.note_id).collect();
+        let new = import(
+            &seed.bytes,
+            r#"[{"@profile": "SETTINGS", "Color": "green"},
+                {"@profile": ["settings", "cn=jane doe/o=acme"], "Color": "blue"},
+                {"@profile": "Other", "N": 1}]"#,
+            false,
+        )
+        .unwrap();
+        let states: Vec<_> = new.documents.iter().map(|d| d.state).collect();
+        use ImportState::{Changed, Created, Same};
+        assert_eq!(states, [Changed, Same, Created]);
+        assert_eq!(
+            [new.documents[0].note_id, new.documents[1].note_id],
+            ids[..]
+        );
+
+        let db = Database::open(&new.bytes).unwrap();
+        let profiles = db.profile_documents().unwrap();
+        let names: Vec<_> = (profiles.iter())
+            .map(|p| (p.name.as_str(), p.user.as_str()))
+            .collect();
+        let jane = JANE.to_lowercase();
+        assert_eq!(
+            names,
+            [("other", ""), ("settings", ""), ("settings", &jane[..])]
+        );
+        let color = &fields(&new.bytes, ids[0])["Color"];
+        assert_eq!(*color, PlainValue::Value(Value::text("green")));
+
+        for wrong in [
+            r#"[{"@profile": "A"}, {"@profile": "a"}]"#,
+            r#"[{"@profile": ""}]"#,
+            r#"[{"@id": "x"}, {"@profile": "A", "@response_to": "x"}]"#,
+        ] {
+            assert!(import(&seed.bytes, wrong, false).is_err(), "{wrong}");
+        }
     }
 
     #[test]

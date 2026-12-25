@@ -204,6 +204,8 @@ With `--plain`, the file has only the fields with their values, so that people a
 | `{"long_text": "..."}` | text that does not count towards the document size |
 
 - `@unid` is the universal ID, `@response_to` the one of the document that this is a response to.
+- `@profile` marks a profile document. It is the name, or the name and the user: `["settings", "cn=jane doe/o=acme"]`. Notes
+  stores both in lower case. `--profiles` instead of `--select` writes only these documents.
 - `@files` names the attached files and `@omitted` the fields that have no such form, for example MIME contents and encrypted
   fields. Fields of Notes itself, with `$`, are left out.
 - A list with one entry is written as a single value. To Notes, both are the same.
@@ -719,6 +721,9 @@ The file has the form of [`export --plain`](#export-documents-to-edit-them):
   have all the values already do not count as changed.
 - A document without `@unid` is new. `@id` gives it any name, so that others in the file can be responses to it:
   `[{"@id": "a", "Form": "Topic"}, {"@response_to": "a", "Form": "Response"}]`.
+- A document with `@profile` is a profile document, which formulas read with `@GetProfileField`. It is found by its name and
+  user, in upper or lower case and whatever its `@unid` is, and created if there is none:
+  `[{"@profile": "Settings", "Company": "Acme"}, {"@profile": ["Settings", "CN=Jane Doe/O=Acme"], "Color": "blue"}]`.
 - With `new=add`, a document whose `@unid` the database does not have is created with this ID. This moves documents to another
   database and keeps their hierarchy. The program lists what is not in the file, such as attachments. The times of the
   documents start anew, except for the time of creation.

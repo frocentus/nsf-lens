@@ -6,7 +6,7 @@ use super::names::abbreviate;
 use super::value::Value;
 use super::{FormulaDocument, FormulaError, Function};
 use crate::item::ITEM_AUTHORS;
-use crate::lmbcs::encode_lmbcs;
+use crate::profile::profile_key;
 use crate::{
     Database, FieldKind, FileObject, NoteItem, ResolvedNote, Rfc822Value, TimeEntry, Timedate,
     ITEM_NO_TYPE_WORD,
@@ -99,13 +99,7 @@ impl NoteDocument<'_> {
 impl Database {
     /// The field of the profile document of a form, or of a form and a user.
     fn profile_field(&self, form: &str, field: &str, user: &str) -> Option<Value> {
-        let form = form.to_lowercase();
-        let name = format!(
-            "$profile_{:03}{form}_{}",
-            encode_lmbcs(&form).len(),
-            user.to_lowercase()
-        );
-        let id = self.profiles().get(&name)?;
+        let id = self.profiles().get(&profile_key(form, user))?;
         self.formula_document(id).item(field)
     }
 }

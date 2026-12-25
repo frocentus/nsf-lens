@@ -42,6 +42,8 @@ const FLAG_CHANGED: u16 = 0x0002;
 const FLAG_ITEM_SEQUENCES: u16 = 0x0020;
 /// The last change added and removed no item.
 const FLAG_SAME_ITEMS: u16 = 0x0400;
+/// A profile document with a name that has been saved.
+const PROFILE_FLAGS: u16 = 0x1240;
 /// The note has attached files.
 const FLAG_FILES: usize = 0x0004;
 const MODIFIED: usize = 42;
@@ -485,6 +487,11 @@ impl Record {
         // A list of universal IDs, of which there is only one.
         let start = if item.typed { 4 } else { 2 };
         item.value.get(start..start + 16)?.try_into().ok()
+    }
+
+    /// The note becomes a profile document.
+    pub(crate) fn set_profile(&mut self) {
+        self.header[NOTE_FLAGS..NOTE_FLAGS + 2].copy_from_slice(&PROFILE_FLAGS.to_le_bytes());
     }
 
     /// The document becomes a response to the note `id`.

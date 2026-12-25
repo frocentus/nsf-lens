@@ -214,6 +214,8 @@ Further checks:
   with 50,010 documents. All 10,300 documents of five databases were also moved to empty ones: `nfixup` reports nothing, and
   apart from what the program lists as missing, the values are the same. Notes sees the hierarchy, and readers, authors and
   names as such. Texts up to 64,968 bytes were read and saved by Notes.
+- **Profile documents:** Notes finds new and changed ones by name and user, also with umlauts, reads them with
+  `@GetProfileField`, saves and deletes them. `nfixup` changes nothing.
 - **Dates:** `@Year`, `@Hour`, `@Adjust`, `@Date`, comparisons, searching and sorting by date work.
 - **Rich text:** bold, italic, underlined, struck through, and sizes from 10 to 250 points appear in DXL as written.
 - **Links, pictures and tables:** the records are the ones that Notes writes for the same contents. In the DXL export of Notes

@@ -252,8 +252,8 @@ Extendible hashing in pages of 4096 bytes.
   capacity +0x10F, from +0x113 on 12 bytes per page. If it becomes too small, it moves.
 - Databases with attachments have another index of this kind with keys of 4 instead of 16 bytes
   (head +4).
-- Profile documents are not in the index. Notes of the class form with settings (without a title, seen in `names.nsf`) are
-  in it, but have the bit `0x80000000` like deleted notes.
+- Profile documents, and notes of the class form with settings (without a title, seen in `names.nsf`), always have the bit
+  `0x80000000` like deleted notes. If a profile document is not in the index, Notes reads it but cannot save it.
 - A second index of this kind (`AF 2F`, head `04 EE`) has names as keys. Notes adds the name of the user who opens
   the database, so **every database opened in Notes contains a name**, even an empty one. It also holds names and aliases
   of forms, views, folders and agents, in lower case and for hidden elements without the brackets, each with note ID,
@@ -291,7 +291,9 @@ Extendible hashing in pages of 4096 bytes.
 - The database properties that limit these entries are the numbers `$UpdatedByLimit` and `$RevisionsLimit` in the icon
   note; 0 means no limit. Notes drops the oldest entries, names only when it adds one.
 - Profile documents have the field `$Name` with `$profile_`, the length of the name in bytes as three digits, the name,
-  `_` and the user, in lower case: `$profile_004prof_cn=anna berg/o=acme`.
+  `_` and the user, in lower case: `$profile_004prof_cn=anna berg/o=acme`. Notes adds `$NoPurge` with a space and
+  `$ConflictAction` with `2`. The status is `0x1240` and the kind in the log of changes has `0x0408` in addition. The index
+  of names has them with note ID and time of the version; the list of documents does not have them.
 - A descriptor (8 bytes): `name_id: u16`, `type_flags: u16`, `value_size: u16`, then the two bytes
   described above. The flag bits: `ITEM_SEAL=0x0002`, `ITEM_SUMMARY=0x0004`,
   `ITEM_NO_TYPE_WORD=0x0008`, `ITEM_PLACEHOLDER=0x0100`.
