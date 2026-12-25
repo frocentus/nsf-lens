@@ -185,6 +185,7 @@ pub fn import_mail(
         let mut value = vec![0; 8];
         put_time(&mut value, 0, time);
         let value = Encoded {
+            flags: 0,
             kind: FieldKind::Time,
             summary: None,
             values: vec![value],
@@ -374,6 +375,7 @@ fn header_fields(
     let fields = out.into_iter().map(|field| {
         let long = field.values.iter().any(|v| v.len() > MAX_SUMMARY);
         let value = Encoded {
+            flags: 0,
             kind: FieldKind::Rfc822Text,
             summary: Some(field.known && !long),
             values: field.values,
@@ -384,6 +386,7 @@ fn header_fields(
     let mut fields: Vec<_> = fields.collect();
     if !repeated.is_empty() {
         let value = Encoded {
+            flags: 0,
             kind: FieldKind::TextList,
             summary: Some(false),
             values: vec![text_list(REPEATED_FIELD, &repeated)?],

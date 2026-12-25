@@ -114,6 +114,13 @@ pub(crate) fn enter(
     Ok(())
 }
 
+/// Enter the user in a new note.
+pub(crate) fn enter_first(image: &mut Image<'_>, record: &mut Record, user: &str) -> Result<()> {
+    replace(image, record, AUTHORS, FieldValue::TextList(&[user]))?;
+    record.add_flags_to_last(ITEM_NAMES);
+    Ok(())
+}
+
 fn keep_last<T>(entries: &mut Vec<T>, limit: usize) {
     entries.drain(..entries.len().saturating_sub(limit));
 }

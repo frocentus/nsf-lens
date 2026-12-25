@@ -8,8 +8,8 @@ description = "Experimental writer for Lotus Notes NSF databases (ODS 55); never
 
 [dependencies]
 nsf-core = { path = "../nsf-core" }
+serde_json.workspace = true
 sha1.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 sha2.workspace = true

@@ -18,7 +18,9 @@ pub mod design;
 pub mod edit;
 pub mod files;
 pub mod icon;
+mod import;
 mod index;
+mod json;
 mod lotusscript;
 pub mod mail;
 mod map;
@@ -48,11 +50,15 @@ pub use design::{
 pub use edit::{add_field, set_field, FieldValue};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
+pub use import::{
+    import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,
+};
+pub use json::documents_from_json;
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};
 pub use new::create_database;
 pub use new_design::{create_design, NewDesign, NewKind};
-pub use nsf_core::{TimeEntry, Timedate};
+pub use nsf_core::{NameKind, TimeEntry, Timedate};
 pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,

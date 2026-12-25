@@ -116,6 +116,7 @@ pub(crate) fn encoded(field: &str, items: Vec<Vec<u8>>, files: Vec<PartFile>) ->
         return Err(refuse(field, "the message has too many parts"));
     }
     Ok(Encoded {
+        flags: 0,
         kind: FieldKind::MimePart,
         summary: Some(false),
         values: items,
@@ -408,6 +409,7 @@ pub(crate) fn complete(
 
 pub(crate) fn text_value(text: &str) -> Encoded {
     Encoded {
+        flags: 0,
         kind: FieldKind::Text,
         summary: None,
         values: vec![text.into()],

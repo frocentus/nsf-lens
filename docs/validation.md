@@ -210,6 +210,10 @@ Further checks:
   documents are the same afterwards: values, types, properties and order of the fields, `$UpdatedBy` and `$Revisions`; only
   new field names differ in upper and lower case. All 3,887 documents of a database are changed in 1.6 seconds, and
   `nfixup` reports nothing.
+- **Documents as JSON:** `export --plain` and `import_documents` leave every document of 22 databases unchanged, among them one
+  with 50,010 documents. All 10,300 documents of five databases were also moved to empty ones: `nfixup` reports nothing, and
+  apart from what the program lists as missing, the values are the same. Notes sees the hierarchy, and readers, authors and
+  names as such. Texts up to 64,968 bytes were read and saved by Notes.
 - **Dates:** `@Year`, `@Hour`, `@Adjust`, `@Date`, comparisons, searching and sorting by date work.
 - **Rich text:** bold, italic, underlined, struck through, and sizes from 10 to 250 points appear in DXL as written.
 - **Links, pictures and tables:** the records are the ones that Notes writes for the same contents. In the DXL export of Notes

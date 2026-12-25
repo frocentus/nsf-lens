@@ -8,8 +8,8 @@
 
 use nsf_core::{
     decode_lmbcs, read_mime_part, walk_cd, Bdb, Database, FieldKind, ItemWalkStop, MimeKind,
-    MimeSource, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD,
-    ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
+    MimeSource, NameKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED,
+    ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
 use crate::edit::{put_time, put_u16, put_u32, refuse, tick, u16_of, u32_of, Encoded, Image};
@@ -947,7 +947,7 @@ impl Record {
         let old = &self.items[first];
         let summary = new.summary.unwrap_or(old.summary);
         let clear = if summary { 0 } else { ITEM_SUMMARY };
-        let flags = old.flags & !clear;
+        let flags = kinds_of_names(old.flags & !clear, new.flags);
         self.non_summary_changed |= !summary || found.iter().any(|i| !i.summary);
         let sequence = self.sequence.unwrap_or(old.sequence);
         let items = new_items(field, old.name, flags, old.typed, summary, sequence, new)?;
@@ -996,9 +996,17 @@ impl Record {
         let Some(((name, same_type), value)) = new else {
             return Ok(());
         };
-        let summary = old.first().map_or(true, |i| i.summary);
-        let flags = old.first().map_or(ITEM_SUMMARY, |i| i.flags) & !ITEM_NO_TYPE_WORD;
-        let flags = flags | if same_type { ITEM_NO_TYPE_WORD } else { 0 };
+        let Some(old) = old.first() else {
+            return self.add_value(field, name, same_type, value);
+        };
+        let summary = value.summary.unwrap_or(old.summary);
+        let mut flags = kinds_of_names(old.flags, value.flags) & !ITEM_NO_TYPE_WORD;
+        if !summary {
+            flags &= !ITEM_SUMMARY;
+        }
+        if same_type {
+            flags |= ITEM_NO_TYPE_WORD;
+        }
         self.non_summary_changed |= !summary;
         let sequence = self.sequence.unwrap_or(1);
         let items = new_items(field, name, flags, !same_type, summary, sequence, value)?;
@@ -1078,7 +1086,7 @@ impl Record {
         new: Encoded,
     ) -> Result<()> {
         let summary = new.summary.unwrap_or(true);
-        let mut flags = if summary { ITEM_SUMMARY } else { 0 };
+        let mut flags = new.flags | if summary { ITEM_SUMMARY } else { 0 };
         if [FieldKind::RichText, FieldKind::MimePart].contains(&new.kind) {
             // As Notes does it: to be signed and encrypted with the note.
             flags |= ITEM_SEAL;
@@ -1216,6 +1224,15 @@ fn shared_bucket() -> nsf_core::Error {
     nsf_core::Error::Unsupported {
         what: "note",
         detail: "it shares a bucket for long values with others".into(),
+    }
+}
+
+/// The properties of an item that gets a new value. It keeps what its names are
+/// for, unless the new value says something else.
+fn kinds_of_names(old: u16, new: u16) -> u16 {
+    match new {
+        0 => old,
+        new => old & !NameKind::MASK | new,
     }
 }
 

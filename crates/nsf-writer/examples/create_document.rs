@@ -11,7 +11,7 @@
 use std::io::Write as _;
 
 use nsf_writer::{
-    create_document, create_response, record_author, FieldValue, TimeEntry, Timedate,
+    create_document, create_response, record_author, FieldValue, NameKind, TimeEntry, Timedate,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,6 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|list| list.iter().map(|v| TimeEntry::from_iso8601(v)).collect())
         .collect();
+    let numbers: Vec<Result<Vec<f64>, _>> = lists
+        .iter()
+        .map(|list| list.iter().map(|v| v.parse()).collect())
+        .collect();
     let no_date = "expected a date such as 2024-07-15 or 2024-07-15T14:30:05+02:00";
     let files = args[2..]
         .chunks(3)
@@ -47,11 +51,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Result<Vec<_>, _>>()?;
     let runs: Vec<_> = files.iter().map(|t| [t.as_str().into()]).collect();
     let mut fields = Vec::new();
-    for (((field, list), dates), runs) in args[2..].chunks(3).zip(&lists).zip(&dates).zip(&runs) {
+    let values = args[2..].chunks(3).zip(&lists).zip(&dates);
+    for (((field, list), dates), (runs, numbers)) in values.zip(runs.iter().zip(&numbers)) {
         let value = match field[1].as_str() {
             "text" => FieldValue::Text(&field[2]),
             "number" => FieldValue::Number(field[2].parse()?),
             "list" => FieldValue::TextList(list),
+            "numbers" => FieldValue::NumberList(numbers.as_ref().map_err(|e| e.clone())?),
+            "names" => FieldValue::Names(NameKind::Names, list),
+            "readers" => FieldValue::Names(NameKind::Readers, list),
+            "authors" => FieldValue::Names(NameKind::Authors, list),
             "date" => FieldValue::Time(Timedate::from_iso8601(&field[2]).ok_or(no_date)?),
             "longtext" => FieldValue::LongText(&field[2]),
             "richtext" | "richtextfile" => FieldValue::RichText(runs),

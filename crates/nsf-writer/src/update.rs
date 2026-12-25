@@ -1,15 +1,10 @@
 //! Change many documents with a formula.
 
-use std::collections::HashMap;
+use nsf_core::{Database, Error, Formula, Result, Settings, TimeEntry, Timedate, Value};
 
-use nsf_core::{Database, Error, FieldKind, Formula, Result, Settings, TimeEntry, Timedate, Value};
-
-use crate::author::{check_user, enter, limits};
-use crate::edit::{
-    check_version, encode_value, next_time, refuse, store_in, Encoded, FieldValue, Image,
-};
-use crate::names::{fold, type_word};
-use crate::record::Record;
+use crate::author::check_user;
+use crate::edit::{check_version, encode_value, refuse, Encoded, FieldValue};
+use crate::import::store_changes;
 use crate::reencode_nibble_layer;
 
 /// The result of [`update_documents`].
@@ -60,7 +55,7 @@ pub fn update_documents(
         });
     }
 
-    let mut new = Vec::new();
+    let mut documents = Vec::new();
     for update in &updates {
         let id = update.note.rrv_identifier;
         let values = update.fields.iter().map(|(name, value)| {
@@ -69,54 +64,18 @@ pub fn update_documents(
             }
             Ok((name.as_str(), encode(name, value)?))
         });
-        new.push(values.collect::<Result<Vec<_>>>().map_err(|e| of(id, e))?);
-    }
-    let mut image = Image::new(db, Some(next_time(db, changed)?))?;
-    // All names at once, as each call reads the whole table of names.
-    let mut names: Vec<(&str, FieldKind)> = Vec::new();
-    let mut known = HashMap::new();
-    for (field, value) in new.iter().flatten() {
-        let Some(value) = value else { continue };
-        known
-            .entry((fold(field), type_word(value.kind)))
-            .or_insert_with(|| {
-                names.push((field, value.kind));
-                names.len() - 1
-            });
-    }
-    let numbers = image.name_numbers(&names)?;
-
-    let limits = limits(db)?;
-    for (n, (update, values)) in updates.iter().zip(new).enumerate() {
-        if n > 0 {
-            image.tick();
-        }
-        let note = &update.note;
-        let change = || {
-            let mut record = Record::read(db, note, "document")?;
-            record.check_not_in_trash("document")?;
-            record.touch(image.modified);
-            for (field, value) in values {
-                let value = value.map(|v| (numbers[known[&(fold(field), type_word(v.kind))]], v));
-                record.assign(field, value)?;
-            }
-            if let Some(user) = user {
-                let time = Some(note.header.sequence_time);
-                enter(db, note, &mut image, &mut record, user, limits, time)?;
-            }
-            store_in(&mut image, note, record)
-        };
-        change().map_err(|e| of(note.rrv_identifier, e))?;
+        let values = values.collect::<Result<Vec<_>>>().map_err(|e| of(id, e))?;
+        documents.push((update.note, values));
     }
     Ok(Updated {
-        bytes: image.finish()?,
+        bytes: store_changes(db, documents, user, changed)?,
         selected,
         changed: updates.iter().map(|u| u.note.rrv_identifier).collect(),
     })
 }
 
 /// The error with the note it is about.
-fn of(id: u32, error: Error) -> Error {
+pub(crate) fn of(id: u32, error: Error) -> Error {
     match error {
         Error::Unsupported { what, detail } => Error::Unsupported {
             what,
@@ -127,7 +86,7 @@ fn of(id: u32, error: Error) -> Error {
 }
 
 /// `None` removes the field.
-fn encode(field: &str, value: &Value) -> Result<Option<Encoded>> {
+pub(crate) fn encode(field: &str, value: &Value) -> Result<Option<Encoded>> {
     let texts: Vec<&str>;
     let value = match value {
         Value::Unavailable => return Ok(None),

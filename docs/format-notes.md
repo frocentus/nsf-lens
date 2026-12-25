@@ -295,6 +295,8 @@ Extendible hashing in pages of 4096 bytes.
 - A descriptor (8 bytes): `name_id: u16`, `type_flags: u16`, `value_size: u16`, then the two bytes
   described above. The flag bits: `ITEM_SEAL=0x0002`, `ITEM_SUMMARY=0x0004`,
   `ITEM_NO_TYPE_WORD=0x0008`, `ITEM_PLACEHOLDER=0x0100`.
+- Users and groups in an item: `0x0040` names, with `0x0400` in addition those who may read, with `0x0020` those who may change
+  the document. Items from DXL and older ones can have the last two without `0x0040`.
 - **Important:** `ITEM_SUMMARY` alone does not say where a value is. The actual inline area ends at
   `non_summary_data_identifier` if that is a **relative position within the record**; the non-summary
   bytes then follow there. If the identifier is a **page number** instead and points to an object

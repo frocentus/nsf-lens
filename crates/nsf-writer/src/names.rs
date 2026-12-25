@@ -6,6 +6,8 @@
 //!
 //! The file holds two copies of the block. A new version replaces the older.
 
+use std::collections::{HashMap, HashSet};
+
 use nsf_core::{decode_lmbcs, encode_lmbcs, Error, FieldKind, Result};
 
 use crate::edit::{damaged, put_time, put_u32, refuse, u16_of, u32_of, Image};
@@ -183,6 +185,37 @@ impl Block {
                 name.map(decode_lmbcs).unwrap_or_default()
             })
             .collect()
+    }
+}
+
+/// The numbers of several names, by name and type. One request for all of them is
+/// faster, as each reads the whole table.
+pub(crate) struct Numbers(HashMap<(String, u16), (u16, bool)>);
+
+impl Numbers {
+    /// Names that the database does not have yet are added.
+    pub(crate) fn new<'a>(
+        image: &mut Image<'_>,
+        fields: impl Iterator<Item = (&'a str, FieldKind)>,
+    ) -> Result<Self> {
+        let mut keys = Vec::new();
+        let mut names = Vec::new();
+        let mut seen = HashSet::new();
+        for (field, kind) in fields {
+            let key = (fold(field), type_word(kind));
+            if seen.insert(key.clone()) {
+                keys.push(key);
+                names.push((field, kind));
+            }
+        }
+        let numbers = image.name_numbers(&names)?;
+        Ok(Self(keys.into_iter().zip(numbers).collect()))
+    }
+
+    /// The number of a name given to [`Numbers::new`], and whether it implies the
+    /// type.
+    pub(crate) fn get(&self, field: &str, kind: FieldKind) -> (u16, bool) {
+        self.0[&(fold(field), type_word(kind))]
     }
 }
 

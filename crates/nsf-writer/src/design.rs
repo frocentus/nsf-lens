@@ -1528,7 +1528,7 @@ mod tests {
             assert!(delete_design(&after, &all[at..=at], LATER).is_err());
         }
         let raw = delete_design(&db, &all, LATER).unwrap();
-        assert_eq!(ids(&open(&raw)), []);
+        assert!(ids(&open(&raw)).is_empty());
         assert!(delete_design(&db, &[all[0], all[0]], LATER).is_err());
         assert!(delete_design(&db, &[0xFFF0], LATER).is_err());
     }

@@ -18,6 +18,43 @@ pub const ITEM_SEAL: u16 = 0x0002;
 pub const ITEM_SEALED: u16 = 0x0010;
 /// A field of the type Authors.
 pub(crate) const ITEM_AUTHORS: u16 = 0x0020;
+const ITEM_NAMES: u16 = 0x0040;
+const ITEM_READERS: u16 = 0x0400;
+
+/// What the names of users and groups in a field are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    Names,
+    /// Only they, and those in the other fields for it, may read the document.
+    Readers,
+    /// They may change the document with the access of an author.
+    Authors,
+}
+
+impl NameKind {
+    /// The bits of all kinds.
+    pub const MASK: u16 = ITEM_NAMES | ITEM_READERS | ITEM_AUTHORS;
+
+    /// The bits among the properties of an item, as the client sets them:
+    /// readers and authors are names as well.
+    pub fn flags(self) -> u16 {
+        match self {
+            Self::Names => ITEM_NAMES,
+            Self::Readers => ITEM_NAMES | ITEM_READERS,
+            Self::Authors => ITEM_NAMES | ITEM_AUTHORS,
+        }
+    }
+
+    /// The kind of an item with these properties.
+    pub fn of(type_flags: u16) -> Option<Self> {
+        match type_flags {
+            f if f & ITEM_READERS != 0 => Some(Self::Readers),
+            f if f & ITEM_AUTHORS != 0 => Some(Self::Authors),
+            f if f & ITEM_NAMES != 0 => Some(Self::Names),
+            _ => None,
+        }
+    }
+}
 /// The value is bare data of the UNK-declared kind instead of carrying a type word.
 pub const ITEM_NO_TYPE_WORD: u16 = 0x0008;
 pub const ITEM_PLACEHOLDER: u16 = 0x0100;

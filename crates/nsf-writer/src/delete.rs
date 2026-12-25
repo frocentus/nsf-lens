@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(responses(&first, top), [middle]);
         let all = delete_document(&open(&first), leaf, TIME).unwrap();
         for id in ids {
-            assert_eq!(responses(&all, id), []);
+            assert!(responses(&all, id).is_empty());
         }
         // The change is counted in a parent that is not deleted.
         let after = delete_document(&open(&live), leaf, TIME).unwrap();
@@ -348,6 +348,7 @@ mod tests {
         put_u16(&mut value, 6, 1, "name").unwrap();
         value[36] = b'a';
         let value = Encoded {
+            flags: 0,
             kind: FieldKind::Object,
             summary: None,
             values: vec![value],

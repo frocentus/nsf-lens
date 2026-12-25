@@ -6,6 +6,7 @@
 //! index and the counters in the file header, all as Notes does it.
 
 use std::collections::hash_map::RandomState;
+use std::collections::{btree_map::Entry, BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 
 use nsf_core::{
@@ -86,34 +87,134 @@ pub fn create_response(
     create(db, fields, Vec::new(), Some(parent), created)
 }
 
-/// The document `id`, which is to get a response.
-fn read_parent(db: &Database, id: u32) -> Result<(ResolvedNote, Record)> {
-    let refuse = |detail: &str| Error::Unsupported {
-        what: "response",
-        detail: format!("note {id:X} {detail}"),
+/// The documents that get responses in an image.
+pub(crate) struct Parents<'a> {
+    db: &'a Database,
+    notes: HashMap<u32, ResolvedNote>,
+    /// The list of document IDs.
+    listed: Vec<(u8, u32)>,
+    /// The records with their new responses, by ID.
+    records: BTreeMap<u32, Record>,
+}
+
+impl<'a> Parents<'a> {
+    pub(crate) fn new(db: &'a Database) -> Result<Self> {
+        let notes = db.enumerate_notes()?.notes;
+        Ok(Self {
+            db,
+            notes: notes.into_iter().map(|n| (n.rrv_identifier, n)).collect(),
+            listed: read_id_table(&Image::new(db, None)?)?,
+            records: BTreeMap::new(),
+        })
+    }
+
+    /// The document `id`, which is to get a response.
+    fn read(&mut self, id: u32) -> Result<&mut Record> {
+        let refuse = |detail: &str| Error::Unsupported {
+            what: "response",
+            detail: format!("note {id:X} {detail}"),
+        };
+        let note = self.notes.get(&id);
+        let note = note.ok_or_else(|| refuse("does not exist"))?;
+        if note.header.note_class != NoteClass(1) {
+            return Err(refuse("is not a document"));
+        }
+        if let Entry::Vacant(place) = self.records.entry(id) {
+            let record = Record::read(self.db, note, "*")?;
+            if record.is_deleted() || note.header.is_likely_deletion_stub() {
+                return Err(refuse("is deleted"));
+            }
+            if record.is_in_trash() {
+                return Err(refuse("is in the trash"));
+            }
+            let mut runs = self.listed.iter();
+            if !runs.any(|&(more, first)| (first..=first + 4 * u32::from(more)).contains(&id)) {
+                return Err(refuse(
+                    "is not in the list of documents (profile documents are not)",
+                ));
+            }
+            place.insert(record);
+        }
+        let record = self.records.get_mut(&id);
+        record.ok_or_else(|| refuse("does not exist"))
+    }
+
+    /// Store the lists of responses.
+    pub(crate) fn finish(self, image: &mut Image<'_>) -> Result<()> {
+        // The database may not keep them.
+        if self.db.bytes()[HEADER_OPTIONS] & NO_RESPONSE_LISTS != 0 {
+            return Ok(());
+        }
+        for (id, record) in self.records {
+            let bytes = record.write(image)?;
+            image.store_record(id, &bytes)?;
+        }
+        Ok(())
+    }
+}
+
+/// Where a new document belongs.
+#[derive(Default)]
+pub(crate) struct Place {
+    /// `None` for a new one.
+    pub(crate) universal_id: Option<[u8; 16]>,
+    /// Note ID of the document this is a response to.
+    pub(crate) parent: Option<u32>,
+    /// Number of the field [`REFERENCE_FIELD`], and whether it implies the type;
+    /// for responses only.
+    pub(crate) reference: (u16, bool),
+}
+
+/// Store a new document with the time of the image. `fill` adds the fields.
+/// Returns the note ID and the universal ID.
+pub(crate) fn store_new<'a>(
+    image: &mut Image<'a>,
+    index: &mut IdIndex,
+    parents: &mut Parents<'_>,
+    place: Place,
+    fill: impl FnOnce(&mut Record, &mut Image<'a>) -> Result<()>,
+) -> Result<(u32, String)> {
+    let created = image.modified.unwrap_or(Timedate::EMPTY);
+    let unid = match place.universal_id {
+        Some(unid) if index.contains(&image.bytes, &unid)? => {
+            return Err(refuse("*", "the universal ID is in use already"))
+        }
+        Some(unid) => unid,
+        None => new_universal_id(image, index, created)?,
     };
-    let notes = db.enumerate_notes()?.notes;
-    let note = notes.into_iter().find(|n| n.rrv_identifier == id);
-    let note = note.ok_or_else(|| refuse("does not exist"))?;
-    if note.header.note_class != NoteClass(1) {
-        return Err(refuse("is not a document"));
+    let id = take_note_id(image)?;
+    let mut record = Record::new(id, &unid, created)?;
+    fill(&mut record, image)?;
+    let lists = parents.db.bytes()[HEADER_OPTIONS] & NO_RESPONSE_LISTS == 0;
+    let mut reference = None;
+    if let Some(parent) = place.parent {
+        let of = parents.read(parent)?;
+        let unid = of.universal_id();
+        if lists {
+            of.add_response(id);
+            record.set_parent(parent);
+        }
+        let value = Encoded {
+            flags: 0,
+            kind: FieldKind::NoteRefList,
+            summary: None,
+            values: vec![[&[1, 0], &unid[..]].concat()],
+            files: Vec::new(),
+        };
+        let (name, same_type) = place.reference;
+        record.add_value(REFERENCE_FIELD, name, same_type, value)?;
+        reference = Some(unid);
     }
-    let record = Record::read(db, &note, "*")?;
-    if record.is_deleted() || note.header.is_likely_deletion_stub() {
-        return Err(refuse("is deleted"));
-    }
-    if record.is_in_trash() {
-        return Err(refuse("is in the trash"));
-    }
-    let listed = read_id_table(&Image::new(db, None)?)?
-        .into_iter()
-        .any(|(more, first)| (first..=first + 4 * u32::from(more)).contains(&id));
-    if !listed {
-        return Err(refuse(
-            "is not in the list of documents (profile documents are not)",
-        ));
-    }
-    Ok((note, record))
+    let record = record.write(image)?;
+
+    let (bucket, slot) = image.insert_record(&record, None)?;
+    image.count_record(0, record.len());
+    image.set_rrv_entry(id, None, bucket, slot)?;
+    add_to_id_table(image, id)?;
+    image.log_change(&record, true, reference.as_ref())?;
+    index.insert(image, &record[10..38], id)?;
+    mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
+    Ok((id, nsf_core::NoteHeader::parse_modern(&record)?.unid_hex()))
 }
 
 /// `more` has further fields as they are stored, also with names of Notes. The
@@ -129,56 +230,34 @@ pub(crate) fn create(
     // The time of creation is as given, also for documents from elsewhere.
     let universal = with_zone(db, created);
     let created = next_time(db, created)?;
-    let parent = parent.map(|id| read_parent(db, id)).transpose()?;
-    let reference = parent.as_ref().map(|(_, record)| record.universal_id());
-    // The database may not keep lists of responses.
-    let listed = parent.filter(|_| db.bytes()[HEADER_OPTIONS] & NO_RESPONSE_LISTS == 0);
     let mut image = Image::new(db, Some(created))?;
     let mut index = IdIndex::locate(&image)?;
-    let id = take_note_id(&mut image)?;
-
-    let unid = new_universal_id(&image, &index, universal)?;
-    let mut record = Record::new(id, &unid, created)?;
-    add_fields(&mut record, &mut image, fields)?;
-    let kinds: Vec<_> = more.iter().map(|(f, e)| (f.as_str(), e.kind)).collect();
-    let names = image.all_name_numbers(&kinds)?;
-    for ((field, mut value), (name, same_type)) in more.into_iter().zip(names) {
-        let files = std::mem::take(&mut value.files);
-        record.add_value(&field, name, same_type, value)?;
-        crate::mime::attach_parts(&mut image, &mut record, files)?;
-    }
-    if let Some(unid) = &reference {
-        let (name, same_type) =
-            image.all_name_numbers(&[(REFERENCE_FIELD, FieldKind::NoteRefList)])?[0];
-        let value = Encoded {
-            kind: FieldKind::NoteRefList,
-            summary: None,
-            values: vec![[&[1, 0], &unid[..]].concat()],
-            files: Vec::new(),
-        };
-        record.add_value(REFERENCE_FIELD, name, same_type, value)?;
-    }
-    if let Some((note, _)) = &listed {
-        record.set_parent(note.rrv_identifier);
-    }
-    let record = record.write(&mut image)?;
-
-    let (bucket, slot) = image.insert_record(&record, None)?;
-    image.count_record(0, record.len());
-    image.set_rrv_entry(id, None, bucket, slot)?;
-    add_to_id_table(&mut image, id)?;
-    image.log_change(&record, true, reference.as_ref())?;
-    index.insert(&mut image, &record[10..38], id)?;
-    mark_time(&mut image.bytes, HEADER_DOCUMENT_TIME, created)?;
-    if let Some((note, mut parent)) = listed {
-        parent.add_response(id);
-        let bytes = parent.write(&mut image)?;
-        image.store_record(note.rrv_identifier, &bytes)?;
-    }
+    let mut parents = Parents::new(db)?;
+    let place = Place {
+        universal_id: Some(new_universal_id(&image, &index, universal)?),
+        parent,
+        reference: match parent {
+            Some(_) => image.all_name_numbers(&[(REFERENCE_FIELD, FieldKind::NoteRefList)])?[0],
+            None => (0, false),
+        },
+    };
+    let fill = |record: &mut Record, image: &mut Image<'_>| {
+        add_fields(record, image, fields)?;
+        let kinds: Vec<_> = more.iter().map(|(f, e)| (f.as_str(), e.kind)).collect();
+        let names = image.all_name_numbers(&kinds)?;
+        for ((field, mut value), (name, same_type)) in more.into_iter().zip(names) {
+            let files = std::mem::take(&mut value.files);
+            record.add_value(&field, name, same_type, value)?;
+            crate::mime::attach_parts(image, record, files)?;
+        }
+        Ok(())
+    };
+    let (note_id, universal_id) = store_new(&mut image, &mut index, &mut parents, place, fill)?;
+    parents.finish(&mut image)?;
     Ok(Created {
-        universal_id: nsf_core::NoteHeader::parse_modern(&record)?.unid_hex(),
         image: image.finish()?,
-        note_id: id,
+        note_id,
+        universal_id,
     })
 }
 
@@ -526,8 +605,8 @@ mod tests {
 
     /// IDs of the responses a note lists. They follow the summary values.
     fn responses(db: &Database, id: u32) -> Vec<u32> {
-        let (_, record) = read_parent(db, id).unwrap();
-        record.responses()
+        let mut parents = Parents::new(db).unwrap();
+        parents.read(id).unwrap().responses()
     }
 
     /// Entry of the log for the last change.
@@ -651,7 +730,7 @@ mod tests {
         }
         let deleted = crate::delete_document(&db, ids[34], TIME).unwrap();
         let db = Database::open(&deleted).unwrap();
-        assert_eq!(responses(&db, ids[33]), []);
+        assert!(responses(&db, ids[33]).is_empty());
         let middle = crate::delete_document(&db, ids[10], TIME).unwrap();
         let db = Database::open(&middle).unwrap();
         assert_eq!(responses(&db, ids[9]), [ids[10]]);
@@ -666,10 +745,10 @@ mod tests {
         let db = Database::open(&top.image).unwrap();
         let with = |count: u32| {
             let mut image = Image::new(&db, None).unwrap();
-            let (_, mut parent) = read_parent(&db, top.note_id).unwrap();
+            let mut parents = Parents::new(&db).unwrap();
+            let parent = parents.read(top.note_id).unwrap();
             (0..count).for_each(|n| parent.add_response(0x10_0002 + 4 * n));
-            let bytes = parent.write(&mut image).unwrap();
-            image.store_record(top.note_id, &bytes)?;
+            parents.finish(&mut image)?;
             image.finish()
         };
         let full = Database::open(&with(15_800).unwrap()).unwrap();

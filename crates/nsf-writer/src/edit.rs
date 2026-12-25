@@ -17,8 +17,8 @@ use crate::pages::HEADER_USED_BUCKETS;
 use crate::record::Record;
 use crate::richtext::{encode_rich_text, RichTextPart};
 use nsf_core::{
-    encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NoteClass, ResolvedNote, Result,
-    SuperblockCopy, SuperblockLayout, TimeEntry, Timedate, RRV_HEADER_LEN,
+    encode_lmbcs, try_decode_lmbcs, Database, Error, FieldKind, NameKind, NoteClass, ResolvedNote,
+    Result, SuperblockCopy, SuperblockLayout, TimeEntry, Timedate, RRV_HEADER_LEN,
 };
 
 const SUPPORTED_ODS: u32 = 55;
@@ -31,6 +31,8 @@ const TICKS_PER_DAY: u32 = 8_640_000;
 const MAX_SLOTS: usize = 0x7FF;
 /// Notes refuses to store longer values, counted with their type word.
 const MAX_VALUE: usize = 0x7FFF;
+/// The longest text outside of the record that was tested with Notes.
+const MAX_LONG_TEXT: usize = 64_968;
 
 /// The value of a field. An existing item keeps its type.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +41,8 @@ pub enum FieldValue<'a> {
     Text(&'a str),
     TextList(&'a [&'a str]),
     Number(f64),
+    /// The names of users and groups, with what they are for.
+    Names(NameKind, &'a [&'a str]),
     /// Notes cannot store an empty one.
     NumberList(&'a [f64]),
     /// A date, a time of day, a moment ([`Timedate::from_iso8601`]) or
@@ -58,6 +62,8 @@ pub enum FieldValue<'a> {
 
 /// A value as it is stored, without type words.
 pub(crate) struct Encoded {
+    /// Who the names in the value are; 0 if they are not known to be any.
+    pub(crate) flags: u16,
     pub(crate) kind: FieldKind,
     /// `None` for a value that may stay where it is.
     pub(crate) summary: Option<bool>,
@@ -218,8 +224,20 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded
         }
         FieldValue::Time(time) => (FieldKind::Time, encode_time(field, time)?.to_vec()),
         FieldValue::TimeList(entries) => (FieldKind::TimeRange, encode_time_list(field, entries)?),
+        FieldValue::Names(kind, names) => {
+            let value = match names {
+                [] => FieldValue::Text(""),
+                [name] => FieldValue::Text(name),
+                names => FieldValue::TextList(names),
+            };
+            return Ok(Encoded {
+                flags: kind.flags(),
+                ..encode_value(field, value)?
+            });
+        }
         FieldValue::RichText(parts) => {
             return Ok(Encoded {
+                flags: 0,
                 kind: FieldKind::RichText,
                 summary: Some(false),
                 values: encode_rich_text(field, parts)?,
@@ -228,10 +246,18 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded
         }
         FieldValue::Mime(message) => return encode_mime(field, message),
     };
-    if data.len() + 2 > MAX_VALUE {
-        return Err(refuse(field, "value is longer than Notes allows (32 KB)"));
+    let is_long = matches!(value, FieldValue::LongText(_));
+    if data.len() > MAX_LONG_TEXT || data.len() + 2 > MAX_VALUE && !is_long {
+        return Err(refuse(
+            field,
+            match is_long {
+                true => "text is longer than Notes allows (64 KB)",
+                false => "value is longer than Notes allows (32 KB)",
+            },
+        ));
     }
     Ok(Encoded {
+        flags: 0,
         kind,
         summary: matches!(value, FieldValue::LongText(_)).then_some(false),
         values: vec![data],
@@ -1236,7 +1262,7 @@ mod tests {
             (find("TextB").1 & 4, &find("TextB").2[..]),
             (0, &[0xE1][..])
         );
-        assert_eq!(find("Body").2, []);
+        assert!(find("Body").2.is_empty());
     }
 
     #[test]

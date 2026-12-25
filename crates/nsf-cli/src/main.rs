@@ -198,6 +198,16 @@ enum Command {
         /// Include design notes, special notes and likely deletion stubs.
         #[arg(long)]
         all_notes: bool,
+        /// Write only the values of the fields, to edit them and bring them back.
+        ///
+        /// The program `import_documents` of the writer reads this form.
+        #[arg(long, conflicts_with = "all_notes")]
+        plain: bool,
+        /// Only documents for which this formula is true.
+        #[arg(long, requires = "plain", value_name = "FORMULA")]
+        select: Option<String>,
+        #[command(flatten)]
+        reader: Reader,
     },
     /// Write documents as HTML pages, with an overview in index.html.
     ///
@@ -696,20 +706,34 @@ fn run(cli: Cli) -> Result<(), String> {
             path,
             output,
             all_notes,
+            plain,
+            select,
+            reader,
         } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let export = export::build_export(&db, &path, all_notes)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let (export, count) = if plain {
+                let settings = reader.settings()?;
+                let parse = |text: String| {
+                    let formula = nsf_core::Formula::parse(&text, &settings.locale);
+                    formula.map_err(|e| format!("the formula '{text}' is wrong: {e}"))
+                };
+                let select = select.map(parse).transpose()?;
+                let documents = export::build_plain(&db, select.as_ref(), &settings)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let count = documents.len() as u64;
+                (serde_json::Value::from(documents), count)
+            } else {
+                let export = export::build_export(&db, &path, all_notes)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let count = export["selected_notes"].as_u64().unwrap_or(0);
+                (export, count)
+            };
             let text = serde_json::to_string_pretty(&export).map_err(|e| e.to_string())?;
             if let Some(output) = output {
                 std::fs::write(&output, text + "\n")
                     .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
-                eprintln!(
-                    "exported {} document(s) to {}",
-                    export["selected_notes"].as_u64().unwrap_or(0),
-                    output.display()
-                );
+                eprintln!("exported {} document(s) to {}", count, output.display());
                 Ok(())
             } else {
                 print_json(&export)

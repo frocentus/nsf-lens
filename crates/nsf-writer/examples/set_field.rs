@@ -4,7 +4,8 @@
 //! With `by=` the document records that this user changed it, for example
 //! `by=CN=Jane Doe/O=Acme`.
 //! With `--add` the note gets a new field instead, whose name may be new as well.
-//! Types: `text`, `number`, `list`, `date`, `dates`, `longtext` (stored outside the
+//! Types: `text`, `number`, `list`, `numbers`, `date`, `dates`, `names`, `readers`,
+//! `authors`, `longtext` (stored outside the
 //! note record), `richtext` and `richtextfile` (rich text from a UTF-8 text file).
 //! Dates are written as `2024-07-15`, `14:30` or `2024-07-15T14:30:05+02:00`, ranges
 //! in `dates` with a `/` between start and end.
@@ -12,7 +13,7 @@
 
 use std::io::Write as _;
 
-use nsf_writer::{add_field, record_author, set_field, FieldValue, TimeEntry, Timedate};
+use nsf_writer::{add_field, record_author, set_field, FieldValue, NameKind, TimeEntry, Timedate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let note = u32::from_str_radix(note.trim_start_matches("0x"), 16)?;
     let list: Vec<&str> = values.iter().map(String::as_str).collect();
     let dates: Option<Vec<_>> = list.iter().map(|v| TimeEntry::from_iso8601(v)).collect();
+    let numbers: Result<Vec<f64>, _> = list.iter().map(|v| v.parse()).collect();
     let no_date = "expected a date such as 2024-07-15 or 2024-07-15T14:30:05+02:00";
     let file = match (kind.as_str(), &list[..]) {
         ("richtextfile", [path]) => std::fs::read_to_string(path)?,
@@ -45,6 +47,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("text", [v]) => FieldValue::Text(v),
         ("number", [v]) => FieldValue::Number(v.parse()?),
         ("list", _) => FieldValue::TextList(&list),
+        ("numbers", _) => FieldValue::NumberList(numbers.as_ref().map_err(|e| e.clone())?),
+        ("names", _) => FieldValue::Names(NameKind::Names, &list),
+        ("readers", _) => FieldValue::Names(NameKind::Readers, &list),
+        ("authors", _) => FieldValue::Names(NameKind::Authors, &list),
         ("date", [v]) => FieldValue::Time(Timedate::from_iso8601(v).ok_or(no_date)?),
         ("longtext", [v]) => FieldValue::LongText(v),
         ("richtext", [_]) => FieldValue::RichText(&runs),

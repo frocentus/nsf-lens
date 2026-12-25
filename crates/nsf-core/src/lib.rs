@@ -33,6 +33,8 @@ mod lmbcs_tables;
 mod lz1;
 mod mime;
 mod note;
+mod plain;
+pub use plain::PlainValue;
 mod reader;
 mod row_codes;
 mod rrv;
@@ -76,7 +78,7 @@ pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
 pub use html::{escape_html, picture_url, Reference, RichTextHtml, RICH_TEXT_CSS};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
-    ItemWalk, ItemWalkStop, NoteItem, Rfc822Value, UnreachedReason, ITEM_COMPRESSED,
+    ItemWalk, ItemWalkStop, NameKind, NoteItem, Rfc822Value, UnreachedReason, ITEM_COMPRESSED,
     ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 pub use lmbcs::{decode_lmbcs, encode_lmbcs, try_decode_lmbcs};

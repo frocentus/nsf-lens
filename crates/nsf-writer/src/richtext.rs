@@ -1254,7 +1254,8 @@ mod tests {
         let items = encode_rich_text("Body", &runs).unwrap();
         assert_eq!(items, [expected.concat()]);
         // An empty field has one item without contents.
-        assert_eq!(encode_rich_text("Body", &[]).unwrap(), [vec![]]);
+        let empty: [Vec<u8>; 1] = [vec![]];
+        assert_eq!(encode_rich_text("Body", &[]).unwrap(), empty);
         assert_eq!(
             encode_rich_text("Body", &["".into()]).unwrap(),
             [Vec::<u8>::new()]

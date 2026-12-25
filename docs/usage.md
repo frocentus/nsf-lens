@@ -167,6 +167,47 @@ Rich text is listed per field under the key `rich_text`. Its `links` have the `t
 | `notes` | `database` (replica ID), `view` and `document` (universal IDs); missing ones are `null` |
 | `unknown` | none; the target is computed or not in the note |
 
+### Export documents to edit them
+
+```powershell
+nsf-lens export database.nsf --plain --output documents.json
+nsf-lens export database.nsf --plain --select 'Form = "Customer"' --output customers.json
+```
+
+With `--plain`, the file has only the fields with their values, so that people and programs can change it:
+
+```json
+[
+  {
+    "@unid": "5742C79853F78E58C1258ED8005D0679",
+    "Form": "Customer",
+    "Name": "Miller",
+    "Revenue": 1200.5,
+    "Tags": ["new", "important"],
+    "Since": {"time": "2024-07-15"},
+    "Managers": {"readers": ["CN=Jane Doe/O=Acme", "[Admin]"]},
+    "Notes": {"rich_text": "First line\nSecond line"}
+  }
+]
+```
+
+[`import_documents`](#create-and-change-documents-from-json) brings the documents back, or into another database. All values:
+
+| JSON | Value |
+|---|---|
+| `"text"`, `["a", "b"]` | text, list of texts |
+| `42.5`, `[1, 2]` | number, list of numbers |
+| `{"time": "2024-07-15"}`, `{"time": "14:30"}`, `{"time": "2024-07-15T14:30:00+02:00"}` | date, time of day, moment |
+| `{"time": "2024-08-01/2024-08-14"}` | range; an array of such objects is a list |
+| `{"names": "..."}`, `{"readers": [...]}`, `{"authors": [...]}` | users and groups: names, who may read, who may change the document |
+| `{"rich_text": "..."}` | the text of rich text; with `"incomplete": true` if the field also has pictures, tables, links or the like |
+| `{"long_text": "..."}` | text that does not count towards the document size |
+
+- `@unid` is the universal ID, `@response_to` the one of the document that this is a response to.
+- `@files` names the attached files and `@omitted` the fields that have no such form, for example MIME contents and encrypted
+  fields. Fields of Notes itself, with `$`, are left out.
+- A list with one entry is written as a single value. To Notes, both are the same.
+
 ### Write HTML pages
 
 ```powershell
@@ -666,6 +707,27 @@ also in those that are not selected. The program refuses such a formula, and one
 value is an error such as `1 / 0`, if rich text would be copied to another field, or if a field is encrypted, signed or a
 MIME message. The library function is `update_documents`.
 
+### Create and change documents from JSON
+
+```powershell
+cargo run --release -p nsf-writer --example import_documents -- "by=CN=Jane Doe/O=Acme" source.nsf new.nsf documents.json
+```
+
+The file has the form of [`export --plain`](#export-documents-to-edit-them):
+
+- A document with `@unid` is changed. Fields that are not in the file stay as they are, `null` removes one. Documents that
+  have all the values already do not count as changed.
+- A document without `@unid` is new. `@id` gives it any name, so that others in the file can be responses to it:
+  `[{"@id": "a", "Form": "Topic"}, {"@response_to": "a", "Form": "Response"}]`.
+- With `new=add`, a document whose `@unid` the database does not have is created with this ID. This moves documents to another
+  database and keeps their hierarchy. The program lists what is not in the file, such as attachments. The times of the
+  documents start anew, except for the time of creation.
+- A field with readers, authors or names stays one if it gets a plain text.
+- Changed rich text replaces the whole field and has no formats. The program refuses that if the field has more than text.
+- If one document cannot be stored, no file is written.
+
+The library functions are `documents_from_json` and `import_documents`.
+
 ### Record who changed a document
 
 ```powershell
@@ -701,6 +763,8 @@ Field names that the database does not have yet are created. A typing error ther
 | `text` | text | `"Miller"` |
 | `number` | number with a decimal point | `42.5` |
 | `list` | text list | `"new\|important"` |
+| `numbers` | list of numbers | `"1\|2.5"` |
+| `names`, `readers`, `authors` | users and groups: their names, who may read, who may change the document | `"CN=Jane Doe/O=Acme\|[Admin]"` |
 | `date` | a date, a time or a moment | `2024-07-15`, `14:30`, `2024-07-15T14:30:00+02:00` |
 | `dates` | list of dates, ranges with `/` | `"2024-08-01/2024-08-14\|2024-12-24"` |
 | `richtext` | rich text from the command line | `"Agreed."` |
@@ -882,7 +946,8 @@ The writer refuses with an error message what it cannot handle safely.
 
 | Item | Maximum |
 |---|---|
-| Field (`text`, `list`, `longtext`) | 32 KB |
+| Field (`text`, `list` and others) | 32 KB |
+| Field (`longtext`) | just under 64 KB |
 | Document without rich text, `longtext` and attachments | just under 64 KB |
 | Rich text field | about 7 MB |
 | Files per document | 256, each below 2 GB (tested up to 20 MB) |

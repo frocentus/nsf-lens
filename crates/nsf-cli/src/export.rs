@@ -1,7 +1,10 @@
 use std::path::Path;
 
-use nsf_core::{Database, FieldKind, NoteItem, Rfc822Value, TimeEntry, Timedate};
-use serde_json::{json, Value};
+use nsf_core::{
+    Database, FieldKind, Formula, NameKind, NoteItem, PlainValue, Rfc822Value, Settings, TimeEntry,
+    Timedate,
+};
+use serde_json::{json, Map, Value};
 
 fn time_value(t: Timedate) -> Value {
     json!({
@@ -43,6 +46,99 @@ pub fn export_value(item: &NoteItem<'_>, declared_kind: FieldKind) -> Value {
         // are kept as a marker in the field list but not losslessly exported yet.
         _ => Value::Null,
     }
+}
+
+/// The documents with plain values, as `import_documents` of the writer reads
+/// them, or only those for which a formula is true.
+pub fn build_plain(
+    db: &Database,
+    select: Option<&Formula>,
+    settings: &Settings,
+) -> Result<Vec<Value>, String> {
+    let notes = match select {
+        Some(formula) => db.search(formula, settings).map_err(|e| e.to_string())?,
+        None => {
+            let mut notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
+            notes.retain(|n| {
+                let is_live = !n.in_trash && !n.header.is_likely_deletion_stub();
+                n.header.note_class.is_document() && is_live
+            });
+            notes
+        }
+    };
+    Ok(notes
+        .iter()
+        .map(|note| {
+            let mut out = Map::new();
+            out.insert("@unid".into(), json!(note.header.unid_hex()));
+            if let Some(parent) = db.parent_unid(note) {
+                out.insert("@response_to".into(), json!(parent));
+            }
+            let mut omitted: Vec<String> = Vec::new();
+            for (name, value) in db.plain_fields(note) {
+                match plain_value(value) {
+                    Some(value) => {
+                        out.insert(name, value);
+                    }
+                    None => omitted.push(name),
+                }
+            }
+            let files = db.file_objects(note);
+            if !omitted.is_empty() {
+                out.insert("@omitted".into(), json!(omitted));
+            }
+            if !files.is_empty() {
+                let files: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+                out.insert("@files".into(), json!(files));
+            }
+            Value::Object(out)
+        })
+        .collect())
+}
+
+fn plain_value(value: PlainValue) -> Option<Value> {
+    let time = |entry: &TimeEntry| {
+        let text = |t: Timedate| t.iso8601().unwrap_or_default();
+        json!({"time": match *entry {
+            TimeEntry::One(t) => text(t),
+            TimeEntry::Range(start, end) => format!("{}/{}", text(start), text(end)),
+        }})
+    };
+    let number = |n: &f64| match *n {
+        // Without a decimal point, as people write it.
+        n if n.fract() == 0.0 && n.abs() < 1e15 => json!(n as i64),
+        n => json!(n),
+    };
+    fn one_or_all<T>(list: &[T], value: impl Fn(&T) -> Value) -> Value {
+        match list {
+            [one] => value(one),
+            list => list.iter().map(value).collect(),
+        }
+    }
+    Some(match value {
+        PlainValue::Value(nsf_core::Value::Text(list)) if list.is_empty() => json!(""),
+        PlainValue::Value(nsf_core::Value::Text(list)) => one_or_all(&list, |t| json!(t)),
+        PlainValue::Value(nsf_core::Value::Number(list)) => one_or_all(&list, number),
+        PlainValue::Value(nsf_core::Value::Time(list)) => one_or_all(&list, time),
+        PlainValue::Names(kind, list) => {
+            let key = match kind {
+                NameKind::Names => "names",
+                NameKind::Readers => "readers",
+                NameKind::Authors => "authors",
+            };
+            let list = match list.is_empty() {
+                true => json!(""),
+                false => one_or_all(&list, |t| json!(t)),
+            };
+            json!({ key: list })
+        }
+        PlainValue::LongText(text) => json!({ "long_text": text }),
+        PlainValue::RichText { text, is_complete } => match is_complete {
+            true => json!({ "rich_text": text }),
+            false => json!({ "rich_text": text, "incomplete": true }),
+        },
+        PlainValue::Value(_) | PlainValue::Other => return None,
+    })
 }
 
 /// Build the versioned export document used by the reimport through the Notes API and the
@@ -125,4 +221,52 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
         "unresolved_rrv_entries": en.unresolved,
         "documents": documents,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsf_core::Locale;
+    use nsf_writer::{create_database, documents_from_json, import_documents, ImportState};
+
+    #[test]
+    fn plain_documents_can_be_read_again() {
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let json = r#"[
+            {"@id": "a", "Text": "ä\nb", "Texts": ["a", "b"], "Empty": "", "Number": 0.1,
+             "Card": 4485788306368958.5, "Numbers": [1, -2.5], "Day": {"time": "2026-01-02"},
+             "Times": [{"time": "10:30:00.00"}, {"time": "11:00:00.00/12:00:00.00"}],
+             "Who": {"readers": ["x", "y"]}, "Rich": {"rich_text": "a\nb"},
+             "Long": {"long_text": "c"}},
+            {"@response_to": "a", "Form": "B"}
+        ]"#;
+        let empty = create_database("Test", now).unwrap();
+        let import = |image: &[u8], json: &str| {
+            let db = Database::open(image).unwrap();
+            let documents = documents_from_json(json).unwrap();
+            import_documents(&db, &documents, None, false, now).unwrap()
+        };
+        let new = import(&empty, json);
+        let db = Database::open(&new.bytes).unwrap();
+        let settings = Settings {
+            locale: Locale::us(),
+            now,
+            user_name: String::new(),
+        };
+        let plain = Value::from(build_plain(&db, None, &settings).unwrap());
+        let mut expected: Value = serde_json::from_str(json).unwrap();
+        for (n, document) in new.documents.iter().enumerate() {
+            let map = expected[n].as_object_mut().unwrap();
+            map.remove("@id");
+            map.insert("@unid".into(), json!(document.universal_id));
+        }
+        expected[1]["@response_to"] = json!(new.documents[0].universal_id);
+        assert_eq!(plain, expected);
+        let again = import(&new.bytes, &plain.to_string());
+        let mut states = again.documents.iter().map(|d| d.state);
+        assert!(states.all(|s| s == ImportState::Same));
+
+        let select = Formula::parse("Number > 0", &settings.locale).unwrap();
+        assert_eq!(build_plain(&db, Some(&select), &settings).unwrap().len(), 1);
+    }
 }

@@ -99,6 +99,7 @@ pub fn attach_file(
             record.append_rich_text(field, &reference)?;
         } else {
             let value = Encoded {
+                flags: 0,
                 kind: FieldKind::RichText,
                 summary: Some(false),
                 values: vec![reference],
@@ -533,6 +534,7 @@ mod tests {
             let mut copy = Image::new(&db, None).unwrap();
             let mut record = Record::read(&db, &note(&db, id), FILE).unwrap();
             let value = Encoded {
+                flags: 0,
                 kind: FieldKind::RichText,
                 summary: Some(false),
                 values: parts.iter().map(|p| p.to_vec()).collect(),
@@ -688,6 +690,7 @@ mod tests {
         let kind = FieldKind::MimePart;
         let (number, same) = image.name_numbers(&[("Body", kind)]).unwrap()[0];
         let value = Encoded {
+            flags: 0,
             kind,
             summary: Some(false),
             values: parts.iter().map(part).collect(),
