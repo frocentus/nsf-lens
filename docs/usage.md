@@ -391,6 +391,8 @@ This signs forms, views, agents, script libraries and all other design elements 
 no signature, and those that were changed after they were signed. The program needs Windows and an installed Notes client,
 which signs through its C API (`NSFNoteSign`) with the ID that it uses at the moment.
 
+- The client does not run an agent without a signature ("Document is not signed."). For LotusScript in a form without one, it
+  shows a security alert if the script does something that needs a permission.
 - If the ID has a password, Notes asks for it. The program does not take a password. Notes does not ask if a Notes client is
   running and shares its session with other programs (an option of the user security in the client).
 - The program lists the elements first and asks. A signature lets the code run with the rights of the user, so only sign what

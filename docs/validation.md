@@ -457,7 +457,7 @@ The client checks more than the programming interface. A person looked at these 
 | seven imported mails in a copy of the mail template: text, HTML, pictures, files, a forwarded message, twelve recipients, an old character set | everything is correct: the mails, and sender, subject, date and paper clip in the view |
 | an XPage, a custom control and a Java file with edited sources and newly compiled classes | the page shows all three changes; Notes asks first whether code without a signature may run |
 | edited sources of an XPage, a custom control and a Java file with the old classes | the page looks as before, also after the database was open in Designer without "Build Automatically": Designer shows the edited XPage and leaves the classes as they are. After a build in Designer and a restart of the client, all three changes appear |
-| a form with a LotusScript button that reads a setting of Notes, without a signature and signed by `sign_design` | without a signature, Notes shows a security alert with "-No Signature-"; the signed button runs without an alert |
+| a form with a LotusScript button and a formula button that read a setting of Notes, and an agent that does the same, without signatures and signed by `sign_design` | without a signature, Notes shows a security alert with "-No Signature-" for the LotusScript button, and does not run the agent ("Document is not signed."); the signed button and the signed agent run. The formula button runs in both cases |
 
 ## Robustness
 
