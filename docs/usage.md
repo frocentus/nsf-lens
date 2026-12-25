@@ -382,19 +382,28 @@ cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf d
 ### Sign design elements
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign-design.ps1 -Source new.nsf -Output signed.nsf
+cargo run --release -p nsf-writer --example sign_design -- new.nsf signed.nsf "notes=C:\Program Files\HCL\Notes"
+# Only some elements, by name or alias:
+cargo run --release -p nsf-writer --example sign_design -- new.nsf signed.nsf "notes=C:\Program Files\HCL\Notes" Customer
 ```
 
-Notes signs the elements that have no signature, with the ID that it uses at the moment, in a new copy of the database. This
-works for images, style sheets, themes, other files, XPages, custom controls and Java files. For others, use Designer.
+This signs forms, views, agents, script libraries and all other design elements in a new copy of the database: those that have
+no signature, and those that were changed after they were signed. The program needs Windows and an installed Notes client,
+which signs through its C API (`NSFNoteSign`) with the ID that it uses at the moment.
 
-- If the ID has a password, Notes asks for it in its own window. The script does not take a password. Notes does not ask if a
-  Notes client is running and shares its session with other programs (an option of the user security in the client).
-- The script lists the elements first and asks. A signature lets the code run with the rights of the user, so only sign what
-  you know. `-Yes` skips the question, `-All` also renews the signatures that are there.
+- If the ID has a password, Notes asks for it. The program does not take a password. Notes does not ask if a Notes client is
+  running and shares its session with other programs (an option of the user security in the client).
+- The program lists the elements first and asks. A signature lets the code run with the rights of the user, so only sign what
+  you know. `ask=no` skips the question.
+- `elements=all` also renews the signatures that are valid, and those that Notes cannot check because it does not know the
+  certifier. The same goes for elements that are given by name.
+- Buttons and other hotspots can have a signature of their own in addition. It stays as it is.
+- The access control list and the design collection are not signed.
 - If Notes does not find each new signature valid afterwards, the copy is deleted.
-- The script needs a Windows PowerShell with as many bits as Notes; for a Notes with 32 bits, it is the one in
-  `C:\Windows\SysWOW64\WindowsPowerShell\v1.0`.
+- `ini=` names the `notes.ini` if it is not in the program folder of Notes, as in an installation for several users.
+- The program must have as many bits as Notes. For a Notes with 32 bits, build it with `--target i686-pc-windows-msvc`.
+- If Notes does not start with the error `0x0110`, the program may not write to the folders that Notes needs. This happens
+  if the folder of the repository has a low integrity level in Windows. Build to a folder without it, with `--target-dir`.
 
 ### Set the access control list and the icon
 
