@@ -406,6 +406,20 @@ for each area either a frameset or a frame. All offsets are behind signature and
   (0 for the same database; with the flag, `0x0E00` mail file, `0x0E01` address book, `0x0E02` subscriptions) and the name,
   or replica ID and the universal IDs of view and document.
 
+**Outlines** have their entries in one or more items `$SiteMapList` without a type. The first has a header: byte 1, version
+(0 to 6), at 4 `u16` number of items, at 6 of entries, at 8 `u16` 72, the size of an entry without its parts; from 74 on a
+`u16` for each item with the number of its entries. Further items can be empty. An entry has 72 bytes, then its parts:
+
+- `u16` 72, `u16` length of all parts, `u32` flags at 4 (2 hidden in Notes, 4 private, `0x10` hidden on the web, `0x200` keeps
+  the focus, `0x400` without image), `u32` number at 8, `u16` level at 14.
+- The `u16` lengths of the parts are at 16 label, 18 popup, 20 contents, 22 document of a bookmark, 24 image, 28 target
+  frame, 32 hide formula, 36 alias, 56 and 58 toolbar. The parts are in the order 16, 20, 24, 28, 32, 36, 56, 58, 18, 22.
+- `i16` kind at 38: 0 none, 1 address, 2 IDs, 3 name, 5 action, -3 other folders, -4 other views, less than that something of
+  Notes itself. `u16` kind of the element at 40.
+- A part begins with its type: `0x0500` text up to a zero byte, `0x0600` formula, 1 a record `F6 FF` as in framesets. An
+  action has the kind 5 there, and its formula at 22. Behind the formula for a name can be one for the kind of the element;
+  the length counts both.
+
 **LotusScript** is text in `$ScriptLib`, `$DBScript`, `$Script` (globals of a form), `$$FormScript`, `$$` with the name of a
 field, `$ViewGlobalScript` and `$ViewScript`. Long scripts are spread over several items. A line such as
 `'++LotusScript Development Environment:2:5:(Options):0:74` begins each part: kind (1 function, 2 sub, 3 property get, 4 property

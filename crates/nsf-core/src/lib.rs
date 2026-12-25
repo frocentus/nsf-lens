@@ -35,6 +35,8 @@ mod lmbcs_tables;
 mod lz1;
 mod mime;
 mod note;
+mod outline;
+pub use outline::{OutlineContents, OutlineEntry};
 mod plain;
 pub use plain::PlainValue;
 mod profile;

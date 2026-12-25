@@ -80,6 +80,9 @@ The databases are not part of the repository. This page only contains counts.
   notation of dates and decimal numbers and a semicolon at the end were ignored.
 - Agents with each kind of start, documents and simple action, and two JavaScript libraries, one of 250 KB, were created by Notes
   for the comparison.
+- 5,419 entries of 88 outlines agree with DXL, and so do their 867 formulas. 18 of them open something of Notes itself, for
+  which DXL has a page "Other". Replaced by others, all the formulas were read by Notes as expected; put back, the outlines
+  were the same as before, except for one formula that Notes had compiled in a different way.
 - The arrangement of 367 framesets with 1,397 frames agrees with DXL. DXL leaves out margins and a spacing of 1 pixel, and the
   borders of framesets inside of others.
 - The path of each of the 81 compiled classes in four databases agrees with the name in the class itself, and all XPages,

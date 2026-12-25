@@ -101,6 +101,27 @@ impl ElementLink {
     }
 }
 
+/// The formulas for the name and for the kind of the element, in the body of the
+/// record with a link.
+pub(crate) fn link_formulas(body: &[u8]) -> [Option<&[u8]>; 2] {
+    if body.len() < LINK_HEADER || u32_at(body, 0) & LINK_FORMULA == 0 {
+        return [None; 2];
+    }
+    let hints = usize::from(u16_at(body, 10)) + usize::from(u16_at(body, 12));
+    // Names have the ID of the database in front, addresses and actions do not.
+    let id = if u16_at(body, 4) == 3 { 8 } else { 0 };
+    let start = LINK_HEADER + hints + id;
+    let formulas = body.get(start..start + usize::from(u16_at(body, 8)));
+    let formulas = formulas.filter(|f| f.len() > 2).unwrap_or_default();
+    if formulas.is_empty() {
+        return [None; 2];
+    }
+    // Each formula begins with its length.
+    let first = usize::from(u16_at(formulas, 0)).clamp(2, formulas.len());
+    let (name, kind) = formulas.split_at(first);
+    [Some(name), Some(kind).filter(|k| k.len() > 2)]
+}
+
 /// The height of a row or the width of a column in a frameset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameSize {

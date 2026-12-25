@@ -307,6 +307,7 @@ XPages and Java files can be [written back](#write-edited-design-files).
 | `forms`, `subforms`, `pages`, `shared-fields`, `shared-actions` | a `.txt` file each: text, fields, formulas and scripts |
 | `views`, `folders`, `shared-columns` | a `.txt` file each: selection, columns, actions and scripts |
 | `framesets` | a `.txt` file each: the arrangement of the frames and their formulas |
+| `outlines` | a `.txt` file each: the entries and their formulas |
 | `agents` | `.lss` (LotusScript), `.formula`, or `.txt` for simple actions; the files of a Java agent |
 | `script-libraries`, `database-script` | `.lss`, `.js` or `.jss` (JavaScript for the server); the files of a Java library |
 | `xpages`, `custom-controls` | `.xsp`, for custom controls also `.xsp-config` with their properties |
@@ -334,7 +335,16 @@ XPages and Java files can be [written back](#write-edited-design-files).
           frame NotesView, view "Announcements"
           frame NotesPreview, caption and arrows centered at the top, opens to 40%
   ```
-- Outlines are listed, but not their entries. The fonts of the captions of frames are not written. Layout, fonts and the properties of forms and views are not written.
+- The entries of outlines are listed with their level, contents, target frame and image, and where they are hidden:
+
+  ```text
+  entry 1 "Projects", view "Projects", opens in NotesView
+      entry 2 "By Date", alias "date", view "ByDate", opens in NotesView, without image, hidden on the web
+  entry 3 "Help", action
+  ```
+
+  `special kind` stands for what belongs to Notes itself, such as the buttons of toolbars and the list of visited pages.
+- The fonts of the captions of frames, the layout, the fonts, and the properties of forms and views are not written.
 - If something cannot be read, the command says so for each element and ends with an error. The rest is written.
 
 In the library, the function is `Database::design_source`.
@@ -459,7 +469,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
-- In the text files of forms, subforms, pages, framesets, views, folders, shared fields, shared actions and shared columns, the
+- In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited.
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.

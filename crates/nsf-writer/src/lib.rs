@@ -28,6 +28,7 @@ mod mime;
 mod names;
 mod new;
 mod new_design;
+mod outline;
 mod pages;
 mod record;
 mod richtext;

@@ -3,9 +3,12 @@
 use crate::cd::{image_ext, walk_cd, CdRecord};
 use crate::database::{Database, ResolvedNote};
 use crate::formula::Formula;
-use crate::frames::{caption_data, frame_name, read_frames, FrameRecord, FrameSet, FRAMESET};
+use crate::frames::{
+    caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAMESET,
+};
 use crate::item::{FieldKind, NoteItem};
 use crate::lmbcs::decode_lmbcs;
+use crate::outline::{read_outline, OutlineEntry};
 use crate::reader::{u16_at, u32_at};
 use crate::{Locale, NoteClass};
 
@@ -180,6 +183,8 @@ pub struct DesignSource {
     pub agent: Option<AgentSettings>,
     /// The arrangement of a frameset.
     pub frames: Option<FrameSet>,
+    /// The entries of an outline.
+    pub entries: Vec<OutlineEntry>,
     /// The contents of an image, a style sheet or another file. A custom control
     /// also has a file with its properties.
     pub files: Vec<(String, Vec<u8>)>,
@@ -224,6 +229,7 @@ impl Database {
             text: String::new(),
             agent: None,
             frames: None,
+            entries: Vec::new(),
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),
@@ -243,6 +249,7 @@ impl Database {
         match kind {
             DesignKind::Agent => out.read_agent(&items),
             DesignKind::Image => out.read_image(&items),
+            DesignKind::Outline => out.read_entries(&items),
             _ => out.read_file(&items),
         }
         let mut reader = Contents::new(&mut out);
@@ -529,6 +536,20 @@ impl DesignSource {
         match source(data) {
             Ok(source) => self.stored(place, event, CodeLanguage::Formula, source, data),
             Err(e) => self.problem(place, &format!("{event}: {e}")),
+        }
+    }
+
+    fn read_entries(&mut self, items: &Items<'_>) {
+        let values: Vec<_> = items.named("$SiteMapList").map(|i| i.2.data()).collect();
+        let Some((entries, formulas)) = read_outline(&values) else {
+            self.problems.push("the entries are not readable".into());
+            return;
+        };
+        self.entries = entries;
+        for formula in formulas {
+            let label = &self.entries[formula.entry].label;
+            let place = format!("entry {} {label}", formula.entry + 1);
+            self.formula(place.trim_end(), formula.event, formula.data);
         }
     }
 
@@ -1076,13 +1097,12 @@ impl<'a, 'd> Contents<'a, 'd> {
         if let Some(FrameRecord::Frame(_, contents @ None)) = self.frames.last_mut() {
             *contents = Some(body);
         }
-        if u16_at(body, 0) & 1 == 0 {
-            return;
-        }
-        let at = if u16_at(body, 4) == 1 { 22 } else { 30 };
-        let formula = body.get(at..at + usize::from(u16_at(body, 8)));
-        if let Some(formula) = formula.filter(|f| !f.is_empty()) {
+        let [name, kind] = link_formulas(body);
+        if let Some(formula) = name {
             self.formula("name of a resource", formula);
+        }
+        if let Some(formula) = kind {
+            self.formula("kind of a resource", formula);
         }
     }
 
@@ -1270,6 +1290,7 @@ mod tests {
             text: String::new(),
             agent: None,
             frames: None,
+            entries: Vec::new(),
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),

@@ -53,11 +53,12 @@ const FOLDERS: [&str; 7] = [
     "java",
 ];
 /// Those that are a text with several formulas and scripts.
-const TEXTS: [&str; 9] = [
+const TEXTS: [&str; 10] = [
     "forms",
     "subforms",
     "pages",
     "framesets",
+    "outlines",
     "shared-fields",
     "shared-actions",
     "views",

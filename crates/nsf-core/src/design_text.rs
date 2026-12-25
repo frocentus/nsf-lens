@@ -2,6 +2,7 @@
 
 use crate::design::{CodeLanguage, DesignCode, DesignSource};
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
+use crate::outline::{OutlineContents, OutlineEntry};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{Formula, Locale, Result};
 
@@ -200,6 +201,47 @@ fn frame_text(frame: &Frame) -> String {
     parts.join(", ")
 }
 
+/// An entry of an outline in a line, further to the right for each level.
+fn entry_text(number: usize, entry: &OutlineEntry) -> String {
+    let text = |text: &str| format!("\"{}\"", one_line(&printable(text)));
+    let mut parts = vec![match entry.label.as_str() {
+        "" => format!("entry {number}"),
+        label => format!("entry {number} {}", text(label)),
+    }];
+    if !entry.alias.is_empty() && entry.alias != entry.label {
+        parts.push(format!("alias {}", text(&entry.alias)));
+    }
+    if !entry.popup.is_empty() && entry.popup != entry.label {
+        parts.push(format!("popup {}", text(&entry.popup)));
+    }
+    parts.push(match &entry.contents {
+        OutlineContents::None => "no contents".into(),
+        OutlineContents::Action => "action".into(),
+        OutlineContents::Link(link) => link_text(link),
+        OutlineContents::OtherViews => "all other views".into(),
+        OutlineContents::OtherFolders => "all other folders".into(),
+        OutlineContents::OtherPrivateViews => "all other private views".into(),
+        OutlineContents::OtherPrivateFolders => "all other private folders".into(),
+        OutlineContents::Special(kind) => format!("special kind {kind}"),
+    });
+    if !entry.target.is_empty() {
+        let target = one_line(&printable(&entry.target));
+        parts.push(format!("opens in {target}"));
+    }
+    parts.extend(entry.image.as_ref().map(link_text));
+    let mut add = |is_set: bool, text: &str| {
+        if is_set {
+            parts.push(text.to_owned());
+        }
+    };
+    add(!entry.shows_image, "without image");
+    add(entry.keeps_focus, "keeps the focus");
+    add(entry.hidden_in_notes, "hidden in Notes");
+    add(entry.hidden_on_web, "hidden on the web");
+    let indent = "    ".repeat(entry.level.min(32).into());
+    format!("{indent}{}", parts.join(", "))
+}
+
 /// Such as `form "Memo" in the mail file`.
 fn link_text(link: &ElementLink) -> String {
     let mut text = match (link.is_formula, link.name.as_str()) {
@@ -263,6 +305,11 @@ fn text(element: &DesignSource, columns: Option<&str>) -> String {
     }
     if let Some(frames) = &element.frames {
         section("frames", &frames.text());
+    }
+    if !element.entries.is_empty() {
+        let lines = element.entries.iter().enumerate();
+        let lines = lines.map(|(i, entry)| entry_text(i + 1, entry));
+        section("entries", &lines.collect::<Vec<_>>().join("\n"));
     }
     if !element.text.is_empty() {
         section("text", &element.text);

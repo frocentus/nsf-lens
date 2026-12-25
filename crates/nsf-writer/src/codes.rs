@@ -11,6 +11,7 @@ use nsf_core::{
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
 use crate::lotusscript::designer_source;
+use crate::outline::replace_formula;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::scripts::{encode_lotusscript, script_parts};
@@ -55,6 +56,8 @@ const MAX_VALUE: usize = 64_000;
 /// The actions of an element, and the same for older clients.
 const ACTIONS: &str = "$V5ACTIONS";
 const OLD_ACTIONS: &str = "$ACTIONS";
+/// The entries of an outline.
+const ENTRIES: &str = "$SiteMapList";
 
 /// Compares the text of a design element, as [`DesignSource::text`] returns it,
 /// with an edited one. Returns the numbers of the codes that were edited, with
@@ -309,6 +312,11 @@ fn new_items(
                 _ => Vec::new(),
             },
             (FieldKind::RichText, _) => rich_text(&source.title, item.data(), &changes)?,
+            _ if name(item).as_deref() == Some(ENTRIES) => {
+                let is_entries = |i: &NoteItem<'_>| name(i).as_deref() == Some(ENTRIES);
+                let is_first = items.iter().position(is_entries) == Some(index);
+                outline_item(&source.title, item.data(), is_first, &changes)?
+            }
             _ => Vec::new(),
         };
         if parts.is_empty() {
@@ -319,6 +327,28 @@ fn new_items(
         out.push((index, parts));
     }
     Ok(out)
+}
+
+/// The entries of an outline with other formulas.
+fn outline_item(
+    title: &str,
+    data: &[u8],
+    is_first: bool,
+    changes: &[Change<'_>],
+) -> Result<Vec<Vec<u8>>> {
+    let mut out = data.to_vec();
+    for change in changes.iter().rev() {
+        let heading = change.code.heading();
+        let New::Formula(formula) = &change.data else {
+            return Ok(Vec::new());
+        };
+        replace_formula(&mut out, is_first, change.start, change.len, formula)
+            .ok_or_else(|| refuse(title, format!("{heading}: is stored in an unknown way")))?;
+    }
+    if out.len() > MAX_VALUE.max(data.len()) {
+        return Err(refuse(title, "the entries need too much space"));
+    }
+    Ok(vec![out])
 }
 
 fn offset(data: &[u8], record: &CdRecord<'_>) -> usize {
@@ -499,7 +529,10 @@ fn size_field(
         HTML_ATTRIBUTES => 16,
         LINK => HOTSPOT_SIZE,
         s if HOTSPOTS.contains(&s) && at == HOTSPOT_DATA => HOTSPOT_SIZE,
-        s if RESOURCES.contains(&s) => 8,
+        // The size counts the formulas for the name and for the kind.
+        s if RESOURCES.contains(&s) => {
+            return Some(Some((8, u16_of(body, 8).checked_sub(change.len)?)));
+        }
         TARGET_FRAME => 0,
         EMBEDDED_VIEW => 8,
         FRAME => at.checked_sub(2)?,

@@ -119,7 +119,6 @@ pub fn directory(kind: DesignKind) -> &'static str {
 /// What this version never writes.
 fn missing(kind: DesignKind, no_files: bool) -> Option<&'static str> {
     match kind {
-        DesignKind::Outline => Some("entries"),
         DesignKind::Agent | DesignKind::ScriptLibrary | DesignKind::DatabaseScript if no_files => {
             Some("source, which is empty or was removed")
         }
@@ -191,6 +190,7 @@ pub fn element_files(
                 DesignKind::Form | DesignKind::Subform | DesignKind::Page | DesignKind::Help
             );
             let has_text = element.frames.is_some()
+                || !element.entries.is_empty()
                 || !codes.is_empty()
                 || !element.fields.is_empty()
                 || is_text;
