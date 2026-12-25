@@ -18,6 +18,9 @@ The weights of characters in `crates/nsf-core/src/formula/unicode.txt` are deriv
 Element Table of Unicode 13 and were changed where HCL Notes sorts in another way.
 Copyright © 2020 Unicode, Inc. Licensed under the Unicode License V3, which is included in `LICENSE-UNICODE`.
 
+The program `crates/nsf-writer/examples/write_design/XPagesBuild.java` calls the XPages runtime in the same way as
+`DynamicXPageBean` of OpenNTF XPages Bazaar, <https://github.com/OpenNTF/XPages-Bazaar>, Apache License 2.0.
+
 The following was read as an additional format reference:
 
 - libyal/libnsfdb, commit `3072176db8aacd2535299f86e7b96bf6453b3d6b`,

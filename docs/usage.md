@@ -187,8 +187,8 @@ nsf-lens design database.nsf design --classes
 ```
 
 This writes all design elements to a folder, which must be new or empty. It is meant for searching, for comparing two
-databases or versions, for Git and for analysis by other programs. Images, style sheets, themes and other files can be
-[written back](#write-edited-design-files).
+databases or versions, for Git and for analysis by other programs. Images, style sheets, themes, other files,
+XPages and Java files can be [written back](#write-edited-design-files).
 
 | Folder | Contents |
 |---|---|
@@ -330,29 +330,71 @@ cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf 
 
 ```powershell
 nsf-lens design source.nsf design
-# Edit files in design\images, design\style-sheets, design\themes or design\files, then:
+# Edit files in design\images, style-sheets, themes, files, xpages, custom-controls or java, then:
 cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design
 ```
 
 The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
 
-- Only images, style sheets, themes and other files can be written. XPages, custom controls and Java files are refused,
-  because their compiled classes would no longer fit. Forms, views, agents and script libraries cannot be written yet.
+- Images, style sheets, themes, other files, XPages, custom controls and Java files can be written. Forms, views, agents
+  and script libraries cannot be written yet.
+- XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
+  their compiled classes.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
   database after the export. Files that are named, such as `style-sheets/main.css` after the folder, are written anyway,
   and only these.
 - New files are listed, but not added. If a file is missing, its element stays.
-- The signature of a changed element is removed. If a server only accepts signed elements, sign the design again.
-- With `by="CN=Jane Doe/O=Acme"` in front of the names, this user is recorded [as in documents](#record-who-changed-a-document).
+- The signature of a changed element is removed. If it is needed,
+  [sign the element again](#sign-design-elements).
+- With `by="CN=Jane Doe/O=Acme"`, this user is recorded [as in documents](#record-who-changed-a-document).
 - A picture has to be a GIF, JPEG or PNG file. For images with several states, Designer can store the states one by one
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the function is `replace_design_files`. `replace_compiled_source` writes XPages, custom controls and Java
-files; it needs the edited source together with the classes compiled from it.
+In the library, the functions are `replace_design_files` and `replace_compiled_source`.
 
-With Designer, the old classes can be written along with the edited source, as `Project > Clean...` and a build in Designer
-replace them and sign the elements. The Notes client keeps classes in memory: restart it to see the new ones.
+#### XPages, custom controls and Java
+
+The client and the server run the compiled classes, not the source. There are two ways to renew them:
+
+```powershell
+# Write only the source and build it in Designer:
+cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design classes=keep
+# Build it here, with the files of an installed Notes client:
+cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design "build=C:\Program Files\HCL\Notes"
+```
+
+- With `classes=keep`, the application stays as it was until Designer builds it: select the application in
+  `Project > Clean...` and start a build. Designer signs the elements that it builds.
+- With `build=`, Designer is not necessary, but a Notes client with its Java compiler and the XPages libraries is. It is only
+  read, and Notes does not have to run. This was tested with Notes 14.5.1 on Windows.
+- An error in the build is shown with file and line, and nothing is written. For XPages, the line is only known if the file
+  is no correct XML.
+- Elements whose classes change with an edited one are written too, for example XPages after a change of the properties of a
+  custom control. The archives (`WEB-INF/lib/*.jar`) and the compiler settings of the database are used.
+- The build looks for the libraries of `xsp.library.depends` among the plugins of the client. With `plugins=<folder>`, which
+  can be given several times, it also looks in another folder.
+- An element that could not be compiled before the edits either does not prevent the others from being written.
+- If a file is named after the folder, such as `java/org/example/Demo.java`, its classes are built even if it was not edited.
+- As in Designer, code of the application can run during the build. Only build applications that you trust.
+- The Notes client keeps classes in memory: restart it to see the new ones.
+
+### Sign design elements
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign-design.ps1 -Source new.nsf -Output signed.nsf
+```
+
+Notes signs the elements that have no signature, with the ID that it uses at the moment, in a new copy of the database. This
+works for images, style sheets, themes, other files, XPages, custom controls and Java files. For others, use Designer.
+
+- If the ID has a password, Notes asks for it in its own window. The script does not take a password. Notes does not ask if a
+  Notes client is running and shares its session with other programs (an option of the user security in the client).
+- The script lists the elements first and asks. A signature lets the code run with the rights of the user, so only sign what
+  you know. `-Yes` skips the question, `-All` also renews the signatures that are there.
+- If Notes does not find each new signature valid afterwards, the copy is deleted.
+- The script needs a Windows PowerShell with as many bits as Notes; for a Notes with 32 bits, it is the one in
+  `C:\Windows\SysWOW64\WindowsPowerShell\v1.0`.
 
 ### Set the access control list and the icon
 

@@ -135,8 +135,10 @@ These functions are missing. What the existing ones refuse is listed under
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
 - Write edited formulas, scripts, forms or views of the design; add new design files.
-- `replace_compiled_source` writes XPages, custom controls and Java files with their classes. The classes have to be compiled
-  by other means.
+- Build XPages with localized texts, with libraries in archives inside of other archives, or with a Notes client before 14.5.1:
+  this has not been tested. Neither has an archive that Designer stored; the one of the test was imported by Notes.
+- Sign forms, pages, views, agents and script libraries after a change, and see how Notes asks for the password of an ID: in the
+  tests, it did not have to.
 - Create the states of an image one by one for browsers (`$ImageData0000` and so on). Whether browsers show such an image
   correctly without them was not checked.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.

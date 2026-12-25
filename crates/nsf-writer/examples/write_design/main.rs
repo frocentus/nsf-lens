@@ -1,0 +1,376 @@
+//! Writes edited design files into a copy of a database: images, style sheets,
+//! themes, other files, XPages, custom controls and Java files from a folder that
+//! `nsf-lens design` has written.
+//!
+//! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
+//!
+//! - `by=<user>`: who changed the elements.
+//! - `classes=keep`: write XPages, custom controls and Java files with the classes
+//!   that they have, to build them in Designer.
+//! - `build=<Notes folder>`: compile them with this installed Notes client.
+//! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
+//!   given several times.
+//!
+//! Without files, all that were edited since the export are written. Nothing is
+//! written if one of them cannot be, or if the element was changed in the
+//! database in the meantime. Files that are given by name, such as
+//! `style-sheets/main.css`, replace the element in any case; with `build=`, their
+//! classes are compiled even if the source is the same. The source database is only
+//! read and an existing output file is never overwritten.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+
+use nsf_core::{Database, DesignKind, DesignSource, ResolvedNote};
+use nsf_writer::edit::now;
+use nsf_writer::{record_author, replace_compiled_source, replace_design_files, CompiledSource};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+mod build;
+
+/// Folders with the files that can be written.
+const FOLDERS: [&str; 7] = [
+    "files",
+    "images",
+    "style-sheets",
+    "themes",
+    "xpages",
+    "custom-controls",
+    "java",
+];
+/// Those with compiled classes.
+const COMPILED: [&str; 3] = ["xpages", "custom-controls", "java"];
+
+/// An element of the index.
+struct Entry {
+    /// Each file with its hash.
+    files: Vec<(String, String)>,
+    folder: String,
+    title: String,
+    unid: String,
+}
+
+/// What to do with the classes of edited sources.
+enum Mode {
+    Refuse,
+    Keep,
+    Build(PathBuf),
+}
+
+struct Options {
+    user: Option<String>,
+    mode: Mode,
+    plugins: Vec<PathBuf>,
+}
+
+/// An element with its new contents.
+struct Change {
+    id: u32,
+    source: DesignSource,
+    files: Vec<Vec<u8>>,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut options = Options {
+        user: None,
+        mode: Mode::Refuse,
+        plugins: Vec::new(),
+    };
+    let mut args = Vec::new();
+    for arg in std::env::args().skip(1) {
+        match arg.split_once('=') {
+            Some(("by", user)) => options.user = Some(user.to_owned()),
+            Some(("classes", "keep")) => options.mode = Mode::Keep,
+            Some(("build", folder)) => options.mode = Mode::Build(folder.into()),
+            Some(("plugins", folder)) => {
+                options.plugins.push(std::env::current_dir()?.join(folder))
+            }
+            _ => args.push(arg),
+        }
+    }
+    let [source, output, folder, names @ ..] = &args[..] else {
+        return Err(
+            "usage: write_design <source> <new file> <folder> [by=<user>] \
+             [classes=keep | build=<Notes folder>] [plugins=<folder>]... [<file>]..."
+                .into(),
+        );
+    };
+    let folder = Path::new(folder);
+    let names: Vec<String> = names.iter().map(|n| n.replace('\\', "/")).collect();
+    let entries = read_index(folder)?;
+    let known: HashSet<&str> = (entries.iter())
+        .flat_map(|e| e.files.iter().map(|f| &f.0[..]))
+        .collect();
+    for name in &names {
+        if !known.contains(name.as_str()) {
+            return Err(format!("index.json has no file '{name}'").into());
+        }
+    }
+    if Path::new(output).exists() {
+        return Err(format!("{output} exists already").into());
+    }
+    let db = Database::open(&std::fs::read(source)?)?;
+    let notes = db.enumerate_notes()?.notes;
+
+    let mut changes = Vec::new();
+    let mut refused = 0;
+    for entry in &entries {
+        match edited(&db, &notes, folder, entry, &names, &options.mode) {
+            Ok(change) => changes.extend(change),
+            Err(reason) => {
+                eprintln!("{reason}");
+                refused += 1;
+            }
+        }
+    }
+    for kind in FOLDERS {
+        report_new(folder, kind, &known)?;
+    }
+    if refused > 0 {
+        return Err(
+            format!("{refused} element(s) cannot be written, so nothing was written").into(),
+        );
+    }
+    if changes.is_empty() {
+        println!("nothing to write");
+        return Ok(());
+    }
+
+    let image = write(&db, &notes, changes, &options, output)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?
+        .write_all(&image)?;
+    println!("written to {output}");
+    Ok(())
+}
+
+fn write(
+    db: &Database,
+    notes: &[ResolvedNote],
+    changes: Vec<Change>,
+    options: &Options,
+    output: &str,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let is_compiled = |c: &Change| COMPILED.contains(&folder_of(c.source.kind));
+    let mut classes: HashMap<u32, build::Classes> = HashMap::new();
+    let mut files: HashMap<u32, Vec<Vec<u8>>> = HashMap::new();
+    let mut sources: Vec<Change> = Vec::new();
+    let mut simple: Vec<Change> = Vec::new();
+    for change in changes {
+        if is_compiled(&change) {
+            classes.insert(change.id, change.source.classes.clone());
+        }
+        files.insert(change.id, change.files.clone());
+        match is_compiled(&change) {
+            true => sources.push(change),
+            false => simple.push(change),
+        }
+    }
+    if let Mode::Build(client) = &options.mode {
+        let elements = build::elements(db, notes, &files);
+        let work = PathBuf::from(format!("{output}.build"));
+        let client = std::env::current_dir()?.join(client);
+        for (id, new) in build::build(&elements, &client, &options.plugins, &work)? {
+            if classes.insert(id, new).is_none() {
+                let element = elements.iter().find(|e| e.id == id);
+                let source = element.ok_or("unknown element")?.source.clone();
+                println!("{id:X} {} (only its classes change)", source.title);
+                let files = source.files.iter().map(|f| f.1.clone()).collect();
+                sources.push(Change { id, source, files });
+            }
+        }
+    }
+
+    let compiled: Vec<(u32, CompiledSource<'_>)> = sources
+        .iter()
+        .map(|c| {
+            let new = CompiledSource {
+                source: &c.files[0],
+                config: c.files.get(1).map(|f| &f[..]),
+                classes: &classes[&c.id],
+            };
+            (c.id, new)
+        })
+        .collect();
+    let mut image = replace_compiled_source(db, &compiled, now()?)?;
+    let new: Vec<(u32, &[u8])> = simple.iter().map(|c| (c.id, &c.files[0][..])).collect();
+    if !new.is_empty() {
+        image = replace_design_files(&Database::open(&image)?, &new, now()?)?;
+    }
+    if let Some(user) = &options.user {
+        for change in sources.iter().chain(&simple) {
+            image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
+        }
+    }
+    println!("{} element(s) changed", sources.len() + simple.len());
+    if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
+        println!("the classes are still the old ones: build the project in Designer");
+    }
+    Ok(image)
+}
+
+fn hash(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+fn read_index(folder: &Path) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
+    let index: Value = serde_json::from_slice(&std::fs::read(folder.join("index.json"))?)?;
+    let mut entries = Vec::new();
+    for element in index.as_array().ok_or("index.json is no list")? {
+        let text = |name: &str| element[name].as_str().unwrap_or_default().to_owned();
+        let list = |name: &str| element[name].as_array().cloned().unwrap_or_default();
+        let (names, hashes) = (list("files"), list("sha256"));
+        if names.len() != hashes.len() {
+            return Err("index.json is from an older version; export the design again".into());
+        }
+        let mut files = Vec::new();
+        for (file, hash) in names.iter().zip(&hashes) {
+            let file = file.as_str().unwrap_or_default();
+            let normal = |c| matches!(c, Component::Normal(_));
+            if file.is_empty() || !Path::new(file).components().all(normal) {
+                return Err(format!("index.json has the wrong path '{file}'").into());
+            }
+            files.push((
+                file.to_owned(),
+                hash.as_str().unwrap_or_default().to_owned(),
+            ));
+        }
+        entries.push(Entry {
+            files,
+            folder: text("kind"),
+            title: text("title"),
+            unid: text("unid"),
+        });
+    }
+    Ok(entries)
+}
+
+fn folder_of(kind: DesignKind) -> &'static str {
+    match kind {
+        DesignKind::File => "files",
+        DesignKind::Image => "images",
+        DesignKind::StyleSheet => "style-sheets",
+        DesignKind::Theme => "themes",
+        DesignKind::XPage => "xpages",
+        DesignKind::CustomControl => "custom-controls",
+        DesignKind::Java => "java",
+        _ => "",
+    }
+}
+
+/// The new contents of an element, or `None` if it stays as it is.
+fn edited(
+    db: &Database,
+    notes: &[ResolvedNote],
+    folder: &Path,
+    entry: &Entry,
+    names: &[String],
+    mode: &Mode,
+) -> Result<Option<Change>, String> {
+    let compiled = COMPILED.contains(&entry.folder.as_str());
+    let mut new: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut edited = None;
+    for (file, old) in &entry.files {
+        let named = names.contains(file);
+        let path = folder.join(file);
+        if !names.is_empty() && !named {
+            new.push(None);
+            continue;
+        }
+        if !path.exists() && !named {
+            println!("is missing, the element stays: {file}");
+            new.push(None);
+            continue;
+        }
+        let data = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+        if !named && hash(&data) == *old {
+            new.push(None);
+            continue;
+        }
+        if compiled && file.ends_with(".class") {
+            return Err(format!(
+                "{file}: classes are only written with their source"
+            ));
+        }
+        edited = Some(file);
+        new.push(Some(data));
+    }
+    let Some(file) = edited else {
+        return Ok(None);
+    };
+    let fail = |reason: &str| Err(format!("{file}: {reason}"));
+    if !FOLDERS.contains(&entry.folder.as_str()) {
+        return fail(&format!("{} cannot be written yet", entry.folder));
+    }
+
+    let live = |n: &&ResolvedNote| !n.header.is_likely_deletion_stub() && !n.in_trash;
+    let mut live = notes.iter().filter(live);
+    let Some(note) = live.find(|n| n.header.unid_hex() == entry.unid) else {
+        return fail("the database does not have the element");
+    };
+    let Some(source) = db.design_source(note) else {
+        return fail("the element is of another kind in the database");
+    };
+    if (folder_of(source.kind), &source.title) != (&entry.folder, &entry.title) {
+        return fail("the element has another name or kind in the database");
+    }
+    let mut files = Vec::new();
+    let mut changed = false;
+    for (i, (_, present)) in source.files.iter().enumerate() {
+        let (file, old) = entry.files.get(i).ok_or("the index does not fit")?;
+        match new.get_mut(i).and_then(Option::take) {
+            Some(data) if data != *present => {
+                if !names.contains(file) && hash(present) != *old {
+                    return fail("the element was changed in the database after the export");
+                }
+                println!("{:X} {file}", note.rrv_identifier);
+                changed = true;
+                files.push(data);
+            }
+            Some(_) if compiled && matches!(mode, Mode::Build(_)) => {
+                // Named without an edit: only the classes are built.
+                println!("{:X} {file}", note.rrv_identifier);
+                changed = true;
+                files.push(present.clone());
+            }
+            Some(_) => {
+                println!("is in the database already: {file}");
+                files.push(present.clone());
+            }
+            None => files.push(present.clone()),
+        }
+    }
+    if !changed {
+        return Ok(None);
+    }
+    if compiled && matches!(mode, Mode::Refuse) {
+        return fail(
+            "has compiled classes; give classes=keep to build them in Designer, or \
+             build=<Notes folder> to build them here",
+        );
+    }
+    let id = note.rrv_identifier;
+    Ok(Some(Change { id, source, files }))
+}
+
+/// Name the files that the index does not have.
+fn report_new(folder: &Path, below: &str, known: &HashSet<&str>) -> std::io::Result<()> {
+    let dir = folder.join(below);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = format!("{below}/{}", entry.file_name().to_string_lossy());
+        if entry.file_type()?.is_dir() {
+            report_new(folder, &path, known)?;
+        } else if !known.contains(path.as_str()) && !path.ends_with(".class") {
+            println!("is new, but elements cannot be added: {path}");
+        }
+    }
+    Ok(())
+}

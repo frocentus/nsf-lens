@@ -81,6 +81,12 @@ The databases are not part of the repository. This page only contains counts.
   same Java source as in Designer, and their 28 classes are identical as well.
 - After three sources were edited in a copy of App-B, Designer built the same 36 classes from the sources in the database as
   were compiled without it. Only the class that Designer generates for the project differs; it contains the file name.
+- `write_design` with `build=` returns the 77 classes of both databases unchanged, and for the three edited sources the classes
+  that Designer built. 14 more cases have an error in Java, in an XPage, in properties, in the settings or in the call:
+  nothing is written. In 10 others, properties of a custom control, constants, an archive, a library and a source that could
+  not be compiled before were changed.
+- `sign-design.ps1` adds one item to each of three written elements, and nothing else changes. `NSFNoteVerifySignature` finds
+  all 62 signatures of the copy valid, and an element that was changed after signing invalid.
 - Notes does not return 35 elements of App-B that were deleted, and the reader leaves them out.
 - The design of 20 databases is written without an error, that of the mail template in three seconds.
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
@@ -487,6 +493,7 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 | attached files, MIME parts, images | `nsf-lens attachments`, `mime`, `images` with `scripts/attachments-oracle.ps1`, `mime-oracle.ps1`, `images-oracle.ps1` |
 | rich text | `richtext_dump`, `scripts/richtext-oracle.ps1` |
 | mails as `.eml` files | `nsf-lens mails`, `scripts/eml-oracle.ps1` |
+| signatures | `scripts/sign-design.ps1` |
 | writing | `scripts/create-edit-seed.ps1`, `edit_many`, `scripts/check-edits.ps1`, `edit_sample` |
 | an XPage, a custom control and a Java file with edited sources and newly compiled classes | the page shows all three changes; Notes asks first whether code without a signature may run |
 | edited sources of an XPage, a custom control and a Java file with the old classes | the page looks as before, also after the database was open in Designer without "Build Automatically": Designer shows the edited XPage and leaves the classes as they are. After a build in Designer and a restart of the client, all three changes appear |
