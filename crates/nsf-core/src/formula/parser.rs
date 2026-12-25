@@ -58,6 +58,13 @@ const SPELLINGS: &[(&str, Operator)] = &[
     ("*>", Operator::PermutedGreater),
 ];
 
+/// Words that start a statement and cannot be names of fields.
+fn is_reserved(name: &str) -> bool {
+    ["REM", "SELECT", "FIELD", "DEFAULT", "ENVIRONMENT"]
+        .iter()
+        .any(|r| name.eq_ignore_ascii_case(r))
+}
+
 /// How tightly the operand of a sign and of `!` binds.
 const SIGN: u8 = 6;
 const NOT: u8 = 3;
@@ -200,8 +207,8 @@ impl Parser<'_> {
             });
         }
         let statements = &mut formula.statements;
-        let remark = |s: &Statement| matches!(s.kind, StatementKind::Remark(_));
-        let main = main.or_else(|| statements.iter().rposition(|s| !remark(s)));
+        let expression = |s: &Statement| matches!(s.kind, StatementKind::Expression(_));
+        let main = main.or_else(|| statements.iter().rposition(expression));
         let Some(main) = main.and_then(|i| statements.get_mut(i)) else {
             return self.error("no main or selection expression");
         };
@@ -233,7 +240,8 @@ impl Parser<'_> {
             "SELECT" => {
                 self.take_name();
                 self.layout.select = true;
-                return Ok(StatementKind::Expression(self.value()?));
+                let value = self.expression(0)?;
+                return Ok(StatementKind::Expression(self.no_assignment(value)?));
             }
             "FIELD" => Target::Field,
             "DEFAULT" => Target::Default,
@@ -247,34 +255,35 @@ impl Parser<'_> {
                     } => StatementKind::Assign {
                         target: Target::Variable,
                         name,
-                        value: self.no_assignment(*value)?,
+                        value: *value,
                     },
-                    value => StatementKind::Expression(value),
+                    value => StatementKind::Expression(self.no_assignment(value)?),
                 })
             }
         };
         self.take_name();
-        let Some(name) = self.take_name() else {
+        let name = self.name().filter(|n| !is_reserved(n));
+        let Some(name) = name.and_then(|_| self.take_name()) else {
             return self.error("name of a field or variable expected");
         };
         self.expect(":=")?;
         Ok(StatementKind::Assign {
             target,
             name,
-            value: self.value()?,
+            value: self.expression(0)?,
         })
     }
 
-    /// The value of a statement, which must not be an assignment itself.
-    fn value(&mut self) -> Parsed<Expr> {
-        let value = self.expression(0)?;
-        self.no_assignment(value)
-    }
-
+    /// A statement that is only an expression must not be an assignment, also
+    /// not with parentheses or a sign.
     fn no_assignment(&self, value: Expr) -> Parsed<Expr> {
-        match value {
+        let inner = match &value {
+            Expr::Group(inner) | Expr::Unary(_, inner) => inner,
+            value => value,
+        };
+        match inner {
             Expr::Assign { .. } => self.error("no main or selection expression"),
-            value => Ok(value),
+            _ => Ok(value),
         }
     }
 
@@ -369,10 +378,15 @@ impl Parser<'_> {
             c if c.is_ascii_digit() => self.number(),
             c if c == self.locale.decimal && self.digit_at(1) => self.number(),
             _ => {
+                let start = self.position;
                 let Some(name) = self.take_name() else {
                     return self.error("value expected");
                 };
                 let field = name.eq_ignore_ascii_case("FIELD");
+                if !field && is_reserved(&name) {
+                    self.position = start;
+                    return self.error("a value cannot start with this word");
+                }
                 let name = match field {
                     true => self.take_name(),
                     false => Some(name),
@@ -471,11 +485,13 @@ impl Parser<'_> {
             return self.error("] expected");
         };
         let content: String = rest[..length].iter().collect();
-        let content = content.trim();
-        let value = match Keyword::from_name(content) {
+        let value = match Keyword::from_name(&content) {
             Some(keyword) => Expr::Keyword(keyword),
-            None => match self.locale.parse_constant(content, LEAP_DAY) {
-                Some(constant) if constant.relative => Expr::RelativeTime(content.to_owned()),
+            None if content.contains('\n') => return self.error("unknown keyword or date"),
+            None => match self.locale.parse_constant(content.trim(), LEAP_DAY) {
+                Some(constant) if constant.relative => {
+                    Expr::RelativeTime(content.trim().to_owned())
+                }
                 Some(constant) => Expr::Time(constant.time),
                 None => return self.error("unknown keyword or date"),
             },

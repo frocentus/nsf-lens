@@ -176,7 +176,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Formula::from_compiled` reads the formulas stored in a database, and `source` returns their text. The formula engine
+`Formula::from_compiled` reads the formulas stored in a database, `source` returns their text, and `compile` brings a formula
+into the form that Notes stores. The formula engine
 started as a port of the Java engine in [domcouch](https://github.com/frocentus/domcouch).
 
 ## Limitations

@@ -53,6 +53,9 @@ The databases are not part of the repository. This page only contains counts.
 | `@WhichFolders` in 8 views of 5 local databases, compared with the Notes client: empty in all rows | 209 of 209 |
 | children, siblings, descendants and level of 3,009 documents, calculated from their positions | 12,036 of 12,036 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
+| compiled formulas from templates and test databases, compiled again: same bytes | 8,739 of 8,774 |
+| the other 35 of them, read again: same formula. 26 have remains of other data after a name, 9 store the white space differently | 35 of 35 |
+| texts of these formulas, with changes such as missing characters, compiled here and by Notes (`NSFFormulaCompile`): same bytes, or refused by both | 19,724 of 19,751 |
 | selection, columns and their formulas in the design of 188 views, compared with the interface of Notes | same in 160 selections and 1,379 columns, except for two formulas that Notes does not return |
 | design as files: formulas of forms, pages, actions and agents in the mail template and a second one (compared with DXL) | 26,521 of 26,542 |
 | LotusScript and JavaScript of these elements | 6,236 of 6,237 |

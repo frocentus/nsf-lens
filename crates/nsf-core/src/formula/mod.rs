@@ -6,6 +6,7 @@
 //! [`Formula::source`] writes the text the way Notes shows it.
 
 mod collate;
+mod compile;
 mod compiled;
 mod constants;
 mod document;
@@ -257,6 +258,12 @@ struct Layout {
     spaces: Vec<(usize, String)>,
     /// The statement starts with `SELECT`.
     select: bool,
+}
+
+impl Layout {
+    fn is_empty(&self) -> bool {
+        self.spaces.is_empty() && !self.select
+    }
 }
 
 impl Formula {

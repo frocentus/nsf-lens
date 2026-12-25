@@ -896,6 +896,19 @@ token, counted from 0, and the characters before it as `S` (space), `T` (tab) an
 break and three spaces before token 6. `L` stands for `SELECT`. Notes shows this word in the selection of a view even if it
 is missing here.
 
+- `S2E` stands for two spaces, `0S0E` for a statement without white space. Spaces at the end of a line are left out.
+- A formula of a single token has no layout. Older versions of Notes left it out for others too.
+- An empty statement (`a;;b`) is stored as a layout of its own.
+
+**Jumps.** In `@If`, each condition is followed by `AF 00`, the distance to the function `@If` at the end, and the distance
+from here to the next condition or the last value. The first distance counts from the start of the token, the second one from
+its own place. After each value, also the last one, is `AE 00` with the distance to `@If`.
+
+**Compiling.** Notes checks the number of arguments of each function; `@If` needs an odd number. The main expression is the
+one after `SELECT`, or else the last statement that is neither an assignment nor a comment. The type 10 statement is the first
+one, in a view the first one after the formulas of the columns. A day such as `[Tomorrow]` is stored as the date it means
+at that moment.
+
 **Priority of the operators**, from high to low: `[n]`; `:`; signs; `*` `/`; `+` `-`; comparisons; `!`; `&` `|`; `:=`. The
 permuted operators such as `*+` have the priority of the plain ones, `**` and `*/` that of `*`.
 

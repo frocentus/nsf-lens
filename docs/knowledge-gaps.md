@@ -134,7 +134,9 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
-- Write edited formulas, scripts, forms or views of the design; add new design files.
+- Write edited formulas, scripts, forms or views of the design; add new design files. The library can already compile formulas
+  (`Formula::compile`), but not the ones of a whole view together. It leaves out empty statements (`a;;b`) and refuses
+  some unusual texts that Notes accepts: `SELECT` within an expression, `(x) := 1` and `\` in a keyword.
 - Build XPages with localized texts, with libraries in archives inside of other archives, or with a Notes client before 14.5.1:
   this has not been tested. Neither has an archive that Designer stored; the one of the test was imported by Notes.
 - Sign without an installed Notes client. The format of the ID file and the calculation of the signature are not documented.

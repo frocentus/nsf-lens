@@ -129,6 +129,89 @@ fn compiled_formulas_become_the_source() {
     assert!(count > 200);
 }
 
+/// Compiled by Notes 14.5.1 on 25 December 2026.
+const COMPILED: &[(&str, &str)] = &[
+    (
+        "a +  \t \n   b",
+        "28000000140005000100610005000100620022020300070012000c00093153325332455452533345",
+    ),
+    (
+        "SELECT Form = \"A\" & !(b | c)",
+        "420000002a0005000400466f726d0100010041000a020500010062000500010063001d0204001e011c020300070016001000094c3153325333533453355338533953",
+    ),
+    (
+        "x := 1;\n\nFIELD y := x;\nDEFAULT z := y;\nENVIRONMENT e := \"1\";\nREM {a \\} b};\nREM;\n@If(x = 1; \"ä\"; y; z; [Tomorrow])",
+        "100101001400010078000000000000000000f03f030007000c00050009315332530003001000010079000500010078000300070010000a00093052523153325333530200100001007a00050001007900030007001000090009305231533253335300060010000100650001000100310003000700100009000930523153325333530007000c00050061207d20620007000c00050009305231530007000600000007000a0003000930520000004e000500010078000000000000000000f03f0a02af0034000c00010001008400ae002800050001007900af001e000c00050001007a00ae0012000200ffffffffd98e2500ae000400b5050300070018001100093052335334533653385331305331325300",
+    ),
+    (
+        "a;FIELD b:=1;c:=2",
+        "580000000c00050001006100030007000c00050009305330450003001400010062000000000000000000f03f030007000a00030009315300010014000100630000000000000000000040030007000c000500093053304500",
+    ),
+    (
+        "x:=y:=1;x[1][2]",
+        "5a0001001c00010078000500010079000000000000000000f03f0902030007000c000500093053304500000024000500010078000000000000000000f03f0000000000000000004020022002030007000c000500093053304500",
+    ),
+    (
+        "@If(@IsNotesBrowserPlugin; @Command([FileSave]); @Error)",
+        "42000a00040000003000fb008401af00240012000200c60b000000000000ed01ae0012000000000000000000f07fae000400b503030007000c000500093453395300",
+    ),
+    (
+        "Path := 1; Path",
+        "3c00010016000400506174680000000000000000f03f030007000c00050009315332530000000e000500040050617468030007000a00030009305300",
+    ),
+];
+
+/// Compiles a formula at 25 December 2026.
+fn compile(source: &str) -> std::result::Result<Vec<u8>, String> {
+    let formula = Formula::parse(source, &locale()).map_err(|e| e.to_string())?;
+    let now = Timedate::from_iso8601("2026-12-25T12:00:00Z").unwrap();
+    let compiled = formula.compile(&locale(), now);
+    compiled.map_err(|e| e.to_string())
+}
+
+#[test]
+fn sources_are_compiled_as_in_notes() {
+    let mut count = 0;
+    for line in NOTES.lines() {
+        let mut parts = line.split('\t');
+        let (source, compiled) = (parts.next().unwrap(), parts.nth(1));
+        let Some(compiled) = compiled else { continue };
+        assert_eq!(compile(source), Ok(bytes(compiled)), "{source}");
+        count += 1;
+    }
+    assert!(count > 600);
+    // White space, comments, statements and functions of the second group.
+    for (source, compiled) in COMPILED {
+        assert_eq!(compile(source), Ok(bytes(compiled)), "{source}");
+    }
+}
+
+/// What Notes cannot compile is refused.
+#[test]
+fn wrong_formulas_are_not_compiled() {
+    for source in [
+        "@If(1;2)",
+        "@Subset(a)",
+        "@Text",
+        "@All(1)",
+        "@Middle(a;1;2;3)",
+        "@IsNotesBrowserPlugin(1)",
+        "a+rem",
+        "FIELD select:=1;a",
+        "+x:=1",
+        "(x:=1)",
+        "SELECT a:=1",
+        "SELECT a;SELECT b",
+        "x:=1;REM {k}",
+        "@Command([ FileSave])",
+        "[31.2.2020]",
+    ] {
+        assert!(compile(source).is_err(), "{source}");
+    }
+    let long = format!("\"{}\"", "a".repeat(70_000));
+    assert!(compile(&long).is_err());
+}
+
 /// Damaged formulas end with an error and never with a crash.
 #[test]
 fn damaged_formulas_are_refused() {
