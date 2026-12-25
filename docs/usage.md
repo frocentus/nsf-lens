@@ -164,7 +164,8 @@ first field with rich text is taken.
   and message ID. Without a date in `PostedDate`, it is the time of the last change. A name such as `Eva Muster/Acme` gets the
   internet address if Notes stored it in the mail. Without one, other programs show the name but cannot answer.
 - Its rich text becomes HTML as with [`html`](#write-html-pages), with the pictures and the attached files.
-  Paragraphs that Notes hides are left out. `--region` and `--user` are for the formulas in the text.
+  Paragraphs that Notes hides are left out. The styles are written to each element, because many mail programs, also the
+  Notes client, ignore the style sheet of a mail. `--region` and `--user` are for the formulas in the text.
 - `Bcc` is written too if the document has it.
 - Fields that a mail does not have, such as categories and folders, are not written.
 - If something is missing in a mail, for example because it is encrypted by Notes, the command says so for each mail and ends

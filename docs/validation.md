@@ -407,12 +407,13 @@ The client checks more than the programming interface. A person looked at these 
 | tables without borders and with borders of 1, 3 and 10 pixels, also inside of a table | everything is correct |
 | borders of 1 to 4 pixels around single cells and a merged one, lines only below the rows | everything is correct, also the lines that only one of two neighbors was given |
 | gradients downwards and to the right, also in a merged cell and an inner table | everything is correct |
+| ten exported mails, opened as `.eml` files: seven from the internet; three with rich text, among it pictures, merged cells, tables in three levels and attached files | text, pictures, files, fonts, borders and colors are correct |
 | MIME messages with text, HTML, both, pictures, files, 1,500 paragraphs, and one that was replaced | everything is correct; the HTML is shown if there is also a text, and an attached text file opens |
 | seven imported mails in a copy of the mail template: text, HTML, pictures, files, a forwarded message, twelve recipients, an old character set | everything is correct: the mails, and sender, subject, date and paper clip in the view |
 
 ## Robustness
 
-- 328 tests pass, `clippy` has no warnings.
+- 330 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

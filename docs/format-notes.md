@@ -1139,6 +1139,9 @@ always a single byte, and distances are at most 4,766.
   `text/calendar` part.
 - For the internet, Notes writes the header fields in the order of the items, with name, delimiter and original text. That of
   a date has no line end. The parts follow with boundary, headers and data; a part that is stored decoded is encoded again.
+- Of the HTML in a mail from the internet, the Notes client ignores the style sheet in the head and shows the styles of the
+  elements. When Notes converts such a mail to rich text, it takes the borders and colors of tables only from the attributes
+  `border` and `bgcolor`. A `border-width` of 0 in the style of the table removes them.
 - In a mail with rich text, `INetFrom`, `INetSendTo`, `INetCopyTo` and `INetBlindCopyTo` can have the internet addresses for
   the names, `.` if there is none. If `Principal` differs from `From`, it is the `From` of the internet, and `From` the
   `Sender`. `Importance` is `1` for high, `2` for normal and `3` for low.

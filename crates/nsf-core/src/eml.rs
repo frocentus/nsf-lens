@@ -245,7 +245,7 @@ impl Database {
             for formula in field.uncalculated {
                 problems.push(format!("a formula was not calculated: {formula}"));
             }
-            text = Some(html_part(&without_hidden(&field.html), &mark));
+            text = Some(html_part(&for_mails(&field.html), &mark));
         } else {
             let plain = |i: &&Item<'_>| {
                 is_body(i.0)
@@ -668,7 +668,7 @@ fn html_part(html: &str, mark: &str) -> Vec<u8> {
     let mut page = format!(
         "<!DOCTYPE html>\r\n<html>\r\n<head>\r\n\
          <meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">\r\n\
-         <style>{RICH_TEXT_CSS}</style>\r\n</head>\r\n<body>\r\n<div class=\"rt\">\r\n"
+         <style>{RICH_TEXT_CSS}</style>\r\n</head>\r\n<body>\r\n<div class=\"rt\" style=\"{FONT}\">\r\n"
     );
     let mut pictures: Vec<(&str, &str)> = Vec::new();
     let mut rest = html;
@@ -724,12 +724,21 @@ fn file_name(name: &str) -> String {
     out
 }
 
-/// Remove the elements that are marked as hidden. Many mail programs would show
-/// them. The HTML is our own, so that each element has its end.
-fn without_hidden(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
+/// The font of a rich text, unless it says something else.
+const FONT: &str = "font-family:Helvetica,Arial,sans-serif;font-size:10pt;color:#000000";
+
+/// Change the HTML of a rich text so that mail programs show it as intended.
+/// The HTML is our own, so that each element has its end.
+///
+/// Many of them ignore the style sheet of a mail, and would show elements that
+/// are only marked as hidden. So those are removed, and the others get their
+/// styles.
+fn for_mails(html: &str) -> String {
+    let mut out = String::with_capacity(2 * html.len());
     // The element that is left out, and how many of its name are open.
     let mut skipped: Option<(&str, usize)> = None;
+    // The colors of the borders of the open tables.
+    let mut colors: Vec<&str> = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         let end = rest[at..].find('>').map_or(rest.len(), |n| at + n + 1);
@@ -740,6 +749,7 @@ fn without_hidden(html: &str) -> String {
         if skipped.is_none() {
             out.push_str(&rest[..at]);
         }
+        rest = &rest[end..];
         match &mut skipped {
             Some((element, open)) if *element == name => {
                 *open = if is_end { *open - 1 } else { *open + 1 };
@@ -748,15 +758,102 @@ fn without_hidden(html: &str) -> String {
                 }
             }
             Some(_) => {}
-            None if !is_end && is_hidden(tag) => skipped = Some((name, 1)),
-            None => out.push_str(tag),
+            None if is_end => {
+                if name == "table" {
+                    colors.pop();
+                }
+                out.push_str(tag);
+            }
+            None if is_hidden(tag) => skipped = Some((name, 1)),
+            None => {
+                if name == "table" {
+                    colors.push(style(tag, "border-color").unwrap_or("#000000"));
+                }
+                let color = colors.last().unwrap_or(&"#000000");
+                push_styled(&mut out, tag, name, color, rest);
+                // Without contents, a line would have no height.
+                let is_line = matches!(name, "div" | "li");
+                if is_line && rest.strip_prefix("</").is_some_and(|r| r.starts_with(name)) {
+                    out.push_str("<br>");
+                }
+            }
         }
-        rest = &rest[end..];
     }
     if skipped.is_none() {
         out.push_str(rest);
     }
     out
+}
+
+/// Add a tag with the styles that the style sheet has for it. `color` is the one
+/// of the borders of the table, and `behind` the HTML after the tag.
+fn push_styled(out: &mut String, tag: &str, name: &str, color: &str, behind: &str) {
+    let class = tag
+        .split(" class=\"")
+        .nth(1)
+        .and_then(|c| c.split('"').next());
+    let mut css = match (name, class) {
+        ("div" | "li", Some("nowrap")) => "white-space:pre".to_owned(),
+        ("div", Some("label")) => "white-space:pre-wrap;font-weight:bold".to_owned(),
+        ("div" | "li", _) => "white-space:pre-wrap".to_owned(),
+        ("ul" | "ol", _) => "margin:0;padding-left:1.5em".to_owned(),
+        // The colors and fonts outside of a table do not always count inside.
+        ("td", _) => format!("border:1px solid {color};padding:2px 4px;vertical-align:top;{FONT}"),
+        ("table", _) => "border-collapse:collapse;border-style:none".to_owned(),
+        ("img", _) => "vertical-align:bottom".to_owned(),
+        (_, Some("popup")) => "border-bottom:1px dotted".to_owned(),
+        (_, Some("button")) => {
+            "border:1px solid #808080;padding:0 .5em;background:#e8e8e8".to_owned()
+        }
+        (_, Some("missing")) => "color:#808080;font-style:italic".to_owned(),
+        _ => return out.push_str(tag),
+    };
+    let own = style(tag, "");
+    let before = match own {
+        // The more special ones come last.
+        Some(own) => {
+            css.push(';');
+            css.push_str(own);
+            &tag[..tag.find(" style=\"").unwrap_or(tag.len())]
+        }
+        None => tag.trim_end_matches('>'),
+    };
+    out.push_str(before);
+    // Notes needs these attributes when it turns a mail into rich text.
+    match name {
+        "table" => {
+            let cell = behind.find("<td").map_or("", |at| &behind[at..]);
+            let cell = &cell[..cell.find('>').unwrap_or(0)];
+            let without = style(cell, "border-width").is_some_and(|b| b == "0px 0px 0px 0px");
+            let border = u8::from(!without);
+            let _ = write!(
+                out,
+                " border=\"{border}\" cellspacing=\"0\" cellpadding=\"2\""
+            );
+        }
+        "td" => {
+            if let Some(color) = style(tag, "background").filter(|c| c.starts_with('#')) {
+                let _ = write!(out, " bgcolor=\"{color}\"");
+            }
+        }
+        _ => {}
+    }
+    let _ = write!(out, " style=\"{css}\"");
+    // What follows the styles, with the end of the tag.
+    let after = own.and_then(|own| tag[before.len() + 8..].get(own.len() + 1..));
+    out.push_str(after.unwrap_or(">"));
+}
+
+/// The value of a property in the attribute `style` of a tag, or with an empty
+/// name the whole attribute.
+fn style<'a>(tag: &'a str, property: &str) -> Option<&'a str> {
+    // Quotation marks inside of attributes are escaped.
+    let all = tag.split(" style=\"").nth(1)?.split('"').next()?;
+    if property.is_empty() {
+        return Some(all);
+    }
+    let mut parts = all.split(';').filter_map(|p| p.split_once(':'));
+    parts.find(|p| p.0 == property).map(|p| p.1)
 }
 
 /// Does the tag have the attribute `hidden`, outside of quoted values?
@@ -844,10 +941,46 @@ mod tests {
 
     #[test]
     fn hidden_elements_are_left_out() {
-        let html = "<div>a<br></div><div hidden style=\"x\">b<div>c</div><img alt=\"\"></div>\
-                    <p title=\"is hidden \">d &lt;</p><li hidden>e</li>f";
-        let expected = "<div>a<br></div><p title=\"is hidden \">d &lt;</p>f";
-        assert_eq!(without_hidden(html), expected);
+        let html = "<p>a</p><p hidden style=\"x\">b<p>c</p><img alt=\"\"></p>\
+                    <p title=\"is hidden \">d &lt;</p><q hidden>e</q>f";
+        let expected = "<p>a</p><p title=\"is hidden \">d &lt;</p>f";
+        assert_eq!(for_mails(html), expected);
+    }
+
+    #[test]
+    fn elements_get_their_styles() {
+        let html = "<div></div><div class=\"nowrap\" style=\"margin-left:1pt\">a</div>\
+                    <span class=\"missing\">b</span><img src=\"x\" alt=\"\">";
+        assert_eq!(
+            for_mails(html),
+            "<div style=\"white-space:pre-wrap\"><br></div>\
+             <div class=\"nowrap\" style=\"white-space:pre;margin-left:1pt\">a</div>\
+             <span class=\"missing\" style=\"color:#808080;font-style:italic\">b</span>\
+             <img src=\"x\" alt=\"\" style=\"vertical-align:bottom\">"
+        );
+    }
+
+    #[test]
+    fn tables_get_their_borders() {
+        let html = "<table style=\"width:100%;border-color:#ff0000\"><tr>\
+                    <td style=\"background:#00ff00\">a<table><tr>\
+                    <td style=\"border-width:0px 0px 0px 0px\">b</td></tr></table></td>\
+                    <td colspan=\"2\">c</td></tr></table>";
+        let cell = |color: &str| {
+            format!("border:1px solid {color};padding:2px 4px;vertical-align:top;{FONT}")
+        };
+        let table = "cellspacing=\"0\" cellpadding=\"2\" style=\"border-collapse:collapse;border-style:none";
+        let (red, black) = (cell("#ff0000"), cell("#000000"));
+        assert_eq!(
+            for_mails(html),
+            format!(
+                "<table border=\"1\" {table};width:100%;border-color:#ff0000\"><tr>\
+                 <td bgcolor=\"#00ff00\" style=\"{red};background:#00ff00\">a\
+                 <table border=\"0\" {table}\"><tr>\
+                 <td style=\"{black};border-width:0px 0px 0px 0px\">b</td></tr></table></td>\
+                 <td colspan=\"2\" style=\"{red}\">c</td></tr></table>"
+            )
+        );
     }
 
     #[test]
