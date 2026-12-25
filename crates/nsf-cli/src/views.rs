@@ -281,7 +281,14 @@ fn source(formula: &Compiled, selects: bool) -> Result<String, String> {
 
 fn source_text(formula: &Compiled, selects: bool) -> String {
     let text = source(formula, selects).unwrap_or_else(|e| format!("NOT READ: {e}"));
-    let lines = text.lines().map(|line| format!("    {}", printable(line)));
+    // Tabs are common in formulas and harmless.
+    let line = |line: &str| {
+        line.split('\t')
+            .map(printable)
+            .collect::<Vec<_>>()
+            .join("\t")
+    };
+    let lines = text.lines().map(|text| format!("    {}", line(text)));
     lines.collect::<Vec<_>>().join("\n")
 }
 
@@ -295,59 +302,68 @@ fn total_label(total: ViewTotal) -> &'static str {
     }
 }
 
+/// The selection and, for each column, its properties and formula.
+pub fn design_text(design: &ViewDesign) -> String {
+    let hierarchical = if design.hierarchical { "yes" } else { "no" };
+    let mut out = format!("responses in a hierarchy: {hierarchical}\n");
+    if let Some(selection) = &design.selection {
+        out += &format!("selection:\n{}\n", source_text(selection, true));
+    }
+    for (i, column) in design.columns.iter().enumerate() {
+        let mut line = format!("column {}: {}", i + 1, printable(&column.name));
+        if !column.title.trim().is_empty() {
+            line += &format!(" \"{}\"", printable(column.title.trim()));
+        }
+        let mut properties = Vec::new();
+        if let Some(sort) = column.sort {
+            properties.push(if sort.descending {
+                "descending"
+            } else {
+                "ascending"
+            });
+            if sort.category {
+                properties.push("category");
+            }
+        }
+        if column.hidden {
+            properties.push("hidden");
+        }
+        if column.responses_only {
+            properties.push("responses only");
+        }
+        properties.extend(column.total.map(total_label));
+        if !properties.is_empty() {
+            line += &format!(" ({})", properties.join(", "));
+        }
+        out += &format!("{line}\n");
+        if let Some(formula) = column.formula() {
+            out += &format!("{}\n", source_text(&formula, false));
+        } else if let Some(constant) = &column.constant {
+            out += &format!("    constant: {}\n", printable(&value_text(constant)));
+        }
+        if let Some(formula) = column.hide_formula() {
+            out += &format!("  hidden when:\n{}\n", source_text(&formula, false));
+        }
+    }
+    out
+}
+
 impl Design {
-    /// The selection and, for each column, its properties and formula.
     pub fn text(&self) -> String {
-        let mut out = format!("0x{:X}  {}\n", self.note_id, printable(&self.title));
-        let hierarchical = if self.design.hierarchical {
-            "yes"
-        } else {
-            "no"
-        };
-        out += &format!("responses in a hierarchy: {hierarchical}\n");
-        if let Some(selection) = &self.design.selection {
-            out += &format!("selection:\n{}\n", source_text(selection, true));
-        }
-        for (i, column) in self.design.columns.iter().enumerate() {
-            let mut line = format!("column {}: {}", i + 1, printable(&column.name));
-            if !column.title.trim().is_empty() {
-                line += &format!(" \"{}\"", printable(column.title.trim()));
-            }
-            let mut properties = Vec::new();
-            if let Some(sort) = column.sort {
-                properties.push(if sort.descending {
-                    "descending"
-                } else {
-                    "ascending"
-                });
-                if sort.category {
-                    properties.push("category");
-                }
-            }
-            if column.hidden {
-                properties.push("hidden");
-            }
-            if column.responses_only {
-                properties.push("responses only");
-            }
-            properties.extend(column.total.map(total_label));
-            if !properties.is_empty() {
-                line += &format!(" ({})", properties.join(", "));
-            }
-            out += &format!("{line}\n");
-            if let Some(formula) = column.formula() {
-                out += &format!("{}\n", source_text(&formula, false));
-            } else if let Some(constant) = &column.constant {
-                out += &format!("    constant: {}\n", printable(&value_text(constant)));
-            }
-        }
-        out
+        let title = printable(&self.title);
+        format!(
+            "0x{:X}  {title}\n{}",
+            self.note_id,
+            design_text(&self.design)
+        )
     }
 
     pub fn json(&self) -> Value {
         let columns = self.design.columns.iter().map(|column| {
             let formula = column.formula();
             let formula = formula.as_ref().map(|f| source(f, false));
+            let hidden = column.hide_formula();
+            let hidden = hidden.as_ref().map(|f| source(f, false));
             json!({
                 "name": column.name,
                 "title": column.title,
@@ -359,6 +375,8 @@ impl Design {
                 "formula": formula.as_ref().and_then(|f| f.as_ref().ok()),
                 "error": formula.as_ref().and_then(|f| f.as_ref().err()),
                 "constant": column.constant.as_ref().map(value_json),
+                "hide_formula": hidden.as_ref().and_then(|f| f.as_ref().ok()),
+                "hide_error": hidden.as_ref().and_then(|f| f.as_ref().err()),
             })
         });
         let selection = self.design.selection.as_ref().map(|s| source(s, true));

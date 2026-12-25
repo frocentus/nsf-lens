@@ -295,6 +295,19 @@ pub fn save(dir: &Path, name: &str, data: &[u8]) -> Result<String, String> {
     Ok(name.to_string_lossy().into_owned())
 }
 
+fn safe_parents(parents: &[&str]) -> Vec<String> {
+    parents.iter().map(|p| safe_name(p)).collect()
+}
+
+/// Save a file in a directory below `dir`; returns its path there with `/`. The
+/// names can come from the database.
+pub fn save_below(dir: &Path, parents: &[&str], name: &str, data: &[u8]) -> Result<String, String> {
+    let mut path = safe_parents(parents);
+    let dir = path.iter().fold(dir.to_owned(), |dir, p| dir.join(p));
+    path.push(save(&dir, name, data)?);
+    Ok(path.join("/"))
+}
+
 /// Create a new file; a note can hold several files of the same name.
 fn write_new(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let error = |path: &Path, e| format!("cannot write {}: {e}", path.display());
@@ -327,6 +340,12 @@ fn write_new(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directories_stay_below_the_target() {
+        let parents = safe_parents(&["..", ".", "", "C:", "a/../b", "NUL", "WEB-INF"]);
+        assert_eq!(parents, ["_", "_", "_", "C_", "a_.._b", "_NUL", "WEB-INF"]);
+    }
 
     #[test]
     fn names_cannot_leave_the_target_directory() {

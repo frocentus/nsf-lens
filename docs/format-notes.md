@@ -375,6 +375,78 @@ time +72 and objects of its own such as `$Collection` stay, the sequence number 
 if other items differ. A copied or replaced agent gets the objects of its source. For elements with another universal
 ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
 
+### Source in design notes
+
+`$Flags` tells the elements of the class form apart: `#` frameset, `W` page, `i` image, `=` style sheet, `@` applet, `y`
+shared actions, `K` XPage, `;` custom control, `[` Java source, `` ` `` theme, `g` another file, `:` and `|` files of composite applications, `U`
+subform, none of them a form.
+
+**LotusScript** is text in `$ScriptLib`, `$DBScript`, `$Script` (globals of a form), `$$FormScript`, `$$` with the name of a
+field, `$ViewGlobalScript` and `$ViewScript`. Long scripts are spread over several items. A line such as
+`'++LotusScript Development Environment:2:5:(Options):0:74` begins each part. The part `(Forward)` has declarations that
+Designer makes itself. Items with `_O` at the end and `$SCRIPTOBJ_n` hold the compiled script.
+
+**JavaScript libraries** are in `$JavaScriptLibrary` as an event of kind 22 (see below).
+
+**Agents:** `$AssistInfo` has at 2 what starts the agent (`u16`: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new
+or changed documents, 6 before new mail, 8 start of the server) and at 4 the documents (1 all, 3 new and changed, 4
+selected, 5 all in the view, 6 unread in the view, 8 none). With `H` in `$AssistFlags`, an agent started by the user is not
+in the menu. `$AssistAction` consists of records, `81 02` first:
+
+| Record | Contents after the header |
+|---|---|
+| `84 FF` | `u32` flags, `u16` length, compiled formula |
+| `85 FF` | `u32` flags, `u32` length, LotusScript |
+| `82 FF` | `u32` 1 = replace, 2 = append; `u16` lengths of field name and value, both texts |
+| `87 FF` | copy to a database: `u32` 0, `u16` lengths of server and file, both texts |
+| `8C FF`, `8D FF`, `8E FF`, `90 FF` | move to, copy to, remove from a folder, run an agent: `u32` 0, `u16` length, `u16` 0, name |
+| `88 06`, `8A 06`, `8B 06` | delete, mark as read, mark as unread |
+| `83 FF`, `86 FF`, `89 FF`, `8F FF` | reply, send a mail, change fields by form, send an overview |
+| `93 FF` | Java; the source is in attached files |
+
+**Files:** `$FileData` has a header `61 00` (`u32` size at 2) and segments `60 00` (`u16` size of the data, data at 12).
+`$FileNames` has the name, the title can have the path. The properties of a custom control are in `$ConfigData` in the same
+way. Compiled classes are in `$ClassData0`, `$ClassData1` and so on; `$ClassIndexItem` lists their paths in this order. Images are in `$ImageData` as in [rich text](#pictures).
+
+**Fields of a form** are records `8A FF` in `$Body`:
+
+| Offset | Contents |
+|---|---|
+| 0 | `u16` flags: `0x0001` authors, `0x0002` can be edited, `0x0004` names, `0x0008` is stored, `0x0010` readers, `0x0100` computed, `0x0200` choices |
+| 2 | `u16` type as in the table of field names |
+| 18, 20, 24 | `u16` lengths of the formulas for default value, input translation and validation |
+| 26, 28, 30 | `u16` lengths of name, description and choices |
+| 32 | these six in this order; the choices are a text list, or `u16` 0 and a formula |
+
+A computed field that is not stored is one for display. One without the flag for "computed" that cannot be edited is
+computed when the document is composed. In front of a field, `FE FF` has more about it: the `u16` at 74, 41 and 72 are the lengths of
+formulas for the label of a group, the online name and "input enabled", which are at the end in this order. `B0 FF`
+has a formula with HTML attributes at 20.
+
+**Formulas in other records** of `$Body`, `$V5ACTIONS` and `$HTMLCode`:
+
+| Record | Contents after the header |
+|---|---|
+| `BB FF` | hides paragraphs: `u16` number of the style, formula at 10 |
+| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript), `u16` length, code at 8 |
+| `7E FF` | computed subform: the same |
+| `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple action, 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
+| `5E FF` | more about an action: `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
+| `F6 FF`, `71 FF`, `78 FF` | resource: `u16` 1 = formula, `u16` kind at 4, `u16` length at 8; formula at 22 for an address, else at 30 |
+| `F2 FF` | target frame: `u16` length, `u16` 1 = formula, name or formula at 8 |
+| `ED FF` | single category of an embedded view: formula at 28 |
+| `F1 FF` | frame: `u32` flags at 2 (`0x20000000` = caption), `u16` lengths of name and target at 18 and 22, both texts from 32, `u16` length and formula of the caption |
+| `F9 FF`, `66 FF` | event in the browser, in the client: `u16` kind at 4, `u16` language at 6 (1 formula, 3 LotusScript, 4 JavaScript), `u32` length at 8; code at 28 or in the records that follow |
+| `DC FF`, `65 FF` | their code: `u16` length at 2, text at 14 |
+
+The kinds of events are 1 `onClick`, 2 `onDblClick`, 3 to 7 the mouse, 8 to 10 the keyboard, 11 `onFocus`, 12 `onBlur`, 13
+`onLoad`, 14 `onUnload`, 15 "JS header", 16 `onSubmit`, 17 `onReset`, 18 `onChange`, 19 `onError`, 20 `onHelp`, 21
+`onSelect` and 22 a library.
+
+**Hidden columns:** behind the texts of the columns, `$ViewFormat` has a part whose size is its first `u16`, then 46 bytes per
+column (`57 43`; at 26 and 28 the `u16` sizes of the hide formula and of an image), another part with its size in front, and
+then the formula and the image of each column.
+
 ### Access control list and icon
 
 The file header has the ID of the list object at `0x188` and the ID of its note at `0x160`. The note has the class

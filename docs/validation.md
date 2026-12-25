@@ -54,6 +54,13 @@ The databases are not part of the repository. This page only contains counts.
 | children, siblings, descendants and level of 3,009 documents, calculated from their positions | 12,036 of 12,036 |
 | compiled formulas of the databases as source text (`NSFFormulaDecompile`) | 2,912 of 2,912 |
 | selection, columns and their formulas in the design of 188 views, compared with the interface of Notes | same in 160 selections and 1,379 columns, except for two formulas that Notes does not return |
+| design as files: formulas of forms, pages, actions and agents in the mail template and a second one (compared with DXL) | 26,521 of 26,542 |
+| LotusScript and JavaScript of these elements | 6,236 of 6,237 |
+| hide formulas of view columns | 143 of 143 |
+| type and choices of 5,954 fields | 11,908 of 11,908 |
+| images, files and style sheets of the design (compared with DXL) | 788 of 788 |
+| XPages, custom controls, themes, Java sources and other files, with the raw data in the DXL | 133 of 133 |
+| properties of custom controls and compiled classes, in the same way | 80 of 80 |
 | results of formulas (`NSFComputeEvaluate`) | 23,191 of 23,361 |
 | date constants in formulas, in German notation, valid and invalid ones | 2,940 of 2,940 |
 | `@Name` with 93 unusual names | 1,003 of 1,028 |
@@ -62,6 +69,15 @@ The databases are not part of the repository. This page only contains counts.
 | `@Keywords` | 119 of 119 |
 | column values calculated from the formulas of views | 176,916 of 177,285 |
 
+- Of the 21 other formulas of the design, 6 are icons of actions that belong to the shared actions, where they are
+  written, and 15 are in outlines. The other script has a control character that DXL leaves out. In the comparison, the
+  notation of dates and decimal numbers and a semicolon at the end were ignored.
+- Agents with each kind of start, documents and simple action, and two JavaScript libraries, one of 250 KB, were created by Notes
+  for the comparison.
+- The path of each of the 81 compiled classes in four databases agrees with the name in the class itself, and all XPages,
+  properties and themes are well-formed XML.
+- Notes does not return 35 elements of App-B that were deleted, and the reader leaves them out.
+- The design of 20 databases is written without an error, that of the mail template in three seconds.
 - The reader shows 164 items more than Notes. They are references to objects, which Notes hides.
 - The text of 913 rich text items differs from Notes in spaces and line breaks only. They belong to fields with tables,
   which Notes pads with additional tabs and line breaks.
@@ -419,7 +435,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 333 tests pass, `clippy` has no warnings.
+- 344 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.

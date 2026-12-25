@@ -200,12 +200,12 @@ impl NoteHeader {
     /// responses keeps the full header and their list; there a flag tells that
     /// it is deleted. This is derived from files, not from documentation;
     /// callers should render it as "likely deletion stub", not as a live
-    /// document.
+    /// document. The stubs of design elements keep their class and have the flag.
     pub fn is_likely_deletion_stub(&self) -> bool {
-        self.note_class.is_document()
-            && !self.has_trash_flag()
-            && (self.header_len == NOTE_HEADER_SHORT_LEN as u16
-                || self.status_flags & NOTE_DELETED != 0)
+        let short_document =
+            self.note_class.is_document() && self.header_len == NOTE_HEADER_SHORT_LEN as u16;
+        !self.has_trash_flag()
+            && (short_document || self.status_flags & NOTE_DELETED != 0)
             && self.number_of_note_items == 0
             && self.non_summary_data_size == 0
             && self.non_summary_data_identifier == 0
@@ -236,6 +236,19 @@ mod tests {
         let h = NoteHeader::parse_modern(&buf).unwrap();
         assert_eq!(h.header_len, 100);
         assert!(!h.is_likely_deletion_stub());
+    }
+
+    #[test]
+    fn stub_of_a_design_element_has_the_flag() {
+        let mut buf = vec![0u8; 64];
+        buf[0..2].copy_from_slice(&NOTE_SIGNATURE);
+        buf[2..6].copy_from_slice(&64u32.to_le_bytes());
+        buf[40..42].copy_from_slice(&0x8008u16.to_le_bytes());
+        for (flags, stub) in [(0x0003u16, true), (0x0002, false)] {
+            buf[38..40].copy_from_slice(&flags.to_le_bytes());
+            let header = NoteHeader::parse_modern(&buf).unwrap();
+            assert_eq!(header.is_likely_deletion_stub(), stub);
+        }
     }
 
     #[test]

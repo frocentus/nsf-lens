@@ -19,6 +19,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the rows of views and folders as Notes last stored them, or calculate the current rows of a view
 - Show the access control list
 - Show the source text of formulas, also those of view columns; the library also calculates them
+- Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
 
 **Writing** (ODS 55 only, always to a new file)
 

@@ -12,6 +12,7 @@ use attachments::Selection;
 
 mod access;
 mod attachments;
+mod design;
 mod eml;
 mod export;
 mod html;
@@ -193,6 +194,18 @@ enum Command {
         note: Option<String>,
         #[command(flatten)]
         reader: Reader,
+    },
+    /// Write the design as files: formulas, scripts, images and so on.
+    ///
+    /// There is a directory for each kind of element, and `index.json` lists
+    /// all elements. Exits with an error when something cannot be read.
+    Design {
+        path: PathBuf,
+        /// Directory for the files. It must be new or empty.
+        output: PathBuf,
+        /// Also write the compiled classes of XPages and Java files.
+        #[arg(long)]
+        classes: bool,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -395,11 +408,11 @@ fn run(cli: Cli) -> Result<(), String> {
                         n.rrv_identifier,
                         n.file_offset,
                         if n.header.is_likely_deletion_stub() {
-                            "DOCUMENT*"
+                            format!("{}*", n.header.note_class.name())
                         } else if n.in_trash {
-                            "TRASH"
+                            "TRASH".to_owned()
                         } else {
-                            n.header.note_class.name()
+                            n.header.note_class.name().to_owned()
                         },
                         n.header.number_of_note_items,
                         walk.items.len(),
@@ -755,6 +768,32 @@ fn run(cli: Cli) -> Result<(), String> {
                     "{} of them could not be read completely",
                     summary.incomplete
                 ));
+            }
+            Ok(())
+        }
+        Command::Design {
+            path,
+            output,
+            classes,
+        } => {
+            let bytes = read_file(&path)?;
+            let summary = Database::open(&bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|db| design::write_design(&db, &output, classes))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let total: usize = summary.elements.values().sum();
+            println!("wrote {total} design element(s) to {}", output.display());
+            for (kind, count) in &summary.elements {
+                let partial = summary.partial.get(kind).copied().unwrap_or_default();
+                let note = match partial {
+                    0 => String::new(),
+                    _ => format!(", {partial} of them not completely (see index.json)"),
+                };
+                println!("  {kind}: {count}{note}");
+            }
+            if summary.incomplete > 0 {
+                let count = summary.incomplete;
+                return Err(format!("{count} element(s) could not be read completely"));
             }
             Ok(())
         }

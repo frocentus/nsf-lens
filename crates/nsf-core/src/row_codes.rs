@@ -303,6 +303,7 @@ mod tests {
             constant: value(constant).filter(|_| !constant.is_empty()),
             position: None,
             formula: Vec::new(),
+            hide_formula: Vec::new(),
         });
         let mut values = vec![None, None, value("Category"), None];
         add_category_codes(&columns, 2, &mut values);

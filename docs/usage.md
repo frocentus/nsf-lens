@@ -26,9 +26,10 @@ the [README](../README.md).
 | `images <file>` | list or save images from rich text |
 | `mime <file>` | list or save the parts of MIME mails |
 | `mails <file> <folder>` | write mails as `.eml` files for other mail programs |
+| `design <file> <folder>` | write forms, views, agents and other design elements as text files |
 
-`nsf-lens <command> --help` shows all options. All commands except `fields`, `export`, `html` and
-`mails` accept `--json`; `export` always writes JSON.
+`nsf-lens <command> --help` shows all options. All commands except `fields`, `export`, `html`,
+`mails` and `design` accept `--json`; `export` always writes JSON.
 
 **Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
 `0x8FA`; without `0x` the number is decimal.
@@ -74,7 +75,7 @@ The view is given by its name, an alias or its note ID.
   returns. Notes takes both from the user who opens the view. Without them, the American form, UTC and an empty name are used.
 - If a column needs a function that is not supported, `view` prints a warning and the values are missing. If the selection
   or a sorted column needs it, the view is not calculated.
-- `--design` shows the selection formula and, for each column, its name, title, order, other properties and formula instead
+- `--design` shows the selection formula and, for each column, its name, title, order, other properties and formula, also the one that hides it, instead
   of the rows. This also works for folders and for views that cannot be calculated.
 - Functions about the place of a row, such as `@DocNumber`, have the text that Notes shows if all rows are expanded.
 - Hidden columns are only in the output of `--json` and `--design`. `--json` also has the universal IDs, the time of the last
@@ -177,6 +178,44 @@ first field with rich text is taken.
   with an error. The rest of the mail is written.
 
 In the library, the function is `Database::mail`, with the type `AddressBook`.
+
+### Write the design as files
+
+```powershell
+nsf-lens design database.nsf design
+nsf-lens design database.nsf design --classes
+```
+
+This writes all design elements to a folder, which must be new or empty. It is meant for searching, for comparing two
+databases or versions, for Git and for analysis by other programs. Nothing can be written back from there.
+
+| Folder | Contents |
+|---|---|
+| `forms`, `subforms`, `pages`, `shared-fields`, `shared-actions` | a `.txt` file each: text, fields, formulas and scripts |
+| `views`, `folders`, `shared-columns` | a `.txt` file each: selection, columns, actions and scripts |
+| `agents` | `.lss` (LotusScript), `.formula`, or `.txt` for simple actions; the files of a Java agent |
+| `script-libraries`, `database-script` | `.lss`, `.js` or `.jss` (JavaScript for the server); the files of a Java library |
+| `xpages`, `custom-controls` | `.xsp`, for custom controls also `.xsp-config` with their properties |
+| `java`, `themes` | the source of Java classes and themes, with their folders |
+| `images`, `style-sheets`, `files`, `applets` and others | the files as they are, with their folders |
+| `help` | the documents "About" and "Using" |
+
+- `index.json` lists all elements with title, aliases, comment, IDs and files, for agents also what starts them and on
+  which documents they run. `not_written` says what is missing in the files.
+- In a `.txt` file, each formula or script has a heading such as `---- field Subject, default value (formula) ----` or
+  `---- action Send, click (formula) ----`. Fields are listed with type, kind, description and choices. In the text of a
+  form, `[Subject]` is the field `Subject`.
+- `--classes` also writes the compiled classes of XPages and Java files, below `WEB-INF/classes`. `index.json` always lists
+  them.
+- LotusScript is written as in the designer. The declarations that Designer adds to it are left out.
+- The files do not depend on where an element is in the database, so two exports of the same design are the same. Only
+  `index.json` has note IDs.
+- If two elements have the same title, the second file gets a number. Characters that file names cannot have become `_`.
+- For framesets, only the formulas are written, not the arrangement of the frames. Outlines are listed, but not their
+  entries. Layout, fonts and the properties of forms and views are not written.
+- If something cannot be read, the command says so for each element and ends with an error. The rest is written.
+
+In the library, the function is `Database::design_source`.
 
 ## Writing with `nsf-writer`
 
@@ -502,8 +541,8 @@ document is changed.
   behind its stop can end at another place than in Notes.
 - **Links** in MIME contents and the entries of bookmark databases are not listed.
 - **Formulas** of their own items, such as the selection of a view, appear as source text, with numbers and dates in the
-  American form and moments in UTC. Those of view columns are only shown by `view --design`, and those inside of forms not
-  at all.
+  American form and moments in UTC. Those of view columns are only shown by `view --design`, and those inside of forms only
+  by `design`.
 - **Stored rows of views** cannot be read in the older format `0x0072` that some old databases have.
 - **Calculated views:** folders, some views with unique keys or a partial hierarchy, functions such as `@Abstract` or
   `@DbLookup`, and rare characters in views with Unicode sorting are reported as not supported. A view can have up to

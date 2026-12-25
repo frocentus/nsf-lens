@@ -20,6 +20,7 @@ mod cd;
 mod colors;
 mod cx;
 mod database;
+mod design;
 mod eml;
 mod error;
 mod formula;
@@ -60,6 +61,7 @@ pub use database::{
     ContainerStatus, Database, Enumeration, Inspection, ResolvedNote, WithheldEntry,
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
+pub use design::{AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource};
 pub use eml::Mail;
 pub use error::{Error, Result};
 pub use formula::{

@@ -59,6 +59,9 @@ const MAX_PARTS: usize = 256;
 
 const VIEW_FORMAT_HEADER: usize = 10;
 const COLUMN_FORMAT: usize = 32;
+/// Size and signature of what later versions added to each column.
+const COLUMN_FORMAT2: usize = 46;
+const COLUMN_SIGNATURE2: u16 = 0x4357;
 const COLUMN_SIGNATURE: u16 = 0x4356;
 const FLAG_FLAT_INDEX: u16 = 0x0002;
 /// In the second word with flags.
@@ -110,12 +113,20 @@ pub struct ViewColumn {
     /// The compiled formula; without one, the column shows the field `name`.
     #[serde(skip)]
     pub(crate) formula: Vec<u8>,
+    /// The compiled formula that hides the column, or nothing.
+    #[serde(skip)]
+    pub(crate) hide_formula: Vec<u8>,
 }
 
 impl ViewColumn {
     /// The formula of the column. `None` if it shows a field.
     pub fn formula(&self) -> Option<Result<Formula>> {
         (!self.formula.is_empty()).then(|| Formula::from_compiled(&self.formula))
+    }
+
+    /// The formula that decides whether the column is hidden, if it has one.
+    pub fn hide_formula(&self) -> Option<Result<Formula>> {
+        (!self.hide_formula.is_empty()).then(|| Formula::from_compiled(&self.hide_formula))
     }
 }
 
@@ -132,6 +143,7 @@ impl ViewColumn {
             constant: None,
             position: None,
             formula: Vec::new(),
+            hide_formula: Vec::new(),
         }
     }
 }
@@ -339,6 +351,7 @@ impl Database {
                 constant: None,
                 position: None,
                 formula: Vec::new(),
+                hide_formula: Vec::new(),
             }));
         }
         // Same order, but columns with a constant are not stored.
@@ -463,13 +476,42 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
             constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
             position: None,
             formula: texts[2].to_vec(),
+            hide_formula: Vec::new(),
         });
+    }
+    if let Some(formulas) = hide_formulas(format, text_at, count) {
+        for (column, formula) in columns.iter_mut().zip(formulas) {
+            column.hide_formula = formula.to_vec();
+        }
     }
     Ok(ViewFormat {
         columns,
         hierarchical: u16_of(format, 6)? & FLAG_FLAT_INDEX == 0,
         partial: u16_of(format, 8)? & FLAG_PARTIAL_HIERARCHY != 0,
     })
+}
+
+/// The formulas that hide columns. They are behind the texts of the columns, in
+/// a part that old views do not have.
+fn hide_formulas(format: &[u8], at: usize, count: usize) -> Option<Vec<&[u8]>> {
+    let size_at = |at: usize| u16_of(format, at).ok().map(usize::from);
+    // More about the view (`VIEW_TABLE_FORMAT2`), then about each column.
+    let columns_at = at + size_at(at)?;
+    // More about the view (`VIEW_TABLE_FORMAT3`), then the data of each column.
+    let table_at = columns_at + count * COLUMN_FORMAT2;
+    let mut data_at = table_at + size_at(table_at)?;
+    let mut formulas = Vec::new();
+    for i in 0..count {
+        let column = columns_at + i * COLUMN_FORMAT2;
+        if u16_of(format, column).ok()? != COLUMN_SIGNATURE2 {
+            return None;
+        }
+        let size = size_at(column + 26)?;
+        formulas.push(format.get(data_at..data_at + size)?);
+        // The image for categories comes next.
+        data_at += size + size_at(column + 28)?;
+    }
+    Some(formulas)
 }
 
 fn read_pages(file: &[u8], table: &[u8]) -> Result<Vec<Vec<u8>>> {
@@ -911,6 +953,40 @@ impl ViewIndex {
 mod tests {
     use super::*;
 
+    #[test]
+    fn formulas_that_hide_columns() {
+        let words = |len: usize, words: &[(usize, u16)]| {
+            let mut data = vec![0; len];
+            for &(at, value) in words {
+                data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            data
+        };
+        let column = |hide, image| {
+            words(
+                COLUMN_FORMAT2,
+                &[(0, COLUMN_SIGNATURE2), (26, hide), (28, image)],
+            )
+        };
+        let format = [
+            b"texts".to_vec(),
+            words(38, &[(0, 38)]),
+            column(3, 2),
+            column(0, 0),
+            column(2, 0),
+            words(66, &[(0, 66)]),
+            b"one__xy".to_vec(),
+        ]
+        .concat();
+        let expected: [&[u8]; 3] = [b"one", b"", b"xy"];
+        assert_eq!(hide_formulas(&format, 5, 3).unwrap(), expected);
+        // Old views end behind the texts.
+        assert_eq!(hide_formulas(b"texts", 5, 3), None);
+        for end in 0..format.len() {
+            assert_eq!(hide_formulas(&format[..end], 5, 3), None);
+        }
+    }
+
     const TEXT: &[u8] = &[0x00, 0x05];
 
     fn text(value: &str) -> Vec<u8> {
@@ -1041,6 +1117,7 @@ mod tests {
             constant: None,
             position: Some(position),
             formula: Vec::new(),
+            hide_formula: Vec::new(),
         }
     }
 

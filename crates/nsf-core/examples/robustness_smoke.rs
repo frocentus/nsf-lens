@@ -58,6 +58,7 @@ fn exercise(db: &nsf_core::Database) {
         let _ = db.rich_text(&note);
         let _ = db.rich_text_html(&note, Some(&settings), &|_| None);
         let _ = db.mail(&note, Some(&settings), &addresses);
+        let _ = db.design_source(&note);
         if let Ok(Some(design)) = db.view_design(&note) {
             for formula in design.columns.iter().filter_map(|c| c.formula()).flatten() {
                 let _ = formula.source(&settings.locale);

@@ -1,0 +1,1381 @@
+//! Forms, views, agents and other design elements as readable source.
+
+use crate::cd::{image_ext, walk_cd, CdRecord};
+use crate::database::{Database, ResolvedNote};
+use crate::formula::Formula;
+use crate::item::{FieldKind, NoteItem};
+use crate::lmbcs::decode_lmbcs;
+use crate::reader::{u16_at, u32_at};
+use crate::{Locale, NoteClass};
+
+// Records in the contents of forms, actions and agents.
+const TEXT: u16 = 0xFF85;
+const PARAGRAPH: u16 = 0x81;
+const CELLS: [u16; 2] = [0xA4, 0xD0];
+const TABLE_ENDS: [u16; 2] = [0xA5, 0xD1];
+const FIELD: u16 = 0xFF8A;
+/// More about the field in the next record of the kind above.
+const FIELD_EXTENSION: u16 = 0xFFFE;
+const HTML_ATTRIBUTES: u16 = 0xFFB0;
+const STYLE_FORMULA: u16 = 0xFFBB;
+const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
+const HOTSPOT_ENDS: [u16; 3] = [0xAA, 0xAE, 0x7F];
+const BUTTON: u16 = 0xFFAB;
+const LINK: u16 = 0xFF7E;
+/// The target of a link, an image and the like.
+const RESOURCES: [u16; 3] = [0xFFF6, 0xFF71, 0xFF78];
+const TARGET_FRAME: u16 = 0xFFF2;
+const EMBEDDED_VIEW: u16 = 0xFFED;
+const FRAME: u16 = 0xFFF1;
+const ACTION: u16 = 0xFFBE;
+const ACTION_EXTENSION: u16 = 0xFF5E;
+const EVENT: u16 = 0xFFF9;
+const EVENT_DATA: u16 = 0xFFDC;
+/// The same for the JavaScript of the Notes client.
+const CLIENT_EVENT: u16 = 0xFF66;
+const CLIENT_EVENT_DATA: u16 = 0xFF65;
+const FILE_HEADER: u16 = 0x61;
+const FILE_SEGMENT: u16 = 0x60;
+const IMAGE_HEADER: u16 = 0x7D;
+const IMAGE_SEGMENT: u16 = 0x7C;
+// Records of an agent. They have other meanings elsewhere.
+const AGENT_HEADER: u16 = 0x81;
+const AGENT_FORMULA: u16 = 0xFF84;
+const AGENT_SCRIPT: u16 = 0xFF85;
+const AGENT_JAVA: u16 = 0xFF93;
+
+const HOTSPOT_FORMULA: u32 = 0x10;
+const HOTSPOT_SCRIPT: u32 = 0x100;
+const FRAME_CAPTION: u32 = 0x2000_0000;
+/// The formula calculates the text.
+const HOTSPOT_COMPUTED: u32 = 0x4_0000;
+
+// Flags of a field.
+const FIELD_AUTHORS: u16 = 1;
+const FIELD_EDITABLE: u16 = 2;
+const FIELD_NAMES: u16 = 4;
+const FIELD_STORED: u16 = 8;
+const FIELD_READERS: u16 = 0x10;
+const FIELD_COMPUTED: u16 = 0x100;
+const FIELD_KEYWORDS: u16 = 0x200;
+
+/// Between the parts of a script, in a line of its own.
+const SCRIPT_MARK: &str = "'++LotusScript Development Environment:";
+
+/// What a design element is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DesignKind {
+    Form,
+    Subform,
+    Page,
+    View,
+    Folder,
+    SharedColumn,
+    SharedField,
+    SharedActions,
+    Agent,
+    ScriptLibrary,
+    DatabaseScript,
+    Frameset,
+    Outline,
+    Image,
+    StyleSheet,
+    File,
+    Applet,
+    XPage,
+    CustomControl,
+    /// The source of a Java class, or another file next to it.
+    Java,
+    /// A theme for XPages.
+    Theme,
+    CompositeApplication,
+    /// The documents "About" and "Using" of the database.
+    Help,
+    Other,
+}
+
+/// The language of a piece of code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeLanguage {
+    Formula,
+    LotusScript,
+    JavaScript,
+    /// JavaScript that runs on the server.
+    ServerJavaScript,
+    /// One of the actions that users select from a list, described in words.
+    SimpleAction,
+}
+
+/// A formula or script and where it belongs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignCode {
+    /// Such as `field Subject` or `action Send`; empty for the element itself.
+    pub place: String,
+    /// When it runs or what it is for, such as `default value` or `click`.
+    pub event: String,
+    pub language: CodeLanguage,
+    pub source: String,
+}
+
+/// A field of a form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignField {
+    pub name: String,
+    pub description: String,
+    /// Such as `text`, `names` or `rich text`.
+    pub data_type: &'static str,
+    /// Whether users can change it, such as `editable` or `computed`.
+    pub editing: &'static str,
+    /// The choices of a list, if a formula does not calculate them.
+    pub choices: Vec<String>,
+}
+
+/// How an agent is started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSettings {
+    pub enabled: bool,
+    /// What starts it, such as `scheduled` or `actions menu`.
+    pub trigger: Option<&'static str>,
+    /// The documents it runs on, such as `selected documents`.
+    pub documents: Option<&'static str>,
+}
+
+/// A design element with its source.
+#[derive(Debug, Clone)]
+pub struct DesignSource {
+    pub kind: DesignKind,
+    pub title: String,
+    pub aliases: Vec<String>,
+    pub comment: String,
+    /// `$Flags`, which say what the element is.
+    pub flags: String,
+    pub codes: Vec<DesignCode>,
+    pub fields: Vec<DesignField>,
+    /// The text of a form or page, with fields as `[name]`.
+    pub text: String,
+    pub agent: Option<AgentSettings>,
+    /// The contents of an image, a style sheet or another file. A custom control
+    /// also has a file with its properties.
+    pub files: Vec<(String, Vec<u8>)>,
+    /// The compiled Java classes of an XPage or a Java file.
+    pub classes: Vec<(String, Vec<u8>)>,
+    /// What could not be read.
+    pub problems: Vec<String>,
+}
+
+impl Database {
+    /// The source of a design element, or `None` for other notes. Files that
+    /// are attached to the element are in [`Database::file_objects`], columns
+    /// of views in [`Database::view_design`].
+    pub fn design_source(&self, note: &ResolvedNote) -> Option<DesignSource> {
+        let names = self.cached_bdb()?;
+        let items = self.note_items_walk(note).items.into_iter();
+        let items = Items(
+            items
+                .map(|item| {
+                    let kind = item.effective_kind(names.field_kind(item.name_id));
+                    let name = names.name(item.name_id).unwrap_or_default();
+                    (name, kind, item)
+                })
+                .collect(),
+        );
+        let flags = items.text("$Flags");
+        let kind = kind(note.header.note_class.0, &flags)?;
+        let mut titles = items.texts("$TITLE").into_iter();
+        let mut title = titles.next().unwrap_or_default().trim().to_owned();
+        if kind == DesignKind::Help && title.is_empty() {
+            let is_about = note.header.note_class.0 & 0x7FFF == NoteClass::INFO;
+            title = if is_about { "About" } else { "Using" }.to_owned();
+        }
+        let mut out = DesignSource {
+            kind,
+            title,
+            aliases: titles.map(|t| t.trim().to_owned()).collect(),
+            comment: items.text("$Comment"),
+            flags,
+            codes: Vec::new(),
+            fields: Vec::new(),
+            text: String::new(),
+            agent: None,
+            files: Vec::new(),
+            classes: Vec::new(),
+            problems: Vec::new(),
+        };
+        out.read_items(&items);
+        let selection = items.named("$Formula").next();
+        if let Some((_, _, item)) = selection.filter(|_| !items.has("$ViewFormat")) {
+            // A view without columns, as new databases have it.
+            match Formula::from_compiled(item.data()) {
+                Ok(formula) => {
+                    let text = formula.selection_source(&Locale::us());
+                    out.code("", "selection", CodeLanguage::Formula, text);
+                }
+                Err(e) => out.problem("", &format!("selection: {e}")),
+            }
+        }
+        match kind {
+            DesignKind::Agent => out.read_agent(&items),
+            DesignKind::Image => out.read_image(&items),
+            _ => out.read_file(&items),
+        }
+        let mut reader = Contents::new(&mut out);
+        reader.read(&items, "$ServerJavaScriptLibrary");
+        for code in &mut reader.out.codes {
+            if code.language == CodeLanguage::JavaScript {
+                code.language = CodeLanguage::ServerJavaScript;
+            }
+        }
+        for name in [
+            "$JavaScriptLibrary",
+            "$HTMLCode",
+            "$Body",
+            "$BackgroundR5",
+            "$FrameSet",
+        ] {
+            reader.read(&items, name);
+        }
+        reader.out.text = std::mem::take(&mut reader.text).trim().to_owned();
+        // The older item has the same actions without what is new.
+        match items.has("$V5ACTIONS") {
+            true => reader.read(&items, "$V5ACTIONS"),
+            false => reader.read(&items, "$ACTIONS"),
+        }
+        let known: Vec<String> = out.fields.iter().map(|f| f.name.to_lowercase()).collect();
+        out.read_field_scripts(&items, &known);
+        Some(out)
+    }
+}
+
+fn kind(class: u16, flags: &str) -> Option<DesignKind> {
+    use DesignKind::*;
+    let has = |c: char| flags.contains(c);
+    // Default elements have this bit.
+    let class = class & 0x7FFF;
+    let first = |kinds: &[(char, DesignKind)], other| {
+        let found = kinds.iter().find(|k| has(k.0));
+        found.map_or(other, |k| k.1)
+    };
+    Some(match class {
+        NoteClass::FORM => first(
+            &[
+                ('#', Frameset),
+                ('W', Page),
+                ('i', Image),
+                ('=', StyleSheet),
+                ('@', Applet),
+                ('y', SharedActions),
+                ('^', SharedColumn),
+                ('K', XPage),
+                (';', CustomControl),
+                ('[', Java),
+                ('`', Theme),
+                ('g', File),
+                (':', CompositeApplication),
+                ('|', CompositeApplication),
+                ('U', Subform),
+                ('%', Other),
+            ],
+            Form,
+        ),
+        NoteClass::VIEW => first(&[('^', SharedColumn), ('F', Folder)], View),
+        NoteClass::FIELD => SharedField,
+        NoteClass::FILTER if has('X') => return None,
+        NoteClass::FILTER => first(
+            &[
+                ('s', ScriptLibrary),
+                ('h', ScriptLibrary),
+                ('.', ScriptLibrary),
+                ('t', DatabaseScript),
+                ('m', Outline),
+                ('f', Agent),
+            ],
+            Other,
+        ),
+        NoteClass::INFO | NoteClass::HELP => Help,
+        _ => return None,
+    })
+}
+
+/// The items of a note with their names.
+struct Items<'a>(Vec<(&'a str, FieldKind, NoteItem<'a>)>);
+
+impl<'a> Items<'a> {
+    fn named<'b>(
+        &'b self,
+        name: &'b str,
+    ) -> impl Iterator<Item = &'b (&'a str, FieldKind, NoteItem<'a>)> {
+        self.0
+            .iter()
+            .filter(move |i| i.0.eq_ignore_ascii_case(name))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.named(name).next().is_some()
+    }
+
+    /// The entries of a text, or none.
+    fn texts(&self, name: &str) -> Vec<String> {
+        match self.named(name).next() {
+            Some((_, FieldKind::TextList, item)) => item.as_text_list().unwrap_or_default(),
+            Some((_, FieldKind::Text, item)) => {
+                item.as_text().split('|').map(str::to_owned).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn text(&self, name: &str) -> String {
+        self.texts(name).join("|")
+    }
+
+    /// A long text can be in several items.
+    fn long_text(&self, name: &str) -> Option<String> {
+        let texts = self.named(name).filter(|i| i.1 == FieldKind::Text);
+        let all: Vec<u8> = texts.flat_map(|i| i.2.data().to_vec()).collect();
+        (!all.is_empty()).then(|| code_text(&all))
+    }
+}
+
+/// The text of a script with `\n` at the end of the lines.
+fn code_text(data: &[u8]) -> String {
+    let text = decode_lmbcs(data).replace("\r\n", "\n");
+    let text = text.replace(['\0', '\r'], "\n");
+    text.trim_end().to_owned()
+}
+
+/// A script as in the designer: without the lines that separate its parts, and
+/// without the declarations that the designer adds itself.
+fn script(text: &str) -> String {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut generated = false;
+    for line in text.lines() {
+        // Such as `2:5:(Options):0:74`.
+        if let Some(mark) = line.strip_prefix(SCRIPT_MARK) {
+            parts.push(std::mem::take(&mut current));
+            generated = mark.contains(":(Forward):");
+        } else if !generated {
+            current += line;
+            current.push('\n');
+        }
+    }
+    parts.push(current);
+    let parts = parts.iter().map(|p| p.trim_matches('\n').trim_end());
+    let parts: Vec<&str> = parts.filter(|p| !p.trim().is_empty()).collect();
+    parts.join("\n\n")
+}
+
+fn source(formula: &[u8]) -> Result<String, String> {
+    let formula = Formula::from_compiled(formula).map_err(|e| e.to_string())?;
+    Ok(formula.source(&Locale::us()))
+}
+
+/// Items with a formula or script, their event and whether they belong to the
+/// scripts for all of the element.
+const CODE_ITEMS: [(&str, &str, &str); 28] = [
+    ("$WINDOWTITLE", "", "window title"),
+    ("$FormFormula", "", "form"),
+    ("$AppHelpFormula", "", "help request"),
+    ("$HTMLHeadTag", "", "HTML head"),
+    ("$HTMLBodyTag", "", "HTML body"),
+    ("$WEBQueryOpen", "", "web query open"),
+    ("$WEBQuerySave", "", "web query save"),
+    ("$$FormAction0", "", "query open"),
+    ("$$FormAction1", "", "post open"),
+    ("$$FormAction2", "", "query close"),
+    ("$$FormAction5", "", "post recalc"),
+    ("$$FormAction9", "", "query recalc"),
+    ("$$FormActionC", "", "load"),
+    ("$ViewAction1", "", "post open"),
+    ("$ViewAction2", "", "region double click"),
+    ("$Script", "globals", ""),
+    ("$$FormScript", "", ""),
+    ("$ViewGlobalScript", "globals", ""),
+    ("$ViewScript", "", ""),
+    ("$DBScript", "", ""),
+    ("$ScriptLib", "", ""),
+    ("$$FormAction3", "", "form action 3"),
+    ("$$FormAction4", "", "form action 4"),
+    ("$$FormAction6", "", "form action 6"),
+    ("$$FormAction7", "", "form action 7"),
+    ("$$FormAction8", "", "form action 8"),
+    ("$$FormActionA", "", "form action A"),
+    ("$$FormActionB", "", "form action B"),
+];
+
+impl DesignSource {
+    fn read_items(&mut self, items: &Items<'_>) {
+        for (name, place, event) in CODE_ITEMS {
+            let Some((_, kind, item)) = items.named(name).next() else {
+                continue;
+            };
+            if *kind == FieldKind::Formula {
+                self.formula(place, event, item.data());
+                continue;
+            }
+            let Some(text) = items.long_text(name) else {
+                continue;
+            };
+            self.code(place, event, CodeLanguage::LotusScript, script(&text));
+        }
+    }
+
+    fn read_field_scripts(&mut self, items: &Items<'_>, fields: &[String]) {
+        for (name, kind, item) in &items.0 {
+            let Some(field) = name.strip_prefix("$$") else {
+                continue;
+            };
+            let is_field = fields.contains(&field.to_lowercase());
+            if *kind == FieldKind::Text && is_field {
+                let text = code_text(item.data());
+                if text.starts_with(SCRIPT_MARK) {
+                    let place = format!("field {field}");
+                    self.code(&place, "", CodeLanguage::LotusScript, script(&text));
+                }
+            }
+        }
+    }
+
+    fn code(&mut self, place: &str, event: &str, language: CodeLanguage, source: String) {
+        if !source.trim().is_empty() {
+            self.codes.push(DesignCode {
+                place: place.to_owned(),
+                event: event.to_owned(),
+                language,
+                source,
+            });
+        }
+    }
+
+    fn formula(&mut self, place: &str, event: &str, data: &[u8]) {
+        match source(data) {
+            Ok(source) => self.code(place, event, CodeLanguage::Formula, source),
+            Err(e) => self.problem(place, &format!("{event}: {e}")),
+        }
+    }
+
+    fn read_agent(&mut self, items: &Items<'_>) {
+        let info = items.named("$AssistInfo").next();
+        let info = info.map_or(&[][..], |i| i.2.data());
+        let word = |at: usize| info.get(at..at + 2).map(|b| u16_at(b, 0));
+        self.agent = Some(AgentSettings {
+            enabled: items.text("$AssistFlags").contains('E'),
+            trigger: match word(2) {
+                Some(4) if items.text("$AssistFlags").contains('H') => Some("agent list selection"),
+                Some(4) => Some("action menu selection"),
+                other => other.and_then(trigger),
+            },
+            documents: word(4).and_then(documents),
+        });
+        for (_, _, item) in items.named("$AssistAction") {
+            self.actions("", "action", item.data());
+        }
+    }
+
+    /// The actions of an agent, or simple actions elsewhere.
+    fn actions(&mut self, place: &str, event: &str, data: &[u8]) {
+        for record in walk_cd(data).records {
+            let body = record.body;
+            match record.signature {
+                AGENT_HEADER => {}
+                AGENT_FORMULA if body.len() > 6 => match Formula::from_compiled(&body[6..]) {
+                    Ok(formula) => {
+                        // Only agents run on selected documents.
+                        let text = match place {
+                            "" => formula.selection_source(&Locale::us()),
+                            _ => formula.source(&Locale::us()),
+                        };
+                        self.code(place, event, CodeLanguage::Formula, text);
+                    }
+                    Err(e) => self.problem(place, &format!("{event}: {e}")),
+                },
+                AGENT_SCRIPT if body.len() >= 8 => {
+                    let len = u32_at(body, 4) as usize;
+                    let text = &body[8..body.len().min(len.saturating_add(8))];
+                    let text = script(&code_text(text));
+                    self.code(place, "", CodeLanguage::LotusScript, text);
+                }
+                // Its source is in attached files.
+                AGENT_JAVA => {}
+                other => match simple_action(other & 0xFF, body) {
+                    Some((text, complete)) => {
+                        if !complete {
+                            self.problem(place, &format!("details of \"{text}\" are not shown"));
+                        }
+                        self.code(place, event, CodeLanguage::SimpleAction, text);
+                    }
+                    None => self.problem(place, &format!("unknown action (record 0x{other:04X})")),
+                },
+            }
+        }
+    }
+
+    fn problem(&mut self, place: &str, problem: &str) {
+        self.problems.push(match place {
+            "" => problem.to_owned(),
+            place => format!("{place}: {problem}"),
+        });
+    }
+
+    fn read_file(&mut self, items: &Items<'_>) {
+        if let Some(data) = self.file_data(items, "$FileData", "the file") {
+            let name = items.texts("$FileNames").into_iter().next();
+            // The title can have the path to the file.
+            let name = name.filter(|n| !n.is_empty() && !self.title.ends_with(n.as_str()));
+            self.files
+                .push((name.unwrap_or_else(|| self.title.clone()), data));
+        }
+        if let Some(data) = self.file_data(items, "$ConfigData", "the configuration") {
+            self.files.push((format!("{}-config", self.title), data));
+        }
+        // The names of the classes in the same order as the numbers of the items.
+        for (number, name) in items.texts("$ClassIndexItem").into_iter().enumerate() {
+            match self.file_data(items, &format!("$ClassData{number}"), &name) {
+                Some(data) => self.classes.push((name, data)),
+                None => self.problems.push(format!("{name} has no contents")),
+            }
+        }
+    }
+
+    /// The contents of a file, which can be in several items.
+    fn file_data(&mut self, items: &Items<'_>, item: &str, what: &str) -> Option<Vec<u8>> {
+        let mut data = Vec::new();
+        let mut size = None;
+        for (_, _, item) in items.named(item) {
+            for record in walk_cd(item.data()).records {
+                let body = record.body;
+                match record.signature {
+                    FILE_HEADER if body.len() >= 6 => size = Some(u32_at(body, 2) as usize),
+                    FILE_SEGMENT if body.len() >= 12 => {
+                        let len = usize::from(u16_at(body, 0));
+                        data.extend_from_slice(&body[12..body.len().min(12 + len)]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let size = size?;
+        if size != data.len() {
+            let found = data.len();
+            let problem = format!("{what} has {found} instead of {size} bytes");
+            self.problems.push(problem);
+        }
+        Some(data)
+    }
+
+    fn read_image(&mut self, items: &Items<'_>) {
+        let mut data = Vec::new();
+        let mut header = None;
+        for (_, _, item) in items.named("$ImageData") {
+            for record in walk_cd(item.data()).records {
+                let body = record.body;
+                match record.signature {
+                    IMAGE_HEADER if body.len() >= 10 => {
+                        header = Some((u16_at(body, 0), u32_at(body, 6) as usize));
+                    }
+                    IMAGE_SEGMENT if body.len() >= 4 => {
+                        let len = usize::from(u16_at(body, 0));
+                        data.extend_from_slice(&body[4..body.len().min(4 + len)]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Some((declared, size)) = header else {
+            self.problems.push("the image has no contents".into());
+            return;
+        };
+        if size != data.len() {
+            let found = data.len();
+            let problem = format!("the image has {found} instead of {size} bytes");
+            self.problems.push(problem);
+        }
+        let ext = image_ext(declared, &data);
+        let mut name = self.title.clone();
+        let has_ending = name.rsplit_once('.').is_some_and(|n| {
+            n.1.eq_ignore_ascii_case(ext) || (ext == "jpg" && n.1.eq_ignore_ascii_case("jpeg"))
+        });
+        if !has_ending {
+            name = format!("{name}.{ext}");
+        }
+        self.files.push((name, data));
+    }
+}
+
+/// A simple action in words, and whether that is all of it.
+fn simple_action(kind: u16, body: &[u8]) -> Option<(String, bool)> {
+    let word = |at: usize| {
+        body.get(at..at + 2)
+            .map_or(0, |b| usize::from(u16_at(b, 0)))
+    };
+    let text = |at: usize, len: usize| {
+        let data = body.get(at..at + len).unwrap_or_default();
+        decode_lmbcs(data).replace('\0', "\n")
+    };
+    // Two texts behind their lengths.
+    let first = || text(8, word(4));
+    let second = || text(8 + word(4), word(6));
+    let complete = match kind {
+        0x82 => match word(0) & 2 {
+            0 => format!("set field {} to: {}", first(), second()),
+            _ => format!("append to field {}: {}", first(), second()),
+        },
+        0x87 => format!("copy to database {} on server {}", second(), first()),
+        0x88 => "delete from database".into(),
+        0x8A => "mark document read".into(),
+        0x8B => "mark document unread".into(),
+        0x8C => format!("move to folder {}", first()),
+        0x8D => format!("copy to folder {}", first()),
+        0x8E => format!("remove from folder {}", first()),
+        0x90 => format!("run agent {}", first()),
+        _ => {
+            let name = match kind {
+                0x83 => "reply to sender",
+                0x86 => "send mail message",
+                0x89 => "modify fields by form",
+                0x8F => "send newsletter summary",
+                0x91 => "send document",
+                _ => return None,
+            };
+            return Some((name.to_owned(), kind == 0x91));
+        }
+    };
+    Some((complete, true))
+}
+
+fn trigger(number: u16) -> Option<&'static str> {
+    Some(match number {
+        1 => "scheduled",
+        2 => "after new mail has arrived",
+        3 => "documents are pasted",
+        5 => "documents are created or modified",
+        6 => "before new mail arrives",
+        8 => "server start",
+        _ => return None,
+    })
+}
+
+fn documents(number: u16) -> Option<&'static str> {
+    Some(match number {
+        1 => "all documents",
+        2 => "new documents since the last run",
+        3 => "new and modified documents since the last run",
+        4 => "selected documents",
+        5 => "all documents in the view",
+        6 => "unread documents in the view",
+        8 => "none",
+        _ => return None,
+    })
+}
+
+/// A button or link that is still open.
+struct Hotspot {
+    /// Its first code and where its text begins.
+    code: usize,
+    text: usize,
+    kind: u16,
+    label: Option<String>,
+}
+
+/// Reads the records of a form, page or bar of actions.
+struct Contents<'a> {
+    out: &'a mut DesignSource,
+    text: String,
+    place: String,
+    hotspots: Vec<Hotspot>,
+    /// Codes of the next field, whose name is not known yet.
+    pending: Vec<(&'static str, Vec<u8>)>,
+    /// An event whose script comes in the next records.
+    event: Option<(String, usize, Vec<u8>)>,
+}
+
+impl<'a> Contents<'a> {
+    fn new(out: &'a mut DesignSource) -> Self {
+        Self {
+            out,
+            text: String::new(),
+            place: String::new(),
+            hotspots: Vec::new(),
+            pending: Vec::new(),
+            event: None,
+        }
+    }
+
+    fn read(&mut self, items: &Items<'_>, name: &str) {
+        self.place = match name {
+            "$BackgroundR5" => "background".to_owned(),
+            _ => String::new(),
+        };
+        for (_, _, item) in items.named(name).filter(|i| i.1 == FieldKind::RichText) {
+            let walk = walk_cd(item.data());
+            if walk.unread > 0 {
+                let problem = format!("{} bytes of {name} are not readable", walk.unread);
+                self.out.problems.push(problem);
+            }
+            for record in &walk.records {
+                self.record(record);
+            }
+        }
+        self.end_event();
+        while !self.hotspots.is_empty() {
+            self.end_hotspot();
+        }
+    }
+
+    fn formula(&mut self, event: &str, data: &[u8]) {
+        let place = self.place.clone();
+        self.out.formula(&place, event, data);
+    }
+
+    fn record(&mut self, record: &CdRecord<'_>) {
+        let body = record.body;
+        if ![EVENT_DATA, CLIENT_EVENT_DATA].contains(&record.signature) {
+            self.end_event();
+        }
+        match record.signature {
+            TEXT if body.len() >= 4 => {
+                let text = decode_lmbcs(&body[4..]);
+                self.text += &text.replace(['\0', '\r'], "\n");
+            }
+            PARAGRAPH => self.new_line(),
+            s if CELLS.contains(&s) && body.len() >= 2 => {
+                self.new_line();
+                self.text += if body[1] == 0 { "" } else { "| " };
+            }
+            s if TABLE_ENDS.contains(&s) => self.new_line(),
+            FIELD if body.len() >= 32 => self.field(body),
+            FIELD_EXTENSION if body.len() >= 76 => self.field_extension(body),
+            HTML_ATTRIBUTES if body.len() > 20 => {
+                self.pending.push(("HTML attributes", body[20..].to_vec()));
+            }
+            STYLE_FORMULA if body.len() > 10 => {
+                let place = std::mem::replace(
+                    &mut self.place,
+                    format!("paragraph style {}", u16_at(body, 0)),
+                );
+                self.formula("hide when", &body[10..]);
+                self.place = place;
+            }
+            LINK if body.len() >= 6 => {
+                self.place = "link".to_owned();
+                self.hotspots.push(Hotspot {
+                    code: self.out.codes.len(),
+                    text: self.text.len(),
+                    kind: 0,
+                    label: None,
+                });
+                if u16_at(body, 0) == 14 && body.len() > 8 {
+                    self.place = "subform".to_owned();
+                    match u32_at(body, 2) & HOTSPOT_FORMULA {
+                        0 => self.embedded(14, &body[8..]),
+                        _ => self.formula("value", &body[8..]),
+                    }
+                }
+            }
+            s if HOTSPOTS.contains(&s) && body.len() >= 8 => self.begin_hotspot(body),
+            s if HOTSPOT_ENDS.contains(&s) => self.end_hotspot(),
+            BUTTON if body.len() >= 12 => {
+                if let Some(hotspot) = self.hotspots.last_mut() {
+                    let label = until_nul(&body[12..]);
+                    self.text += &format!("[{label}]");
+                    hotspot.label = Some(label);
+                }
+            }
+            s if RESOURCES.contains(&s) && body.len() > 22 => self.resource(body),
+            TARGET_FRAME if body.len() > 8 && u16_at(body, 2) == 1 => {
+                let len = usize::from(u16_at(body, 0));
+                self.formula("target frame", &body[8..body.len().min(8 + len)]);
+            }
+            EMBEDDED_VIEW if body.len() > 28 => self.formula("single category", &body[28..]),
+            FRAME if body.len() >= 34 => self.frame(body),
+            ACTION if body.len() >= 18 => self.action(body),
+            ACTION_EXTENSION if body.len() >= 24 => self.action_extension(body),
+            EVENT | CLIENT_EVENT if body.len() >= 28 => self.begin_event(record.signature, body),
+            EVENT_DATA | CLIENT_EVENT_DATA if body.len() >= 14 => {
+                if let Some(event) = &mut self.event {
+                    let len = usize::from(u16_at(body, 2));
+                    event.2.extend(&body[14..body.len().min(14 + len)]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn new_line(&mut self) {
+        if !self.text.is_empty() && !self.text.ends_with('\n') {
+            self.text.push('\n');
+        }
+    }
+
+    fn field(&mut self, body: &[u8]) {
+        let len = |at: usize| usize::from(u16_at(body, at));
+        let mut at = 32;
+        let mut part = |len: usize| {
+            let part = body.get(at..at + len).unwrap_or_default();
+            at += len;
+            part
+        };
+        let formulas = [18, 20, 24].map(|i| part(len(i)));
+        let name = decode_lmbcs(part(len(26)));
+        let description = decode_lmbcs(part(len(28)));
+        let choices = part(len(30));
+        let flags = u16_at(body, 0);
+        self.place = format!("field {name}");
+        self.text += &format!("[{name}]");
+        let events = ["default value", "input translation", "input validation"];
+        for (event, formula) in events.into_iter().zip(formulas) {
+            if !formula.is_empty() {
+                self.formula(event, formula);
+            }
+        }
+        let mut list = Vec::new();
+        if flags & FIELD_KEYWORDS != 0 && choices.len() > 2 {
+            match u16_at(choices, 0) {
+                0 => self.formula("choices", &choices[2..]),
+                _ => list = text_list(choices).unwrap_or_default(),
+            }
+        }
+        self.out.fields.push(DesignField {
+            name,
+            description,
+            data_type: data_type(u16_at(body, 2), flags),
+            editing: match flags {
+                // Notes has only these two for rich text.
+                f if f & FIELD_EDITABLE == 0 && u16_at(body, 2) == 1 => "computed",
+                f if f & FIELD_EDITABLE != 0 => "editable",
+                f if f & FIELD_COMPUTED == 0 => "computed when composed",
+                f if f & FIELD_STORED == 0 => "computed for display",
+                _ => "computed",
+            },
+            choices: list,
+        });
+        for (event, formula) in std::mem::take(&mut self.pending) {
+            self.formula(event, &formula);
+        }
+    }
+
+    fn field_extension(&mut self, body: &[u8]) {
+        let lengths = [
+            ("group label", usize::from(u16_at(body, 74))),
+            ("online name", usize::from(u16_at(body, 41))),
+            ("input enabled", usize::from(u16_at(body, 72))),
+        ];
+        let all: usize = lengths.iter().map(|l| l.1).sum();
+        // The end can have a byte that fills up. A formula begins with its length.
+        let first = lengths.iter().find(|l| l.1 > 0).map_or(0, |l| l.1);
+        let end = body.len().saturating_sub(all);
+        let starts = [end, end.saturating_sub(1)].into_iter();
+        let mut starts = starts.filter(|&at| at >= 76 && at + 2 <= body.len());
+        let Some(mut at) = starts.find(|&at| usize::from(u16_at(body, at)) == first) else {
+            return;
+        };
+        for (event, len) in lengths.into_iter().filter(|l| l.1 > 0) {
+            self.pending.push((event, body[at..at + len].to_vec()));
+            at += len;
+        }
+    }
+
+    fn begin_hotspot(&mut self, body: &[u8]) {
+        let kind = u16_at(body, 0);
+        let flags = u32_at(body, 2);
+        let code = self.out.codes.len();
+        self.place = hotspot_name(kind, flags).to_owned();
+        self.hotspots.push(Hotspot {
+            code,
+            text: self.text.len(),
+            kind,
+            label: None,
+        });
+        let len = usize::from(u16_at(body, 6));
+        let data = &body[8..body.len().min(8 + len)];
+        // Old buttons do not say that they have a formula.
+        let is_formula = flags & HOTSPOT_FORMULA != 0 || matches!(kind, 2 | 3);
+        if flags & HOTSPOT_SCRIPT != 0 {
+            let text = script(&code_text(data));
+            let place = self.place.clone();
+            self.out.code(&place, "", CodeLanguage::LotusScript, text);
+        } else if is_formula && !data.is_empty() {
+            let event = match kind {
+                2 | 3 => "click",
+                _ => "value",
+            };
+            self.formula(event, data);
+        } else {
+            self.embedded(kind, data);
+        }
+    }
+
+    /// The name of an element inside, or the text of a pop-up.
+    fn embedded(&mut self, kind: u16, data: &[u8]) {
+        let what = match kind {
+            1 | 22 => "pop-up",
+            14 => "subform",
+            19 => "view",
+            27 => "outline",
+            _ => return,
+        };
+        let name = until_nul(data).replace("\r\n", "\n");
+        if !name.is_empty() {
+            self.text += &format!("[{what}: {name}]");
+        }
+    }
+
+    /// Now the label is known.
+    fn end_hotspot(&mut self) {
+        let Some(hotspot) = self.hotspots.pop() else {
+            return;
+        };
+        if matches!(hotspot.kind, 2 | 3) {
+            let text = self.text.get(hotspot.text..).unwrap_or_default();
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let label = hotspot.label.unwrap_or(text);
+            for code in &mut self.out.codes[hotspot.code..] {
+                if ["button", "hotspot"].contains(&code.place.as_str()) && !label.is_empty() {
+                    code.place += &format!(" {label}");
+                }
+            }
+        }
+        self.place.clear();
+    }
+
+    fn action(&mut self, body: &[u8]) {
+        let title_len = usize::from(u16_at(body, 10));
+        let hide_len = usize::from(u16_at(body, 12));
+        let Some(title) = body.get(18..18 + title_len) else {
+            return;
+        };
+        self.place = format!("action {}", decode_lmbcs(title));
+        let data = &body[(18 + title_len.next_multiple_of(2)).min(body.len())..];
+        match u16_at(body, 2) {
+            1 => {
+                let len = data.len().saturating_sub(hide_len);
+                if len > 1 {
+                    self.formula("click", &data[..len]);
+                }
+                self.hide_when(Some(&data[len..]));
+            }
+            2 => {
+                let len = data.len().saturating_sub(hide_len);
+                let text = script(&code_text(&data[..len]));
+                let place = self.place.clone();
+                self.out.code(&place, "", CodeLanguage::LotusScript, text);
+                self.hide_when(Some(&data[len..]));
+            }
+            // The others are commands of Notes, or JavaScript that follows.
+            kind => {
+                let len = data.len().saturating_sub(hide_len);
+                if kind == 3 && len > 2 {
+                    let place = self.place.clone();
+                    self.out.actions(&place, "click", &data[2..len]);
+                }
+                self.hide_when(Some(&data[len..]));
+            }
+        }
+    }
+
+    fn hide_when(&mut self, formula: Option<&[u8]>) {
+        if let Some(formula) = formula.filter(|f| !f.is_empty()) {
+            self.formula("hide when", formula);
+        }
+    }
+
+    /// The formula that calculates the name of an image, a page and so on.
+    fn resource(&mut self, body: &[u8]) {
+        if u16_at(body, 0) & 1 == 0 {
+            return;
+        }
+        let at = if u16_at(body, 4) == 1 { 22 } else { 30 };
+        let formula = body.get(at..at + usize::from(u16_at(body, 8)));
+        if let Some(formula) = formula.filter(|f| !f.is_empty()) {
+            self.formula("name of a resource", formula);
+        }
+    }
+
+    fn frame(&mut self, body: &[u8]) {
+        let (name, target) = (usize::from(u16_at(body, 18)), usize::from(u16_at(body, 22)));
+        let name_end = 32 + name;
+        let place = match body.get(32..name_end) {
+            Some(name) if !name.is_empty() => format!("frame {}", decode_lmbcs(name)),
+            _ => "frame".to_owned(),
+        };
+        let caption = body.get(name_end + target..).unwrap_or_default();
+        if u32_at(body, 2) & FRAME_CAPTION != 0 && caption.len() > 2 {
+            let end = caption.len().min(2 + usize::from(u16_at(caption, 0)));
+            if end > 2 {
+                self.out.formula(&place, "caption", &caption[2..end]);
+            }
+        }
+    }
+
+    fn action_extension(&mut self, body: &[u8]) {
+        let mut at = 24;
+        for (event, i) in [("value", 6), ("label", 8), ("parent label", 10)] {
+            let len = usize::from(u16_at(body, i));
+            if len > 0 {
+                let formula = body.get(at..at + len).unwrap_or_default();
+                self.formula(event, formula);
+            }
+            at += len;
+        }
+    }
+
+    fn begin_event(&mut self, signature: u16, body: &[u8]) {
+        let (number, action) = (u16_at(body, 4), u16_at(body, 6));
+        let mut name = event_name(number);
+        if signature == CLIENT_EVENT {
+            name += " (client)";
+        }
+        let len = u32_at(body, 8) as usize;
+        let data = &body[28..];
+        match action {
+            _ if data.is_empty() => self.event = Some((name, len, Vec::new())),
+            1 => self.formula(&name, data),
+            3 => {
+                let text = script(&code_text(data));
+                let place = self.place.clone();
+                self.out.code(&place, "", CodeLanguage::LotusScript, text);
+            }
+            _ => self.event = Some((name, len, data.to_vec())),
+        }
+    }
+
+    fn end_event(&mut self) {
+        if let Some((name, len, mut data)) = self.event.take() {
+            data.truncate(len);
+            let place = self.place.clone();
+            let text = code_text(&data);
+            self.out.code(&place, &name, CodeLanguage::JavaScript, text);
+        }
+    }
+}
+
+/// A number, the lengths and then the texts.
+fn text_list(data: &[u8]) -> Option<Vec<String>> {
+    let count = usize::from(u16_at(data, 0));
+    let mut at = 2 + 2 * count;
+    let mut list = Vec::new();
+    for length in data.get(2..at)?.chunks_exact(2) {
+        let end = at + usize::from(u16_at(length, 0));
+        list.push(decode_lmbcs(data.get(at..end)?));
+        at = end;
+    }
+    Some(list)
+}
+
+fn data_type(number: u16, flags: u16) -> &'static str {
+    match number {
+        0x0001 => "rich text",
+        0x0300 | 0x0301 => "number",
+        0x0400 | 0x0401 => "date/time",
+        0x0600 => "formula",
+        0x0700 => "authors",
+        0x0500 | 0x0501 if flags & FIELD_READERS != 0 => "readers",
+        0x0500 | 0x0501 if flags & FIELD_AUTHORS != 0 => "authors",
+        0x0500 | 0x0501 if flags & FIELD_NAMES != 0 => "names",
+        0x0500 | 0x0501 if flags & FIELD_KEYWORDS != 0 => "choices",
+        0x0500 | 0x0501 => "text",
+        _ => "other",
+    }
+}
+
+fn hotspot_name(kind: u16, flags: u32) -> &'static str {
+    match kind {
+        1 | 22 if flags & HOTSPOT_COMPUTED != 0 => "computed text",
+        1 | 22 => "pop-up",
+        2 => "hotspot",
+        3 => "button",
+        14 => "subform",
+        19 => "embedded view",
+        _ => "embedded element",
+    }
+}
+
+fn event_name(number: u16) -> String {
+    const NAMES: [&str; 22] = [
+        "onClick",
+        "onDblClick",
+        "onMouseDown",
+        "onMouseUp",
+        "onMouseOver",
+        "onMouseMove",
+        "onMouseOut",
+        "onKeyPress",
+        "onKeyDown",
+        "onKeyUp",
+        "onFocus",
+        "onBlur",
+        "onLoad",
+        "onUnload",
+        "JS header",
+        "onSubmit",
+        "onReset",
+        "onChange",
+        "onError",
+        "onHelp",
+        "onSelect",
+        // All of a library.
+        "",
+    ];
+    let name = usize::from(number)
+        .checked_sub(1)
+        .and_then(|i| NAMES.get(i));
+    name.map_or_else(|| format!("event {number}"), |n| (*n).to_owned())
+}
+
+fn until_nul(data: &[u8]) -> String {
+    decode_lmbcs(data.split(|&b| b == 0).next().unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::item::ITEM_NO_TYPE_WORD;
+
+    /// The formula `"From"`.
+    const FORMULA: &[u8] = b"\x10\0\0\0\x0e\0\x01\0\x04\0From\x03\0";
+
+    fn word(signature: u16, body: &[u8]) -> Vec<u8> {
+        let mut record = signature.to_le_bytes().to_vec();
+        record.extend(((body.len() + 4) as u16).to_le_bytes());
+        record.extend(body);
+        if record.len() % 2 == 1 {
+            record.push(0);
+        }
+        record
+    }
+
+    fn with_words(len: usize, words: &[(usize, usize)]) -> Vec<u8> {
+        let mut body = vec![0; len];
+        for &(at, value) in words {
+            body[at..at + 2].copy_from_slice(&(value as u16).to_le_bytes());
+        }
+        body
+    }
+
+    fn read(records: &[Vec<u8>]) -> DesignSource {
+        let mut out = DesignSource {
+            kind: DesignKind::Form,
+            title: String::new(),
+            aliases: Vec::new(),
+            comment: String::new(),
+            flags: String::new(),
+            codes: Vec::new(),
+            fields: Vec::new(),
+            text: String::new(),
+            agent: None,
+            files: Vec::new(),
+            classes: Vec::new(),
+            problems: Vec::new(),
+        };
+        let mut reader = Contents::new(&mut out);
+        for record in walk_cd(&records.concat()).records {
+            reader.record(&record);
+        }
+        reader.end_event();
+        reader.out.text = std::mem::take(&mut reader.text);
+        out
+    }
+
+    fn codes(element: &DesignSource) -> Vec<(&str, &str, &str)> {
+        let codes = element.codes.iter();
+        codes
+            .map(|c| (c.place.as_str(), c.event.as_str(), c.source.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn fields() {
+        let mut extension = with_words(76, &[(72, FORMULA.len())]);
+        extension.extend(b".,$");
+        extension.extend(FORMULA);
+        let mut attributes = vec![0; 20];
+        attributes.extend(FORMULA);
+        let flags = usize::from(FIELD_EDITABLE | FIELD_KEYWORDS);
+        let lengths = [(18, FORMULA.len()), (26, 4), (28, 4), (30, 9)];
+        let mut field = with_words(32, &[&[(0, flags), (2, 0x500)][..], &lengths].concat());
+        field.extend(FORMULA);
+        field.extend(b"NameHelp\x02\0\x01\0\x02\0abb");
+        let out = read(&[
+            word(TEXT, b"\0\0\0\0Your name: "),
+            word(FIELD_EXTENSION, &extension),
+            word(HTML_ATTRIBUTES, &attributes),
+            word(FIELD, &field),
+        ]);
+        assert_eq!(out.problems, [""; 0]);
+        assert_eq!(out.text, "Your name: [Name]");
+        let expected = [
+            ("field Name", "default value", "\"From\""),
+            ("field Name", "input enabled", "\"From\""),
+            ("field Name", "HTML attributes", "\"From\""),
+        ];
+        assert_eq!(codes(&out), expected);
+        let expected = DesignField {
+            name: "Name".into(),
+            description: "Help".into(),
+            data_type: "choices",
+            editing: "editable",
+            choices: vec!["a".into(), "bb".into()],
+        };
+        assert_eq!(out.fields, [expected]);
+    }
+
+    #[test]
+    fn buttons_and_events() {
+        let mut button = with_words(8, &[(0, 3), (2, 0x10), (6, FORMULA.len())]);
+        button.extend(FORMULA);
+        // `onClick` with a script of 6 bytes in two records, then padding.
+        let event = with_words(28, &[(4, 1), (6, 4), (8, 6)]);
+        let part = |text: &[u8]| {
+            let mut body = with_words(14, &[(2, text.len())]);
+            body.extend(text);
+            word(EVENT_DATA, &body)
+        };
+        let mut label = vec![0; 12];
+        label.extend(b"Send\0");
+        let out = read(&[
+            word(0xFFA9, &button),
+            word(EVENT, &event),
+            part(b"go(1"),
+            part(b");\0x"),
+            word(BUTTON, &label),
+            vec![0xAA, 2],
+        ]);
+        assert_eq!(out.text, "[Send]");
+        let expected = [
+            ("button Send", "click", "\"From\""),
+            ("button Send", "onClick", "go(1);"),
+        ];
+        assert_eq!(codes(&out), expected);
+    }
+
+    #[test]
+    fn actions() {
+        let action = |kind: usize, title: &[u8], data: &[u8], hide: &[u8]| {
+            let mut body = with_words(18, &[(2, kind), (10, title.len()), (12, hide.len())]);
+            body.extend(title);
+            body.resize(body.len().next_multiple_of(2), 0);
+            body.extend(data);
+            body.extend(hide);
+            word(ACTION, &body)
+        };
+        let out = read(&[
+            action(1, b"New", FORMULA, FORMULA),
+            action(2, b"Go", b"Sub Click\0End Sub\0\0", &[]),
+            action(3, b"Clean", b"\x08\0\x81\x02\x88\x06\0\0\0\0", FORMULA),
+        ]);
+        assert_eq!(out.problems, [""; 0]);
+        let expected = [
+            ("action New", "click", "\"From\""),
+            ("action New", "hide when", "\"From\""),
+            ("action Go", "", "Sub Click\nEnd Sub"),
+            ("action Clean", "click", "delete from database"),
+            ("action Clean", "hide when", "\"From\""),
+        ];
+        assert_eq!(codes(&out), expected);
+    }
+
+    #[test]
+    fn scripts_without_marks() {
+        let mark = |name: &str| format!("{SCRIPT_MARK}2:5:{name}:0:74\n");
+        let text = [
+            &mark("(Options)"),
+            "Option Public\n\n",
+            &mark("(Forward)"),
+            "Declare Sub A\n",
+            &mark("(Declarations)"),
+            &mark("A"),
+            "Sub A\n\tPrint 1\n\nEnd Sub\n",
+        ];
+        let expected = "Option Public\n\nSub A\n\tPrint 1\n\nEnd Sub";
+        assert_eq!(script(&text.concat()), expected);
+    }
+
+    #[test]
+    fn source_properties_and_classes() {
+        // Two segments, the first one with a byte that fills up.
+        let file = |size: usize| {
+            let mut records = word(FILE_HEADER, &with_words(24, &[(2, size)]));
+            for part in [&b"abc"[..], b"de"] {
+                let mut body = with_words(12, &[(0, part.len())]);
+                body.extend(part);
+                records.extend(word(FILE_SEGMENT, &body));
+            }
+            // These two have a long length: `sig 00 u32`.
+            let mut long = Vec::new();
+            for record in walk_words(&records) {
+                long.extend([record[0], 0]);
+                long.extend(((record.len() + 2) as u32).to_le_bytes());
+                long.extend(&record[4..]);
+                long.resize(long.len().next_multiple_of(2), 0);
+            }
+            long
+        };
+        let (good, bad) = (file(5), file(6));
+        let class = b"WEB-INF/classes/xsp/A.class";
+        let raw = |name, kind, data| (name, kind, NoteItem::new(0, ITEM_NO_TYPE_WORD, data));
+        let items = Items(vec![
+            raw("$FileData", FieldKind::RichText, &good),
+            raw("$FileNames", FieldKind::Text, b"a.xsp"),
+            raw("$ConfigData", FieldKind::RichText, &bad),
+            raw("$ClassIndexItem", FieldKind::Text, class),
+            raw("$ClassData0", FieldKind::RichText, &good),
+        ]);
+        let mut out = read(&[]);
+        out.title = "a.xsp".into();
+        out.read_file(&items);
+        let data = b"abcde".to_vec();
+        let expected = [
+            ("a.xsp".into(), data.clone()),
+            ("a.xsp-config".into(), data.clone()),
+        ];
+        assert_eq!(out.files, expected);
+        assert_eq!(out.classes, [("WEB-INF/classes/xsp/A.class".into(), data)]);
+        assert_eq!(out.problems, ["the configuration has 5 instead of 6 bytes"]);
+    }
+
+    /// The records that [`word`] made.
+    fn walk_words(records: &[u8]) -> Vec<&[u8]> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < records.len() {
+            let len = usize::from(u16_at(records, at + 2));
+            out.push(&records[at..at + len]);
+            at += len.next_multiple_of(2);
+        }
+        out
+    }
+
+    #[test]
+    fn kinds() {
+        let form = NoteClass::FORM;
+        assert_eq!(kind(form, "C34Q"), Some(DesignKind::Form));
+        assert_eq!(kind(form | 0x8000, "U34Q"), Some(DesignKind::Subform));
+        assert_eq!(kind(form, "gC~4K"), Some(DesignKind::XPage));
+        assert_eq!(kind(form, "34CgQ"), Some(DesignKind::File));
+        assert_eq!(kind(form, "34567Cg~["), Some(DesignKind::Java));
+        assert_eq!(kind(form, "34567Cg~`"), Some(DesignKind::Theme));
+        assert_eq!(kind(NoteClass::VIEW, "3FY"), Some(DesignKind::Folder));
+        let agent = NoteClass::FILTER;
+        assert_eq!(kind(agent, "fL3"), Some(DesignKind::Agent));
+        assert_eq!(kind(agent, "34Qh5"), Some(DesignKind::ScriptLibrary));
+        assert_eq!(kind(agent, "X"), None);
+        assert_eq!(kind(NoteClass::DOCUMENT, ""), None);
+    }
+
+    #[test]
+    fn damaged_records_do_not_panic() {
+        let signatures = (0xFF00..=0xFFFF).chain([PARAGRAPH, 0xA4, 0xA5, 0xAA, 0xD0]);
+        for signature in signatures {
+            for len in 0..100 {
+                for fill in [0, 1, 0xFF] {
+                    read(&[word(signature, &vec![fill; len])]);
+                }
+            }
+        }
+        for kind in 0x80..0x98 {
+            for len in 0..20 {
+                simple_action(kind, &vec![0xFF; len]);
+            }
+        }
+    }
+}
