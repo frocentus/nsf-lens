@@ -6,6 +6,7 @@
 crates/nsf-core/    library for reading
 crates/nsf-cli/     command line program nsf-lens
 crates/nsf-writer/  library for writing (experimental)
+editors/vscode/     extension for Visual Studio Code
 scripts/            create test data, compare with Notes
 docs/               documentation
 ```

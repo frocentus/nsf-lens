@@ -1,0 +1,6 @@
+{
+  "comments": { "lineComment": "'", "blockComment": ["%REM", "%END REM"] },
+  "brackets": [["(", ")"], ["{", "}"]],
+  "autoClosingPairs": [["(", ")"], ["\"", "\""], ["{", "}"]],
+  "surroundingPairs": [["(", ")"], ["\"", "\""], ["{", "}"], ["|", "|"]]
+}

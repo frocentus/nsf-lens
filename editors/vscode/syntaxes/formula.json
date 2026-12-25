@@ -1,0 +1,20 @@
+{
+  "name": "Notes Formula",
+  "scopeName": "source.nsf-formula",
+  "patterns": [
+    { "name": "comment.block.nsf-formula", "begin": "(?i)\\bREM\\s*\\{", "end": "\\}" },
+    { "name": "comment.block.nsf-formula", "begin": "(?i)\\bREM\\s*\"", "end": "\"" },
+    {
+      "name": "string.quoted.double.nsf-formula",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.nsf-formula", "match": "\\\\." }]
+    },
+    { "name": "string.quoted.other.nsf-formula", "begin": "\\{", "end": "\\}" },
+    { "name": "keyword.control.nsf-formula", "match": "(?i)\\b(FIELD|DEFAULT|ENVIRONMENT|SELECT)\\b" },
+    { "name": "support.function.nsf-formula", "match": "@[A-Za-z]\\w*" },
+    { "name": "constant.other.nsf-formula", "match": "\\[[^\\]\\n]*\\]" },
+    { "name": "constant.numeric.nsf-formula", "match": "\\b\\d+(\\.\\d+)?\\b" },
+    { "name": "keyword.operator.nsf-formula", "match": ":=|\\*=|\\+=|<>|!=|><|<=|>=|=>|=<|[-+*/=<>:&|!]" }
+  ]
+}

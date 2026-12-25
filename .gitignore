@@ -3,6 +3,7 @@
 /corpus/
 /out/
 *.tmp
+*.vsix
 
 # Local test data and oracle output contain personal content.
 /oracle/

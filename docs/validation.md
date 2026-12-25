@@ -591,6 +591,7 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 ## Server for AI programs
 
 - For five databases, the server listed the same 5,166 design files as `nsf-lens design` wrote, and each had the same bytes.
+- Visual Studio Code 1.151 with the extension showed the same 3,064 files with the same bytes for the largest of them.
 - Its messages were compared with the specification of the protocol, also those of older versions. It was not tried with all
   programs that support the protocol.
 

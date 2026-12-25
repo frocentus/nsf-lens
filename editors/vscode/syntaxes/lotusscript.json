@@ -1,0 +1,35 @@
+{
+  "name": "LotusScript",
+  "scopeName": "source.lotusscript",
+  "patterns": [
+    { "name": "comment.block.lotusscript", "begin": "(?i)^\\s*%REM\\b", "end": "(?i)^\\s*%END\\s*REM\\b" },
+    { "name": "comment.line.lotusscript", "match": "'.*$" },
+    { "name": "comment.line.lotusscript", "match": "(?i)^\\s*Rem\\b.*$" },
+    { "name": "string.quoted.double.lotusscript", "begin": "\"", "end": "\"|$" },
+    { "name": "string.quoted.other.lotusscript", "begin": "\\|", "end": "\\|" },
+    { "name": "string.quoted.other.lotusscript", "begin": "\\{", "end": "\\}" },
+    { "name": "keyword.control.directive.lotusscript", "match": "(?i)%(Include|If|ElseIf|Else|End\\s+If)\\b" },
+    {
+      "match": "(?i)\\b(Sub|Function|Property\\s+(?:Get|Set)|Class|Type)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": { "name": "storage.type.lotusscript" },
+        "2": { "name": "entity.name.function.lotusscript" }
+      }
+    },
+    {
+      "name": "keyword.control.lotusscript",
+      "match": "(?i)\\b(If|Then|Else|ElseIf|End|EndIf|For|ForAll|To|Step|Next|In|Do|While|Until|Loop|Wend|Select|Case|GoTo|GoSub|Return|Exit|On|Error|Resume|Call|With)\\b"
+    },
+    {
+      "name": "storage.modifier.lotusscript",
+      "match": "(?i)\\b(Dim|ReDim|Preserve|Const|Static|Public|Private|Declare|Lib|Alias|ByVal|As|Set|Let|New|Delete|Option|Use|UseLSX|Sub|Function|Property|Class|Type|List)\\b"
+    },
+    {
+      "name": "support.type.lotusscript",
+      "match": "(?i)\\b(Boolean|Byte|Integer|Long|Single|Double|Currency|String|Variant|Notes\\w+)\\b"
+    },
+    { "name": "keyword.operator.lotusscript", "match": "(?i)\\b(And|Or|Not|Xor|Eqv|Imp|Mod|Is|IsA|Like)\\b" },
+    { "name": "constant.language.lotusscript", "match": "(?i)\\b(True|False|Nothing|Null|Empty|Me|Pi)\\b" },
+    { "name": "constant.numeric.lotusscript", "match": "(?i)\\b\\d+(\\.\\d+)?(E[+-]?\\d+)?\\b|&H[0-9A-F]+" }
+  ]
+}

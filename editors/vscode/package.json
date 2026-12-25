@@ -1,0 +1,65 @@
+{
+  "name": "nsf-lens",
+  "displayName": "NSF-Lens",
+  "description": "Browse the design of HCL Notes databases as files, without Notes",
+  "version": "0.1.0",
+  "publisher": "nsf-lens",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/frocentus/nsf-lens.git",
+    "directory": "editors/vscode"
+  },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Other", "Programming Languages"],
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "virtualWorkspaces": { "supported": "limited", "description": "The databases themselves have to be local files." },
+    "untrustedWorkspaces": { "supported": true }
+  },
+  "activationEvents": ["onFileSystem:nsf"],
+  "contributes": {
+    "commands": [
+      { "command": "nsfLens.open", "title": "Open Notes Database as Folder", "category": "NSF-Lens" },
+      { "command": "nsfLens.search", "title": "Search the Design of a Notes Database", "category": "NSF-Lens" }
+    ],
+    "menus": {
+      "explorer/context": [
+        { "command": "nsfLens.open", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
+        { "command": "nsfLens.search", "when": "resourceScheme == nsf", "group": "4_search" }
+      ]
+    },
+    "configuration": {
+      "title": "NSF-Lens",
+      "properties": {
+        "nsfLens.program": {
+          "type": "string",
+          "default": "nsf-lens",
+          "scope": "machine",
+          "description": "The program nsf-lens: its full path, or only its name if it is in the PATH."
+        }
+      }
+    },
+    "languages": [
+      {
+        "id": "lotusscript",
+        "aliases": ["LotusScript"],
+        "extensions": [".lss"],
+        "configuration": "./lotusscript.json"
+      },
+      {
+        "id": "nsf-formula",
+        "aliases": ["Notes Formula"],
+        "extensions": [".formula"],
+        "configuration": "./formula.json"
+      },
+      { "id": "xml", "extensions": [".xsp", ".xsp-config", ".theme"] },
+      { "id": "javascript", "extensions": [".jss"] }
+    ],
+    "grammars": [
+      { "language": "lotusscript", "scopeName": "source.lotusscript", "path": "./syntaxes/lotusscript.json" },
+      { "language": "nsf-formula", "scopeName": "source.nsf-formula", "path": "./syntaxes/formula.json" }
+    ]
+  }
+}

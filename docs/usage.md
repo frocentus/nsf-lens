@@ -349,6 +349,11 @@ XPages and Java files can be [written back](#write-edited-design-files).
 
 In the library, the function is `Database::design_source`.
 
+### Browse the design in Visual Studio Code
+
+The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
+to the disk. It starts the server of the next section itself.
+
 ### Use databases with AI programs
 
 ```powershell
