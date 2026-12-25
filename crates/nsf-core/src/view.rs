@@ -81,6 +81,11 @@ const COLUMN_CATEGORY: u16 = 0x0002;
 const COLUMN_DESCENDING: u16 = 0x0004;
 const COLUMN_HIDDEN: u16 = 0x0008;
 const COLUMN_RESPONSES: u16 = 0x0010;
+const COLUMN_CLICK_ASCENDING: u16 = 0x0100;
+const COLUMN_CLICK_DESCENDING: u16 = 0x0200;
+/// In the second word with flags of a column.
+const COLUMN_ALIGNMENT: u16 = 0x0003;
+const COLUMN_SEPARATE: u16 = 0x0100;
 
 /// How the total of a column is calculated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -91,6 +96,15 @@ pub enum ViewTotal {
     PercentOfAll,
     PercentOfParent,
     AveragePerDocument,
+}
+
+/// Where the values of a column are in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnAlignment {
+    #[default]
+    Left,
+    Right,
+    Center,
 }
 
 /// The order of the rows by the values of a column.
@@ -113,6 +127,19 @@ pub struct ViewColumn {
     /// Does it only show values of responses?
     #[serde(skip)]
     pub responses_only: bool,
+    /// In eighths of the width of a character.
+    #[serde(skip)]
+    pub width: u16,
+    #[serde(skip)]
+    pub alignment: ColumnAlignment,
+    /// Can the user sort by it, by a click on the title?
+    #[serde(skip)]
+    pub click_ascending: bool,
+    #[serde(skip)]
+    pub click_descending: bool,
+    /// Does each of several values get a row?
+    #[serde(skip)]
+    pub separate_values: bool,
     pub total: Option<ViewTotal>,
     /// The value of a column that is the same for all documents.
     #[serde(skip)]
@@ -152,6 +179,11 @@ impl ViewColumn {
             hidden: false,
             sort: None,
             responses_only: false,
+            width: 0,
+            alignment: ColumnAlignment::Left,
+            click_ascending: false,
+            click_descending: false,
+            separate_values: false,
             total,
             constant: None,
             shared: None,
@@ -381,6 +413,11 @@ impl Database {
                 hidden: false,
                 sort: None,
                 responses_only: false,
+                width: 0,
+                alignment: ColumnAlignment::Left,
+                click_ascending: false,
+                click_descending: false,
+                separate_values: false,
                 total: None,
                 constant: None,
                 shared: None,
@@ -507,6 +544,15 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
                 category: flags & COLUMN_CATEGORY != 0,
             }),
             responses_only: flags & COLUMN_RESPONSES != 0,
+            width: u16_at(column, 12),
+            alignment: match u16_at(column, 18) & COLUMN_ALIGNMENT {
+                1 => ColumnAlignment::Right,
+                2 => ColumnAlignment::Center,
+                _ => ColumnAlignment::Left,
+            },
+            click_ascending: flags & COLUMN_CLICK_ASCENDING != 0,
+            click_descending: flags & COLUMN_CLICK_DESCENDING != 0,
+            separate_values: u16_at(column, 18) & COLUMN_SEPARATE != 0,
             total,
             constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
             shared: None,
@@ -1197,6 +1243,11 @@ mod tests {
             hidden: false,
             sort: None,
             responses_only: false,
+            width: 0,
+            alignment: ColumnAlignment::Left,
+            click_ascending: false,
+            click_descending: false,
+            separate_values: false,
             total,
             constant: None,
             shared: None,

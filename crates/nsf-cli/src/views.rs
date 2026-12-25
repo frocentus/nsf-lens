@@ -102,7 +102,12 @@ pub fn read(
     }
     let reason = match db.view_index(&note) {
         Ok(Some(index)) if sorting >= index.sortings || index.is_built(sorting) => {
-            return stored(&index, &note, title, sorting)
+            match stored(&index, &note, title.clone(), sorting) {
+                Err(e) if index.outdated => {
+                    format!("the stored rows are older than the view and cannot be read ({e})")
+                }
+                rows => return rows,
+            }
         }
         Ok(Some(_)) => format!("Notes has not stored the rows in sorting {sorting} yet"),
         Ok(None) => "Notes has not stored the rows of this view".to_string(),

@@ -388,25 +388,38 @@ window.close();
 - A button can have a signature of its own. It is removed if its formula changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula.
 
-#### Formulas of views
+#### Formulas and columns of views
 
 In the text files of views and folders, these formulas can be edited: the selection, the formulas of the columns, and those
 that hide a column (`hidden when:`). A column that shows a field can get a formula below its line:
 
 ```text
-column 2: Status "Status" (ascending, category)
+column 2: Status "Status" (width 12.5, ascending, category)
     @If(Status = ""; "(open)"; Status)
 ```
 
-- Each line of a formula starts with 4 spaces. All other lines have to stay as they are; nothing is written if one was changed.
+- Each line of a formula starts with 4 spaces. Apart from the lines of the columns, all others have to stay as
+  they are; nothing is written if one was changed.
+- **Properties of a column:** the title in quotation marks, and in parentheses the width in characters, then in any order
+
+  | Property | Meaning |
+  |---|---|
+  | `ascending` or `descending` | the view is sorted by the column |
+  | `category` | together with one of them: each value gets a row of its own |
+  | `click ascending`, `click descending` | the user can sort with a click on the title |
+  | `separate values` | each of several values gets a row |
+  | `hidden`, `responses only` | hidden, or only filled for responses |
+  | `right`, `centered` | alignment of the values |
+  | `sum`, `average per child`, `average per document`, `percent of all`, `percent of parent` | total |
+
+  The sortings and totals of the view are adjusted. A column with the same text for all documents can have no total.
 - Numbers and dates in the formulas are written as in the USA: `1.5`, `[12/24/2026]`.
 - **A column that showed a field gets another name** if its new formula calculates something, for example `$5`. If it shows
   another field, it gets the name of that field. The program tells the new name. Formulas and scripts that use the
   name, such as `@DbLookup`, have to be changed by hand. The sortings of the view are adjusted.
-- Columns cannot be added or removed, and their title, width and order cannot be changed. Functions such as `@DocNumber`
-  are refused.
+- Columns cannot be added, removed or moved. Functions such as `@DocNumber` are refused.
 - A shared column (`shared column Total` behind its line) can only be edited in its own file in `shared-columns`. All views and
-  folders that use it have a copy, which gets the same formula. The program lists them, and tells if one of them had
+  folders that use it have a copy, which gets the same formula and properties. The program lists them, and tells if one of them had
   another formula before.
 - Notes builds the index of the view anew when it is opened. Until then, `nsf-lens view` shows the old rows with a note;
   `--calculate` shows the new ones.

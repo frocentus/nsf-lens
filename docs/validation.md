@@ -378,6 +378,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   `$ViewFormat` and the sortings have the same bytes in both, except for the number in one new column name, and the
   formula of a column that shows a field, which the import leaves out.
 - Notes shows the same rows in both, also without `nfixup`: it builds the index anew. The folder keeps its documents.
+- **Properties of columns:** Notes imported a view from DXL in 20 variants, each with other titles, widths, sortings, categories,
+  totals or alignments. Changing the first into each of the others and back gives the same bytes in all items.
+- The sorting of 696 of 697 views in templates and other databases follows from the flags of their columns, byte by byte. So do
+  the sortings after a click on a title in all but 35 of them, which are only kept if they do not have to change.
+- 1,800 columns in 269 views of 7 templates got another title, width, sorting or alignment. The DXL export of Notes has these
+  properties, and `nfixup` reports nothing new. Four views were refused, one because of its sorting, the others because their
+  stored formulas do not fit the columns.
 
 ### Formulas and scripts of forms
 

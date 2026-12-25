@@ -93,5 +93,6 @@ pub use superblock::{
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
 pub use view::{
-    ColumnSort, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow, ViewTotal, ViewValue,
+    ColumnAlignment, ColumnSort, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow, ViewTotal,
+    ViewValue,
 };

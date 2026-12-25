@@ -1,5 +1,6 @@
-//! Change the formulas of views, folders and shared columns: the selection, the
-//! columns, and what hides columns.
+//! Change views, folders and shared columns: the formulas of the selection and
+//! the columns, what hides columns, and their titles, sorting and other
+//! properties.
 
 use std::collections::HashSet;
 
@@ -8,13 +9,19 @@ use nsf_core::{
     ResolvedNote, Result, Statement, StatementKind, Timedate, ITEM_SUMMARY,
 };
 
-use crate::design::{add_own_items, design_changed};
+use crate::design::{add_own_items, design_changed, OwnItem};
 use crate::edit::{check_version, next_time, put_u16, refuse, store_in, u16_of, Image};
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 
+mod columns;
+
+pub use columns::ColumnChange;
+
 const VIEW_FORMAT: &str = "$ViewFormat";
 const FORMULA: &str = "$Formula";
+const TOTALS: &str = "$Totals";
+const SORTING: &str = "$Collation";
 /// An empty item of views whose rows change with the time.
 const USES_TIME: &str = "$FormulaTV";
 const TIME_FUNCTIONS: [&str; 5] = ["Now", "Today", "Yesterday", "Tomorrow", "Accessed"];
@@ -60,14 +67,15 @@ const IMAGE_SIZE: usize = 28;
 const SORTING_HEAD: usize = 6;
 const SORTING_COLUMN: usize = 7;
 
-/// New formulas for a view, as text. Columns count from 0. What is not given
-/// stays as it is.
+/// New formulas for a view, as text, and new properties of its columns. Columns
+/// count from 0. What is not given stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ViewFormulas {
     pub selection: Option<String>,
     pub columns: Vec<(usize, String)>,
     /// Formulas that hide columns. Only columns that have one can get another.
     pub hidden: Vec<(usize, String)>,
+    pub properties: Vec<(usize, ColumnChange)>,
 }
 
 /// Which formula of the text a part belongs to.
@@ -81,23 +89,40 @@ enum Place {
 impl ViewFormulas {
     /// Compares the text of a view, as [`nsf_core::DesignSource::text`] returns it,
     /// with an edited one. Returns an error if something else than these formulas
-    /// was edited.
+    /// and properties was edited.
     pub fn from_text(present: &str, edited: &str) -> Result<Self> {
         let (old, new) = (parts(present), parts(edited));
+        let mut formulas = Self::default();
         for (i, part) in new.iter().enumerate() {
-            if old.get(i).map(|o| (&o.line, o.place)) != Some((&part.line, part.place)) {
-                let detail = format!(
-                    "line {}: only formulas can be changed, and each of their lines \
-                     starts with 4 spaces",
-                    part.number
-                );
-                return Err(refuse("view", detail));
-            }
+            let same_place = old.get(i).filter(|o| o.place == part.place);
+            let heading = |line: &str| line.split_once(": ").map(|l| l.1.to_owned());
+            let columns = match (part.place, same_place) {
+                (_, Some(old)) if old.line == part.line => continue,
+                (Some(Place::Column(n)), Some(old)) => {
+                    let lines = heading(&old.line).zip(heading(&part.line));
+                    lines.map(|(old, new)| (n, columns::heading_changes(&old, &new)))
+                }
+                _ => None,
+            };
+            let changes = match columns {
+                Some((n, Ok(changes))) => changes.into_iter().map(move |c| (n, c)),
+                Some((_, Err(e))) => {
+                    return Err(refuse("view", format!("line {}: {e}", part.number)))
+                }
+                None => {
+                    let detail = format!(
+                        "line {}: only formulas and the properties of columns can be \
+                         changed, and each line of a formula starts with 4 spaces",
+                        part.number
+                    );
+                    return Err(refuse("view", detail));
+                }
+            };
+            formulas.properties.extend(changes);
         }
         if old.len() != new.len() {
             return Err(refuse("view", "the end of the text is missing"));
         }
-        let mut formulas = Self::default();
         for (old, new) in old.iter().zip(new) {
             // Some editors remove white space at the end of lines.
             let same =
@@ -183,7 +208,8 @@ fn parts(text: &str) -> Vec<Part> {
     parts
 }
 
-/// Give views and folders new formulas, each with its note ID.
+/// Give views and folders new formulas and properties of columns, each with its
+/// note ID.
 ///
 /// Numbers and dates in the formulas follow `locale`. The columns keep their
 /// names, except those that showed a field: with a formula, they get a name such
@@ -191,7 +217,7 @@ fn parts(text: &str) -> Vec<Part> {
 /// changed as well. The signature is removed, as it no longer fits. A stored
 /// index is then out of date, and Notes builds it anew.
 ///
-/// If a shared column gets other formulas, all views and folders that use it get
+/// If a shared column gets other formulas or properties, all views and folders that use it get
 /// them as well, as each has a copy. [`views_with_shared_column`] lists them.
 ///
 /// Returns an error, and never a partial result, if one of the formulas cannot
@@ -256,6 +282,9 @@ pub fn replace_view_formulas(
             new.1.columns.extend(texts);
             let texts = hidden.iter().map(|(_, text)| (column, text.clone()));
             new.1.hidden.extend(texts);
+            let properties = formulas.properties.iter();
+            let properties = properties.map(|(_, change)| (column, change.clone()));
+            new.1.properties.extend(properties);
             new.2.push(column);
         }
     }
@@ -353,6 +382,8 @@ fn replace(
     };
     let compiled =
         |place: &str, result: Result<Vec<u8>>| result.map_err(|e| fail(format!("{place}: {e}")));
+    let sortings = format.sortings();
+    let totals = format.totals();
     let mut selection = old.selection.clone();
     if let Some(text) = &formulas.selection {
         if source.kind != DesignKind::View {
@@ -376,8 +407,7 @@ fn replace(
         let flags = format.flags_3(*index).ok_or_else(|| unknown(VIEW_FORMAT))?;
         let is_copy = !shared.contains(index) && flags & SHARED != 0;
         if is_copy || !given.insert(index) {
-            let detail = "is a shared column, which has to be changed itself";
-            return Err(fail(format!("{place} {detail}")));
+            return Err(fail(format!("{place} {IS_SHARED}")));
         }
         let column = &mut format.columns[*index];
         let old_name = column.name.clone();
@@ -408,6 +438,16 @@ fn replace(
             .ok_or_else(|| fail(format!("{place}: there is no such formula")))?;
     }
 
+    for (index, change) in &formulas.properties {
+        let place = format!("column {}", index + 1);
+        let is_copy = format.flags_3(*index).unwrap_or(0) & SHARED != 0;
+        if is_copy && !shared.contains(index) {
+            return Err(fail(format!("{place} {IS_SHARED}")));
+        }
+        let result = format.change(*index, change);
+        result.map_err(|e| fail(format!("{place}: {e}")))?;
+    }
+
     let mut record = Record::read(db, note, title)?;
     record.take_items(&["$Signature"]);
     record.count_version(changed);
@@ -415,6 +455,42 @@ fn replace(
     let combined = old.write(&format, &selection, &added)?;
     let new_format = format.write()?;
     let uses_time = uses_time(&combined, &format)?;
+    // The sortings and totals follow from the columns, if they did before.
+    let mut stored: Vec<(&str, &[u8])> = (items.iter())
+        .filter_map(|i| Some((name(i)?, i.data())))
+        .filter(|(name, _)| is_sorting(name))
+        .collect();
+    stored.sort_by_key(|(name, _)| (name.len(), name.to_ascii_lowercase()));
+    let resorts = formulas.properties.iter().any(|(_, c)| c.sorts());
+    let sortings = sortings.zip(format.sortings()).and_then(|(old, new)| {
+        // Those that stay the same can have a layout of their own.
+        let is_same = |at: usize| old.len() == new.len() && old[at] == new[at];
+        let can_differ = resorts && renamed.is_empty();
+        let is_known = |at: usize| old[at] == stored[at].1 || can_differ && is_same(at);
+        let is_known = old.len() == stored.len() && (0..old.len()).all(is_known);
+        let new = new.iter().enumerate().map(|(at, new)| {
+            let stays = stored.get(at).filter(|_| is_same(at));
+            stays.map_or_else(|| new.clone(), |(_, data)| data.to_vec())
+        });
+        is_known.then(|| new.collect::<Vec<_>>())
+    });
+    let new_sortings = match sortings {
+        Some(new) => Some(new),
+        // The sorting of a shared column matters only in the views.
+        None if stored.is_empty() && source.kind == DesignKind::SharedColumn => None,
+        None if resorts => return Err(unknown("the sorting")),
+        None => None,
+    };
+    let has_total = formulas
+        .properties
+        .iter()
+        .any(|(_, c)| matches!(c, ColumnChange::Total(_)));
+    let stored_totals = item(TOTALS).map(|i| i.data());
+    let new_totals = match stored_totals == totals.as_deref() {
+        true => format.totals(),
+        false if has_total => return Err(unknown("the list of totals")),
+        false => stored_totals.map(<[u8]>::to_vec),
+    };
     for item in &items {
         let Some(name) = name(item) else { continue };
         let is = |wanted: &str| name.eq_ignore_ascii_case(wanted);
@@ -424,13 +500,23 @@ fn replace(
             record.replace_data(name, |_| Some(combined.clone()))?;
         } else if is(USES_TIME) && !uses_time {
             record.take_items(&[name]);
+        } else if is(TOTALS) {
+            match &new_totals {
+                Some(new) => record.replace_data(name, |_| Some(new.clone()))?,
+                None => drop(record.take_items(&[name])),
+            }
+        } else if let Some(at) = position_of_sorting(name).filter(|_| new_sortings.is_some()) {
+            match new_sortings.as_ref().and_then(|s| s.get(at)) {
+                Some(new) => record.replace_data(name, |_| Some(new.clone()))?,
+                None => drop(record.take_items(&[name])),
+            }
         } else if is_sorting(name) {
             for (old, new) in &renamed {
                 record.replace_data(name, |data| rename(data, old, new))?;
             }
         }
     }
-    for (old, _) in &renamed {
+    for (old, _) in renamed.iter().filter(|_| new_sortings.is_none()) {
         let sorts = |i: &NoteItem<'_>| {
             name(i).is_some_and(is_sorting)
                 && sorting_names(i.data()).is_some_and(|names| names.contains(&&old[..]))
@@ -444,14 +530,32 @@ fn replace(
             return Err(fail(detail));
         }
     }
+    let mut new: Vec<OwnItem<'_>> = Vec::new();
     if uses_time && item(USES_TIME).is_none() {
-        let new = (USES_TIME, TYPE_TEXT, ITEM_SUMMARY, Vec::new());
-        add_own_items(image, &mut record, &[new], sequence)?;
+        new.push((USES_TIME, TYPE_TEXT, ITEM_SUMMARY, Vec::new()));
     }
+    if let Some(totals) = new_totals.filter(|_| stored_totals.is_none()) {
+        new.push((TOTALS, TYPE_TEXT_LIST, ITEM_SUMMARY | ITEM_SIGN, totals));
+    }
+    let numbers: Vec<String> = (0..new_sortings.as_ref().map_or(0, Vec::len))
+        .map(|n| match n {
+            0 => SORTING.to_owned(),
+            n => format!("{SORTING}{n}"),
+        })
+        .collect();
+    let all = numbers.iter().zip(new_sortings.into_iter().flatten());
+    for (name, sorting) in all.skip(stored.len()) {
+        new.push((name, TYPE_SORTING, ITEM_SUMMARY, sorting));
+    }
+    add_own_items(image, &mut record, &new, sequence)?;
     store_in(image, note, record)
 }
 
 const TYPE_TEXT: u16 = 0x0500;
+const TYPE_TEXT_LIST: u16 = 0x0501;
+const TYPE_SORTING: u16 = 0x0002;
+const ITEM_SIGN: u16 = 0x0001;
+const IS_SHARED: &str = "is a shared column, which has to be changed itself";
 
 /// The field that the formula shows, if it does nothing else.
 fn field(formula: &Formula) -> Option<&str> {
@@ -754,9 +858,16 @@ impl Format {
 
 /// Is it the item of a sorting: `$Collation`, `$Collation1` and so on?
 fn is_sorting(name: &str) -> bool {
+    position_of_sorting(name).is_some()
+}
+
+fn position_of_sorting(name: &str) -> Option<usize> {
     let name = name.to_ascii_lowercase();
-    let number = name.strip_prefix("$collation");
-    number.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    match name.strip_prefix("$collation")? {
+        "" => Some(0),
+        number if number.bytes().all(|b| b.is_ascii_digit()) => number.parse().ok(),
+        _ => None,
+    }
 }
 
 /// The names of the columns by which a view is sorted.
@@ -800,14 +911,13 @@ mod tests {
     use super::*;
     use crate::create_database;
     use crate::design::insert_own_note;
-    use nsf_core::{NoteClass, ViewDesign};
+    use nsf_core::{ColumnAlignment, ColumnSort, NoteClass, ViewDesign, ViewTotal};
 
     const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
         inner_1: 2_470_000,
     };
     const TYPE_FORMAT: u16 = 0x0401;
-    const TYPE_SORTING: u16 = 0x0402;
     const TYPE_FORMULA: u16 = 0x0600;
 
     fn formula(text: &str) -> Vec<u8> {
@@ -935,6 +1045,7 @@ mod tests {
                 (3, "1".into()),
             ],
             hidden: vec![(1, "Num = 1 | Num = 2".into())],
+            properties: Vec::new(),
         };
         let changed = change(&raw, id, new).unwrap();
         let (found, design) = items(&changed, id);
@@ -1082,6 +1193,85 @@ mod tests {
     }
 
     #[test]
+    fn columns_get_other_properties() {
+        let mut sorted = format(0);
+        sorted.columns[0].data[2] = 1;
+        let sum = 1 << 2;
+        sorted.columns[3].data[COLUMN_FLAGS_2] = 0;
+        let (raw, id) = database("", &sorted);
+        let ascending = ColumnSort {
+            descending: false,
+            category: false,
+        };
+        let properties = |list: &[(usize, ColumnChange)]| ViewFormulas {
+            properties: list.to_vec(),
+            ..Default::default()
+        };
+        let new = properties(&[
+            (0, ColumnChange::Sort(None)),
+            (0, ColumnChange::Title("Größe".into())),
+            (1, ColumnChange::Sort(Some(ascending))),
+            (1, ColumnChange::Hidden(true)),
+            (3, ColumnChange::Total(Some(ViewTotal::Sum))),
+            (
+                3,
+                ColumnChange::Click {
+                    ascending: true,
+                    descending: true,
+                },
+            ),
+        ]);
+        let changed = change(&raw, id, new).unwrap();
+        let (found, design) = items(&changed, id);
+        let get = |name: &str| found.iter().find(|i| i.0 == name).map(|i| &i.1[..]);
+        assert_eq!(design.columns[0].title, "Größe");
+        assert_eq!(design.columns[0].sort, None);
+        assert_eq!(design.columns[1].sort, Some(ascending));
+        assert!(design.columns[1].hidden);
+        assert_eq!(design.columns[3].total, Some(ViewTotal::Sum));
+        assert_eq!(
+            get("$Collation").unwrap(),
+            b"\x0F\0\x01\0\0\x44\0\x66\0\0\0\x02\0$1"
+        );
+        let click = b"\x10\0\x01\0\0\x44\x01\x66\0\0\0\x03\0Num";
+        assert!(get("$Collation2").unwrap().ends_with(click));
+        // The constant has no place in the list.
+        assert_eq!(get(TOTALS).unwrap(), b"\x03\0\x01\0\x01\0\x01\x00001");
+        let read = Format::read(get(VIEW_FORMAT).unwrap()).unwrap();
+        assert_eq!(usize::from(read.columns[3].data[COLUMN_FLAGS_2]), sum);
+
+        // And back again.
+        let ascending = ColumnChange::Sort(Some(ascending));
+        let back = properties(&[
+            (0, ascending.clone()),
+            (0, ColumnChange::Title("Title".into())),
+            (1, ColumnChange::Sort(None)),
+            (1, ColumnChange::Hidden(false)),
+            (3, ColumnChange::Total(None)),
+            (
+                3,
+                ColumnChange::Click {
+                    ascending: false,
+                    descending: false,
+                },
+            ),
+        ]);
+        let changed = change(&changed, id, back).unwrap();
+        let old = items(&raw, id).0;
+        let old: Vec<_> = old.into_iter().filter(|i| i.0 != "$Signature").collect();
+        assert_eq!(items(&changed, id).0, old);
+
+        let error = |new| change(&raw, id, new).unwrap_err().to_string();
+        let total = ColumnChange::Total(Some(ViewTotal::Sum));
+        assert!(error(properties(&[(2, total)])).contains("no total"));
+        assert!(error(properties(&[(4, ascending.clone())])).contains("4 columns"));
+        // A sorting that does not come from the columns.
+        let (raw, id) = database("", &format(0));
+        let error = change(&raw, id, properties(&[(1, ascending)])).unwrap_err();
+        assert!(error.to_string().contains("sorting"));
+    }
+
+    #[test]
     fn colors_of_the_user_are_not_calculated() {
         let mut own = format(OWN_COLOR);
         own.columns[0] = column("$C", "@UserName", 0);
@@ -1093,7 +1283,7 @@ mod tests {
     #[test]
     fn the_text_is_compared() {
         let present = "title: A\n\n---- columns ----\nselection:\n    SELECT @All\n\
-                       column 1: A \"T\"\ncolumn 2: $1\n    x := 1;\n    \n    x\n  \
+                       column 1: A \"T\" (width 10)\ncolumn 2: $1 (width 1)\n    x := 1;\n    \n    x\n  \
                        hidden when:\n    B\n\n---- form formula (formula) ----\nselection:\n";
         let new = |old: &str, new: &str| {
             assert!(present.contains(old));
@@ -1103,21 +1293,50 @@ mod tests {
         assert!(new("\n", "\r\n").unwrap().is_empty());
         assert!(new("    \n", "\n").unwrap().is_empty());
         let formulas = new(
-            "@All\ncolumn 1: A \"T\"\n",
-            "a |\n      b\ncolumn 1: A \"T\"\n    B\n",
+            "@All\ncolumn 1: A \"T\" (width 10)\n",
+            "a |\n      b\ncolumn 1: A \"T\" (width 10)\n    B\n",
         );
         let formulas = formulas.unwrap();
         assert_eq!(formulas.selection.as_deref(), Some("SELECT a |\n  b"));
         assert_eq!(formulas.columns, [(0, "B".to_owned())]);
         assert_eq!(new("    B", "    C").unwrap().hidden, [(1, "C".into())]);
 
+        let changes = new("\"T\" (width 10)", "\"U \"V\" (w)\" (width 7.5, right)").unwrap();
+        let expected = [
+            ColumnChange::Title("U \"V\" (w)".into()),
+            ColumnChange::Width(60),
+            ColumnChange::Alignment(ColumnAlignment::Right),
+        ];
+        assert_eq!(changes.properties, expected.map(|c| (0, c)));
+        let changes = new("$1 (width 1)", "$1 (width 1, category, descending, sum)").unwrap();
+        let sort = ColumnSort {
+            descending: true,
+            category: true,
+        };
+        let expected = [
+            ColumnChange::Sort(Some(sort)),
+            ColumnChange::Total(Some(ViewTotal::Sum)),
+        ];
+        assert_eq!(changes.properties, expected.map(|c| (1, c)));
+
         for (old, edited) in [
             ("title: A", "title: B"),
-            ("\"T\"", "\"U\""),
+            ("column 1: A", "column 1: B"),
+            ("column 1: A", "column 3: A"),
+            ("\"T\"", "\"T"),
+            ("\"T\"", "\"\u{FFFD}\""),
+            (" (width 10)", ""),
+            ("(width 10)", "(width 7,5)"),
+            ("(width 10)", "(width -1)"),
+            ("(width 10)", "(width 0.1)"),
+            ("(width 10)", "(width 10, category)"),
+            ("(width 10)", "(width 10, wide)"),
+            ("(width 10)", "(width 10, ascending, descending)"),
+            ("(width 10)", "(width 10, shared column X)"),
             ("    B", "B"),
             ("    SELECT @All\n", ""),
             ("SELECT @All", "a\u{FFFD}"),
-            ("column 1: A \"T\"\n", ""),
+            ("column 1: A \"T\" (width 10)\n", ""),
             ("\n---- form formula (formula) ----\nselection:\n", ""),
         ] {
             assert!(new(old, edited).is_err(), "{edited}");

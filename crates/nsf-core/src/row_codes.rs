@@ -294,17 +294,8 @@ mod tests {
     fn categories_have_the_codes_to_their_left() {
         let value = |text| row(&[1], false, &[text]).values.remove(0);
         let columns = ["\u{7f}A0\u{a0}", "x", "", "\u{7f}A0\u{a0}"].map(|constant| ViewColumn {
-            name: String::new(),
-            title: String::new(),
-            hidden: false,
-            sort: None,
-            responses_only: false,
-            total: None,
             constant: value(constant).filter(|_| !constant.is_empty()),
-            shared: None,
-            position: None,
-            formula: Vec::new(),
-            hide_formula: Vec::new(),
+            ..ViewColumn::new("", None)
         });
         let mut values = vec![None, None, value("Category"), None];
         add_category_codes(&columns, 2, &mut values);

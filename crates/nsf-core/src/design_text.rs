@@ -1,7 +1,7 @@
 //! Design elements as text, as `nsf-lens design` writes them to files.
 
 use crate::design::{CodeLanguage, DesignCode, DesignSource};
-use crate::view::{ViewDesign, ViewTotal};
+use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{Formula, Locale, Result};
 
 impl DesignSource {
@@ -60,35 +60,7 @@ fn view_text(design: &ViewDesign) -> String {
         out += &format!("selection:\n{}\n", source_text(selection, true));
     }
     for (i, column) in design.columns.iter().enumerate() {
-        let mut line = format!("column {}: {}", i + 1, printable(&column.name));
-        if !column.title.trim().is_empty() {
-            line += &format!(" \"{}\"", printable(column.title.trim()));
-        }
-        let mut properties = Vec::new();
-        if let Some(sort) = column.sort {
-            properties.push(if sort.descending {
-                "descending"
-            } else {
-                "ascending"
-            });
-            if sort.category {
-                properties.push("category");
-            }
-        }
-        if column.hidden {
-            properties.push("hidden");
-        }
-        if column.responses_only {
-            properties.push("responses only");
-        }
-        properties.extend(column.total.map(total_label));
-        let shared = column.shared.as_deref().map(printable);
-        let shared = shared.map(|name| format!("shared column {name}"));
-        properties.extend(shared.as_deref());
-        if !properties.is_empty() {
-            line += &format!(" ({})", properties.join(", "));
-        }
-        out += &format!("{line}\n");
+        out += &format!("column {}: {}\n", i + 1, heading_of_column(column));
         if let Some(formula) = column.formula() {
             out += &format!("{}\n", source_text(&formula, false));
         } else if let Some(constant) = &column.constant {
@@ -99,6 +71,42 @@ fn view_text(design: &ViewDesign) -> String {
         }
     }
     out
+}
+
+/// Name, title and properties of a column.
+fn heading_of_column(column: &ViewColumn) -> String {
+    let mut line = printable(&column.name);
+    if !column.title.trim().is_empty() {
+        line += &format!(" \"{}\"", printable(column.title.trim()));
+    }
+    let width = format!("width {}", f64::from(column.width) / 8.0);
+    let mut properties = vec![&width[..]];
+    if let Some(sort) = column.sort {
+        properties.push(match sort.descending {
+            true => "descending",
+            false => "ascending",
+        });
+        if sort.category {
+            properties.push("category");
+        }
+    }
+    let mut add = |is_set: bool, name| {
+        if is_set {
+            properties.push(name);
+        }
+    };
+    add(column.click_ascending, "click ascending");
+    add(column.click_descending, "click descending");
+    add(column.hidden, "hidden");
+    add(column.responses_only, "responses only");
+    add(column.separate_values, "separate values");
+    add(column.alignment == ColumnAlignment::Right, "right");
+    add(column.alignment == ColumnAlignment::Center, "centered");
+    properties.extend(column.total.map(total_label));
+    let shared = column.shared.as_deref().map(printable);
+    let shared = shared.map(|name| format!("shared column {name}"));
+    properties.extend(shared.as_deref());
+    format!("{line} ({})", properties.join(", "))
 }
 
 impl DesignCode {

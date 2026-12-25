@@ -59,7 +59,9 @@ pub use richtext::{
 pub use scripts::replace_code;
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
-pub use view_formulas::{replace_view_formulas, views_with_shared_column, ViewFormulas};
+pub use view_formulas::{
+    replace_view_formulas, views_with_shared_column, ColumnChange, ViewFormulas,
+};
 pub use view_index::{create_view_indexes, update_view_index, CreatedIndexes};
 
 fn encode_buckets(decoded: &mut [u8], offsets: &[u64], forced_key: Option<u8>) -> Result<usize> {

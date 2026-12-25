@@ -953,8 +953,18 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   5. `0x1000`: `u16` length and name of the image resource with the icons
   6. `0x2000`: `u16` length and name of the shared column
   7. `0x8000`: more about the column (`61 43`) with its size at +2
-- The items `$Collation`, `$Collation1` and so on have the sortings: `u16` size, `u16` number of keys, 2 bytes of flags, then 7
-  bytes per key: 2 bytes of flags, `u8` kind, `u16` position and `u16` length of the name of the column. The names follow.
+- **Properties of a column** in its 32 bytes: `u16` flags at +2, `u16` width in eighths of a character at +12, `u16` more flags at
+  +18. Flags: `0x0001` sorted, `0x0002` category, `0x0004` descending, `0x0008` hidden, `0x0010` only responses, `0x0100` and
+  `0x0200` sorting by a click, ascending and descending, `0x0800` the click opens another view, `0x1000` a second column is
+  sorted after the click (its number is at +22 of the 46 bytes), `0x2000` descending, `0x4000` and `0x8000` upper and lower case
+  or accents do not matter. More flags: bits 0 and 1 alignment (1 right, 2 center), bits 2 to 5 total (1 sum, 2 average per
+  child, 3 percent of all, 4 percent of parent, 5 average per document), `0x0100` separate rows for several values.
+- The items `$Collation`, `$Collation1` and so on have the sortings: `u16` size, `u16` number of keys, `00 44`, then 7 bytes per
+  key: `u8` flags, `66`, `u8` kind (0, or 7 for a category), `u16` position and `u16` length of the name of the column. The names
+  follow. Flags: 1 descending, 2 and 4 as `0x4000` and `0x8000` of the column, 8 separate rows, `10` separate rows without
+  sorting, `20`, `40` and `80` as the bits 0 to 2 at +24 of the 46 bytes. `$Collation` has all columns that are sorted or have
+  separate rows. For each order by a click, there is one more sorting with this column and maybe the second one.
+- `$Totals` is a list of texts with a digit per stored column, the kind of its total. It is missing if there is none.
 - If the formulas change, the stored index is outdated, and Notes builds it anew when the view is opened. A folder keeps its
   documents.
 
