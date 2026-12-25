@@ -426,7 +426,8 @@ pub(crate) fn encode_rich_text(field: &str, parts: &[RichTextPart<'_>]) -> Resul
 /// The contents of an image resource, in items, and the type of the picture.
 ///
 /// Unlike in rich text, Notes declares a PNG picture as JPEG here, with a flag
-/// and no further record, and gives no size.
+/// and no further record, and gives no size. The length of a segment does not
+/// count the byte that fills it up.
 pub(crate) fn encode_image_resource(
     field: &str,
     data: &[u8],
@@ -439,7 +440,12 @@ pub(crate) fn encode_image_resource(
         "image/jpeg" => (IMAGE_JPEG, 0),
         _ => (IMAGE_JPEG, 1),
     };
-    let segments: Vec<Vec<u8>> = data.chunks(SEGMENT).map(segment_record).collect();
+    let segment = |data: &[u8]| {
+        let mut out = segment_record(data);
+        out[2..6].copy_from_slice(&((10 + data.len()) as u32).to_le_bytes());
+        out
+    };
+    let segments: Vec<Vec<u8>> = data.chunks(SEGMENT).map(segment).collect();
     let mut header = image_header(kind, 0, 0, data.len(), segments.len());
     header[IMAGE_FLAGS] = flags;
     let mut items: Vec<Vec<u8>> = segments.chunks(3).map(|s| s.concat()).collect();

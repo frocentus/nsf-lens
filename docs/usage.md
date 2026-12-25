@@ -187,7 +187,8 @@ nsf-lens design database.nsf design --classes
 ```
 
 This writes all design elements to a folder, which must be new or empty. It is meant for searching, for comparing two
-databases or versions, for Git and for analysis by other programs. Nothing can be written back from there.
+databases or versions, for Git and for analysis by other programs. Images, style sheets, themes and other files can be
+[written back](#write-edited-design-files).
 
 | Folder | Contents |
 |---|---|
@@ -209,7 +210,7 @@ databases or versions, for Git and for analysis by other programs. Nothing can b
   them.
 - LotusScript is written as in the designer. The declarations that Designer adds to it are left out.
 - The files do not depend on where an element is in the database, so two exports of the same design are the same. Only
-  `index.json` has note IDs.
+  `index.json` has note IDs. Its `sha256` has the hash of each file, in the order of `files`.
 - If two elements have the same title, the second file gets a number. Characters that file names cannot have become `_`.
 - For framesets, only the formulas are written, not the arrangement of the frames. Outlines are listed, but not their
   entries. Layout, fonts and the properties of forms and views are not written.
@@ -324,6 +325,30 @@ cargo run --release -p nsf-writer --example delete_design -- source.nsf new.nsf 
 - A deletion stub remains, with which replication deletes the element in other replicas. If the element is copied back
   later, it gets a new universal ID.
 - If the default view is deleted, there is none until another one is copied or chosen in Notes.
+
+### Write edited design files
+
+```powershell
+nsf-lens design source.nsf design
+# Edit files in design\images, design\style-sheets, design\themes or design\files, then:
+cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design
+```
+
+The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
+
+- Only images, style sheets, themes and other files can be written. XPages, custom controls and Java files are refused,
+  because their compiled classes would no longer fit. Forms, views, agents and script libraries cannot be written yet.
+- If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
+  database after the export. Files that are named, such as `style-sheets/main.css` after the folder, are written anyway,
+  and only these.
+- New files are listed, but not added. If a file is missing, its element stays.
+- The signature of a changed element is removed. If a server only accepts signed elements, sign the design again.
+- With `by="CN=Jane Doe/O=Acme"` in front of the names, this user is recorded [as in documents](#record-who-changed-a-document).
+- A picture has to be a GIF, JPEG or PNG file. For images with several states, Designer can store the states one by one
+  for browsers as well. These copies are removed, as Notes does when it imports such an image.
+- Git can change line ends in text files (`core.autocrlf`). They then count as edited.
+
+In the library, the function is `replace_design_files`.
 
 ### Set the access control list and the icon
 

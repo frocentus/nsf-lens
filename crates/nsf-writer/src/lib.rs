@@ -15,6 +15,7 @@ pub mod create;
 pub mod delete;
 pub mod design;
 pub mod edit;
+pub mod files;
 pub mod icon;
 mod index;
 pub mod mail;
@@ -38,6 +39,7 @@ pub use design::{
     DesignElement, DesignUpdate,
 };
 pub use edit::{add_field, set_field, FieldValue};
+pub use files::replace_design_files;
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};

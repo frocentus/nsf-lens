@@ -341,6 +341,15 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - After aliases have changed, Notes finds the elements by the new ones and no longer by the old ones.
 - A second run finds no differences and changes nothing.
 
+### Design files
+
+- In eight databases, all 1,843 images, style sheets, themes and other files got new contents, with sizes from 0 to 40,000
+  bytes. Afterwards the export has the new contents, and all other notes are the same as before.
+- Notes returns the new contents of all 1,363 files in the six of them that were checked with it. `nfixup` reports nothing
+  that it does not also report for the unchanged databases.
+- After the old contents were written back, the records are the same as those of Notes in 1,804 of 1,843 elements. The others
+  are divided differently, have another declared type or differ in unused bytes.
+
 ### Deleted design
 
 - A form, a view, a folder, an agent and a note with settings were deleted in copies of the same database, once by Notes
@@ -422,6 +431,7 @@ The client checks more than the programming interface. A person looked at these 
 | links to attached files with an icon | the document opens without a message, the file can be opened |
 | forms, view and folder copied, documents, response and file from the writer | everything is correct |
 | larger icon as PNG, JPEG and GIF, and one replaced | the workspace shows the larger icon, not the small one; a picture with 128 × 128 pixels appears in the same size as the others |
+| all 255 images of the Notes log replaced by recolored ones | the navigation, the action bar and the database icon show the new images, with transparent parts as before |
 | icon with a field for each of the 16 colors | position, transparent corners and all colors are correct |
 | tables with cells merged over columns, rows and a block of both, with colors, also in inner tables and in a section | each one is shown as one cell with its color, with the text at the top left |
 | tables inside of tables, up to eight, with colors and in a section | everything is correct |
@@ -435,7 +445,7 @@ The client checks more than the programming interface. A person looked at these 
 
 ## Robustness
 
-- 344 tests pass, `clippy` has no warnings.
+- 348 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
@@ -445,6 +455,7 @@ The client checks more than the programming interface. A person looked at these 
   that can be read.
 - Copying design from randomly damaged sources, 400 rounds: no crash.
 - Deleting all design elements in randomly damaged databases, 600 rounds: no crash.
+- Replacing design files in randomly damaged databases, 300 rounds: no crash, and all new contents could be read.
 
 ## Speed
 

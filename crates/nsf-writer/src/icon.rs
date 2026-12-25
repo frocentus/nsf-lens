@@ -296,6 +296,8 @@ mod tests {
         assert_eq!(data[0].1[..start.len()], start);
         assert_eq!(data[0].1.len(), 56 + 3 * 10_250);
         assert_eq!(data[1].1.len(), 10 + 35_001 - 3 * 10_240 + 1);
+        // The length of the record leaves out the byte that fills it up.
+        assert_eq!(data[1].1[2..6], (10 + 35_001u32 - 3 * 10_240).to_le_bytes());
 
         let raw = set_large_icon(&db, &picture(GIF, 100), TIME).unwrap();
         let (same, version, items) = large(&Database::open(&raw).unwrap());

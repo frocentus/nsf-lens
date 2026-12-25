@@ -103,7 +103,7 @@ These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
 - Write the entries of outlines, the arrangement of framesets, and the details of the simple actions for mails and for
-  changing fields by form as files; write changed design files back to a database.
+  changing fields by form as files.
 - Decrypt contents; change encrypted documents and signed fields.
 - Write the index of a view with a partial hierarchy in which parents are missing.
 - Calculate views of documents that are in no folder with a partial hierarchy if parents are missing. It is not known
@@ -134,6 +134,9 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms and views without a source.
+- Write edited formulas, scripts, forms, views, XPages, custom controls or Java files of the design; add new design files.
+- Create the states of an image one by one for browsers (`$ImageData0000` and so on). Whether browsers show such an image
+  correctly without them was not checked.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.
 - The history of the access control list if the regional settings have the year first: the form of the date is not known.
   After a role is deleted, Notes also writes lines for entries that did not have it; the writer does not.

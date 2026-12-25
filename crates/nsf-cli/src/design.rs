@@ -5,6 +5,7 @@ use std::path::Path;
 
 use nsf_core::{CodeLanguage, Database, DesignCode, DesignKind, DesignSource, ResolvedNote};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{attachments, views};
 
@@ -53,6 +54,12 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
             let problem = attachments::printable(&format!("{}: {problem}", element.title));
             eprintln!("0x{:X}: {problem}", note.rrv_identifier);
         }
+        // With these, a program can tell which files were edited later on.
+        let mut hashes = Vec::new();
+        for file in &files {
+            let data = std::fs::read(dir.join(kind).join(file)).map_err(|e| e.to_string())?;
+            hashes.push(format!("{:x}", Sha256::digest(data)));
+        }
         index.push(json!({
             "kind": kind,
             "title": element.title,
@@ -63,6 +70,7 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
             "unid": note.header.unid_hex(),
             "classes": element.classes.iter().map(|c| &c.0).collect::<Vec<_>>(),
             "files": files.iter().map(|f| format!("{kind}/{f}")).collect::<Vec<_>>(),
+            "sha256": hashes,
             "agent": element.agent.as_ref().map(|agent| json!({
                 "enabled": agent.enabled,
                 "trigger": agent.trigger,

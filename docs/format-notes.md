@@ -404,9 +404,16 @@ in the menu. `$AssistAction` consists of records, `81 02` first:
 | `83 FF`, `86 FF`, `89 FF`, `8F FF` | reply, send a mail, change fields by form, send an overview |
 | `93 FF` | Java; the source is in attached files |
 
-**Files:** `$FileData` has a header `61 00` (`u32` size at 2) and segments `60 00` (`u16` size of the data, data at 12).
+**Files:** `$FileData` has a header `61 00` (`u16` length of the file extension, `u32` size, `u32` number of segments, 8
+zeros and the extension, which most files leave out) and segments `60 00` (`u16` size of the data, `u16` the same as an even
+number, 8 zeros, data). A segment has up to 10,240 bytes, an item two segments. An empty file has one empty segment. The
+length of the header counts the byte that fills up the extension, that of a segment does not count the one after the data.
+`$FileSize` is the size as a number, `$FileModDT` a time.
 `$FileNames` has the name, the title can have the path. The properties of a custom control are in `$ConfigData` in the same
-way. Compiled classes are in `$ClassData0`, `$ClassData1` and so on; `$ClassIndexItem` lists their paths in this order. Images are in `$ImageData` as in [rich text](#pictures).
+way. Compiled classes are in `$ClassData0`, `$ClassData1` and so on; `$ClassIndexItem` lists their paths in this order. Images are in `$ImageData` nearly as in [rich text](#pictures):
+the length of a segment does not count the byte that fills it up. `$ImagesWide` and `$ImagesHigh` tell how many states a
+picture has next to each other. With the flag `v`, `$ImageData0000`, `$ImageData0001` and so on have them one by one for
+browsers.
 
 **Fields of a form** are records `8A FF` in `$Body`:
 

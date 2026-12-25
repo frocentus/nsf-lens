@@ -37,6 +37,7 @@ use crate::index::{invalidate_names, IdIndex};
 use crate::names::type_word;
 use crate::record::{Record, ORIGINATOR, ORIGINATOR_LEN};
 use crate::record::{ALL_OBJECTS, CONTAINER_OBJECT, DESIGN_OBJECTS, FILE_OBJECT};
+use crate::reencode_nibble_layer;
 
 /// Newest modification of a design element, in two places.
 const HEADER_DESIGN_TIMES: [usize; 2] = [0xAC, 0x342];
@@ -603,7 +604,7 @@ pub fn obsolete_design(db: &Database, source: &Database) -> Result<Vec<DesignEle
 pub fn delete_design(db: &Database, elements: &[u32], deleted: Timedate) -> Result<Vec<u8>> {
     check_version(db, "deletion")?;
     if elements.is_empty() {
-        return Ok(db.bytes().to_vec());
+        return reencode_nibble_layer(db, None);
     }
     let mut deleted = next_time(db, deleted)?;
     let here = Here::new(db)?;
@@ -1481,6 +1482,13 @@ mod tests {
     }
 
     #[test]
+    fn deleting_nothing_changes_nothing() {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        assert_eq!(delete_design(&db, &[], TIME).unwrap(), raw);
+    }
+
+    #[test]
     fn deleted_elements_leave_a_stub_and_free_their_space() {
         let mut form = view("Kunde", "");
         form.push(("$FILE", FieldKind::Object, FILE_NOTE.to_vec()));
@@ -1521,7 +1529,6 @@ mod tests {
         }
         let raw = delete_design(&db, &all, LATER).unwrap();
         assert_eq!(ids(&open(&raw)), []);
-        assert!(delete_design(&db, &[], LATER).unwrap() == db.bytes());
         assert!(delete_design(&db, &[all[0], all[0]], LATER).is_err());
         assert!(delete_design(&db, &[0xFFF0], LATER).is_err());
     }
