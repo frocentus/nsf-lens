@@ -124,7 +124,16 @@ mod windows {
             return Err(format!("there is no file {file}; name it with ini=<notes.ini>").into());
         }
 
-        let image = std::fs::read(source)?;
+        let mut image = std::fs::read(source)?;
+        // Older databases are signed as they are.
+        let repaired = Database::open(&image).ok().and_then(|db| {
+            let now = nsf_writer::edit::now().ok()?;
+            nsf_writer::repair_imported_agents(&db, now).ok()?
+        });
+        if let Some((repaired, ids)) = repaired {
+            println!("{} agent(s) from DXL repaired", ids.len());
+            image = repaired;
+        }
         let elements = elements(&Database::open(&image)?, &options.names)?;
         let output: PathBuf = std::env::current_dir()?.join(output).components().collect();
         let mut file = std::fs::OpenOptions::new()
@@ -188,9 +197,10 @@ mod windows {
         db.close()?;
         let db = notes.open(output)?;
         for element in &chosen {
-            if signature(&db, element)? != Signature::Valid(user.clone()) {
+            let state = signature(&db, element)?;
+            if state != Signature::Valid(user.clone()) {
                 let name = element.name();
-                return Err(format!("the new signature of {name} is not valid").into());
+                return Err(format!("the new signature of {name} is not valid: {state:?}").into());
             }
         }
         db.close()?;

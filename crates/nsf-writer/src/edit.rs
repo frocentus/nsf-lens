@@ -39,6 +39,8 @@ pub enum FieldValue<'a> {
     Text(&'a str),
     TextList(&'a [&'a str]),
     Number(f64),
+    /// Notes cannot store an empty one.
+    NumberList(&'a [f64]),
     /// A date, a time of day, a moment ([`Timedate::from_iso8601`]) or
     /// [`Timedate::EMPTY`].
     Time(Timedate),
@@ -190,6 +192,17 @@ pub(crate) fn encode_value(field: &str, value: FieldValue<'_>) -> Result<Encoded
         }
         FieldValue::Number(n) if n.is_finite() => (FieldKind::Number, n.to_le_bytes().to_vec()),
         FieldValue::Number(_) => return Err(refuse(field, "number must be finite")),
+        FieldValue::NumberList(entries) => {
+            if entries.is_empty() || !entries.iter().all(|n| n.is_finite()) {
+                return Err(refuse(field, "a number list needs finite numbers"));
+            }
+            let mut out = vec![0; 4];
+            put_u16(&mut out, 0, entries.len(), "number list")?;
+            entries
+                .iter()
+                .for_each(|n| out.extend_from_slice(&n.to_le_bytes()));
+            (FieldKind::NumberRange, out)
+        }
         FieldValue::TextList(entries) => {
             let texts = entries
                 .iter()

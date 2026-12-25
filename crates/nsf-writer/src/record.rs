@@ -13,7 +13,7 @@ use nsf_core::{
 };
 
 use crate::edit::{put_time, put_u16, put_u32, refuse, tick, u16_of, u32_of, Encoded, Image};
-use crate::names::type_word;
+use crate::names::{fold, type_word};
 use crate::pages::{xor_words, PAGE};
 use crate::richtext::{ITEM, MAX_ITEMS, PARAGRAPH};
 
@@ -117,6 +117,15 @@ pub(crate) struct Item {
     /// Is the value one of the summary values?
     summary: bool,
     value: Vec<u8>,
+}
+
+impl Item {
+    /// The value without its type.
+    pub(crate) fn data(&self) -> Vec<u8> {
+        NoteItem::new(self.name, self.flags, &self.value)
+            .data()
+            .to_vec()
+    }
 }
 
 /// A completely understood note.
@@ -946,6 +955,54 @@ impl Record {
         let mut keep = keep.into_iter();
         self.items.retain(|_| keep.next() == Some(true));
         self.items.splice(first..first, items);
+        Ok(())
+    }
+
+    /// Set a field to a value of any type, or remove it with `None`, as formulas in
+    /// Notes do: a new value goes behind the other items and keeps who may read
+    /// or change the document. `number` is the number of the name and whether it
+    /// implies the type.
+    pub(crate) fn assign(
+        &mut self,
+        field: &str,
+        new: Option<((u16, bool), Encoded)>,
+    ) -> Result<()> {
+        let names = self.names.as_ref();
+        let wanted = fold(field);
+        let named = |i: &Item| {
+            let name = names.and_then(|n| n.name(i.name));
+            name.is_some_and(|n| fold(n) == wanted)
+        };
+        let signed = self.has(|name| name == "$Signature");
+        let items = std::mem::take(&mut self.items);
+        let (old, rest): (Vec<Item>, _) = items.into_iter().partition(named);
+        self.items = rest;
+        for item in &old {
+            let problem = match item.kind {
+                _ if item.flags & ITEM_SEALED != 0 => "is encrypted",
+                _ if item.flags & (ITEM_COMPRESSED | ITEM_PLACEHOLDER) != 0 => {
+                    "is compressed or a placeholder"
+                }
+                _ if item.flags & ITEM_SIGN != 0 && signed => {
+                    "is signed; a new value would break the signature"
+                }
+                FieldKind::MimePart => "is a MIME message, which can have files of its own",
+                FieldKind::Object => "belongs to a file",
+                _ => continue,
+            };
+            return Err(refuse(field, problem));
+        }
+        self.non_summary_changed |= old.iter().any(|i| !i.summary);
+        let Some(((name, same_type), value)) = new else {
+            return Ok(());
+        };
+        let summary = old.first().map_or(true, |i| i.summary);
+        let flags = old.first().map_or(ITEM_SUMMARY, |i| i.flags) & !ITEM_NO_TYPE_WORD;
+        let flags = flags | if same_type { ITEM_NO_TYPE_WORD } else { 0 };
+        self.non_summary_changed |= !summary;
+        let sequence = self.sequence.unwrap_or(1);
+        let items = new_items(field, name, flags, !same_type, summary, sequence, value)?;
+        self.items.extend(items);
         Ok(())
     }
 

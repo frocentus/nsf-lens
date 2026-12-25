@@ -565,6 +565,7 @@ which signs through its C API (`NSFNoteSign`) with the ID that it uses at the mo
   you know. `ask=no` skips the question.
 - `elements=all` also renews the signatures that are valid, and those that Notes cannot check because it does not know the
   certifier. The same goes for elements that are given by name.
+- Notes imports agents from DXL with a wrong field name, and then finds no signature of them valid. The program repairs this first.
 - Buttons and other hotspots can have a signature of their own in addition. It stays as it is.
 - The access control list and the design collection are not signed.
 - If Notes does not find each new signature valid afterwards, the copy is deleted.
@@ -642,6 +643,28 @@ cargo run --release -p nsf-writer --example set_field -- --add source.nsf new.ns
 Every change gets a time of its own, as in Notes. If the database already has the current time or a later one, the next free
 time is used, 1/100 of a second later. After many changes in a short time, documents can therefore have a time that is
 some seconds in the future.
+
+### Change many documents with a formula
+
+```powershell
+cargo run --release -p nsf-writer --example update_documents -- "by=CN=Jane Doe/O=Acme" source.nsf new.nsf 'SELECT Form = "Invoice" & Total > 1000; FIELD Status := "large"; FIELD Total := Total * 1.2'
+```
+
+The formula works as in an agent of Notes: `SELECT` chooses the documents, and each `FIELD` statement or `@SetField` gives a
+field a new value. Look first at what it selects, with `nsf-lens search source.nsf 'Form = "Invoice" & Total > 1000'`.
+
+- `@DeleteField` removes a field: `FIELD Old := @DeleteField`.
+- A field can get a value of another type. If it holds the readers or authors of the document, it still does.
+- Documents that have all the values already are not changed.
+- `by=` records who changed the documents, as described below, and is the user that `@UserName` returns.
+- `region=german` reads and writes numbers and dates in formulas as in Germany.
+- `@formula.txt` instead of a formula reads it from a UTF-8 text file.
+- A new field name is written as in the formula. Notes writes new names in lower case; to both, they are the same.
+
+The `SELECT` has to come first, except for `SELECT @All`. In Notes, a field that is set before it changes in all documents,
+also in those that are not selected. The program refuses such a formula, and one without `SELECT`. It writes no file either if a
+value is an error such as `1 / 0`, if rich text would be copied to another field, or if a field is encrypted, signed or a
+MIME message. The library function is `update_documents`.
 
 ### Record who changed a document
 

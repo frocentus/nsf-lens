@@ -1,7 +1,7 @@
 //! Record who changed a document and when, in the fields of Notes for it.
 
 use nsf_core::{
-    try_decode_lmbcs, Database, FieldKind, NoteItem, ResolvedNote, Result, TimeEntry,
+    try_decode_lmbcs, Database, FieldKind, NoteItem, ResolvedNote, Result, TimeEntry, Timedate,
     ITEM_COMPRESSED, ITEM_PLACEHOLDER, ITEM_SEALED,
 };
 
@@ -37,17 +37,49 @@ pub fn record_author(
     before: Option<&Database>,
 ) -> Result<Vec<u8>> {
     check_version(db, "author of a change")?;
-    if user.trim() != user || user.is_empty() || user.chars().any(char::is_control) {
-        return Err(refuse(AUTHORS, format!("'{user}' is no name of a user")));
-    }
+    check_user(user)?;
     let note = find_note(db, note_id, AUTHORS)?;
     let mut record = Record::read(db, &note, AUTHORS)?;
     record.check_not_in_trash(AUTHORS)?;
     record.continue_change();
     let limits = limits(db)?;
     let mut image = Image::new(db, None)?;
+    let time = match before {
+        Some(before) => {
+            let old = find_note(before, note_id, REVISIONS)?;
+            let same = old.header.unid_hex() == note.header.unid_hex();
+            let time = old.header.sequence_time;
+            if !same || time.sort_key() >= note.header.sequence_time.sort_key() {
+                return Err(refuse(REVISIONS, "the note is not newer than before"));
+            }
+            Some(time)
+        }
+        None => None,
+    };
+    enter(db, &note, &mut image, &mut record, user, limits, time)?;
+    store(image, &note, record)
+}
 
-    let mut authors = match item(db, &note, &record, AUTHORS)? {
+pub(crate) fn check_user(user: &str) -> Result<()> {
+    if user.trim() != user || user.is_empty() || user.chars().any(char::is_control) {
+        return Err(refuse(AUTHORS, format!("'{user}' is no name of a user")));
+    }
+    Ok(())
+}
+
+/// Enter the user in a note that is being changed. `note` still has both fields
+/// as they were, `limits` are those of [`limits`], and `time` is when the note
+/// was last changed before.
+pub(crate) fn enter(
+    db: &Database,
+    note: &ResolvedNote,
+    image: &mut Image<'_>,
+    record: &mut Record,
+    user: &str,
+    limits: [usize; 2],
+    time: Option<Timedate>,
+) -> Result<()> {
+    let mut authors = match item(db, note, record, AUTHORS)? {
         Some((item, kind)) => {
             texts(&item, kind).ok_or_else(|| refuse(AUTHORS, "has unknown contents"))?
         }
@@ -57,26 +89,15 @@ pub fn record_author(
         authors.push(user.into());
         keep_last(&mut authors, limits[0]);
         let authors: Vec<&str> = authors.iter().map(String::as_str).collect();
-        replace(
-            &mut image,
-            &mut record,
-            AUTHORS,
-            FieldValue::TextList(&authors),
-        )?;
+        replace(image, record, AUTHORS, FieldValue::TextList(&authors))?;
         record.add_flags_to_last(ITEM_NAMES);
     } else {
         // Notes always puts both fields at the end.
         record.move_to_end(AUTHORS);
     }
 
-    if let Some(before) = before {
-        let old = find_note(before, note_id, REVISIONS)?;
-        let same = old.header.unid_hex() == note.header.unid_hex();
-        let time = old.header.sequence_time;
-        if !same || time.sort_key() >= note.header.sequence_time.sort_key() {
-            return Err(refuse(REVISIONS, "the note is not newer than before"));
-        }
-        let mut times = match item(db, &note, &record, REVISIONS)? {
+    if let Some(time) = time {
+        let mut times = match item(db, note, record, REVISIONS)? {
             Some((item, kind)) => {
                 entries(&item, kind).ok_or_else(|| refuse(REVISIONS, "has unknown contents"))?
             }
@@ -88,9 +109,9 @@ pub fn record_author(
             [TimeEntry::One(time)] => FieldValue::Time(time),
             _ => FieldValue::TimeList(&times),
         };
-        replace(&mut image, &mut record, REVISIONS, value)?;
+        replace(image, record, REVISIONS, value)?;
     }
-    store(image, &note, record)
+    Ok(())
 }
 
 fn keep_last<T>(entries: &mut Vec<T>, limit: usize) {
@@ -166,7 +187,7 @@ fn entries(item: &NoteItem, kind: FieldKind) -> Option<Vec<TimeEntry>> {
 }
 
 /// How many entries the database keeps in both fields.
-fn limits(db: &Database) -> Result<[usize; 2]> {
+pub(crate) fn limits(db: &Database) -> Result<[usize; 2]> {
     let mut limits = [usize::MAX, MAX_REVISIONS];
     let icon = u32_of(db.bytes(), HEADER_ICON_NOTE);
     if icon == 0 {

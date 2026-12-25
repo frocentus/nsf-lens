@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 
 use nsf_core::{
-    encode_lmbcs, walk_cd, CodeLanguage, Database, DesignKind, Formula, Locale, Result, Timedate,
+    encode_lmbcs, walk_cd, CodeLanguage, Database, DesignKind, Formula, Locale, NoteClass, Result,
+    Timedate,
 };
 
 use crate::design::{add_own_items, design_changed, OwnItem};
@@ -170,6 +171,60 @@ pub fn replace_code(
     }
     design_changed(&mut image, changed)?;
     image.finish()
+}
+
+/// Give the item with the compiled code of agents its right name.
+///
+/// When Notes imports an agent from DXL, it adds a zero byte to the name of this
+/// item. It then finds no signature of the agent valid, not even its own. This
+/// removes the signatures of these agents, so sign them again.
+///
+/// Returns the new database and the note IDs of the agents, if there are any.
+pub fn repair_imported_agents(
+    db: &Database,
+    changed: Timedate,
+) -> Result<Option<(Vec<u8>, Vec<u32>)>> {
+    check_version(db, "agent")?;
+    let mut notes = db.enumerate_notes()?.notes;
+    notes.retain(|note| {
+        let is_wrong = |name: &str| name == ACTION_COMPILED_WRONG;
+        note.header.note_class.0 == NoteClass::FILTER
+            && !note.in_trash
+            && !note.header.is_likely_deletion_stub()
+            && Record::read(db, note, ACTION).is_ok_and(|r| r.has(is_wrong))
+    });
+    if notes.is_empty() {
+        return Ok(None);
+    }
+    let mut changed = next_time(db, changed)?;
+    let mut image = Image::new(db, Some(changed))?;
+    for (n, note) in notes.iter().enumerate() {
+        if n > 0 {
+            changed = image.tick().unwrap_or(changed);
+        }
+        let mut record = Record::read(db, note, ACTION)?;
+        record.take_items(&["$Signature"]);
+        record.count_version(changed);
+        let sequence = record.sequence_number();
+        let old = record.take_items(&[ACTION_COMPILED_WRONG]);
+        if !record.has(|name| name == ACTION_COMPILED) {
+            let items: Vec<OwnItem<'_>> = (old.iter())
+                .map(|item| {
+                    (
+                        ACTION_COMPILED,
+                        TYPE_ACTION_COMPILED,
+                        ITEM_SIGN,
+                        item.data(),
+                    )
+                })
+                .collect();
+            add_own_items(&mut image, &mut record, &items, sequence)?;
+        }
+        store_in(&mut image, note, record)?;
+    }
+    design_changed(&mut image, changed)?;
+    let ids = notes.iter().map(|n| n.rrv_identifier).collect();
+    Ok(Some((image.finish()?, ids)))
 }
 
 /// The action of an agent that runs a formula.
@@ -371,6 +426,17 @@ mod tests {
         assert!(!items.contains(&"$Signature".to_owned()));
         assert!(items.contains(&ACTION_COMPILED.to_owned()));
         assert!(!items.contains(&ACTION_COMPILED_WRONG.to_owned()));
+        let repair = |raw: &[u8]| {
+            let db = Database::open(raw).unwrap();
+            repair_imported_agents(&db, TIME).unwrap()
+        };
+        let (repaired, ids) = repair(&raw).unwrap();
+        assert_eq!(ids, [id]);
+        let (code, items) = read(&repaired, id);
+        assert_eq!(code, read(&raw, id).0);
+        assert!(items.contains(&ACTION_COMPILED.to_owned()));
+        assert!(!items.contains(&ACTION_COMPILED_WRONG.to_owned()));
+        assert!(repair(&repaired).is_none());
         assert!(change(&raw, id, "@If(1").is_err());
         let long = format!("\"{}\" + \"{}\"", "a".repeat(40_000), "b".repeat(30_000));
         assert!(change(&raw, id, &long).is_err());

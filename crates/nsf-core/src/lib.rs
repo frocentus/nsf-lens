@@ -37,6 +37,7 @@ mod reader;
 mod row_codes;
 mod rrv;
 mod search;
+pub use search::DocumentUpdate;
 mod superblock;
 mod time;
 mod view;

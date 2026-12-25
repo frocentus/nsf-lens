@@ -206,6 +206,10 @@ Further checks:
 - **Who changed a document and when:** Notes and `set_field` with `by=` made the same change in 83 documents of 12 databases,
   with up to 80 names and with limits set. `$UpdatedBy` and `$Revisions` are the same, except for the order of the two in one
   document. `nfixup` reports nothing.
+- **Many documents with a formula:** agents of Notes and `update_documents` ran the same 14 formulas on five documents. The
+  documents are the same afterwards: values, types, properties and order of the fields, `$UpdatedBy` and `$Revisions`; only
+  new field names differ in upper and lower case. All 3,887 documents of a database are changed in 1.6 seconds, and
+  `nfixup` reports nothing.
 - **Dates:** `@Year`, `@Hour`, `@Adjust`, `@Date`, comparisons, searching and sorting by date work.
 - **Rich text:** bold, italic, underlined, struck through, and sizes from 10 to 250 points appear in DXL as written.
 - **Links, pictures and tables:** the records are the ones that Notes writes for the same contents. In the DXL export of Notes

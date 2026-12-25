@@ -32,6 +32,7 @@ mod richtext;
 mod scripts;
 pub mod template;
 pub mod trash;
+mod update;
 mod view_formulas;
 mod view_index;
 pub use acl::set_access_control_list;
@@ -56,9 +57,10 @@ pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
-pub use scripts::replace_code;
+pub use scripts::{repair_imported_agents, replace_code};
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
+pub use update::{update_documents, Updated};
 pub use view_formulas::{
     replace_view_formulas, views_with_shared_column, ColumnChange, ViewFormulas,
 };

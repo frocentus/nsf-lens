@@ -290,13 +290,13 @@ impl Statement {
     }
 
     /// Does it have the word `SELECT`?
-    fn selects(&self) -> bool {
+    pub(crate) fn selects(&self) -> bool {
         self.layout.as_ref().is_some_and(|l| l.select)
     }
 }
 
 impl Expr {
-    fn any(&self, property: &mut dyn FnMut(&Expr) -> bool) -> bool {
+    pub(crate) fn any(&self, property: &mut dyn FnMut(&Expr) -> bool) -> bool {
         property(self)
             || match self {
                 Self::Group(value) | Self::Unary(_, value) | Self::Assign { value, .. } => {

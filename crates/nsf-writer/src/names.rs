@@ -109,6 +109,7 @@ fn encode_name(name: &str) -> Result<Vec<u8>> {
 pub(crate) fn type_word(kind: FieldKind) -> u16 {
     match kind {
         FieldKind::Number => 0x0300,
+        FieldKind::NumberRange => 0x0301,
         FieldKind::TextList => 0x0501,
         FieldKind::Rfc822Text => 0x0502,
         FieldKind::Time => 0x0400,
