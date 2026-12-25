@@ -552,6 +552,11 @@ The client checks more than the programming interface. A person looked at these 
 | an XPage, a custom control and a Java file with edited sources and newly compiled classes | the page shows all three changes; Notes asks first whether code without a signature may run |
 | edited sources of an XPage, a custom control and a Java file with the old classes | the page looks as before, also after the database was open in Designer without "Build Automatically": Designer shows the edited XPage and leaves the classes as they are. After a build in Designer and a restart of the client, all three changes appear |
 | a form with a LotusScript button and a formula button that read a setting of Notes, and an agent that does the same, without signatures and signed by `sign_design` | without a signature, Notes shows a security alert with "-No Signature-" for the LotusScript button, and does not run the agent ("Document is not signed."); the signed button and the signed agent run. The formula button runs in both cases |
+| a view and a folder with formulas and columns changed in text files: titles, widths, categories, sorting, alignment, totals | rows, categories, totals and the sorting by a click are correct, the folder keeps its documents; Designer opens and saves them |
+| script libraries, agents and a form with LotusScript and formulas changed in text files, compiled and signed by `sign_design` | all changes work without a security alert; Designer shows the single procedures and saves them |
+| new images, style sheet, theme, files, script libraries and agents made from files, and three of them deleted again | the picture is shown and the agents run; Designer opens all of them, and the deleted ones are missing |
+| a new view and a new folder made from text files | rows, totals and sorting are correct; a document can be put into the folder, and removed with the menu of the actions |
+| documents changed by a formula | the view and the properties show the new values; the documents can be edited and saved |
 
 ## Robustness
 

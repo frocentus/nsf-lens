@@ -417,9 +417,10 @@ Without `--write`, the server only reads. With it, there are four more tools:
 - **Only databases with the ending `.work.nsf` are changed.** The original stays as it is, and a working copy that exists is
   not replaced.
 - A working copy has the same replica ID as the original. If both are on a server or in the data directory of Notes, they can
-  replicate with each other. The Notes client can also take one for the other: its dialog with the properties of a document looked
-  the document up in another file with the same replica ID, and showed the values from there. The same is true for every file
-  that is written from another one. Open only one of them at a time, or look at the path on the tab "Info".
+  replicate with each other. The same is true for every file that is written from another one.
+- The dialog "Advanced Document Properties" of the Notes client looks the database up by its replica ID. It can show the document of
+  another file with the same ID; the path is on the tab "Info". For a database outside the data directory, it can also report
+  "No replica found". The normal properties show the right document in both cases.
 - A change is written to a new file first, which then replaces the working copy. Close the copy in Notes before; otherwise
   the change can fail.
 - For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
