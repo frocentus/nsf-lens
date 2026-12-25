@@ -19,8 +19,10 @@ mod eml;
 mod export;
 mod html;
 mod mail;
+mod mcp;
 mod overview;
 mod search;
+mod tools;
 mod views;
 
 #[derive(Debug, Parser)]
@@ -260,6 +262,17 @@ enum Command {
         /// Also write the compiled classes of XPages and Java files.
         #[arg(long)]
         classes: bool,
+    },
+    /// Let AI programs and editors read databases, with the Model Context
+    /// Protocol (MCP) on the standard input and output.
+    ///
+    /// Such a program starts this command itself.
+    Mcp {
+        /// Databases, or directories with databases. Nothing else can be read.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[command(flatten)]
+        reader: Reader,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -887,6 +900,12 @@ fn run(cli: Cli) -> Result<(), String> {
                 ));
             }
             Ok(())
+        }
+        Command::Mcp { paths, reader } => {
+            let tools = tools::Tools::new(&paths, reader)?;
+            let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
+            let served = mcp::Server::new(tools).run(input, output);
+            served.map_err(|e| e.to_string())
         }
         Command::Design {
             path,

@@ -295,6 +295,20 @@ pub fn save(dir: &Path, name: &str, data: &[u8]) -> Result<String, String> {
     Ok(name.to_string_lossy().into_owned())
 }
 
+/// The names of directories and a file, each as Windows and Unix accept it.
+pub fn safe_path(names: &[String]) -> Vec<String> {
+    names.iter().map(|n| safe_name(n)).collect()
+}
+
+/// The name of another file with the same name, such as `a (2).txt`.
+pub fn numbered(name: &str, number: u32) -> String {
+    let (stem, extension) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    format!("{stem} ({number}){extension}")
+}
+
 fn safe_parents(parents: &[&str]) -> Vec<String> {
     parents.iter().map(|p| safe_name(p)).collect()
 }
@@ -312,10 +326,6 @@ pub fn save_below(dir: &Path, parents: &[&str], name: &str, data: &[u8]) -> Resu
 fn write_new(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let error = |path: &Path, e| format!("cannot write {}: {e}", path.display());
     fs::create_dir_all(dir).map_err(|e| error(dir, e))?;
-    let (stem, extension) = match name.rfind('.') {
-        Some(at) if at > 0 => name.split_at(at),
-        _ => (name, ""),
-    };
     let mut path = dir.join(name);
     let mut number = 2u32;
     loop {
@@ -329,7 +339,7 @@ fn write_new(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String> {
                 return Ok(path);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                path = dir.join(format!("{stem} ({number}){extension}"));
+                path = dir.join(numbered(name, number));
                 number += 1;
             }
             Err(e) => return Err(error(&path, e)),

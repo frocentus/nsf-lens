@@ -23,6 +23,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the access control list
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
+- Let AI programs read databases, with a server for the Model Context Protocol (MCP)
 
 **Writing** (ODS 55 only, always to a new file)
 

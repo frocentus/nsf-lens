@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nsf_core::{
-    Database, FieldKind, Formula, NameKind, NoteItem, PlainValue, ResolvedNote, Rfc822Value,
-    Settings, TimeEntry, Timedate,
+    Database, FieldKind, Formula, NameKind, NoteItem, PlainValue, ProfileDocument, ResolvedNote,
+    Rfc822Value, Settings, TimeEntry, Timedate,
 };
 use serde_json::{json, Map, Value};
 
@@ -75,41 +75,46 @@ pub fn build_plain(
             notes
         }
     };
-    Ok(notes
-        .iter()
-        .map(|note| {
-            let mut out = Map::new();
-            out.insert("@unid".into(), json!(note.header.unid_hex()));
-            if let Some(profile) = profile_of(note) {
-                let name = match profile.user.is_empty() {
-                    true => json!(profile.name),
-                    false => json!([profile.name, profile.user]),
-                };
-                out.insert("@profile".into(), name);
+    let documents = notes.iter().map(|n| plain_document(db, n, profile_of(n)));
+    Ok(documents.collect())
+}
+
+/// One document with plain values.
+pub fn plain_document(
+    db: &Database,
+    note: &ResolvedNote,
+    profile: Option<&ProfileDocument>,
+) -> Value {
+    let mut out = Map::new();
+    out.insert("@unid".into(), json!(note.header.unid_hex()));
+    if let Some(profile) = profile {
+        let name = match profile.user.is_empty() {
+            true => json!(profile.name),
+            false => json!([profile.name, profile.user]),
+        };
+        out.insert("@profile".into(), name);
+    }
+    if let Some(parent) = db.parent_unid(note) {
+        out.insert("@response_to".into(), json!(parent));
+    }
+    let mut omitted: Vec<String> = Vec::new();
+    for (name, value) in db.plain_fields(note) {
+        match plain_value(value) {
+            Some(value) => {
+                out.insert(name, value);
             }
-            if let Some(parent) = db.parent_unid(note) {
-                out.insert("@response_to".into(), json!(parent));
-            }
-            let mut omitted: Vec<String> = Vec::new();
-            for (name, value) in db.plain_fields(note) {
-                match plain_value(value) {
-                    Some(value) => {
-                        out.insert(name, value);
-                    }
-                    None => omitted.push(name),
-                }
-            }
-            let files = db.file_objects(note);
-            if !omitted.is_empty() {
-                out.insert("@omitted".into(), json!(omitted));
-            }
-            if !files.is_empty() {
-                let files: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
-                out.insert("@files".into(), json!(files));
-            }
-            Value::Object(out)
-        })
-        .collect())
+            None => omitted.push(name),
+        }
+    }
+    let files = db.file_objects(note);
+    if !omitted.is_empty() {
+        out.insert("@omitted".into(), json!(omitted));
+    }
+    if !files.is_empty() {
+        let files: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        out.insert("@files".into(), json!(files));
+    }
+    Value::Object(out)
 }
 
 fn plain_value(value: PlainValue) -> Option<Value> {

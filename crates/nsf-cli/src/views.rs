@@ -209,6 +209,14 @@ impl Rows {
         table
     }
 
+    /// Keep only some of the rows; returns how many there were.
+    pub fn keep(&mut self, offset: usize, limit: usize) -> usize {
+        let total = self.rows.len();
+        self.rows.drain(..offset.min(total));
+        self.rows.truncate(limit);
+        total
+    }
+
     /// A line with the column titles and one per row, separated by tabs.
     pub fn text(&self) -> String {
         let (shown, titles) = self.shown();

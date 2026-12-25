@@ -1,6 +1,6 @@
 //! `nsf-lens design`: forms, views, agents and so on as files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, ResolvedNote};
@@ -20,31 +20,64 @@ pub struct Summary {
     pub incomplete: usize,
 }
 
-/// Write all design elements to a new or empty directory.
-pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary, String> {
+/// All design elements, by kind and title.
+pub fn elements(db: &Database) -> Result<Vec<(ResolvedNote, DesignSource)>, String> {
     let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
-    attachments::prepare_target(dir)?;
     let live = notes
-        .iter()
+        .into_iter()
         .filter(|n| !n.header.is_likely_deletion_stub() && !n.in_trash);
-    let mut elements: Vec<(&ResolvedNote, DesignSource)> = live
-        .filter_map(|note| Some((note, db.design_source(note)?)))
+    let mut elements: Vec<_> = live
+        .filter_map(|note| Some((note, db.design_source(&note)?)))
         .collect();
     // The order must not depend on where the notes are in the database.
     elements.sort_by_cached_key(|(note, element)| {
         let title = element.title.to_lowercase();
         (directory(element.kind), title, note.header.unid_hex())
     });
+    Ok(elements)
+}
+
+/// Gives the files of all elements paths that are valid and different, also where
+/// upper and lower case do not count.
+#[derive(Debug, Default)]
+pub struct FilePaths(HashSet<String>);
+
+impl FilePaths {
+    /// The path below the directory of the kind; the names can be any text.
+    pub fn next(&mut self, kind: &str, names: &[String]) -> Vec<String> {
+        let mut path = attachments::safe_path(names);
+        let name = path.pop().unwrap_or_default();
+        let mut number = 1;
+        loop {
+            path.push(match number {
+                1 => name.clone(),
+                _ => attachments::numbered(&name, number),
+            });
+            let key = format!("{kind}/{}", path.join("/")).to_lowercase();
+            if self.0.insert(key) {
+                return path;
+            }
+            path.pop();
+            number += 1;
+        }
+    }
+}
+
+/// Write all design elements to a new or empty directory.
+pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary, String> {
+    attachments::prepare_target(dir)?;
+    let elements = elements(db)?;
+    let mut paths = FilePaths::default();
     let mut summary = Summary::default();
     let mut index = Vec::new();
     for (note, element) in &elements {
         let kind = directory(element.kind);
         let mut problems = element.problems.clone();
         let files = element_files(db, note, element, &mut problems);
-        let mut files = write_files(&files, &dir.join(kind))?;
+        let mut files = write_files(&files, dir, kind, &mut paths)?;
         if classes {
             let classes: Vec<_> = element.classes.iter().map(with_path).collect();
-            files.extend(write_files(&classes, &dir.join(kind))?);
+            files.extend(write_files(&classes, dir, kind, &mut paths)?);
         }
         *summary.elements.entry(kind).or_default() += 1;
         let missing = missing(element.kind, files.is_empty());
@@ -140,9 +173,16 @@ fn with_path((name, data): &(String, Vec<u8>)) -> ElementFile {
     (parts, data.clone())
 }
 
-/// Returns the paths of the files below `dir`.
-fn write_files(files: &[ElementFile], dir: &Path) -> Result<Vec<String>, String> {
-    let save = |(path, data): &ElementFile| {
+/// Returns the paths of the files below the directory of the kind.
+fn write_files(
+    files: &[ElementFile],
+    dir: &Path,
+    kind: &str,
+    paths: &mut FilePaths,
+) -> Result<Vec<String>, String> {
+    let dir = &dir.join(kind);
+    let save = |(names, data): &ElementFile| {
+        let path = paths.next(kind, names);
         let mut parts: Vec<&str> = path.iter().map(String::as_str).collect();
         let name = parts.pop().unwrap_or("untitled");
         attachments::save_below(dir, &parts, name, data)

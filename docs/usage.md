@@ -349,6 +349,49 @@ XPages and Java files can be [written back](#write-edited-design-files).
 
 In the library, the function is `Database::design_source`.
 
+### Use databases with AI programs
+
+```powershell
+nsf-lens mcp C:\Databases
+```
+
+This is a server for the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). An AI program or editor starts it
+and talks to it on the standard input and output; it uses no network. The arguments are databases or directories with
+databases, and nothing else can be read. `--region` and `--user` are the same as for other commands.
+
+In Claude Code, for example:
+
+```powershell
+claude mcp add nsf-lens -- nsf-lens mcp C:\Databases
+```
+
+Many other programs have a file with such an entry:
+
+```json
+{
+  "mcpServers": {
+    "nsf-lens": { "command": "nsf-lens", "args": ["mcp", "C:\\Databases"] }
+  }
+}
+```
+
+| Tool | Returns |
+|---|---|
+| `list_databases` | the databases with their size |
+| `describe_database` | title, file format, documents by form, design elements by kind |
+| `list_design`, `read_design_file` | the same files as `nsf-lens design` writes |
+| `search_design` | lines of all design files with a text |
+| `list_views`, `read_view` | views, and their rows as stored or calculated |
+| `search_documents` | documents for which a formula is true, with columns |
+| `read_document` | the fields of a document as JSON, and the text of mails |
+
+- What the program reads can be sent to the provider of the AI model. The access control list and reader fields are not
+  applied: it can read all documents that are not encrypted.
+- Texts in a database can try to give the AI model instructions. The server tells it not to follow them, which is no
+  guarantee.
+- The server only reads. If a database changes, the next request reads it again.
+- It works with the version 2026-07-28 of the protocol and with older ones from 2024-11-05 on.
+
 ## Writing with `nsf-writer`
 
 `nsf-writer` is a library. For the command line there are example programs, which are run from the

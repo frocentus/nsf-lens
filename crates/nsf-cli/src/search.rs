@@ -12,6 +12,8 @@ pub struct Found {
     columns: Vec<String>,
     documents: Vec<Document>,
     pub warnings: Vec<String>,
+    /// Number of documents, also of those that are left out.
+    pub total: usize,
 }
 
 struct Document {
@@ -25,6 +27,18 @@ pub fn search(
     formula: &str,
     columns: &[String],
     settings: &Settings,
+) -> Result<Found, String> {
+    search_page(db, formula, columns, settings, 0, usize::MAX)
+}
+
+/// Without the first `offset` documents, and at most `limit`.
+pub fn search_page(
+    db: &Database,
+    formula: &str,
+    columns: &[String],
+    settings: &Settings,
+    offset: usize,
+    limit: usize,
 ) -> Result<Found, String> {
     let parse = |text: &str| {
         let formula = Formula::parse(text, &settings.locale);
@@ -48,7 +62,7 @@ pub fn search(
     let (columns, parsed): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
     let mut warnings: Vec<Option<String>> = vec![None; columns.len()];
     let notes = db.search(&formula, settings).map_err(|e| e.to_string())?;
-    let documents = notes.iter().map(|note| {
+    let documents = notes.iter().skip(offset).take(limit).map(|note| {
         let values = parsed.iter().enumerate().map(|(i, column)| {
             match db.evaluate(note, column, settings) {
                 Ok(value) => Some(value),
@@ -69,6 +83,7 @@ pub fn search(
     Ok(Found {
         columns,
         documents,
+        total: notes.len(),
         warnings: warnings.into_iter().flatten().collect(),
     })
 }

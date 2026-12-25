@@ -588,6 +588,12 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 - After changes to a copy in Notes, exactly these are shown: a changed and a new field, a field for readers, an attached file, a
   deleted and a new document.
 
+## Server for AI programs
+
+- For five databases, the server listed the same 5,166 design files as `nsf-lens design` wrote, and each had the same bytes.
+- Its messages were compared with the specification of the protocol, also those of older versions. It was not tried with all
+  programs that support the protocol.
+
 ## Repeating the checks
 
 | Purpose | Tools |

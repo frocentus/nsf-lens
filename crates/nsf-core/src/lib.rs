@@ -81,7 +81,7 @@ pub use formula::{
     SyntaxError, Target, Unary, Value, Zone,
 };
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
-pub use html::{escape_html, picture_url, Reference, RichTextHtml, RICH_TEXT_CSS};
+pub use html::{base64, escape_html, picture_url, Reference, RichTextHtml, RICH_TEXT_CSS};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,
     ItemWalk, ItemWalkStop, NameKind, NoteItem, Rfc822Value, UnreachedReason, ITEM_COMPRESSED,
