@@ -353,7 +353,9 @@ The result is `source.nsf` with all files that were edited since the export. The
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
   database after the export. Files that are named, such as `style-sheets/main.css` after the folder, are written anyway,
   and only these.
-- New files are listed, but not added. If a file is missing, its element stays.
+- If a file is missing, its element stays. With `missing=delete`, the elements without any of their files are
+  [deleted](#delete-forms-views-and-agents), but only if they were not changed in the database after the export. An element with
+  a new file name is a new one: together with `new=add`, it loses its other properties.
 - The signature of a changed element is removed. If it is needed,
   [sign the element again](#sign-design-elements).
 - With `by="CN=Jane Doe/O=Acme"`, this user is recorded [as in documents](#record-who-changed-a-document).

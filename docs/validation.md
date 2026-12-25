@@ -427,6 +427,8 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - In eight databases with 1,769 design elements, all of them were deleted, and every second one in another copy. All other
   notes are unchanged. Notes opens the 16 files and refreshes the remaining views. `nfixup` reports nothing for the eight
   files examined, and `ncompact` leaves the same elements in all five.
+- `write_design missing=delete` deleted 60 of 2,969 elements whose files had been removed. All others have the same files
+  afterwards, and `nfixup` reports nothing.
 - Notes no longer finds deleted elements by their names and aliases, but still finds the others.
 - The deletions arrive in another replica, and all documents stay there.
 - After a refresh from a template without six of the elements, one of them created in the database, the same elements are

@@ -15,6 +15,7 @@
 //! - `new=add`: create elements for new files: images, style sheets, themes, other
 //!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
 //!   `.formula`), which the user starts in the menu.
+//! - `missing=delete`: delete the elements whose files are missing.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
 //!
@@ -32,9 +33,9 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    create_design, design_text_changes, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_view_formulas, views_with_shared_column,
-    CompiledSource, NewDesign, NewKind, ViewFormulas,
+    create_design, delete_design, design_text_changes, record_author, replace_code,
+    replace_compiled_source, replace_design_codes, replace_design_files, replace_view_formulas,
+    views_with_shared_column, CompiledSource, NewDesign, NewKind, ViewFormulas,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -92,6 +93,8 @@ struct Options {
     plugins: Vec<PathBuf>,
     /// Whether new files become new elements.
     add: bool,
+    /// Whether elements without their files are deleted.
+    delete: bool,
 }
 
 /// A file that becomes an element.
@@ -119,6 +122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode: Mode::Refuse,
         plugins: Vec::new(),
         add: false,
+        delete: false,
     };
     let mut args = Vec::new();
     for arg in std::env::args().skip(1) {
@@ -126,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(("by", user)) => options.user = Some(user.to_owned()),
             Some(("classes", "keep")) => options.mode = Mode::Keep,
             Some(("new", "add")) => options.add = true,
+            Some(("missing", "delete")) => options.delete = true,
             Some(("build", folder)) => options.mode = Mode::Build(folder.into()),
             Some(("plugins", folder)) => {
                 options.plugins.push(std::env::current_dir()?.join(folder))
@@ -137,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(
             "usage: write_design <source> <new file> <folder> [by=<user>] \
              [classes=keep | build=<Notes folder>] [plugins=<folder>]... [new=add] \
-             [<file>]..."
+             [missing=delete] [<file>]..."
                 .into(),
         );
     };
@@ -163,8 +168,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let notes = db.enumerate_notes()?.notes;
 
     let mut changes = Vec::new();
+    let mut deleted = Vec::new();
     let mut refused = 0;
     for entry in &entries {
+        let is_missing = |f: &(String, String)| {
+            let is_meant = names.is_empty() || names.contains(&f.0);
+            is_meant && !folder.join(&f.0).exists()
+        };
+        if options.delete && !entry.files.is_empty() && entry.files.iter().all(is_missing) {
+            match to_delete(&db, &notes, entry) {
+                Ok(id) => deleted.push(id),
+                Err(reason) => {
+                    eprintln!("{}: {reason}", entry.files[0].0);
+                    refused += 1;
+                }
+            }
+            continue;
+        }
         match edited(&db, &notes, folder, entry, &names, &options.mode) {
             Ok(change) => changes.extend(change),
             Err(reason) => {
@@ -196,12 +216,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             format!("{refused} element(s) cannot be written, so nothing was written").into(),
         );
     }
-    if changes.is_empty() && added.is_empty() {
+    if changes.is_empty() && added.is_empty() && deleted.is_empty() {
         println!("nothing to write");
         return Ok(());
     }
 
-    let image = write(&db, &notes, changes, &added, &options, output)?;
+    let image = write(&db, &notes, changes, &deleted, &added, &options, output)?;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -215,6 +235,7 @@ fn write(
     db: &Database,
     notes: &[ResolvedNote],
     changes: Vec<Change>,
+    deleted: &[u32],
     added: &[Added],
     options: &Options,
     output: &str,
@@ -321,6 +342,10 @@ fn write(
     }
     let count = sources.len() + simple.len() + codes.len() + texts.len();
     println!("{count} element(s) changed");
+    if !deleted.is_empty() {
+        image = delete_design(&Database::open(&image)?, deleted, now()?)?;
+        println!("{} element(s) deleted", deleted.len());
+    }
     if !added.is_empty() {
         let new: Vec<_> = (added.iter())
             .map(|a| NewDesign {
@@ -470,6 +495,60 @@ fn folder_of(kind: DesignKind) -> &'static str {
     }
 }
 
+/// The note of an element whose files are missing.
+fn to_delete(db: &Database, notes: &[ResolvedNote], entry: &Entry) -> Result<u32, String> {
+    let (note, source) = find(db, notes, entry)?;
+    if hash(&first_file(db, note, &source)?) != entry.files[0].1 {
+        return Err(CHANGED.into());
+    }
+    println!("{:X} {} is deleted", note.rrv_identifier, entry.files[0].0);
+    Ok(note.rrv_identifier)
+}
+
+const CHANGED: &str = "the element was changed in the database after the export";
+
+/// The note of an element in the index.
+fn find<'a>(
+    db: &Database,
+    notes: &'a [ResolvedNote],
+    entry: &Entry,
+) -> Result<(&'a ResolvedNote, DesignSource), &'static str> {
+    let live = |n: &&ResolvedNote| !n.header.is_likely_deletion_stub() && !n.in_trash;
+    let mut live = notes.iter().filter(live);
+    let note = live.find(|n| n.header.unid_hex() == entry.unid);
+    let note = note.ok_or("the database does not have the element")?;
+    let source = db.design_source(note);
+    let source = source.ok_or("the element is of another kind in the database")?;
+    let kind = folder_of(source.kind);
+    if (!kind.is_empty() && kind != entry.folder) || source.title != entry.title {
+        return Err("the element has another name or kind in the database");
+    }
+    Ok((note, source))
+}
+
+/// The first file of an element, as the export writes it.
+fn first_file(
+    db: &Database,
+    note: &ResolvedNote,
+    source: &DesignSource,
+) -> Result<Vec<u8>, String> {
+    let kind = folder_of(source.kind);
+    if let Some((_, data)) = source.files.first() {
+        return Ok(data.clone());
+    }
+    match &source.codes[..] {
+        // The export writes the code with a line break at its end.
+        [code] if CODES.contains(&kind) => Ok(format!("{}\n", code.source).into_bytes()),
+        _ => {
+            let design = match VIEWS.contains(&kind) {
+                true => db.view_design(note).map_err(|e| e.to_string())?,
+                false => None,
+            };
+            Ok(source.text(design.as_ref()).into_bytes())
+        }
+    }
+}
+
 /// The new contents of an element, or `None` if it stays as it is.
 fn edited(
     db: &Database,
@@ -521,17 +600,7 @@ fn edited(
         return fail(&format!("{} cannot be written yet", entry.folder));
     }
 
-    let live = |n: &&ResolvedNote| !n.header.is_likely_deletion_stub() && !n.in_trash;
-    let mut live = notes.iter().filter(live);
-    let Some(note) = live.find(|n| n.header.unid_hex() == entry.unid) else {
-        return fail("the database does not have the element");
-    };
-    let Some(source) = db.design_source(note) else {
-        return fail("the element is of another kind in the database");
-    };
-    if (folder_of(source.kind), &source.title) != (&entry.folder, &entry.title) {
-        return fail("the element has another name or kind in the database");
-    }
+    let (note, source) = find(db, notes, entry).map_err(|e| format!("{file}: {e}"))?;
     if is_text {
         // Attached files come after the text.
         let [Some(new), others @ ..] = &new[..] else {
@@ -546,7 +615,7 @@ fn edited(
         };
         let present = source.text(design.as_ref());
         if !names.contains(file) && hash(present.as_bytes()) != entry.files[0].1 {
-            return fail("the element was changed in the database after the export");
+            return fail(CHANGED);
         }
         let Ok(new) = std::str::from_utf8(new) else {
             return fail("is not in UTF-8");
@@ -582,7 +651,7 @@ fn edited(
         match new.get_mut(i).and_then(Option::take) {
             Some(data) if data != present => {
                 if !names.contains(file) && hash(present) != *old {
-                    return fail("the element was changed in the database after the export");
+                    return fail(CHANGED);
                 }
                 println!("{:X} {file}", note.rrv_identifier);
                 changed = true;
