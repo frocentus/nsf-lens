@@ -133,7 +133,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- Create forms and views without a source.
+- Create forms without a source, and views with fonts, colors, actions or shared columns.
 - Write the text and fields of forms; compile LotusScript without Notes; create new XPages, custom controls and Java files. In views, columns cannot
   be added, removed or moved, nor fonts and colors changed; the second title that columns with icons can have is not read. Formulas with functions about the place of a row such as `@DocNumber` are refused.
 - When a formula is compiled, empty statements (`a;;b`) are left out, and some unusual texts that Notes accepts are refused:

@@ -386,6 +386,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   properties, and `nfixup` reports nothing new. Four views were refused, one because of its sorting, the others because their
   stored formulas do not fit the columns.
 
+### New views and folders
+
+- 33 views and folders that Notes imported from DXL were created again from their text. All items have the same bytes, except
+  for three things: the times in the names of variables, the build number of Notes, and that the user can change the width of
+  each column.
+- 346 of 373 views and folders of 9 templates were created in an empty database from the text of their columns. This text is the
+  same again, except that columns without a name got one in one of them. The others were refused: 25 have functions such as
+  `@DocNumber` or `@WhichFolders`, one has no title, and one has the title of another. For 4 templates, the columns were also compared with the DXL export of
+  Notes, and `nupdall` and `nfixup` reported nothing.
+- Notes shows the same rows in a new view with a category, a formula and a total as `nsf-lens view` calculates. Documents can be put
+  into a new folder and removed from it.
+
 ### Formulas and scripts of forms
 
 - 99.5 % of 45,000 formulas in forms, pages, views and other elements of the test databases have exactly the stored bytes when their

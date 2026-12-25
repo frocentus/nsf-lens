@@ -14,7 +14,7 @@
 //! - `build=<Notes folder>`: compile them with this installed Notes client.
 //! - `new=add`: create elements for new files: images, style sheets, themes, other
 //!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
-//!   `.formula`), which the user starts in the menu.
+//!   `.formula`), which the user starts in the menu, and views and folders.
 //! - `missing=delete`: delete the elements whose files are missing.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
@@ -721,6 +721,13 @@ fn new_element(file: &str) -> Option<(NewKind, String)> {
         "style-sheets" => NewKind::StyleSheet,
         "themes" => NewKind::Theme,
         "files" => NewKind::File,
+        "views" | "folders" if !name.contains('/') => {
+            let kind = match folder {
+                "views" => NewKind::View,
+                _ => NewKind::Folder,
+            };
+            return Some((kind, name.strip_suffix(".txt")?.to_owned()));
+        }
         // Their names have no extension, and no folders.
         "agents" | "script-libraries" if !name.contains('/') => {
             let (name, extension) = name.rsplit_once('.')?;

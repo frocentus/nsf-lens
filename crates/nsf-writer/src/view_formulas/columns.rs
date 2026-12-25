@@ -65,8 +65,8 @@ impl ColumnChange {
 
 /// What the text of a view tells about a column behind its number.
 #[derive(Debug, PartialEq)]
-struct Heading<'a> {
-    name: &'a str,
+pub(super) struct Heading<'a> {
+    pub name: &'a str,
     title: &'a str,
     width: u16,
     sort: Option<ColumnSort>,
@@ -77,17 +77,24 @@ struct Heading<'a> {
     separate_values: bool,
     alignment: ColumnAlignment,
     total: Option<ViewTotal>,
-    shared: Option<&'a str>,
+    pub shared: Option<&'a str>,
 }
 
 impl<'a> Heading<'a> {
-    fn parse(text: &'a str) -> Result<Self, String> {
+    pub(super) fn parse(text: &'a str) -> Result<Self, String> {
         let start = " (width ";
         let missing = || "the properties of a column start with its width, as in (width 10)";
         let at = text.rfind(start).ok_or_else(missing)?;
         let (label, properties) = (&text[..at], &text[at + start.len()..]);
         let properties = properties.strip_suffix(')').ok_or_else(missing)?;
-        let (name, title) = match label.split_once(" \"") {
+        // A new column can come without a name.
+        let label = label.trim_start();
+        let label = label.strip_prefix('"').ok_or(label);
+        let split = match label {
+            Ok(title) => Some(("", title)),
+            Err(label) => label.split_once(" \""),
+        };
+        let (name, title) = match split {
             Some((name, title)) => {
                 let title = title.strip_suffix('"');
                 (
@@ -95,7 +102,7 @@ impl<'a> Heading<'a> {
                     title.ok_or("the title needs a quotation mark at its end")?,
                 )
             }
-            None => (label, ""),
+            None => (text[..at].trim(), ""),
         };
         let (width, mut rest) = properties.split_once(", ").unwrap_or((properties, ""));
         let eighths = width.parse::<f64>().map(|w| w * 8.0);
@@ -185,25 +192,26 @@ pub(super) fn heading_changes(old: &str, new: &str) -> Result<Vec<ColumnChange>,
     if new.title != old.title && new.title.contains('\u{FFFD}') {
         return Err("the title has a character that the text cannot show".into());
     }
-    let clicks = |h: &Heading<'_>| ColumnChange::Click {
-        ascending: h.ascending,
-        descending: h.descending,
-    };
-    let all = |h: &Heading<'_>| {
-        [
-            ColumnChange::Title(h.title.trim().to_owned()),
-            ColumnChange::Width(h.width),
-            ColumnChange::Sort(h.sort),
-            clicks(h),
-            ColumnChange::Hidden(h.hidden),
-            ColumnChange::ResponsesOnly(h.responses_only),
-            ColumnChange::SeparateValues(h.separate_values),
-            ColumnChange::Alignment(h.alignment),
-            ColumnChange::Total(h.total),
-        ]
-    };
-    let pairs = all(&old).into_iter().zip(all(&new));
+    let pairs = all_changes(&old).into_iter().zip(all_changes(&new));
     Ok(pairs.filter(|(o, n)| o != n).map(|(_, n)| n).collect())
+}
+
+/// All properties of a column.
+pub(super) fn all_changes(heading: &Heading<'_>) -> [ColumnChange; 9] {
+    [
+        ColumnChange::Title(heading.title.trim().to_owned()),
+        ColumnChange::Width(heading.width),
+        ColumnChange::Sort(heading.sort),
+        ColumnChange::Click {
+            ascending: heading.ascending,
+            descending: heading.descending,
+        },
+        ColumnChange::Hidden(heading.hidden),
+        ColumnChange::ResponsesOnly(heading.responses_only),
+        ColumnChange::SeparateValues(heading.separate_values),
+        ColumnChange::Alignment(heading.alignment),
+        ColumnChange::Total(heading.total),
+    ]
 }
 
 impl Format {

@@ -15,8 +15,10 @@ use crate::record::Record;
 use crate::reencode_nibble_layer;
 
 mod columns;
+mod new;
 
 pub use columns::ColumnChange;
+pub(crate) use new::NewView;
 
 const VIEW_FORMAT: &str = "$ViewFormat";
 const FORMULA: &str = "$Formula";
@@ -836,6 +838,10 @@ impl Format {
 
     /// Replace the formula that hides a column. `None` if it has none.
     fn hide(&mut self, index: usize, formula: &[u8]) -> Option<()> {
+        self.put_hide_formula(index, formula, false)
+    }
+
+    fn put_hide_formula(&mut self, index: usize, formula: &[u8], is_new: bool) -> Option<()> {
         let count = self.columns.len();
         let size_at = |rest: &[u8], at: usize| rest.get(at..at + 2).map(|s| u16_of(s, 0));
         let columns = size_at(&self.rest, 0)?;
@@ -845,7 +851,7 @@ impl Format {
             let column = columns + COLUMN_2 * i;
             let old = size_at(&self.rest, column + HIDE_SIZE)?;
             if i == index {
-                self.rest.get(at..at + old).filter(|f| !f.is_empty())?;
+                (self.rest.get(at..at + old)).filter(|f| f.is_empty() == is_new)?;
                 self.rest.splice(at..at + old, formula.iter().copied());
                 let size = column + HIDE_SIZE;
                 return put_u16(&mut self.rest, size, formula.len(), "formula").ok();

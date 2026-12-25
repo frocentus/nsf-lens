@@ -345,7 +345,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
   [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
-  libraries and agents, in the folders with these names. The name of the file is the name of the element; the ending tells the
+  libraries, agents, [views and folders](#new-views-and-folders), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. This can be changed in Designer. Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
@@ -364,6 +364,32 @@ The result is `source.nsf` with all files that were edited since the export. The
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
 In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas` and `replace_compiled_source`.
+
+#### New views and folders
+
+With `new=add`, a text file in `views` or `folders` becomes a new view or folder. It looks like the exported ones:
+
+```text
+title: Expensive projects
+alias: expensive
+
+---- columns ----
+responses in a hierarchy: no
+selection:
+    SELECT Form = "Project" & Total >= 90000
+column 1: Area "Area" (width 15, ascending, category)
+column 2: "Project" (width 30, ascending, click descending)
+    @UpperCase(Name)
+column 3: Total "Total" (width 12, right, sum)
+```
+
+- The line of a column has its name, its title in quotation marks and [its properties](#formulas-and-columns-of-views). The name is
+  that of the field to show. A column with a formula can do without: it gets a free name such as `$1`.
+- `title:`, `alias:`, `comment:` and `selection:` are optional. Without a title, the name of the file is used; without a selection, the
+  view shows all documents. A folder has no selection.
+- The look is the same as in a view that was imported without any settings. Fonts, colors and actions can be added in Designer.
+- An existing view cannot be copied together with its actions or shared columns this way: these are refused.
+- Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
 #### Formulas and scripts of forms
 

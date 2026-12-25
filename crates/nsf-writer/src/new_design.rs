@@ -1,5 +1,5 @@
-//! Add design elements that are files or scripts: images, style sheets, themes
-//! and other files, script libraries and agents.
+//! Add design elements that are files, scripts or simple texts: images, style
+//! sheets, themes and other files, script libraries, agents, views and folders.
 
 use std::collections::HashSet;
 
@@ -17,6 +17,7 @@ use crate::scripts::{
     ACTION_START, CLIENT_LIBRARY, SCRIPT_LIBRARY, SERVER_LIBRARY, TYPE_ACTION,
     TYPE_ACTION_COMPILED,
 };
+use crate::view_formulas::NewView;
 
 const TYPE_RICH_TEXT: u16 = 0x0001;
 const TYPE_NUMBER: u16 = 0x0300;
@@ -53,6 +54,10 @@ pub enum NewKind {
     LotusScriptAgent,
     /// The user starts it in the menu "Actions", for the selected documents.
     FormulaAgent,
+    /// Its contents are a text as `nsf-lens design` writes it, with the title,
+    /// aliases, comment, selection and columns.
+    View,
+    Folder,
 }
 
 impl NewKind {
@@ -66,6 +71,8 @@ impl NewKind {
             | NewKind::JavaScriptLibrary
             | NewKind::ServerJavaScriptLibrary => DesignKind::ScriptLibrary,
             NewKind::LotusScriptAgent | NewKind::FormulaAgent => DesignKind::Agent,
+            NewKind::View => DesignKind::View,
+            NewKind::Folder => DesignKind::Folder,
         }
     }
 
@@ -81,6 +88,8 @@ impl NewKind {
             NewKind::ServerJavaScriptLibrary => ".5834Q",
             NewKind::LotusScriptAgent => "fL3",
             NewKind::FormulaAgent => "f3",
+            NewKind::View => "Y",
+            NewKind::Folder => "F3Y",
         }
     }
 }
@@ -89,7 +98,8 @@ impl NewKind {
 #[derive(Debug, Clone, Copy)]
 pub struct NewDesign<'a> {
     pub kind: NewKind,
-    /// For files, images and themes with the extension.
+    /// For files, images and themes with the extension. The text of a view can
+    /// have another title.
     pub title: &'a str,
     pub contents: &'a [u8],
 }
@@ -121,14 +131,34 @@ pub fn create_design(
             names.extend(all.map(|name| (source.kind, name.to_lowercase())));
         }
     }
+    let mut views = Vec::new();
     for element in elements {
-        if element.title.trim().is_empty() || element.title.contains(['|', '\n', '\r', '\0']) {
-            return Err(refuse(element.title, "is no name for a design element"));
+        let kind = element.kind.design_kind();
+        let view = match kind {
+            DesignKind::View | DesignKind::Folder => {
+                let text = source(element)?;
+                Some(NewView::parse(element.title, &text)?)
+            }
+            _ => None,
+        };
+        let mut all = vec![view.as_ref().map_or(element.title, |v| &v.title)];
+        all.extend(view.iter().flat_map(|v| v.aliases.iter().map(|a| &a[..])));
+        for name in all {
+            if name.trim().is_empty() || name.contains(['|', '\n', '\r', '\0']) {
+                return Err(refuse(name, "is no name for a design element"));
+            }
+            // Views and folders share their names.
+            let kinds = match kind {
+                DesignKind::View | DesignKind::Folder => [DesignKind::View, DesignKind::Folder],
+                kind => [kind, kind],
+            };
+            let is_new = |kind| !names.contains(&(kind, name.to_lowercase()));
+            if !kinds.into_iter().all(is_new) {
+                return Err(refuse(name, "there is such an element already"));
+            }
+            names.insert((kind, name.to_lowercase()));
         }
-        let name = (element.kind.design_kind(), element.title.to_lowercase());
-        if !names.insert(name) {
-            return Err(refuse(element.title, "there is such an element already"));
-        }
+        views.push(view);
     }
     if elements.is_empty() {
         return Ok((reencode_nibble_layer(db, None)?, Vec::new()));
@@ -137,15 +167,28 @@ pub fn create_design(
     let mut created = next_time(db, created)?;
     let mut image = Image::new(db, Some(created))?;
     let mut ids = Vec::new();
-    for (n, element) in elements.iter().enumerate() {
+    for (n, (element, view)) in elements.iter().zip(&views).enumerate() {
         if n > 0 {
             created = image.tick().unwrap_or(created);
         }
         let class = match element.kind.design_kind() {
             DesignKind::ScriptLibrary | DesignKind::Agent => NoteClass::FILTER,
+            DesignKind::View | DesignKind::Folder => NoteClass::VIEW,
             _ => NoteClass::FORM,
         };
-        let mut items = items(element, locale, created)?;
+        let mut items = match view {
+            Some(view) => {
+                let is_folder = element.kind == NewKind::Folder;
+                let names = [&view.title].into_iter().chain(&view.aliases);
+                let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
+                let mut items = view.items(is_folder, locale, created)?;
+                items.push(text("$TITLE", &title));
+                let flags = element.kind.flags().into();
+                items.push(("$Flags", TYPE_TEXT, ITEM_SUMMARY, flags));
+                items
+            }
+            None => items(element, locale, created)?,
+        };
         if element.kind.design_kind() == DesignKind::Agent {
             let object = run_info(&mut image)?;
             let mut value = vec![OBJECT_RUN_INFO, 0];
@@ -168,6 +211,23 @@ fn run_info(image: &mut Image<'_>) -> Result<u32> {
     put_object(image, &object, &[])
 }
 
+fn text<'a>(name: &'a str, value: &str) -> OwnItem<'a> {
+    let value = nsf_core::encode_lmbcs(value);
+    (name, TYPE_TEXT, ITEM_SUMMARY | ITEM_SIGN, value)
+}
+
+/// The contents as text.
+fn source(element: &NewDesign<'_>) -> Result<String> {
+    let title = element.title;
+    let text = std::str::from_utf8(element.contents);
+    let text = text.map_err(|_| refuse(title, "is no text in UTF-8"))?;
+    let text = text.trim_start_matches('\u{FEFF}').replace("\r\n", "\n");
+    match text.trim().is_empty() {
+        true => Err(refuse(title, "has no code")),
+        false => Ok(text.trim_end().to_owned()),
+    }
+}
+
 fn items<'a>(
     element: &NewDesign<'a>,
     locale: &Locale,
@@ -179,21 +239,12 @@ fn items<'a>(
         contents,
     } = *element;
     let signed = ITEM_SUMMARY | ITEM_SIGN;
-    let text = |name, value: &str| (name, TYPE_TEXT, signed, nsf_core::encode_lmbcs(value));
     let number = |name, value: f64| (name, TYPE_NUMBER, signed, value.to_le_bytes().to_vec());
     let mut out = vec![text("$TITLE", title), text("$Flags", kind.flags())];
     let mut add = |name, word, parts: Vec<Vec<u8>>| {
         out.extend(parts.into_iter().map(|part| (name, word, ITEM_SIGN, part)));
     };
-    let source = || {
-        let text = std::str::from_utf8(contents);
-        let text = text.map_err(|_| refuse(title, "is no text in UTF-8"))?;
-        let text = text.trim_start_matches('\u{FEFF}').replace("\r\n", "\n");
-        match text.trim().is_empty() {
-            true => Err(refuse(title, "has no code")),
-            false => Ok(text.trim_end().to_owned()),
-        }
-    };
+    let source = || source(element);
     let script = || designer_source(&source()?).map_err(|e| refuse(title, e));
     match kind {
         NewKind::Image => {
@@ -259,6 +310,7 @@ fn items<'a>(
             out.push(number("$Restricted", 1.0));
             out.push(text("$FlagsExt", ""));
         }
+        NewKind::View | NewKind::Folder => {}
     }
     match kind.design_kind() {
         DesignKind::Agent => {}
@@ -339,6 +391,78 @@ mod tests {
                 assert_eq!(agent.trigger, Some("action menu selection"));
             }
         }
+    }
+
+    #[test]
+    fn views_are_made_from_their_text() {
+        let view = "title: Expensive\nalias: x\ncomment: Some\n\n---- columns ----\n\
+                    responses in a hierarchy: yes\nselection:\n    SELECT Total > 5\n\
+                    column 1: Area \"Area\" (width 12.5, ascending, category)\n\
+                    column 2: $1 \"Name\" (width 20, click descending)\n    @UpperCase(Name)\n\
+                    \x20 hidden when:\n    Area = \"a\"\n\
+                    column 3: Total \"Total\" (width 9, right, sum)\n";
+        let folder = "title: Marked\n\n---- columns ----\nresponses in a hierarchy: no\nselection:\n    SELECT @All\n\
+                      column 1: Name \"Name\" (width 10)\n";
+        let elements = [
+            new(NewKind::View, "a", view.as_bytes()),
+            new(NewKind::Folder, "Marked", folder.as_bytes()),
+        ];
+        let (image, ids) = create(&elements).unwrap();
+        let db = Database::open(&image).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        for (text, id) in [view, folder].into_iter().zip(ids) {
+            let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
+            let source = db.design_source(note).unwrap();
+            let columns = db.view_design(note).unwrap();
+            assert_eq!(source.text(columns.as_ref()).trim_end(), text.trim_end());
+        }
+
+        // The program finds a name for a column.
+        let unnamed = view.replace("$1 \"Name\"", "\"Name\"");
+        let (named, _) = create(&[new(NewKind::View, "a", unnamed.as_bytes())]).unwrap();
+        let db = Database::open(&named).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let texts = notes.iter().filter_map(|n| {
+            let columns = db.view_design(n).unwrap();
+            Some(db.design_source(n)?.text(columns.as_ref()))
+        });
+        assert!(texts.into_iter().any(|t| t.trim_end() == view.trim_end()));
+    }
+
+    #[test]
+    fn unusable_views_are_refused() {
+        let refused = |text: &str, reason: &str| {
+            let view = new(NewKind::View, "a", text.as_bytes());
+            let error = create(&[view]).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+        };
+        refused("selection:\n    SELECT @All\n", "belongs below");
+        refused("title: a|b\n", "no name");
+        refused("title: a\nalias: A\n", "already");
+        refused("title: a\n\n---- actions ----\n", "no other sections");
+        let column = |line: &str| format!("---- columns ----\n{line}\n");
+        refused(
+            &column("column 2: A \"a\" (width 10)"),
+            "the numbers 1, 2, 3",
+        );
+        refused(&column("column 1: \"a\" (width 10)"), "name of a field");
+        refused(&column("column 1: A \"a\" (width 10)\n    1 +"), "column 1");
+        refused(
+            &column("column 1: $1 \"a\" (width 10)\n    @DocNumber"),
+            "@DocNumber",
+        );
+        refused(
+            &column("column 1: A \"a\" (width 10, shared column b)"),
+            "shared",
+        );
+        refused(&column("sorting: a"), "not understood");
+        // A folder has the same names as views.
+        let text = "---- columns ----\n".as_bytes();
+        let error = create(&[
+            new(NewKind::View, "a", text),
+            new(NewKind::Folder, "A", text),
+        ]);
+        assert!(error.unwrap_err().to_string().contains("already"));
     }
 
     #[test]
