@@ -12,6 +12,7 @@ use attachments::Selection;
 
 mod access;
 mod attachments;
+mod compare;
 mod csv;
 mod design;
 mod eml;
@@ -149,6 +150,20 @@ enum Command {
         /// Write the documents as a table for spreadsheets into this new file.
         #[arg(long, value_name = "FILE", conflicts_with = "json")]
         csv: Option<PathBuf>,
+    },
+    /// Compare two databases: documents, design and access control list.
+    ///
+    /// Documents belong together if they have the same universal ID, as in
+    /// replicas and copies of the file, and design elements if they have the
+    /// same name. Exits with 1 if there are differences.
+    Compare {
+        old: PathBuf,
+        new: PathBuf,
+        /// A field whose changes do not matter. Can be repeated.
+        #[arg(long, value_name = "FIELD")]
+        ignore: Vec<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// List the documents for which a formula is true.
     ///
@@ -775,6 +790,27 @@ fn run(cli: Cli) -> Result<(), String> {
                 print!("{}", rows.text());
                 Ok(())
             }
+        }
+        Command::Compare {
+            old,
+            new,
+            ignore,
+            json,
+        } => {
+            let bytes = [read_file(&old)?, read_file(&new)?];
+            let open = |bytes: &[u8], path: &Path| {
+                Database::open(bytes).map_err(|e| format!("{}: {e}", path.display()))
+            };
+            let dbs = [open(&bytes[0], &old)?, open(&bytes[1], &new)?];
+            let comparison = compare::compare(&dbs[0], &dbs[1], &ignore)?;
+            match json {
+                true => print_json(&comparison.json())?,
+                false => print!("{}", comparison.text()),
+            }
+            if !comparison.is_same() {
+                std::process::exit(1);
+            }
+            Ok(())
         }
         Command::Search {
             path,

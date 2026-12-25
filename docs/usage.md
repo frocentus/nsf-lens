@@ -101,6 +101,39 @@ it; without it, the form is shown.
   are missing.
 - With `--json`, lists are arrays, and errors are `null`.
 
+### Compare databases
+
+```powershell
+nsf-lens compare old.nsf new.nsf
+nsf-lens compare old.nsf new.nsf --ignore '$Revisions' --ignore '$UpdatedBy' --json
+```
+
+This shows what was removed (`-`), added (`+`) or changed (`~`) from the first to the second database:
+
+```text
+documents: 1 removed, 1 added, 1 changed, 38 the same
+- 0x8FE  Order  Garden chairs
++ 0x90A  Order  Desk
+~ 0x8F6  Order  Shelves
+    Total: 250 -> 270
+    file offer.pdf: (missing) -> 7845 bytes
+design: 0 removed, 0 added, 1 changed, 59 the same
+~ 0x122  views  Orders
+    Orders.txt: 223 bytes -> 319 bytes
+    - column 1: Total "Total" (width 10)
+    + column 1: Total "Sum" (width 14, right)
+access control list: the same
+```
+
+- Documents belong together if they have the same universal ID. This is so in replicas and in copies of the file, but not in
+  a copy that Notes makes with "New Copy". What is in the trash counts as removed.
+- Design elements belong together if they have the same kind and name, so a database can also be compared with its template.
+  For changed elements, the files that `nsf-lens design` writes are compared. If they are the same, the names of the other items
+  that differ are shown, for example `$Body` for the layout of a form.
+- Attached files are compared by their contents. `--ignore` leaves out a field.
+- Times, signatures and who changed a design element do not count, nor do the indexes of views.
+- The exit code is 0 only if everything is the same.
+
 ### Tables for spreadsheets
 
 ```powershell

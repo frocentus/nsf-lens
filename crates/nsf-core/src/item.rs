@@ -66,7 +66,8 @@ impl FieldKind {
         }
     }
 
-    fn from_type_word(word: u16) -> Option<Self> {
+    /// The kind of fields with this data type of Notes.
+    pub fn from_type_word(word: u16) -> Option<Self> {
         Some(match word {
             0x0001 => Self::RichText,
             0x0003 => Self::Object,

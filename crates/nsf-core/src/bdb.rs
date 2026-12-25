@@ -39,6 +39,13 @@ impl Bdb {
         self.unk_names.get(usize::from(id)).map(String::as_str)
     }
 
+    /// The type of items with this name that do not have one of their own.
+    pub fn type_word(&self, id: u16) -> Option<u16> {
+        let class = *self.unk_class_bytes.get(usize::from(id))?;
+        let ty = *self.unk_type_bytes.get(usize::from(id))?;
+        Some(u16::from_be_bytes([class, ty]))
+    }
+
     pub fn field_kind(&self, id: u16) -> FieldKind {
         let class = self.unk_class_bytes.get(usize::from(id)).copied();
         let ty = self.unk_type_bytes.get(usize::from(id)).copied();

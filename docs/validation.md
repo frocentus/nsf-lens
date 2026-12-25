@@ -565,6 +565,14 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 | the same with a hierarchy of responses | 50,944 | 2.6 s | 5.0 s |
 | each document in three categories | 150,144 | 2.2 s | 5.0 s |
 
+## Comparison of databases
+
+- Two databases and the replicas that Notes made of them: all 61 documents and 121 design elements are the same for `compare`.
+- Ten templates in ODS 43 and 52, and copies that Notes made of their design in ODS 55: all 6,724 design elements
+  are the same.
+- After changes to a copy in Notes, exactly these are shown: a changed and a new field, a field for readers, an attached file, a
+  deleted and a new document.
+
 ## Repeating the checks
 
 | Purpose | Tools |

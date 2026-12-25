@@ -19,6 +19,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the rows of views and folders as Notes last stored them, or calculate the current rows of a view
 - Find documents with a formula such as `Form = "Order" & Total > 1000`
 - Write views and found documents as CSV tables for Excel
+- Compare two databases: documents, fields, attached files, design and access control list
 - Show the access control list
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git

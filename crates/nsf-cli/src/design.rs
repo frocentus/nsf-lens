@@ -40,9 +40,11 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
     for (note, element) in &elements {
         let kind = directory(element.kind);
         let mut problems = element.problems.clone();
-        let mut files = write_element(db, note, element, &dir.join(kind), &mut problems)?;
+        let files = element_files(db, note, element, &mut problems);
+        let mut files = write_files(&files, &dir.join(kind))?;
         if classes {
-            files.extend(write_files(&element.classes, &dir.join(kind))?);
+            let classes: Vec<_> = element.classes.iter().map(with_path).collect();
+            files.extend(write_files(&classes, &dir.join(kind))?);
         }
         *summary.elements.entry(kind).or_default() += 1;
         let missing = missing(element.kind, files.is_empty());
@@ -85,7 +87,7 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
     Ok(summary)
 }
 
-fn directory(kind: DesignKind) -> &'static str {
+pub fn directory(kind: DesignKind) -> &'static str {
     match kind {
         DesignKind::Form => "forms",
         DesignKind::Subform => "subforms",
@@ -127,29 +129,41 @@ fn missing(kind: DesignKind, no_files: bool) -> Option<&'static str> {
     }
 }
 
-/// Write files whose names can have a path, such as `WEB-INF/classes/A.class`.
-fn write_files(files: &[(String, Vec<u8>)], dir: &Path) -> Result<Vec<String>, String> {
-    let save = |(name, data): &(String, Vec<u8>)| {
-        let mut parts: Vec<&str> = name.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+/// The directories and the name of a file, and its contents.
+pub type ElementFile = (Vec<String>, Vec<u8>);
+
+/// A name can have a path, such as `WEB-INF/classes/A.class`.
+fn with_path((name, data): &(String, Vec<u8>)) -> ElementFile {
+    let parts = name.split(['/', '\\']).filter(|p| !p.is_empty());
+    let mut parts: Vec<String> = parts.map(str::to_owned).collect();
+    if parts.is_empty() {
+        parts.push("untitled".into());
+    }
+    (parts, data.clone())
+}
+
+/// Returns the paths of the files below `dir`.
+fn write_files(files: &[ElementFile], dir: &Path) -> Result<Vec<String>, String> {
+    let save = |(path, data): &ElementFile| {
+        let mut parts: Vec<&str> = path.iter().map(String::as_str).collect();
         let name = parts.pop().unwrap_or("untitled");
         attachments::save_below(dir, &parts, name, data)
     };
     files.iter().map(save).collect()
 }
 
-/// Returns the paths of the files below `dir`.
-fn write_element(
+/// The files of a design element except for compiled classes.
+pub fn element_files(
     db: &Database,
     note: &ResolvedNote,
     element: &DesignSource,
-    dir: &Path,
     problems: &mut Vec<String>,
-) -> Result<Vec<String>, String> {
+) -> Vec<ElementFile> {
     let title = match element.title.as_str() {
         "" => "untitled",
         title => title,
     };
-    let mut written = write_files(&element.files, dir)?;
+    let mut files: Vec<_> = element.files.iter().map(with_path).collect();
     let is_view = matches!(
         element.kind,
         DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn
@@ -169,7 +183,7 @@ fn write_element(
         [code] if is_script => {
             let name = format!("{title}.{}", extension(code.language));
             let source = format!("{}\n", code.source);
-            written.push(attachments::save(dir, &name, source.as_bytes())?);
+            files.push((vec![name], source.into_bytes()));
         }
         codes => {
             let text = element.text(columns.as_ref());
@@ -180,19 +194,19 @@ fn write_element(
             let has_text = !codes.is_empty() || !element.fields.is_empty() || is_text;
             if has_text || columns.is_some() || !element.text.is_empty() {
                 let name = format!("{title}.txt");
-                written.push(attachments::save(dir, &name, text.as_bytes())?);
+                files.push((vec![name], text.into_bytes()));
             }
         }
     }
     for file in db.file_objects(note) {
         match db.read_file_object(&file) {
             Ok(data) => {
-                written.push(attachments::save_below(dir, &[title], &file.name, &data)?);
+                files.push((vec![title.to_owned(), file.name.clone()], data));
             }
             Err(e) => problems.push(format!("file {}: {e}", file.name)),
         }
     }
-    Ok(written)
+    files
 }
 
 fn extension(language: CodeLanguage) -> &'static str {
