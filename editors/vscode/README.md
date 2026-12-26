@@ -21,6 +21,8 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 
 - In the texts of forms, views and similar elements, only the formulas and scripts can be changed. If a formula has a
   mistake, the file is not saved, and the message names the place.
+- Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
+  numbers, and the name of a new column.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views and folders (`.txt`),
   images, style sheets, themes and files. The name of the file is the name of the element.
 - Notes has to compile LotusScript and sign agents before they run; the status bar says so after saving.

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::edit::{put_u16, u16_of};
 
-const FLAGS: usize = 2;
+pub(super) const FLAGS: usize = 2;
 const WIDTH: usize = 12;
 const SORTED: usize = 0x0001;
 const CATEGORY: usize = 0x0002;
@@ -19,13 +19,13 @@ const CLICK_DESCENDING: usize = 0x0200;
 /// A click on the title opens another view.
 const CLICK_OPENS_VIEW: usize = 0x0800;
 /// After a click, the view is also sorted by a second column.
-const SECOND_COLUMN: usize = 0x1000;
-const SECOND_DESCENDING: usize = 0x2000;
+pub(super) const SECOND_COLUMN: usize = 0x1000;
+pub(super) const SECOND_DESCENDING: usize = 0x2000;
 const IGNORES_CASE: usize = 0x4000;
 const IGNORES_ACCENTS: usize = 0x8000;
 const ALIGNMENT: usize = 0x0003;
 /// The number of the second column, in the 46 bytes of a column.
-const SECOND_NUMBER: usize = 22;
+pub(super) const SECOND_NUMBER: usize = 22;
 
 /// The start of a sorting and of its keys.
 const SORTING_MARK: u8 = 0x44;
@@ -67,7 +67,7 @@ impl ColumnChange {
 #[derive(Debug, PartialEq)]
 pub(super) struct Heading<'a> {
     pub name: &'a str,
-    title: &'a str,
+    pub title: &'a str,
     width: u16,
     sort: Option<ColumnSort>,
     ascending: bool,
@@ -84,13 +84,15 @@ impl<'a> Heading<'a> {
     pub(super) fn parse(text: &'a str) -> Result<Self, String> {
         let start = " (width ";
         let missing = || "the properties of a column start with its width, as in (width 10)";
-        let at = text.rfind(start).ok_or_else(missing)?;
-        let (label, properties) = (&text[..at], &text[at + start.len()..]);
+        let (label, properties) = match text.rfind(start) {
+            Some(at) => (&text[..at], &text[at + start.len()..]),
+            // Neither name nor title.
+            None => ("", text.strip_prefix(&start[1..]).ok_or_else(missing)?),
+        };
         let properties = properties.strip_suffix(')').ok_or_else(missing)?;
         // A new column can come without a name.
-        let label = label.trim_start();
-        let label = label.strip_prefix('"').ok_or(label);
-        let split = match label {
+        let start = label.trim_start();
+        let split = match start.strip_prefix('"').ok_or(start) {
             Ok(title) => Some(("", title)),
             Err(label) => label.split_once(" \""),
         };
@@ -102,7 +104,7 @@ impl<'a> Heading<'a> {
                     title.ok_or("the title needs a quotation mark at its end")?,
                 )
             }
-            None => (text[..at].trim(), ""),
+            None => (label.trim(), ""),
         };
         let (width, mut rest) = properties.split_once(", ").unwrap_or((properties, ""));
         let eighths = width.parse::<f64>().map(|w| w * 8.0);
@@ -186,7 +188,9 @@ impl<'a> Heading<'a> {
 /// The differences of two lines of a column, without `column` and the number.
 pub(super) fn heading_changes(old: &str, new: &str) -> Result<Vec<ColumnChange>, String> {
     let (old, new) = (Heading::parse(old)?, Heading::parse(new)?);
-    if (old.name, old.shared) != (new.name, new.shared) {
+    // Without a name, it keeps the present one.
+    let same_name = new.name.is_empty() || old.name == new.name;
+    if !same_name || old.shared != new.shared {
         return Err("the name of a column cannot be changed".into());
     }
     if new.title != old.title && new.title.contains('\u{FFFD}') {

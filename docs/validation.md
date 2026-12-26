@@ -399,6 +399,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   totals or alignments. Changing the first into each of the others and back gives the same bytes in all items.
 - The sorting of 696 of 697 views in templates and other databases follows from the flags of their columns, byte by byte. So do
   the sortings after a click on a title in all but 35 of them, which are only kept if they do not have to change.
+- **Columns added, removed and moved:** the columns of 491 views in 24 templates were turned round, one was removed and two were
+  added. Notes returned all of them as expected, with fonts, formats, sorting and formulas. Turned round twice, all items were the same as
+  before, byte by byte, except for comments that the common formula leaves out. 41 of 532 views were refused, most of them as their
+  sorting does not follow from the columns.
+- For a view with 24 documents, Notes wrote the same bytes as the writer for three other orders of the columns, except for the
+  mark of a variable. Its rows were the same, too.
 - 1,800 columns in 269 views of 7 templates got another title, width, sorting or alignment. The DXL export of Notes has these
   properties, and `nfixup` reports nothing new. Four views were refused, one because of its sorting, the others because their
   stored formulas do not fit the columns.

@@ -35,7 +35,7 @@ use nsf_writer::edit::now;
 use nsf_writer::{
     create_design, delete_design, design_text_changes, record_author, replace_code,
     replace_compiled_source, replace_design_codes, replace_design_files, replace_view_formulas,
-    views_with_shared_column, CompiledSource, NewDesign, NewKind, ViewFormulas,
+    views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, ViewFormulas,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -379,7 +379,8 @@ fn write(
     Ok(image)
 }
 
-/// Name the columns that got another name with their new formula.
+/// Name the columns that are new or gone, and those that got another name with
+/// their new formula.
 fn report_names(
     before: &Database,
     after: &Database,
@@ -426,11 +427,24 @@ fn report_names(
     }
     for (id, title) in changed {
         let (old, new) = (columns(before, id)?, columns(after, id)?);
-        for (i, (old, new)) in old.iter().zip(&new).enumerate().filter(|(_, n)| n.0 != n.1) {
-            println!(
-                "{title}: the name of column {} is now {new}, it was '{old}'",
-                i + 1
-            );
+        let view = views.iter().find(|v| v.id == id);
+        let order = view.and_then(|v| v.formulas.order.clone());
+        let order = order.unwrap_or_else(|| (0..old.len()).map(ColumnPlace::Present).collect());
+        for (i, (place, new)) in order.iter().zip(&new).enumerate() {
+            match place {
+                ColumnPlace::Present(at) if old[*at] == *new => {}
+                ColumnPlace::Present(at) => println!(
+                    "{title}: the name of column {} is now {new}, it was '{}'",
+                    i + 1,
+                    old[*at]
+                ),
+                ColumnPlace::New(_) => println!("{title}: column {} is new: {new}", i + 1),
+            }
+        }
+        for (at, name) in old.iter().enumerate() {
+            if !order.contains(&ColumnPlace::Present(at)) {
+                println!("{title}: the column {name} was removed");
+            }
         }
     }
     Ok(())

@@ -71,7 +71,8 @@ pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};
 pub use update::{update_documents, Updated};
 pub use view_formulas::{
-    replace_view_formulas, views_with_shared_column, ColumnChange, ViewFormulas,
+    replace_view_formulas, views_with_shared_column, ColumnChange, ColumnPlace, NewColumn,
+    ViewFormulas,
 };
 pub use view_index::{create_view_indexes, update_view_index, CreatedIndexes};
 

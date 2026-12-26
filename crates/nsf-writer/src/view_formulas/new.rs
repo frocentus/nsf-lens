@@ -2,14 +2,13 @@
 
 use nsf_core::{encode_lmbcs, Formula, Locale, Result, Timedate, ITEM_SUMMARY};
 
-use super::columns::{all_changes, Heading};
+use super::layout::{ColumnPlace, NewColumn};
 use super::{
-    constant, field, parts, uses_time, Column, Combined, Format, Place, COLUMN_2, FLAGS_3, FORMULA,
-    ITEM_SIGN, ROW_FUNCTIONS, SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME,
-    VIEW_FORMAT,
+    parts, uses_time, Combined, Format, Place, FORMULA, ITEM_SIGN, SORTING, TOTALS, TYPE_SORTING,
+    TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
 };
 use crate::design::OwnItem;
-use crate::edit::{put_u16, refuse};
+use crate::edit::refuse;
 
 const TYPE_FORMULA: u16 = 0x0600;
 const TYPE_FORMAT: u16 = 0x0005;
@@ -20,7 +19,7 @@ const TYPE_RICH_TEXT: u16 = 0x0001;
 /// about the view. Without the background, the view would be black on black.
 const HEAD_FLAT: [u8; 10] = [1, 0, 0, 0, 0, 0, 0x0A, 2, 0, 0];
 const FLAT: u8 = 2;
-const COLUMN: [u8; 32] = [
+pub(super) const COLUMN: [u8; 32] = [
     0x56, 0x43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0, 1, 0, 0, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
     2, 0, 0, 0,
 ];
@@ -28,7 +27,7 @@ const ABOUT_VIEW: [u8; 38] = [
     0x26, 0, 1, 0, 0, 0, 1, 1, 0, 9, 1, 0, 0, 0x0A, 1, 1, 0, 0x0A, 0, 0, 1, 0, 0xAD, 0x2B, 0, 0, 1,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
-const ABOUT_COLUMN: [u8; 46] = [
+pub(super) const ABOUT_COLUMN: [u8; 46] = [
     0x57, 0x43, 1, 0, 0, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0,
     0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
@@ -57,8 +56,6 @@ const SYSTEM_ACTIONS: [(&str, u16); 6] = [
     ("_Move to Folder...", 0x7C3D),
     ("_Remove from Folder...", 0x7C3E),
 ];
-/// A formula hides the column.
-const HAS_HIDE_FORMULA: usize = 0x0008;
 
 /// A view or folder, as [`nsf_core::DesignSource::text`] shows it.
 pub(crate) struct NewView {
@@ -68,12 +65,6 @@ pub(crate) struct NewView {
     hierarchical: bool,
     selection: Option<String>,
     columns: Vec<NewColumn>,
-}
-
-struct NewColumn {
-    heading: String,
-    formula: String,
-    hidden_when: String,
 }
 
 impl NewView {
@@ -176,19 +167,7 @@ impl NewView {
         };
         let selection = compile("selection", selection)?.compile(locale, created)?;
 
-        let mut format = self.format(locale, created)?;
-        for (i, column) in self.columns.iter().enumerate() {
-            if column.hidden_when.is_empty() {
-                continue;
-            }
-            let place = format!("column {}, hidden when", i + 1);
-            let formula = compile(&place, &column.hidden_when)?.compile(locale, created)?;
-            let flags = ABOUT_VIEW.len() + COLUMN_2 * i + FLAGS_3;
-            let present = format.flags_3(i).unwrap_or(0);
-            put_u16(&mut format.rest, flags, present | HAS_HIDE_FORMULA, "")?;
-            (format.put_hide_formula(i, &formula, true))
-                .ok_or_else(|| fail(format!("{place}: does not fit")))?;
-        }
+        let format = self.format(locale, created)?;
         let mut added = vec![b"$Conflict".to_vec()];
         if self.hierarchical {
             added.push(b"$REF".to_vec());
@@ -235,68 +214,20 @@ impl NewView {
         Ok(items)
     }
 
-    fn format(&self, locale: &Locale, created: Timedate) -> Result<Format> {
+    pub(super) fn format(&self, locale: &Locale, created: Timedate) -> Result<Format> {
         let mut head = HEAD_FLAT.to_vec();
         if self.hierarchical {
             head[6] &= !FLAT;
         }
-        put_u16(&mut head, 2, self.columns.len(), "number of columns")?;
         let mut format = Format {
             head,
             columns: Vec::new(),
-            rest: [
-                &ABOUT_VIEW[..],
-                &ABOUT_COLUMN.repeat(self.columns.len()),
-                &MORE_ABOUT_VIEW,
-            ]
-            .concat(),
+            rest: [&ABOUT_VIEW[..], &MORE_ABOUT_VIEW].concat(),
         };
-        let mut headings = Vec::new();
-        for (i, column) in self.columns.iter().enumerate() {
-            let heading = Heading::parse(&column.heading);
-            let heading =
-                heading.map_err(|e| refuse(&self.title, format!("column {}: {e}", i + 1)))?;
-            // All names are needed to find free ones.
-            format.columns.push(Column {
-                data: COLUMN.to_vec(),
-                name: encode_lmbcs(heading.name),
-                title: Vec::new(),
-                formula: Vec::new(),
-                constant: Vec::new(),
-            });
-            headings.push(heading);
-        }
-        for (i, (new, heading)) in self.columns.iter().zip(&headings).enumerate() {
-            let place = format!("column {}", i + 1);
-            let fail = |detail: String| refuse(&self.title, format!("{place}: {detail}"));
-            if heading.shared.is_some() {
-                return Err(fail("a new view cannot use a shared column".into()));
-            }
-            for change in all_changes(heading) {
-                format.change(i, &change).map_err(fail)?;
-            }
-            if new.formula.is_empty() {
-                if heading.name.is_empty() {
-                    return Err(fail("needs the name of a field or a formula".into()));
-                }
-                continue;
-            }
-            let formula = Formula::parse(&new.formula, locale).map_err(|e| fail(e.to_string()))?;
-            if let Some(function) = ROW_FUNCTIONS.iter().find(|f| formula.calls(f)) {
-                return Err(fail(format!("@{function} is not supported")));
-            }
-            let free = format.new_name();
-            let column = &mut format.columns[i];
-            if heading.name.is_empty() {
-                column.name = field(&formula).map_or(free, encode_lmbcs);
-            }
-            column.constant = constant(&formula)
-                .filter(|_| column.can_be_constant())
-                .unwrap_or_default();
-            let name = nsf_core::decode_lmbcs(&column.name);
-            let compiled = formula.compile_column(&name, locale, created);
-            column.formula = compiled.map_err(|e| fail(e.to_string()))?;
-        }
+        let columns = self.columns.iter().cloned().map(ColumnPlace::New);
+        let columns: Vec<_> = columns.collect();
+        let arranged = format.arrange(&columns, locale, created);
+        arranged.map_err(|e| refuse(&self.title, e))?;
         Ok(format)
     }
 }
@@ -371,6 +302,7 @@ const SORTINGS: [&str; 33] = [
 
 #[cfg(test)]
 mod tests {
+    use super::super::COLUMN_2;
     use super::*;
 
     #[test]

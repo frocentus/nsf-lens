@@ -42,6 +42,7 @@ class DesignFiles {
         design: new Design(program, database),
         time: state.mtimeMs,
         size: state.size,
+        later: 0,
         // New files without contents, which are no design elements yet.
         empty: new Set(),
       };
@@ -81,7 +82,7 @@ class DesignFiles {
     return {
       type: entry.children ? vscode.FileType.Directory : vscode.FileType.File,
       ctime: known.time,
-      mtime: known.time,
+      mtime: known.time + known.later,
       size: entry.children ? 0 : entry.size,
       permissions: known.design.canWrite ? undefined : vscode.FilePermission.Readonly,
     };
@@ -144,6 +145,20 @@ class DesignFiles {
     this.changed.fire([{ type, uri }]);
   }
 
+  /** The database can have another text than the editor, such as a name for a new column. */
+  async showStored(uri, data) {
+    const { inside, known } = await this.entry(uri).catch(() => ({}));
+    const stored = known && (await known.design.file(inside).catch(() => undefined));
+    if (!stored || stored.equals(Buffer.from(data))) {
+      return;
+    }
+    // The editor reads a file again if its time is another one than after saving.
+    setTimeout(() => {
+      known.later += 1;
+      this.changed.fire([{ type: vscode.FileChangeType.Changed, uri }]);
+    }, 200);
+  }
+
   async writeFile(uri, data, options) {
     const { inside, known } = await this.writable(uri);
     const entry = (await this.read(() => known.design.entries())).get(inside);
@@ -165,6 +180,7 @@ class DesignFiles {
     const notes = await this.read(() => known.design.write(inside, Buffer.from(data), isNew));
     known.empty.delete(inside);
     await this.written(uri, isNew ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed);
+    await this.showStored(uri, data);
     if (notes.length > 0) {
       vscode.window.setStatusBarMessage(`NSF-Lens: ${notes.join('; ')}`, 15000);
     }

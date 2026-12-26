@@ -95,8 +95,9 @@ const WRITING_TOOLS: [Tool; 4] = [
         title: "Write a design file",
         description: "Replace a file of the design of a working copy. Read it first and send \
                       the whole text back. In the texts of forms, views and similar elements, \
-                      only the formulas and scripts below their headings can be changed, for \
-                      views also those of selection and columns. With `create`, a new style \
+                      only the formulas and scripts below their headings can be changed. In \
+                      views, columns can also be changed, added, removed and moved, with their \
+                      lines; a new one can come without a name. With `create`, a new style \
                       sheet, image, theme, file, view, folder, agent or script library is \
                       created instead. Formulas are compiled, so mistakes are reported.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],

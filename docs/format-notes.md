@@ -987,10 +987,12 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   1. `u16` size and the contents of a part for the whole view
   2. `0x0040`: format of times (`58 43`), 30 bytes and the separators, whose lengths are the bytes at +15 to +18
   3. `0x0080`: format of numbers (`59 43`), 52 bytes and the signs, with their lengths at +8, +12 and +33
-  4. names for awareness (`60 43`) with their size at +2
+  4. `0x0800`: names for awareness (`60 43`) with their size at +2
   5. `0x1000`: `u16` length and name of the image resource with the icons
   6. `0x2000`: `u16` length and name of the shared column
   7. `0x8000`: more about the column (`61 43`) with its size at +2
+- `$ViewFormat` starts with 10 bytes: `u16` 1, `u16` number of columns, `u16` number of the last name such as `$5` that Designer gave,
+  which can be 0, and flags. The number can be higher than those of the names, as columns can be gone.
 - **Properties of a column** in its 32 bytes: `u16` flags at +2, `u16` width in eighths of a character at +12, `u16` more flags at
   +18. Flags: `0x0001` sorted, `0x0002` category, `0x0004` descending, `0x0008` hidden, `0x0010` only responses, `0x0100` and
   `0x0200` sorting by a click, ascending and descending, `0x0800` the click opens another view, `0x1000` a second column is

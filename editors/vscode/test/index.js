@@ -114,6 +114,21 @@ async function testWriting(files) {
   assert.strictEqual(await read(view), document.getText());
   assert.ok((await read(view)).includes('SELECT Form = "Written"'));
 
+  // A new column; the editor then shows the name that it got.
+  const added = '\ncolumn 99: "Added" (width 5)\n    1 + Number\n';
+  const everything = new vscode.WorkspaceEdit();
+  const columnsEnd = document.getText().indexOf('\n\n----', place.index);
+  const at = columnsEnd < 0 ? document.getText().trimEnd().length : columnsEnd;
+  everything.insert(view, document.positionAt(at), added);
+  assert.ok(await vscode.workspace.applyEdit(everything));
+  assert.ok(await document.save());
+  for (let i = 0; i < 50 && document.getText().includes('column 99'); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.match(document.getText(), /^column \d+: \$\d+ "Added" \(width 5\)$/m);
+  assert.strictEqual(document.isDirty, false);
+  assert.strictEqual(await read(view), document.getText());
+
   // A mistake is not saved.
   const good = fs.readFileSync(copy);
   const wrong = document.getText().replace('"Written"', '');

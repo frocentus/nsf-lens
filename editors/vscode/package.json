@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {

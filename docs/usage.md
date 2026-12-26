@@ -641,6 +641,16 @@ column 2: Status "Status" (width 12.5, ascending, category)
 
 - Each line of a formula starts with 4 spaces. Apart from the lines of the columns, all others have to stay as
   they are; nothing is written if one was changed.
+- **Columns can be added, removed and moved:** insert, delete or move their lines. The order of the lines counts, the numbers do not
+  have to fit. A new column looks as in a [new view](#new-views-and-folders), with the fonts of the column in front of it:
+
+  ```text
+  column 3: "Double" (width 10, right, sum)
+      Total * 2
+  ```
+
+  A column is known by its name. The others keep all their properties, also those that the text does not show, such as fonts,
+  icons and formats of numbers. Whether formulas or scripts use the name of a removed column is not checked.
 - **Properties of a column:** the title in quotation marks, and in parentheses the width in characters, then in any order
 
   | Property | Meaning |
@@ -658,7 +668,8 @@ column 2: Status "Status" (width 12.5, ascending, category)
 - **A column that showed a field gets another name** if its new formula calculates something, for example `$5`. If it shows
   another field, it gets the name of that field. The program tells the new name. Formulas and scripts that use the
   name, such as `@DbLookup`, have to be changed by hand. The sortings of the view are adjusted.
-- Columns cannot be added, removed or moved. Functions such as `@DocNumber` are refused.
+- Functions such as `@DocNumber` are refused. A name cannot be changed, a new column cannot be a shared one, and `hidden when:`
+  cannot be added to a present column.
 - A shared column (`shared column Total` behind its line) can only be edited in its own file in `shared-columns`. All views and
   folders that use it have a copy, which gets the same formula and properties. The program lists them, and tells if one of them had
   another formula before.
