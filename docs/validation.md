@@ -423,6 +423,22 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes calculated a document with a form that got five formulas for two new and two present fields: default values, translation and
   validation had the right results. `nfixup` reported nothing.
 
+### Changed and removed lines and fields in forms
+
+- The text of all forms, subforms and pages with suitable lines in 26 templates was changed in six ways: other words, text around fields, other
+  names of fields, two fields that change their places, some lines removed, and all of them. These were about 45,000 lines in tables and outside
+  of them. The text read afterwards was the expected one each time. If no field was removed, all other records had the same
+  bytes; the definitions of styles were always complete.
+- Changes were refused if they would have removed all text of a link or button, or if a line had to be added in a table.
+- Notes exported the changed forms of 4 templates to DXL. No field and no paragraph was missing that was not removed, and nothing
+  that it could read before had become raw data. `nfixup` reported nothing that it does not report for the originals.
+- 1,202 changes from one type and kind of a field to another gave the same flags, types and separators that Notes writes for such a
+  field. Fields with dates also get a format, as in Designer.
+- All 402 references to shared fields in three templates have the flag `0x0800`, and none of the 7,732 other fields. Notes
+  calculated a document with the shared field, not with its changed copy in the form.
+- Notes calculated a document with a form in which texts, a type, choices, names and places of fields had been changed and a validation added: the
+  default value was the new one, and an empty subject was refused.
+
 ### New views and folders
 
 - 33 views and folders that Notes imported from DXL were created again from their text. All items have the same bytes, except

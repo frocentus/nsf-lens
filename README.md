@@ -32,7 +32,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
 - Bring the whole design to the state of a template
 - Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, columns
-  of views, and new lines and fields in forms
+  of views, and the lines and fields of forms
 - Create files, script libraries, agents, views and folders from new text files, and delete elements
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text with links, pictures and tables, MIME messages
@@ -196,7 +196,8 @@ started as a port of the Java engine in [domcouch](https://github.com/frocentus/
   signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
-- Forms, views and agents can only be taken from another database. In views, the formulas can be changed.
+- Forms can only be taken from another database. Their text, fields and formulas can be changed, but not their
+  fonts, tables and other properties.
 
 The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and
 [writing](docs/usage.md#limits-when-writing).
@@ -207,6 +208,7 @@ The usage page lists all limitations and size limits for [reading](docs/usage.md
 |---|---|
 | [Installation](docs/installation.md) | downloads, extension for VS Code, building from source |
 | [Usage](docs/usage.md) | all commands, field types and limits |
+| [Text format of the design](docs/design-text.md) | what the text files of forms, views and other elements contain, and what they do not |
 | [Development](docs/development.md) | layout, tests, comparison with Notes |
 | [Format notes](docs/format-notes.md) | how NSF files are structured |
 | [Verification](docs/validation.md) | what was checked how, with results |

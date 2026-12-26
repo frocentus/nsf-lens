@@ -10,7 +10,7 @@ use nsf_core::{
 
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
-use crate::form_lines::{compare, take_new_formulas, FormChanges};
+use crate::form_lines::{compare, take_new_sections, FormChanges};
 use crate::lotusscript::designer_source;
 use crate::outline::replace_formula;
 use crate::record::Record;
@@ -67,7 +67,7 @@ pub struct TextChanges {
     pub view: ViewFormulas,
     /// The numbers of the codes in [`DesignSource::codes`] with their new text.
     pub codes: Vec<(usize, String)>,
-    /// What was added to a form.
+    /// What was changed in the text and the fields of a form.
     pub form: FormChanges,
 }
 
@@ -94,9 +94,10 @@ pub fn design_text_changes(
     };
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
-    let (edited, formulas) = take_new_formulas(source, &edited).map_err(error)?;
+    let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
     let mut rest = &edited[..];
-    let mut parts = Vec::new();
+    let mut head_end = None;
+    let mut parts: Vec<Option<&str>> = Vec::new();
     for code in &source.codes {
         let heading = format!("---- {} ----", code.heading());
         let mut at = 0;
@@ -105,23 +106,39 @@ pub fn design_text_changes(
             (line.trim_end() == heading).then_some((at - line.len(), at))
         });
         let Some((start, end)) = found else {
-            return fail(format!("the line '{heading}' is missing"));
+            // That of a field can be removed.
+            if view.is_some() || !code.place.starts_with("field ") {
+                return fail(format!("the line '{heading}' is missing"));
+            }
+            parts.push(None);
+            continue;
         };
-        parts.push(&rest[..start]);
+        match parts.iter_mut().flatten().last() {
+            Some(last) => *last = &rest[..start],
+            None => head_end = Some(start),
+        }
         rest = &rest[end..];
+        parts.push(Some(rest));
     }
-    parts.push(rest);
+    let new_head = &edited[..head_end.unwrap_or(edited.len())];
 
     let mut out = TextChanges::default();
     if view.is_some() {
-        out.view = ViewFormulas::from_text(&head, parts[0])?;
+        out.view = ViewFormulas::from_text(&head, new_head)?;
     } else {
-        out.form = compare(source, &head, parts[0], formulas).map_err(error)?;
+        let codes = source.codes.iter().zip(&parts).enumerate();
+        let missing = codes.clone().filter(|(_, (_, text))| text.is_none());
+        let missing: Vec<usize> = missing.map(|(i, _)| i).collect();
+        let changed = codes
+            .filter(|(_, (code, text))| text.is_some_and(|text| !same_text(&code.source, text)));
+        let changed: Vec<usize> = changed.map(|(i, _)| i).collect();
+        let changes = compare(source, &head, new_head, sections, &missing, &changed);
+        (out.form, out.codes) = changes.map_err(error)?;
     }
-    for (i, (code, text)) in source.codes.iter().zip(&parts[1..]).enumerate() {
-        if same_text(&code.source, text) {
+    for (i, (code, text)) in source.codes.iter().zip(&parts).enumerate() {
+        let Some(text) = text.filter(|text| !same_text(&code.source, text)) else {
             continue;
-        }
+        };
         if text.trim().is_empty() {
             let heading = code.heading();
             return fail(format!("{heading}: the code is missing"));
@@ -201,7 +218,7 @@ pub fn replace_design_codes(
 
 /// The names of the items with compiled LotusScript that no longer fit when
 /// these codes change.
-fn compiled_scripts(
+pub(crate) fn compiled_scripts(
     db: &Database,
     note: &ResolvedNote,
     source: &DesignSource,

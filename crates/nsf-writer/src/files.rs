@@ -33,7 +33,7 @@ const TYPE_NUMBER: u16 = 0x0300;
 const TYPE_TIME: u16 = 0x0400;
 const TYPE_TEXT: u16 = 0x0500;
 const TYPE_TEXT_LIST: u16 = 0x0501;
-const ITEM_SIGN: u16 = 0x0001;
+pub(crate) const ITEM_SIGN: u16 = 0x0001;
 
 /// The signature of a record, followed by its length.
 const HEADER: [u8; 2] = [0x61, 0];

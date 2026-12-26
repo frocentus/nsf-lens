@@ -1,0 +1,232 @@
+# Text format of the design
+
+`nsf-lens design` and the extension for Visual Studio Code show design elements as text files. This page describes these files:
+what is in them, what can be edited, and [what is missing](#what-the-text-does-not-contain). How to write them back is on
+the [usage page](usage.md#write-edited-design-files).
+
+- [Overview](#overview)
+- [Structure of a file](#structure-of-a-file)
+- [Forms, subforms, pages and shared fields](#forms-subforms-pages-and-shared-fields)
+- [Views, folders and shared columns](#views-folders-and-shared-columns)
+- [Framesets](#framesets)
+- [Outlines](#outlines)
+- [Agents](#agents)
+- [Shared actions, help documents and the database script](#shared-actions-help-documents-and-the-database-script)
+- [What the text does not contain](#what-the-text-does-not-contain)
+
+## Overview
+
+The text shows what an element says and does: texts, fields, columns, formulas and scripts. It is **not a complete copy** of the element, as
+DXL is. When a file is written back, only what was edited changes in the database; everything that the text
+does not show stays as it is.
+
+| Element | File | Can be edited | Can be created |
+|---|---|---|---|
+| Form, subform | `.txt` | text, fields, formulas, scripts | no |
+| Page | `.txt` | text, formulas, scripts | no |
+| Shared field | `.txt` | formulas, scripts | no |
+| View, folder | `.txt` | columns, selection, formulas, scripts | yes |
+| Shared column | `.txt` | the column | no |
+| Shared actions | `.txt` | formulas, scripts | no |
+| Frameset | `.txt` | formulas | no |
+| Outline | `.txt` | formulas | no |
+| Help documents "About" and "Using" | `.txt` | nothing | no |
+| Agent with a formula or LotusScript | `.formula`, `.lss` | all | yes |
+| Agent with simple actions | `.txt` | nothing | no |
+| Script library | `.lss`, `.js`, `.jss` | all | yes |
+| Database script | `.lss` | nothing | no |
+| Image, style sheet, theme, other file | the file itself | all | yes |
+| XPage, custom control, Java file | the file itself | all | no |
+| Java agent, Java library, applet | their files | nothing | no |
+
+## Structure of a file
+
+```text
+title: Order
+alias: order
+comment: For the sales team
+
+---- text ----
+Subject: [Subject]
+Total: [Total]
+
+---- fields ----
+Subject: text, editable
+Total: number, computed
+    description: Sum of all lines
+
+---- field Total, default value (formula) ----
+@Sum(Amounts)
+
+---- LotusScript ----
+Sub Queryopen(Source As Notesuidocument, Mode As Integer, Isnewdoc As Variant, Continue As Variant)
+End Sub
+```
+
+- The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
+- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `columns`, `frames`,
+  `entries`, `text`, `fields`, then one section for each formula and script, in the order in which they are stored.
+- The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
+  be there several times, for example if two buttons have the same label; the order tells them apart.
+- The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
+- Formulas are the source text that Notes shows, with numbers and dates as in the USA: `1.5`, `[12/24/2026]`.
+- LotusScript is shown as in the designer. The declarations that Designer adds to it are left out.
+- `index.json` lists the elements with more information: IDs, flags, what starts an agent, and `problems` for what could not be read.
+
+## Forms, subforms, pages and shared fields
+
+### The section `text`
+
+| In the text | Meaning |
+|---|---|
+| a line | a paragraph, or a line break in one |
+| `[Subject]` | the field `Subject` |
+| `[Send]` | a button with this label. Only the section `fields` tells if it is a field |
+| `[subform: Address]` | an embedded subform; one from a formula has only the section `subform, value (formula)` |
+| `[view: Orders]`, `[outline: Menu]` | an embedded view or outline |
+| `[pop-up: Help]` | the text that a pop-up shows |
+| <code>&#124;</code> alone or in front of a text | the next cell in the row of a table. Each cell begins a new line; the first of a row has no mark |
+
+Empty paragraphs are left out. Links and hotspots show their text only.
+
+### The section `fields`
+
+Each field has a line `<name>: <type>, <kind>`, in the order of the form:
+
+- **Types:** `text`, `number`, `date/time`, `names`, `authors`, `readers`, `rich text`, `choices` (check boxes, radio buttons, lists),
+  `formula` and `other` (such as passwords, colors and time zones).
+- **Kinds:** `editable`, `computed`, `computed for display`, `computed when composed`.
+- `shared` at the end is a reference to a shared field. The form can have a copy of its formulas, but Notes uses the shared field. Its
+  properties are therefore changed in its own file.
+- `description:` is the help of the field, and each `choice:` one of the choices of a list, unless a formula calculates them.
+
+### Headings
+
+| Place | Events and formulas |
+|---|---|
+| none: the form or page | `window title`, `form` (form formula), `help request`, `HTML head`, `HTML body`, `web query open`, `web query save`, `query open`, `post open`, `query recalc`, `post recalc`, `query close`, `load`, `onLoad`, `onUnload`, `onSubmit`, `onHelp`, `JS header` and others |
+| `globals` | the LotusScript for the whole form |
+| `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
+| `button <label>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
+| `computed text`, `subform`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
+| `action <title>` | `click`, `hide when`, `label`, `onClick` |
+| `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
+| `background` | the name of a picture |
+
+`name of a resource` and `kind of a resource` belong to images and other elements that a formula selects. JavaScript events with `(client)` are those
+for the Notes client, the others those for the browser. `form action <n>` and `event <n>` are events whose names are not
+known.
+
+### What can be edited
+
+- [Texts, fields and lines](usage.md#lines-and-fields-of-forms): change, add, remove, move.
+- [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
+
+## Views, folders and shared columns
+
+```text
+---- columns ----
+responses in a hierarchy: no
+selection:
+    SELECT Form = "Order"
+column 1: Status "Status" (width 12.5, ascending, category)
+    @If(Status = ""; "(open)"; Status)
+column 2: $7 "Total" (width 10, right, sum, shared column Total)
+    Total * 1.2
+  hidden when:
+    @ClientType = "Web"
+```
+
+- A column has its programmatic name, its title in quotation marks, and [its properties](usage.md#formulas-and-columns-of-views) in parentheses. A column without a formula shows
+  the field with this name, or a constant (`constant:`).
+- The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column.
+- Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
+  `globals` and `LotusScript` are their scripts.
+
+[What can be edited](usage.md#formulas-and-columns-of-views) and [how to create views](usage.md#new-views-and-folders).
+
+## Framesets
+
+The section `frames` has one line for each frame, and one for each group of rows or columns, further to the right for each level:
+
+```text
+columns 220px *, border 1px, border color #000000
+    frame NotesNavigator, page "Navigation", links open in NotesView, no scroll bars
+    rows * 40%
+        frame NotesView, view "Announcements"
+        frame NotesPreview, caption and arrows centered at the top, opens to 40%
+```
+
+- As in HTML, `*` is what the others leave, and `2*` twice as much as `*`.
+- A frame has its name, its contents, and where they come from if it is another database. More properties are `gets the focus`, `scroll bars`,
+  `no scroll bars`, `fixed size`, `3D border`, `margin width`, `margin height`, `spacing`, and the caption with the side where it is.
+- `from a formula` means that a section `name of a resource (formula)` calculates the contents, and `kind of a resource (formula)` their kind if it
+  is not fixed. These headings do not name the frame; the sections are in the order of the frames.
+
+Only the formulas can be edited.
+
+## Outlines
+
+The section `entries` has one line for each entry, further to the right for each level:
+
+```text
+entry 1 "Projects", view "Projects", opens in NotesView
+    entry 2 "By Date", alias "date", view "ByDate", opens in NotesView, without image, hidden on the web
+entry 3 "Help", action
+```
+
+- The contents are a design element, a URL, `action`, `no contents`, `all other views` (or folders, private views, private folders), or
+  `special kind <n>` for what belongs to Notes itself, such as the buttons of toolbars and the list of visited pages.
+- More properties are `alias`, `popup`, `opens in`, the image or `without image`, `keeps the focus`, `hidden in Notes` and
+  `hidden on the web`.
+- Their formulas are in sections such as `entry 3 Help, click (formula)`, also `label`, `hide when`, `image`, `target frame`,
+  `name of the element` and `kind of the element`.
+
+Only the formulas can be edited.
+
+## Agents
+
+An agent with a formula or LotusScript is a file that only has the code. `index.json` says whether it is enabled, what starts it
+(`scheduled`, `actions menu`, `after new mail has arrived` and others) and on which documents it runs. Simple actions are described in words in a
+`.txt` file, such as `mark document read`.
+
+## Shared actions, help documents and the database script
+
+- The shared actions of a database are one element with a section for each formula and script.
+- The help documents "About" and "Using" have their text, and the formulas and scripts of their buttons.
+- The database script has the LotusScript of the events of the database.
+
+## What the text does not contain
+
+This list was made by comparison with the DXL that Notes 14.5.1 exports for the design of three of its templates (mail, address book, team room). It
+names what Notes knows about an element and the text does not show.
+
+| Element | Not in the text |
+|---|---|
+| All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes, language, versions and authors. Partly in `index.json` as `flags` |
+| Text of forms and pages | fonts, sizes, colors, alignment, margins, spacing, tabs, bullets and numbers; which paragraph has which style; horizontal lines, page breaks |
+| Tables | rows and columns that a cell covers, widths, borders, colors, tabs, HTML IDs |
+| Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
+| Pictures | that there is one, its size, its text and its links; an image from the database only if a formula selects it |
+| Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
+| Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
+| Fields | several values and their separators, formats of numbers and dates, size and border, hint and HTML ID, tab order, signing and encryption, lookup of names, and how a list looks (check boxes, radio buttons) |
+| Forms | type (response), default form, menu, colors and background, action bar, launch settings, field inheritance, conflict handling, access rights for new documents |
+| Actions | actions without a formula or script of their own, such as those of Notes; icon, position, where they are shown; that an action of a form or view comes from the shared ones |
+| Views | style, colors, lines, row height, unread marks, index settings, calendar format, form and frame to open, default view, unique keys |
+| Columns | formats of numbers, dates and names, fonts, icons, colors, `show twistie`, `hide detail rows`, sorting with case and accents, the second column of a click sorting, changes by users |
+| Framesets | fonts and colors of the captions, HTML names |
+| Outlines | – nothing found for the entries |
+| Agents | schedule, server, security level, `run on behalf of`; the details of simple actions for mails and for changing fields by form |
+| Database | launch settings, properties, and the navigators of older versions |
+
+**In the text, but not editable:**
+
+- title, alias, comment; the lines of framesets and outlines; the fields of shared fields apart from their formulas
+- simple actions, and the formulas inside of them
+- subforms, embedded elements and buttons in the text: they cannot be moved, renamed or removed
+- the parameters of a field that the section `fields` does not show; [more limits for forms](usage.md#lines-and-fields-of-forms)
+- the help documents and the database script
+
+**Not examined:** whether Notes uses the copy of a shared action that a form has, or the shared action itself. The three templates have no
+layout regions and no forms with Java applets; what the text shows of them was not compared.

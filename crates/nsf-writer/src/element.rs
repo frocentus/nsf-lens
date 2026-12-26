@@ -30,7 +30,7 @@ const BUILD: &str = "the compiled classes are still the old ones: build the proj
 /// first, then the text or the only script.
 ///
 /// Texts of forms, views and similar elements can have other formulas and
-/// scripts. Views can also have other columns, and forms more lines and fields. XPages, custom controls and Java
+/// scripts. Views can also have other columns, and forms other lines and fields. XPages, custom controls and Java
 /// files keep their compiled classes.
 ///
 /// Returns an error if the file cannot be written. Only ODS 55 can be written.
@@ -143,7 +143,8 @@ fn replace_text(
     };
     let changes = design_text_changes(source, view.as_ref(), text)?;
     let (formulas, codes) = (changes.view, changes.codes);
-    let mut notes = Vec::new();
+    let mut notes = changes.form.notes();
+    let removes_script = changes.form.removes_script(source);
     let mut bytes = None;
     if !formulas.is_empty() {
         let new = replace_view_formulas(db, &[(note_id, formulas)], locale, changed)?;
@@ -155,14 +156,12 @@ fn replace_text(
         }
         bytes = Some(new);
     }
+    let of = |n: usize| source.codes.get(n).map(|c| c.language);
+    let mut languages = codes.iter().map(|c| of(c.0));
+    if removes_script || languages.any(|l| l == Some(CodeLanguage::LotusScript)) {
+        notes.push(COMPILE.to_owned());
+    }
     if !codes.is_empty() {
-        let of = |n: usize| source.codes.get(n).map(|c| c.language);
-        if codes
-            .iter()
-            .any(|c| of(c.0) == Some(CodeLanguage::LotusScript))
-        {
-            notes.push(COMPILE.to_owned());
-        }
         let new = match &bytes {
             Some(bytes) => {
                 let db = Database::open(bytes)?;

@@ -134,8 +134,13 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms without a source, and views with fonts, colors, actions or shared columns.
-- Change or remove text and fields of forms, and add some in tables, sections and hotspots; add fields with choices; compile LotusScript without Notes; create new XPages, custom controls and Java files. In views, fonts and colors
-  cannot be changed, nor shared columns added; the second title that columns with icons can have is not read. Formulas with functions about the place of a row such as `@DocNumber` are refused.
+- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as fonts, tables,
+  pictures, schedules of agents and most properties of forms and views.
+- In forms, add lines in tables, sections and hotspots, cells, buttons and subforms, fields with choices, and shared fields; rename fields with
+  LotusScript.
+- Compile LotusScript without Notes; create new XPages, custom controls and Java files.
+- In views, change fonts and colors, and add shared columns; read the second title that columns with icons can have. Formulas with
+  functions about the place of a row such as `@DocNumber` are refused.
 - When a formula is compiled, empty statements (`a;;b`) are left out, and some unusual texts that Notes accepts are refused:
   `SELECT` within an expression, `(x) := 1` and `\` in a keyword.
 - Build XPages with localized texts, with libraries in archives inside of other archives, or with a Notes client before 14.5.1:

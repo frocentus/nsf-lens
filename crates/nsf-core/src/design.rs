@@ -18,6 +18,10 @@ const PARAGRAPH: u16 = 0x81;
 const CELLS: [u16; 2] = [0xA4, 0xD0];
 const TABLE_ENDS: [u16; 2] = [0xA5, 0xD1];
 const FIELD: u16 = 0xFF8A;
+/// The end of the records of a field, text and so on.
+const END: u16 = 0xDE;
+/// The ID of a field for HTML, in front of the field.
+const FIELD_ID: u16 = 0xFFF7;
 /// More about the field in the next record of the kind above.
 const FIELD_EXTENSION: u16 = 0xFFFE;
 const HTML_ATTRIBUTES: u16 = 0xFFB0;
@@ -61,6 +65,7 @@ const FIELD_STORED: u16 = 8;
 const FIELD_READERS: u16 = 0x10;
 const FIELD_COMPUTED: u16 = 0x100;
 const FIELD_KEYWORDS: u16 = 0x200;
+const FIELD_SHARED: u16 = 0x800;
 
 /// Between the parts of a script, in a line of its own.
 const SCRIPT_MARK: &str = "'++LotusScript Development Environment:";
@@ -155,6 +160,32 @@ pub struct TextPlace {
     pub start: usize,
 }
 
+/// What a piece of [`DesignSource::text`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextPartKind {
+    Text,
+    Field,
+    /// The name of a subform, the label of a button, the mark of a cell and so on.
+    Other,
+}
+
+/// A piece of a line of [`DesignSource::text`] and the record it comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextPart {
+    pub kind: TextPartKind,
+    /// The number of the line.
+    pub line: usize,
+    /// Where it begins in the line, and its length, in bytes.
+    pub start: usize,
+    pub len: usize,
+    /// Where it begins in all of the text of its record, in bytes.
+    pub offset: usize,
+    /// The number of the item in [`Database::note_items`].
+    pub item: usize,
+    /// Where its record begins in the item.
+    pub record: usize,
+}
+
 /// A field of a form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesignField {
@@ -164,6 +195,9 @@ pub struct DesignField {
     pub data_type: &'static str,
     /// Whether users can change it, such as `editable` or `computed`.
     pub editing: &'static str,
+    /// Whether a form only refers to a shared field. Notes then uses that one, and
+    /// not the copy of it in the form.
+    pub is_shared: bool,
     /// The choices of a list, if a formula does not calculate them.
     pub choices: Vec<String>,
 }
@@ -193,6 +227,8 @@ pub struct DesignSource {
     pub text: String,
     /// Where paragraphs can be added to it.
     pub places: Vec<TextPlace>,
+    /// Where the pieces of its lines come from.
+    pub parts: Vec<TextPart>,
     pub agent: Option<AgentSettings>,
     /// The arrangement of a frameset.
     pub frames: Option<FrameSet>,
@@ -241,6 +277,7 @@ impl Database {
             fields: Vec::new(),
             text: String::new(),
             places: Vec::new(),
+            parts: Vec::new(),
             agent: None,
             frames: None,
             entries: Vec::new(),
@@ -291,12 +328,16 @@ impl Database {
         }
         let text = std::mem::take(&mut reader.text);
         let leading = text.len() - text.trim_start().len();
-        for (len, record, is_after) in std::mem::take(&mut reader.places) {
+        let find = |record: usize| {
             let mut found = items.0.iter().enumerate().filter_map(|(item, i)| {
-                let start = record.start.checked_sub(i.2.data().as_ptr() as usize)?;
+                let start = record.checked_sub(i.2.data().as_ptr() as usize)?;
                 (start < i.2.data().len()).then_some((item, start))
             });
-            let place = found.next().map(|(item, start)| TextPlace {
+            found.next()
+        };
+        reader.out.parts = text_parts(&text, std::mem::take(&mut reader.parts), find);
+        for (len, record, is_after) in std::mem::take(&mut reader.places) {
+            let place = find(record.start).map(|(item, start)| TextPlace {
                 lines: text.get(leading..len).unwrap_or_default().lines().count(),
                 item,
                 start: start + if is_after { record.len } else { 0 },
@@ -309,11 +350,51 @@ impl Database {
             true => reader.read(&items, "$V5ACTIONS"),
             false => reader.read(&items, "$ACTIONS"),
         }
-        let known: Vec<String> = out.fields.iter().map(|f| f.name.to_lowercase()).collect();
+        let known: Vec<String> = out.fields.iter().map(|f| f.name.clone()).collect();
         out.read_field_scripts(&items, &known);
         out.locate(&items);
         Some(out)
     }
+}
+
+/// The pieces of the text without the white space around it, for each line.
+fn text_parts(
+    text: &str,
+    parts: Vec<(TextPartKind, std::ops::Range<usize>, usize)>,
+    find: impl Fn(usize) -> Option<(usize, usize)>,
+) -> Vec<TextPart> {
+    let first = text.len() - text.trim_start().len();
+    let end = text.trim_end().len();
+    let mut out = Vec::new();
+    // The number and start of the line, which only go on.
+    let (mut line, mut line_start) = (0, first);
+    for (kind, range, record) in parts {
+        let Some((item, record)) = find(record) else {
+            continue;
+        };
+        let mut at = range.start.max(first);
+        let range_end = range.end.min(end);
+        while at < range_end {
+            line += text[line_start..at].matches('\n').count();
+            let before = text[line_start..at].rfind('\n');
+            line_start += before.map_or(0, |i| i + 1);
+            let rest = &text[at..range_end];
+            let len = rest.find('\n').unwrap_or(rest.len());
+            if len > 0 {
+                out.push(TextPart {
+                    kind,
+                    line,
+                    start: at - line_start,
+                    len,
+                    offset: at - range.start,
+                    item,
+                    record,
+                });
+            }
+            at += len + 1;
+        }
+    }
+    out
 }
 
 fn kind(class: u16, flags: &str) -> Option<DesignKind> {
@@ -506,8 +587,12 @@ impl DesignSource {
             let Some(field) = name.strip_prefix("$$") else {
                 continue;
             };
-            let is_field = fields.contains(&field.to_lowercase());
-            if *kind == FieldKind::Text && is_field {
+            let same = |f: &&String| f.to_lowercase() == field.to_lowercase();
+            let field = fields
+                .iter()
+                .find(|f| *f == field)
+                .or(fields.iter().find(same));
+            if let Some(field) = field.filter(|_| *kind == FieldKind::Text) {
                 let text = code_text(item.data());
                 if text.starts_with(SCRIPT_MARK) {
                     let place = format!("field {field}");
@@ -818,6 +903,9 @@ struct Contents<'a, 'd> {
     /// Places for new paragraphs: the length of the text before them, a record,
     /// and whether they are after it.
     places: Vec<(usize, CodeLocation, bool)>,
+    /// Pieces of the text: what they are, where they are in it, and the place of
+    /// their record in memory.
+    parts: Vec<(TextPartKind, std::ops::Range<usize>, usize)>,
 }
 
 struct Event {
@@ -838,6 +926,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             event: None,
             frames: Vec::new(),
             places: Vec::new(),
+            parts: Vec::new(),
         }
     }
 
@@ -862,7 +951,9 @@ impl<'a, 'd> Contents<'a, 'd> {
                     let place = CodeLocation::in_memory(record.bytes);
                     self.places.push((self.text.len(), place, false));
                 }
+                let start = self.text.len();
                 self.record(record);
+                self.add_part(start, record);
                 last = Some(CodeLocation::in_memory(record.bytes));
             }
         }
@@ -873,6 +964,19 @@ impl<'a, 'd> Contents<'a, 'd> {
         self.end_event();
         while !self.hotspots.is_empty() {
             self.end_hotspot();
+        }
+    }
+
+    /// Remember what the record has added to the text.
+    fn add_part(&mut self, start: usize, record: &CdRecord<'_>) {
+        let kind = match record.signature {
+            TEXT => TextPartKind::Text,
+            FIELD => TextPartKind::Field,
+            _ => TextPartKind::Other,
+        };
+        if !self.text[start..].trim_matches('\n').is_empty() {
+            let place = record.bytes.as_ptr() as usize;
+            self.parts.push((kind, start..self.text.len(), place));
         }
     }
 
@@ -897,6 +1001,13 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.text += if body[1] == 0 { "" } else { "| " };
             }
             s if TABLE_ENDS.contains(&s) => self.new_line(),
+            // What follows does not belong to the field.
+            END if [FIELD, FIELD_ID]
+                .iter()
+                .any(|f| body.ends_with(&f.to_le_bytes())) =>
+            {
+                self.place.clear();
+            }
             FIELD if body.len() >= 32 => self.field(body),
             FIELD_EXTENSION if body.len() >= 76 => self.field_extension(body),
             HTML_ATTRIBUTES if body.len() > 20 => {
@@ -1004,6 +1115,7 @@ impl<'a, 'd> Contents<'a, 'd> {
                 f if f & FIELD_STORED == 0 => "computed for display",
                 _ => "computed",
             },
+            is_shared: flags & FIELD_SHARED != 0 && self.out.kind != DesignKind::SharedField,
             choices: list,
         });
         for (event, formula) in std::mem::take(&mut self.pending) {
@@ -1335,6 +1447,7 @@ mod tests {
             fields: Vec::new(),
             text: String::new(),
             places: Vec::new(),
+            parts: Vec::new(),
             agent: None,
             frames: None,
             entries: Vec::new(),
@@ -1366,7 +1479,9 @@ mod tests {
         extension.extend(FORMULA);
         let mut attributes = vec![0; 20];
         attributes.extend(FORMULA);
-        let flags = usize::from(FIELD_EDITABLE | FIELD_KEYWORDS);
+        let mut event = with_words(28, &[(4, 1), (6, 1), (8, FORMULA.len())]);
+        event.extend(FORMULA);
+        let flags = usize::from(FIELD_EDITABLE | FIELD_KEYWORDS | FIELD_SHARED);
         let lengths = [(18, FORMULA.len()), (26, 4), (28, 4), (30, 9)];
         let mut field = with_words(32, &[&[(0, flags), (2, 0x500)][..], &lengths].concat());
         field.extend(FORMULA);
@@ -1376,13 +1491,20 @@ mod tests {
             word(FIELD_EXTENSION, &extension),
             word(HTML_ATTRIBUTES, &attributes),
             word(FIELD, &field),
+            // What comes after the field does not belong to it.
+            vec![0xDE, 6, 0, 0, 0x8A, 0xFF],
+            word(EVENT, &event),
         ]);
         assert_eq!(out.problems, [""; 0]);
         assert_eq!(out.text, "Your name: [Name]");
+        assert!(out
+            .text(None)
+            .contains("\nName: choices, editable, shared\n    desc"));
         let expected = [
             ("field Name", "default value", "\"From\""),
             ("field Name", "input enabled", "\"From\""),
             ("field Name", "HTML attributes", "\"From\""),
+            ("", "onClick", "\"From\""),
         ];
         assert_eq!(codes(&out), expected);
         let expected = DesignField {
@@ -1390,6 +1512,7 @@ mod tests {
             description: "Help".into(),
             data_type: "choices",
             editing: "editable",
+            is_shared: true,
             choices: vec!["a".into(), "bb".into()],
         };
         assert_eq!(out.fields, [expected]);

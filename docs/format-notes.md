@@ -471,8 +471,9 @@ browsers.
 
 | Offset | Contents |
 |---|---|
-| 0 | `u16` flags: `0x0001` authors, `0x0002` can be edited, `0x0004` names, `0x0008` is stored, `0x0010` readers, `0x0100` computed, `0x0200` choices |
-| 2 | `u16` type as in the table of field names |
+| 0 | `u16` flags: `0x0001` authors, `0x0002` can be edited, `0x0004` names, `0x0008` is stored, `0x0010` readers, `0x0100` computed, `0x0200` choices, `0x0800` refers to a shared field |
+| 2 | `u16` type as in the table of field names; the lowest bit allows several values, except for rich text |
+| 4 | `u16` separators of several values: `0x3000` by default, 0 for text, names and readers that are not editable, and for rich text |
 | 18, 20, 24 | `u16` lengths of the formulas for default value, input translation and validation |
 | 26, 28, 30 | `u16` lengths of name, description and choices |
 | 32 | these six in this order; the choices are a text list, or `u16` 0 and a formula |
@@ -481,7 +482,17 @@ A new field with text or numbers has 76 zeros in `FE FF`. In front of these reco
 `00 00 8A FF`; for a text with other colors it is the same with `00 00 85 FF`, and the colors are records `D2 08` after the
 text. Each paragraph begins with `81 02`, the definition of its style if it is the first with it, and `83 04` with the number of the style.
 
-`$Fields` lists the names of the fields. Designer leaves out those for display and writes the last one of the form first; the
+The records of a field are always between `DD 06` and `DE 06`; if it has an ID for HTML, both have `00 00 F7 FF`. Each cell of a table begins with a
+paragraph of its own. The definitions of a style, `82 FF` and `BB FF`, are only there once, between `81 02` and `83 04`
+of any paragraph.
+
+A form can have a copy of a shared field, or only its name (type 0). Notes calculates with the shared field in both cases: another
+default value in the copy has no effect.
+
+Designer also stores an item for each stored field, with its name and type but without a value; the import from DXL does not. LotusScript
+of a field is in `$$<field>`.
+
+`$Fields` lists the names of the fields. A single name can be a text instead of a list. Designer leaves out those for display and writes the last one of the form first; the
 import from DXL writes all, in the order of the form. Names of fields that no document has are not in the table of field names.
 
 A computed field that is not stored is one for display. One without the flag for "computed" that cannot be edited is

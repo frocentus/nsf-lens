@@ -2,9 +2,9 @@
 //! themes, other files, XPages, custom controls and Java files from a folder that
 //! `nsf-lens design` has written. In the text files of forms, pages, views and
 //! similar elements, the formulas and scripts can be edited, for views
-//! also those of the selection and the columns. Views can get other columns, forms new
-//! lines and fields. Script libraries and agents can
-//! be edited as well. LotusScript has to be compiled by Notes afterwards, which
+//! also those of the selection and the columns. Views can get other columns. In
+//! forms, the lines and fields can be changed, added and removed. Script libraries
+//! and agents can be edited as well. LotusScript has to be compiled by Notes afterwards, which
 //! `sign_design` does with `compile=new`.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
@@ -329,6 +329,7 @@ fn write(
             .iter()
             .filter_map(|n| c.source.codes.get(n.0));
         codes.any(|c| c.language == CodeLanguage::LotusScript)
+            || c.changes.form.removes_script(&c.source)
     };
     if texts.iter().any(is_script) {
         println!("LotusScript has to be compiled, for instance by sign_design compile=new");
@@ -340,6 +341,11 @@ fn write(
     if texts.iter().any(|c| !c.changes.form.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.form.clone()))).collect();
         image = change_forms(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+        for change in &texts {
+            for note in change.changes.form.notes() {
+                println!("{}: {note}", change.source.title);
+            }
+        }
     }
     if let Some(user) = &options.user {
         let all = sources.iter().chain(&simple).chain(&codes).chain(&texts);

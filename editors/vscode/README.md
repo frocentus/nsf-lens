@@ -19,10 +19,10 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 The files of a database are read-only. **Create Working Copy of a Notes Database** copies `orders.nsf` to
 `orders.work.nsf` and opens the copy as a folder, whose files can be edited and saved. The original stays as it is.
 
-- In the texts of forms, views and similar elements, only the formulas and scripts can be changed. If a formula has a
+- In the [texts of forms, views and similar elements](https://github.com/frocentus/nsf-lens/blob/main/docs/design-text.md), the formulas and scripts can be changed. If a formula has a
   mistake, the file is not saved, and the message names the place.
-- Forms can get new lines with text and fields, such as `Due: [Due]` in the text and `Due: date/time, editable` in the list of
-  fields. A section `---- field Due, default value (formula) ----` gives a field a formula.
+- In forms, texts and fields can be changed, added, moved and removed: `Due: [Due]` in the text, and `Due: date/time, editable` in
+  the list of fields. A section `---- field Due, default value (formula) ----` gives a field a formula.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views and folders (`.txt`),

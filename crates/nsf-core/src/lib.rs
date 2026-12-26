@@ -73,7 +73,8 @@ pub use database::{
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
 pub use design::{
-    AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource, TextPlace,
+    AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource, TextPart,
+    TextPartKind, TextPlace,
 };
 pub use eml::Mail;
 pub use error::{Error, Result};

@@ -317,7 +317,13 @@ fn text(element: &DesignSource, columns: Option<&str>) -> String {
     if !element.fields.is_empty() {
         let mut fields = String::new();
         for field in &element.fields {
-            fields += &format!("{}: {}, {}\n", field.name, field.data_type, field.editing);
+            let kind = match (field.is_shared, field.data_type) {
+                // Only the name of the shared field is known here.
+                (true, "other") => "shared".to_owned(),
+                (true, data_type) => format!("{data_type}, {}, shared", field.editing),
+                (false, data_type) => format!("{data_type}, {}", field.editing),
+            };
+            fields += &format!("{}: {kind}\n", field.name);
             if !field.description.is_empty() {
                 fields += &format!("    description: {}\n", one_line(&field.description));
             }

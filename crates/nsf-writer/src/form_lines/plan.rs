@@ -1,0 +1,720 @@
+//! Change the records of a form: its texts, fields and paragraphs.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use nsf_core::{decode_lmbcs, DesignSource, TextPart, TextPartKind};
+
+use super::*;
+
+const STYLE_DEFINITION: u16 = 0xFF82;
+const STYLE_FORMULA: u16 = 0xFFBB;
+/// Records that begin a cell.
+const CELLS: [u16; 2] = [0xA4, 0xD0];
+/// Records that end a table, a hotspot, a section and so on.
+const ENDS: [u16; 8] = [0xA5, 0xD1, 0xAA, 0xAE, 0x7F, 0xFFCD, 0xFFE7, 0xB9];
+const HOTSPOTS: [u16; 3] = [0xFFA9, 0xFFAD, 0xFF7E];
+const HOTSPOT_ENDS: [u16; 3] = [0xAA, 0xAE, 0x7F];
+
+/// What is written at a place in a text.
+enum Piece {
+    Text(String),
+    Records(Vec<u8>),
+}
+
+/// A change in all of the text of a record.
+struct TextEdit {
+    start: usize,
+    end: usize,
+    new: Vec<Piece>,
+}
+
+/// The new state of the records of a form.
+pub(super) struct Plan<'b, 'a> {
+    title: &'b str,
+    body: &'b Body<'a>,
+    /// New contents of records; nothing for those that are removed.
+    replaced: Vec<Option<Vec<u8>>>,
+    /// New records in front of each record, and after the last one.
+    before: Vec<Vec<u8>>,
+    texts: BTreeMap<usize, Vec<TextEdit>>,
+    /// Definitions of styles whose paragraph is removed.
+    definitions: Vec<u8>,
+}
+
+impl<'b, 'a> Plan<'b, 'a> {
+    pub(super) fn new(title: &'b str, body: &'b Body<'a>) -> Self {
+        let count = body.parts.len();
+        Self {
+            title,
+            body,
+            replaced: vec![None; count],
+            before: vec![Vec::new(); count + 1],
+            texts: BTreeMap::new(),
+            definitions: Vec::new(),
+        }
+    }
+
+    fn fail<T>(&self, detail: impl Into<String>) -> Result<T> {
+        Err(refuse(self.title, detail))
+    }
+
+    /// The record of a field and the records around it that belong to it.
+    fn field(&self, name: &str) -> Result<(std::ops::Range<usize>, usize)> {
+        let parts = &self.body.parts;
+        let found = parts.iter().enumerate();
+        let found = found.filter(|(_, p)| p.signature == FIELD);
+        let mut found = found.filter(|(_, p)| field_name(p.body).as_deref() == Some(name));
+        let (Some((at, _)), None) = (found.next(), found.next()) else {
+            return self.fail(format!("the field {name} is not there exactly once"));
+        };
+        let range = self.enclosure(at);
+        let range = range.filter(|r| {
+            let fields = parts[r.clone()].iter().filter(|p| p.signature == FIELD);
+            fields.count() == 1
+        });
+        let range = range.ok_or_else(|| {
+            refuse(
+                self.title,
+                format!("the field {name} is stored in an unknown way"),
+            )
+        })?;
+        Ok((range, at))
+    }
+
+    /// The records from the beginning to the end of what a record belongs to.
+    fn enclosure(&self, at: usize) -> Option<std::ops::Range<usize>> {
+        let parts = &self.body.parts;
+        let is_limit = |p: &Part<'_>| [BEGIN, END, PARAGRAPH].contains(&p.signature);
+        let start = parts[..at].iter().rposition(is_limit)?;
+        let end = at + parts[at..].iter().position(is_limit)?;
+        let is_whole = parts[start].signature == BEGIN
+            && parts[end].signature == END
+            && parts[start].body == parts[end].body;
+        is_whole.then_some(start..end + 1)
+    }
+
+    /// Give a field another name, type, formulas and so on.
+    pub(super) fn change_field(
+        &mut self,
+        name: &str,
+        change: impl FnOnce(&mut FieldRecord) -> Result<()>,
+    ) -> Result<()> {
+        let (range, at) = self.field(name)?;
+        let parts = &self.body.parts;
+        let extension = range
+            .clone()
+            .find(|i| parts[*i].signature == FIELD_EXTENSION);
+        let body = parts[at].body;
+        let extension_body = extension.map(|i| parts[i].body).unwrap_or_default();
+        let record = FieldRecord::read(body, extension_body);
+        let mut record = match record {
+            Some(record) => record,
+            None => return self.fail(format!("the field {name} is not readable")),
+        };
+        change(&mut record)?;
+        self.replaced[at] = Some(long(self.title, FIELD, &record.write(self.title)?)?);
+        if let Some(i) = extension.filter(|_| record.extension != extension_body) {
+            self.replaced[i] = Some(long(self.title, FIELD_EXTENSION, &record.extension)?);
+        } else if extension.is_none() && !record.extension.is_empty() {
+            return self.fail(format!("the field {name} is stored in an unknown way"));
+        }
+        Ok(())
+    }
+
+    /// The records of a field, which leave their place.
+    pub(super) fn take_field(&mut self, name: &str) -> Result<Vec<u8>> {
+        let (range, _) = self.field(name)?;
+        let mut out = Vec::new();
+        for i in range {
+            out.extend(
+                self.replaced[i]
+                    .as_deref()
+                    .unwrap_or(self.body.parts[i].raw),
+            );
+            out.resize(out.len().next_multiple_of(2), 0);
+            self.replaced[i] = Some(Vec::new());
+        }
+        Ok(out)
+    }
+
+    /// Add new records in front of the record with this number.
+    pub(super) fn insert(&mut self, at: usize, records: &[u8]) {
+        self.before[at].extend(records);
+    }
+
+    pub(super) fn is_removed(&self, at: usize) -> bool {
+        self.replaced[at].as_ref().is_some_and(Vec::is_empty)
+    }
+
+    /// The number of the record that a piece of the text comes from.
+    fn number(&self, part: &TextPart) -> Option<usize> {
+        let place = (part.item, part.record);
+        let parts = &self.body.parts;
+        parts
+            .binary_search_by_key(&place, |p| (p.item, p.start))
+            .ok()
+    }
+
+    /// The link or button, without paragraphs, that a record is in.
+    fn hotspot(&self, at: usize) -> Option<std::ops::Range<usize>> {
+        let parts = &self.body.parts;
+        let mut depth = 0;
+        let mut start = None;
+        for i in (0..=at).rev() {
+            match parts[i].signature {
+                PARAGRAPH => break,
+                s if HOTSPOT_ENDS.contains(&s) && i < at => depth += 1,
+                s if HOTSPOTS.contains(&s) && depth > 0 => depth -= 1,
+                s if HOTSPOTS.contains(&s) => start = Some(i),
+                _ => {}
+            }
+        }
+        let start = start?;
+        let mut depth = 0;
+        for (i, part) in parts.iter().enumerate().skip(start) {
+            match part.signature {
+                PARAGRAPH => return None,
+                s if HOTSPOTS.contains(&s) => depth += 1,
+                s if HOTSPOT_ENDS.contains(&s) => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return Some(start..i + 1);
+            }
+        }
+        None
+    }
+
+    /// The whole text of a record.
+    fn text(&self, at: usize) -> String {
+        let text = self.body.parts[at].body.get(4..).unwrap_or_default();
+        decode_lmbcs(text).replace(['\0', '\r'], "\n")
+    }
+
+    /// Which fields and other pieces of a line stay where they are: their numbers
+    /// in the old and the new line.
+    fn staying(&self, old: &[(TextPart, usize)], new: &[LinePart]) -> Vec<(usize, usize)> {
+        let mut others = 0;
+        let mut old_keys = Vec::new();
+        for (part, at) in old {
+            old_keys.push(match part.kind {
+                TextPartKind::Text => None,
+                TextPartKind::Field => {
+                    let name = field_name(self.body.parts[*at].body);
+                    name.map(LinePart::Present)
+                }
+                TextPartKind::Other => {
+                    others += 1;
+                    Some(LinePart::Other(others - 1))
+                }
+            });
+        }
+        let weight = |i: usize, j: usize| match (&old_keys[i], &new[j]) {
+            (Some(a), b) if a == b => match a {
+                LinePart::Other(_) => 1000,
+                _ => 1,
+            },
+            _ => 0,
+        };
+        // The best sequence of both from each pair of places on.
+        let width = new.len() + 1;
+        let mut best = vec![0usize; (old.len() + 1) * width];
+        for i in (0..old.len()).rev() {
+            for j in (0..new.len()).rev() {
+                let both = weight(i, j);
+                let both = if both > 0 {
+                    both + best[(i + 1) * width + j + 1]
+                } else {
+                    0
+                };
+                let one = best[(i + 1) * width + j].max(best[i * width + j + 1]);
+                best[i * width + j] = both.max(one);
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        let mut out = Vec::new();
+        while i < old.len() && j < new.len() {
+            let both = weight(i, j);
+            if both > 0 && best[i * width + j] == both + best[(i + 1) * width + j + 1] {
+                out.push((i, j));
+                (i, j) = (i + 1, j + 1);
+            } else if best[(i + 1) * width + j] >= best[i * width + j + 1] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        out
+    }
+
+    fn line_parts(&self, source: &DesignSource, line: usize) -> Result<Vec<(TextPart, usize)>> {
+        let first = source.parts.partition_point(|p| p.line < line);
+        let parts = source.parts[first..].iter().take_while(|p| p.line == line);
+        let parts = parts.map(|p| Some((*p, self.number(p)?)));
+        let parts: Option<Vec<_>> = parts.collect();
+        parts.ok_or_else(|| {
+            let text = source.text.lines().nth(line).unwrap_or_default();
+            refuse(
+                self.title,
+                format!("the line '{}' cannot be changed", text.trim()),
+            )
+        })
+    }
+
+    /// The fields that the changed and new lines have at another place than
+    /// before.
+    pub(super) fn moved_fields(
+        &self,
+        source: &DesignSource,
+        changes: &FormChanges,
+    ) -> Result<BTreeSet<String>> {
+        let mut out = BTreeSet::new();
+        let mut add = |parts: &mut dyn Iterator<Item = &LinePart>| {
+            out.extend(parts.filter_map(|p| match p {
+                LinePart::Present(name) => Some(name.clone()),
+                _ => None,
+            }));
+        };
+        for line in &changes.lines {
+            add(&mut line.parts.iter());
+        }
+        for (line, new) in &changes.edited_lines {
+            let staying = self.staying(&self.line_parts(source, *line)?, new);
+            let is_staying = |j: usize| staying.iter().any(|s| s.1 == j);
+            let others = new.iter().enumerate();
+            add(&mut others
+                .filter(|(j, _)| !is_staying(*j))
+                .map(|(_, part)| part));
+        }
+        Ok(out)
+    }
+
+    /// Give a line new contents. `records` returns those of a field and of a text.
+    pub(super) fn edit_line(
+        &mut self,
+        source: &DesignSource,
+        line: usize,
+        new: &[LinePart],
+        records: &mut dyn FnMut(usize, &LinePart) -> Result<Vec<u8>>,
+    ) -> Result<()> {
+        let old = self.line_parts(source, line)?;
+        let staying = self.staying(&old, new);
+        // From one piece that stays to the next one.
+        let (mut old_start, mut new_start) = (0, 0);
+        let ends = staying.iter().map(|s| Some(*s)).chain([None]);
+        for end in ends {
+            let (old_end, new_end) = end.unwrap_or((old.len(), new.len()));
+            let gap = &new[new_start..new_end];
+            let texts = old[old_start..old_end].iter();
+            let texts = texts.filter(|(p, _)| p.kind == TextPartKind::Text);
+            let texts: Vec<(TextPart, usize)> = texts.copied().collect();
+            if !texts.is_empty() {
+                self.edit_gap(&texts, gap, records)?;
+            } else if !gap.is_empty() {
+                let at = match (end, old_start.checked_sub(1)) {
+                    (Some(_), _) => self.whole(old[old_end].1).start,
+                    (None, Some(last)) => self.whole(old[last].1).end,
+                    (None, None) => match old.first() {
+                        Some(first) => self.whole(first.1).start,
+                        None => return self.fail("an empty line cannot be changed"),
+                    },
+                };
+                for part in gap {
+                    let new = records(at, part)?;
+                    self.insert(at, &new);
+                }
+            }
+            (old_start, new_start) = (old_end + 1, new_end + 1);
+        }
+        Ok(())
+    }
+
+    /// All records that belong to a field, button or something else.
+    fn whole(&self, at: usize) -> std::ops::Range<usize> {
+        let whole = self.hotspot(at).or_else(|| self.enclosure(at));
+        whole.unwrap_or(at..at + 1)
+    }
+
+    /// Change the texts between two pieces that stay.
+    fn edit_gap(
+        &mut self,
+        old: &[(TextPart, usize)],
+        new: &[LinePart],
+        records: &mut dyn FnMut(usize, &LinePart) -> Result<Vec<u8>>,
+    ) -> Result<()> {
+        let mut old_text = String::new();
+        // Where the pieces begin in it.
+        let mut starts = Vec::new();
+        for (part, at) in old {
+            starts.push(old_text.len());
+            let text = self.text(*at);
+            let text = text.get(part.offset..part.offset + part.len);
+            old_text += match text {
+                Some(text) => text,
+                None => return self.fail("a text is stored in an unknown way"),
+            };
+        }
+        let mut new_text = String::new();
+        let mut inside = Vec::new();
+        for part in new {
+            match part {
+                LinePart::Text(text) => new_text += text,
+                _ => inside.push((new_text.len(), records(old[0].1, part)?)),
+            }
+        }
+        // Only what is different is replaced.
+        let same = |a: &mut dyn Iterator<Item = (char, char)>| -> usize {
+            let same = a.take_while(|(a, b)| a == b);
+            same.map(|(a, _)| a.len_utf8()).sum()
+        };
+        let start = same(&mut old_text.chars().zip(new_text.chars()));
+        let rest = (old_text[start..].chars().rev()).zip(new_text[start..].chars().rev());
+        let end = same(&mut { rest });
+        let new_end = new_text.len() - end;
+        let old_end = old_text.len() - end;
+        let mut edits: Vec<(usize, usize, Vec<Piece>)> = Vec::new();
+        let mut middle = Vec::new();
+        let mut at = start;
+        let mut behind = Vec::new();
+        for (place, data) in inside {
+            let data = Piece::Records(data);
+            if place < start {
+                edits.push((place, place, vec![data]));
+            } else if place <= new_end {
+                middle.push(Piece::Text(new_text[at..place].to_owned()));
+                middle.push(data);
+                at = place;
+            } else {
+                let place = place - new_end + old_end;
+                behind.push((place, place, vec![data]));
+            }
+        }
+        middle.push(Piece::Text(new_text[at..new_end].to_owned()));
+        edits.push((start, old_end, middle));
+        edits.extend(behind);
+
+        let is_in_link: Vec<bool> = old.iter().map(|o| self.hotspot(o.1).is_some()).collect();
+        for (start, end, new) in edits {
+            let has_new = new.iter().any(|p| match p {
+                Piece::Text(text) => !text.is_empty(),
+                Piece::Records(_) => true,
+            });
+            if start == end && !has_new {
+                continue;
+            }
+            // The piece that gets the new text: that with the replaced one, or else
+            // the one in front of it, but no link if there is something else.
+            let after = starts.iter().rposition(|s| *s <= start).unwrap_or(0);
+            let is_between = starts[after] == start && after > 0;
+            let target = match start == end && is_between {
+                true if is_in_link[after - 1] && !is_in_link[after] => after,
+                true => after - 1,
+                false => after,
+            };
+            let has_records = new.iter().any(|p| matches!(p, Piece::Records(_)));
+            if has_records && is_in_link[target] {
+                return self.fail("a field cannot be put into a link or button");
+            }
+            let mut new = Some(new);
+            for (i, (part, record)) in old.iter().enumerate() {
+                let begin = starts[i];
+                let from = start.clamp(begin, begin + part.len);
+                let to = end.clamp(begin, begin + part.len);
+                let new = if i == target { new.take() } else { None };
+                if from < to || new.is_some() {
+                    self.texts.entry(*record).or_default().push(TextEdit {
+                        start: from - begin + part.offset,
+                        end: to - begin + part.offset,
+                        new: new.unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the text of a line. Its fields are taken away already.
+    pub(super) fn remove_line(&mut self, source: &DesignSource, line: usize) -> Result<()> {
+        for (part, at) in self.line_parts(source, line)? {
+            if part.kind != TextPartKind::Text {
+                continue;
+            }
+            let text = self.text(at);
+            let (mut start, mut end) = (part.offset, part.offset + part.len);
+            // With the blanks around it, and the break to the line before or after it.
+            let is_blank = |c: char| c.is_whitespace() && c != '\n';
+            start = text[..start].trim_end_matches(is_blank).len();
+            end = text.len() - text[end..].trim_start_matches(is_blank).len();
+            if text[..start].ends_with('\n') {
+                start -= 1;
+            } else if text[end..].starts_with('\n') {
+                end += 1;
+            }
+            self.texts.entry(at).or_default().push(TextEdit {
+                start,
+                end,
+                new: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Now all changes of the texts are known.
+    pub(super) fn write_texts(&mut self) -> Result<()> {
+        for (at, mut edits) in std::mem::take(&mut self.texts) {
+            edits.sort_by_key(|e| e.start);
+            let old = self.text(at);
+            let mut pieces = vec![Piece::Text(String::new())];
+            let mut done = 0;
+            let mut add = |piece: Piece| match (pieces.last_mut(), piece) {
+                (Some(Piece::Text(last)), Piece::Text(text)) => *last += &text,
+                (_, piece) => pieces.push(piece),
+            };
+            for edit in edits {
+                add(Piece::Text(old[done..edit.start.max(done)].to_owned()));
+                edit.new.into_iter().for_each(&mut add);
+                done = done.max(edit.end);
+            }
+            add(Piece::Text(old[done..].to_owned()));
+            pieces.retain(|p| !matches!(p, Piece::Text(text) if text.is_empty()));
+
+            let parts = &self.body.parts;
+            let font = &parts[at].body[..4];
+            let new_text = |text: &str| {
+                let body = [font, &encode_text(self.title, text)?].concat();
+                long(self.title, TEXT, &body)
+            };
+            if let [Piece::Text(text)] = &pieces[..] {
+                self.replaced[at] = Some(new_text(text)?);
+                continue;
+            }
+            if pieces.is_empty() && self.hotspot(at).is_some() {
+                return self.fail(format!(
+                    "'{}': the text of a link or button cannot be removed",
+                    old.trim()
+                ));
+            }
+            // Each part of the text gets the same colors.
+            let range = self.enclosure(at);
+            let more = range.clone().map_or(at + 1..at + 1, |r| at + 1..r.end - 1);
+            let is_simple = more.clone().all(|i| parts[i].signature == COLOR)
+                && range.as_ref().map_or(true, |r| r.start + 1 == at);
+            if !is_simple {
+                return self.fail(format!("'{}' is stored in an unknown way", old.trim()));
+            }
+            let colors: Vec<u8> = parts[more].iter().flat_map(|p| p.raw).copied().collect();
+            let mut out = Vec::new();
+            for piece in pieces {
+                match piece {
+                    Piece::Text(text) if range.is_some() => {
+                        out.extend(enclosed(TEXT, &[&new_text(&text)?, &colors]));
+                    }
+                    Piece::Text(text) => out.extend(new_text(&text)?),
+                    Piece::Records(records) => out.extend(records),
+                }
+            }
+            let range = range.unwrap_or(at..at + 1);
+            for i in range.clone() {
+                self.replaced[i] = Some(Vec::new());
+            }
+            self.replaced[range.start] = Some(out);
+        }
+        Ok(())
+    }
+
+    /// Remove the paragraphs of these lines if nothing else is in them. A cell or
+    /// section keeps one.
+    pub(super) fn remove_paragraphs(&mut self, source: &DesignSource, lines: &[usize]) {
+        let parts = &self.body.parts;
+        let is_paragraph = |p: &Part<'_>| p.signature == PARAGRAPH;
+        let mut paragraphs = BTreeSet::new();
+        for part in source.parts.iter().filter(|p| lines.contains(&p.line)) {
+            let at = self.number(part);
+            paragraphs.extend(at.and_then(|at| parts[..at].iter().rposition(is_paragraph)));
+        }
+        let is_definition = |s: u16| [STYLE_DEFINITION, STYLE_FORMULA].contains(&s);
+        let is_limit = |p: &Part<'_>| CELLS.contains(&p.signature) || ENDS.contains(&p.signature);
+        let mut removed = BTreeSet::new();
+        for start in paragraphs {
+            let rest = parts[start + 1..].iter();
+            let end = { rest }.position(|p| is_paragraph(p) || is_limit(p));
+            let end = end.map_or(parts.len(), |n| start + 1 + n);
+            let is_empty = (start + 1..end).all(|i| {
+                let is_plain = match parts[i].signature {
+                    STYLE | COLOR => true,
+                    // Those of layers and others begin or end in other paragraphs.
+                    BEGIN | END => parts[i].body.ends_with(&TEXT.to_le_bytes()),
+                    TEXT => self.text(i).trim().is_empty(),
+                    other => is_definition(other),
+                };
+                (is_plain || self.is_removed(i)) && self.before[i].is_empty()
+            });
+            // Something added at the end belongs to it.
+            if !is_empty || !self.before[end].is_empty() {
+                continue;
+            }
+            // Its neighbours in the same cell, or outside.
+            let is_edge =
+                |p: &Part<'_>| is_limit(p) || crate::form_lines::BEGINS.contains(&p.signature);
+            let first = parts[..start]
+                .iter()
+                .rposition(is_edge)
+                .map_or(0, |i| i + 1);
+            let last = parts[start..].iter().position(is_edge);
+            let last = last.map_or(parts.len(), |n| start + n);
+            let others = (first..last).filter(|i| *i != start && is_paragraph(&parts[*i]));
+            if { others }.any(|i| !removed.contains(&i)) {
+                removed.insert(start);
+                for i in start..end {
+                    if is_definition(parts[i].signature) {
+                        self.definitions.extend(parts[i].raw);
+                    }
+                    self.replaced[i] = Some(Vec::new());
+                }
+            }
+        }
+    }
+
+    /// The new contents of the items.
+    pub(super) fn finish(self, items: &[(usize, &[u8])]) -> Vec<(usize, Vec<u8>)> {
+        let parts = &self.body.parts;
+        let mut out: Vec<(usize, Vec<u8>)> = Vec::new();
+        for (item, old) in items {
+            let mut data = Vec::new();
+            let mut add = |records: &[u8]| {
+                // The last record may not be filled up.
+                if !records.is_empty() {
+                    data.resize(data.len().next_multiple_of(2), 0);
+                    data.extend(records);
+                }
+            };
+            let first = parts.partition_point(|p| p.item < *item);
+            let end = parts.partition_point(|p| p.item <= *item);
+            for i in first..end {
+                add(&self.before[i]);
+                add(self.replaced[i].as_deref().unwrap_or(parts[i].raw));
+            }
+            if end == parts.len() && end > first {
+                add(&self.before[end]);
+            }
+            out.push((*item, if first == end { old.to_vec() } else { data }));
+        }
+        if !self.definitions.is_empty() {
+            for (_, data) in &mut out {
+                let records = walk_cd(data).records;
+                let paragraph = records.iter().find(|r| r.signature == PARAGRAPH);
+                let at = paragraph
+                    .map(|r| r.bytes.as_ptr() as usize - data.as_ptr() as usize + r.bytes.len());
+                if let Some(at) = at {
+                    data.splice(at..at, self.definitions);
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The parts of the records of a field.
+pub(super) struct FieldRecord {
+    head: Vec<u8>,
+    /// Three formulas, the name, the description and the choices.
+    parts: [Vec<u8>; 6],
+    end: Vec<u8>,
+    extension: Vec<u8>,
+}
+
+impl FieldRecord {
+    fn read(body: &[u8], extension: &[u8]) -> Option<Self> {
+        let head = body.get(..FIELD_PARTS)?;
+        let mut at = FIELD_PARTS;
+        let mut parts: [Vec<u8>; 6] = Default::default();
+        for (part, size) in parts.iter_mut().zip(FIELD_SIZES) {
+            let end = at + u16_of(head, size);
+            *part = body.get(at..end)?.to_vec();
+            at = end;
+        }
+        Some(Self {
+            head: head.to_vec(),
+            parts,
+            end: body[at..].to_vec(),
+            extension: extension.to_vec(),
+        })
+    }
+
+    fn write(&self, title: &str) -> Result<Vec<u8>> {
+        let mut out = self.head.clone();
+        for (number, part) in self.parts.iter().enumerate() {
+            put_size(title, &mut out, number, part.len())?;
+        }
+        out.extend(self.parts.concat());
+        out.extend(&self.end);
+        Ok(out)
+    }
+
+    pub(super) fn set_formula(&mut self, event: FieldFormula, formula: Vec<u8>) {
+        self.parts[event as usize] = formula;
+    }
+
+    pub(super) fn has_formula(&self, event: FieldFormula) -> bool {
+        !self.parts[event as usize].is_empty()
+    }
+
+    pub(super) fn set_name(&mut self, name: Vec<u8>) {
+        self.parts[3] = name;
+    }
+
+    pub(super) fn set_description(&mut self, text: Vec<u8>) {
+        self.parts[4] = text;
+    }
+
+    pub(super) fn set_choices(&mut self, list: Vec<u8>) {
+        self.parts[5] = list;
+    }
+
+    /// Change the type or the kind. What the user has set for the old one, and
+    /// what still makes sense, stays.
+    pub(super) fn set_kind(
+        &mut self,
+        title: &str,
+        name: &str,
+        old: (FieldType, FieldEditing),
+        new: (FieldType, FieldEditing),
+    ) -> Result<()> {
+        let word = |at: usize| u16_of(&self.head, at) as u16;
+        let (flags, kind, separators) = (word(0), word(2), word(4));
+        let (_, _, old_default) = field_head(old.0, old.1);
+        let (new_flags, new_kind, new_default) = field_head(new.0, new.1);
+        let flags = flags & !KIND_FLAGS | new_flags;
+        let is_multiple = old.0 != FieldType::RichText && kind & 1 != 0;
+        let can_be = [0x300, 0x400, 0x500].contains(&new_kind) && new.0 != FieldType::Readers;
+        let new_kind = match old.0 == new.0 {
+            true => kind,
+            false => new_kind | u16::from(is_multiple && can_be),
+        };
+        let separators = match separators == old_default || new.0 == FieldType::RichText {
+            true => new_default,
+            false => separators,
+        };
+        for (at, value) in [(0, flags), (2, new_kind), (4, separators)] {
+            self.head[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        if old.0 != new.0 {
+            // The format of numbers and dates.
+            self.head[6..14].fill(0);
+            let lengths = [41, 72, 74].map(|at| self.extension.get(at..at + 2));
+            if self.extension.len() < EXTENSION || lengths.iter().any(|l| *l != Some(&[0, 0])) {
+                let detail = format!(
+                    "field {name}: its type can only be changed in Designer, as it has more formulas"
+                );
+                return Err(refuse(title, detail));
+            }
+            self.extension.truncate(EXTENSION - FORMAT);
+            match new.0 {
+                FieldType::Time => self.extension.extend(TIME_FORMAT),
+                _ => self.extension.resize(EXTENSION, 0),
+            }
+        }
+        Ok(())
+    }
+}

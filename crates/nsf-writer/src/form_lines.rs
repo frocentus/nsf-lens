@@ -1,33 +1,80 @@
-//! Add lines with text and fields to forms, and formulas to their fields.
+//! Change the lines with text and fields of forms, and add and remove some.
 
 use std::collections::BTreeMap;
 
 use nsf_core::{
-    decode_lmbcs, walk_cd, CdNesting, Database, DesignKind, DesignSource, FieldKind, Formula,
-    Locale, NoteItem, Result, Timedate,
+    decode_lmbcs, walk_cd, CdNesting, CodeLanguage, Database, DesignCode, DesignSource, FieldKind,
+    Formula, Locale, NoteItem, Result, Timedate, ITEM_PLACEHOLDER, ITEM_SUMMARY,
 };
 
-use crate::codes::{rich_text, same_text};
+use crate::codes::{compiled_scripts, rich_text};
 use crate::design::design_changed;
 use crate::edit::{
     check_version, encode_text, encode_value, find_note, next_time, refuse, store_in, u16_of,
     FieldValue, Image,
 };
+use crate::files::ITEM_SIGN;
 use crate::record::Record;
 
-/// What is added to a form, as [`design_text_changes`](crate::design_text_changes)
+mod compare;
+mod plan;
+
+pub(crate) use compare::{compare, take_new_sections};
+use plan::Plan;
+
+/// What is changed in a form, as [`design_text_changes`](crate::design_text_changes)
 /// finds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FormChanges {
     pub lines: Vec<NewLine>,
+    /// The numbers of lines of [`DesignSource::text`] with their new contents.
+    pub edited_lines: Vec<(usize, Vec<LinePart>)>,
+    pub removed_lines: Vec<usize>,
+    pub removed_fields: Vec<String>,
+    /// The old and the new name. All others in here are the old ones.
+    pub renamed: Vec<(String, String)>,
+    pub fields: Vec<FieldChange>,
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
+    pub removed_formulas: Vec<(String, FieldFormula)>,
 }
 
 impl FormChanges {
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.formulas.is_empty()
+        *self == Self::default()
     }
+
+    /// Whether a field with LotusScript is removed, so that the rest has to be
+    /// compiled again.
+    pub fn removes_script(&self, source: &DesignSource) -> bool {
+        let codes = source.codes.iter();
+        let mut scripts = codes.filter(|c| c.language == CodeLanguage::LotusScript);
+        scripts.any(|c| {
+            let field = c.place.strip_prefix("field ");
+            field.is_some_and(|name| self.removed_fields.iter().any(|f| f == name))
+        })
+    }
+
+    /// What the user should know about these changes.
+    pub fn notes(&self) -> Vec<String> {
+        let renamed = self.renamed.iter().map(|(old, new)| {
+            format!(
+                "the field {old} is now {new}; documents, views and other formulas and scripts \
+                 still use the old name"
+            )
+        });
+        renamed.collect()
+    }
+}
+
+/// What is different in a field that stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FieldChange {
+    pub name: String,
+    /// The old type and kind, and the new ones.
+    pub kind: Option<((FieldType, FieldEditing), (FieldType, FieldEditing))>,
+    pub description: Option<String>,
+    pub choices: Option<Vec<String>>,
 }
 
 /// A new paragraph. It looks like the one before it.
@@ -42,6 +89,11 @@ pub struct NewLine {
 pub enum LinePart {
     Text(String),
     Field(NewField),
+    /// A field that the form has, here or at another place.
+    Present(String),
+    /// Something else that the line has, such as a subform or a button, with its
+    /// number among them.
+    Other(usize),
 }
 
 /// A field to add to a form.
@@ -104,11 +156,6 @@ const FORMULAS: [(&str, FieldFormula); 3] = [
     ("input validation", FieldFormula::InputValidation),
 ];
 
-const TEXT_HEADING: &str = "---- text ----";
-const FIELDS_HEADING: &str = "---- fields ----";
-/// Designer does not allow longer names.
-const MAX_NAME: usize = 32;
-
 const PARAGRAPH: u16 = 0x81;
 const STYLE: u16 = 0x83;
 const BEGIN: u16 = 0xDD;
@@ -117,14 +164,20 @@ const COLOR: u16 = 0xD2;
 const TEXT: u16 = 0xFF85;
 const FIELD: u16 = 0xFF8A;
 const FIELD_EXTENSION: u16 = 0xFFFE;
+/// Records that begin a table, a hotspot, a section and so on.
+const BEGINS: [u16; 8] = [0xA3, 0xCF, 0xFFA9, 0xFFAD, 0xFF7E, 0xFFCC, 0xFFE6, 0xB7];
 
 /// Where a field has the sizes of its parts, in the order of the parts.
 const FIELD_SIZES: [usize; 6] = [18, 20, 24, 26, 28, 30];
 const FIELD_PARTS: usize = 32;
 const NAME_SIZE: usize = 26;
-/// Flags of a field.
+/// Flags of a field: those of its type and kind, and those that are only shown.
+const KIND_FLAGS: u16 = 0x011F;
 const SHOWN_ONLY: (usize, usize) = (0x108, 0x100);
 
+/// The size of the record with more about a field, and of the format at its end.
+const EXTENSION: usize = 76;
+const FORMAT: usize = 32;
 /// More about a field: only the date, in the format of the user.
 const TIME_FORMAT: [u8; 36] = [
     8, 0x80, 2, 0, 0, 0, 0, 0, 1, 2, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -143,303 +196,16 @@ fn name_of<T: PartialEq>(list: &[(&'static str, T)], value: &T) -> &'static str 
     list.iter().find(|e| e.1 == *value).map_or("", |e| e.0)
 }
 
-/// The formulas of fields that a text has in sections of their own, and the text
-/// without those that are new.
-pub(crate) type NewSections = Vec<(String, FieldFormula, String)>;
-
-pub(crate) fn take_new_formulas(
-    source: &DesignSource,
-    text: &str,
-) -> std::result::Result<(String, NewSections), String> {
-    let mut found = NewSections::new();
-    if !matches!(source.kind, DesignKind::Form | DesignKind::Subform) {
-        return Ok((text.to_owned(), found));
-    }
-    let present: Vec<String> = source.codes.iter().map(|c| c.heading()).collect();
-    let mut rest = String::new();
-    let mut is_new = false;
-    for line in text.split_inclusive('\n') {
-        let heading = line.trim_end().strip_prefix("---- ");
-        let heading = heading.and_then(|h| h.strip_suffix(" ----"));
-        if let Some(heading) = heading {
-            let code = heading.strip_prefix("field ");
-            let code = code.and_then(|h| h.strip_suffix(" (formula)"));
-            let code = code.and_then(|h| h.rsplit_once(", "));
-            let code = code.and_then(|(name, event)| Some((name, known(&FORMULAS, event)?)));
-            let code = code.filter(|_| !present.iter().any(|p| p == heading));
-            is_new = code.is_some();
-            if let Some((name, event)) = code {
-                if found.iter().any(|f| same_field(&f.0, name) && f.1 == event) {
-                    return Err(format!("the section '{heading}' is there twice"));
-                }
-                found.push((name.to_owned(), event, String::new()));
-                continue;
-            }
-        }
-        match found.last_mut().filter(|_| is_new) {
-            Some(section) => section.2 += line,
-            None => rest += line,
-        }
-    }
-    for (name, event, text) in &mut found {
-        *text = text.trim_end().to_owned();
-        if text.trim().is_empty() {
-            let event = name_of(&FORMULAS, event);
-            return Err(format!("field {name}, {event}: the formula is missing"));
-        }
-    }
-    Ok((rest, found))
-}
-
-/// The head of a text, its lines of text and those of the fields.
-struct Sections<'a> {
-    head: String,
-    text: Option<Vec<&'a str>>,
-    fields: Option<Vec<&'a str>>,
-}
-
-fn sections(text: &str) -> Sections<'_> {
-    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
-    let text = lines.iter().position(|l| *l == TEXT_HEADING);
-    let fields = lines.iter().rposition(|l| *l == FIELDS_HEADING);
-    let fields = fields.filter(|f| text.map_or(true, |t| t < *f));
-    let head = text.or(fields).unwrap_or(lines.len());
-    Sections {
-        head: lines[..head].join("\n"),
-        text: text.map(|t| lines[t + 1..fields.unwrap_or(lines.len())].to_vec()),
-        fields: fields.map(|f| lines[f + 1..].to_vec()),
-    }
-}
-
-/// The lines that were added, each with the number of present ones before it.
-/// Empty lines do not count.
-fn added<'a>(old: &[&str], new: &[&'a str]) -> std::result::Result<Vec<(usize, &'a str)>, String> {
-    let mut at = 0;
-    let mut out = Vec::new();
-    for line in new {
-        let filled = old[at..].iter().position(|l| !l.is_empty());
-        if old.get(at) == Some(line) {
-            at += 1;
-        } else if let Some(empty) = filled.filter(|n| old[at + n] == *line) {
-            at += empty + 1;
-        } else if !line.trim().is_empty() {
-            out.push((at, *line));
-        }
-    }
-    let mut missing = old[at..].iter().filter(|l| !l.trim().is_empty());
-    match missing.next() {
-        Some(line) => Err(format!(
-            "the line '{line}' is missing or was changed; lines can only be added"
-        )),
-        None => Ok(out),
-    }
-}
-
-/// Compares the texts of a form without its formulas and scripts, and finds what
-/// was added.
-pub(crate) fn compare(
-    source: &DesignSource,
-    old: &str,
-    new: &str,
-    formulas: NewSections,
-) -> std::result::Result<FormChanges, String> {
-    let is_same = same_text(old, new);
-    if is_same && formulas.is_empty() {
-        return Ok(FormChanges::default());
-    }
-    let has_fields = matches!(source.kind, DesignKind::Form | DesignKind::Subform);
-    let (old, new) = (sections(old), sections(new));
-    if !has_fields && source.kind != DesignKind::Page || !same_text(&old.head, &new.head) {
-        return Err(match has_fields {
-            true => {
-                "only formulas and scripts can be changed, and lines and fields added, in \
-                     their sections"
-            }
-            false => "only formulas and scripts can be changed, in their sections",
-        }
-        .into());
-    }
-    for (heading, old, new) in [
-        (TEXT_HEADING, &old.text, &new.text),
-        (FIELDS_HEADING, &old.fields, &new.fields),
-    ] {
-        if old.is_some() && new.is_none() {
-            return Err(format!("the line '{heading}' is missing"));
-        }
-    }
-    let lines = |section: Option<Vec<_>>| section.unwrap_or_default();
-    let new_fields = added(&lines(old.fields), &lines(new.fields))?;
-    if !has_fields && !new_fields.is_empty() {
-        return Err("a page cannot have fields".into());
-    }
-    let mut fields = Vec::new();
-    let mut after = None;
-    for (at, line) in new_fields {
-        if line.starts_with(' ') {
-            let last = fields.last_mut().filter(|_| after == Some(at));
-            let detail = line.trim_start().strip_prefix("description: ");
-            let (Some(field), Some(text)) = (last, detail) else {
-                return Err(format!(
-                    "'{}' cannot be added; a new field can only have a line with 'description: '",
-                    line.trim()
-                ));
-            };
-            let field: &mut NewField = field;
-            field.description = text.trim().to_owned();
-            continue;
-        }
-        after = Some(at);
-        let field = new_field(line)?;
-        let names = source.fields.iter().map(|f| &f.name);
-        let mut names = names.chain(fields.iter().map(|f| &f.name));
-        if names.any(|n| same_field(n, &field.name)) {
-            return Err(format!("the field {} is there twice", field.name));
-        }
-        fields.push(field);
-    }
-
-    let mut others = Vec::new();
-    for (name, event, text) in formulas {
-        let heading = format!("field {name}, {}", name_of(&FORMULAS, &event));
-        let (data_type, editing) = match fields.iter().find(|f| f.name == name) {
-            Some(field) => (
-                name_of(&TYPES, &field.data_type),
-                name_of(&EDITING, &field.editing),
-            ),
-            None => {
-                let field = source.fields.iter().find(|f| f.name == name);
-                let field = field.ok_or_else(|| {
-                    format!("{heading}: the section 'fields' has no line for this field")
-                })?;
-                (field.data_type, field.editing)
-            }
-        };
-        if event != FieldFormula::DefaultValue
-            && (editing != "editable" || data_type == "rich text")
-        {
-            return Err(format!(
-                "{heading}: only editable fields can have it, and not those with rich text"
-            ));
-        }
-        match fields.iter_mut().find(|f| f.name == name) {
-            Some(field) => field.formulas.push((event, text)),
-            None => others.push((name, event, text)),
-        }
-    }
-    for field in &mut fields {
-        field.formulas.sort_by_key(|f| f.0);
-        let has_value = field.formulas.first().map(|f| f.0) == Some(FieldFormula::DefaultValue);
-        if field.editing != FieldEditing::Editable && !has_value {
-            return Err(format!(
-                "the field {0} is computed and needs a formula, in a section with the line \
-                 '---- field {0}, default value (formula) ----'",
-                field.name
-            ));
-        }
-    }
-
-    let mut out = Vec::new();
-    for (after, line) in added(&lines(old.text), &lines(new.text))? {
-        out.push(NewLine {
-            after: after.min(source.text.lines().count()),
-            parts: parts_of(line, source, &mut fields)?,
-        });
-    }
-    if let Some(field) = fields.first() {
-        return Err(format!(
-            "the field {0} has no place: add a line with [{0}] in the section 'text'",
-            field.name
-        ));
-    }
-    Ok(FormChanges {
-        lines: out,
-        formulas: others,
-    })
-}
-
-/// A line such as `Total: number, computed`.
-fn new_field(line: &str) -> std::result::Result<NewField, String> {
-    let Some((name, rest)) = line.split_once(": ") else {
-        return Err(format!(
-            "'{line}' is no field; a line such as 'Total: number, editable' is expected"
-        ));
-    };
-    let is_letter = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let starts = name.starts_with(|c: char| is_letter(c) && !c.is_numeric());
-    let size = encode_text(name, name).map_or(usize::MAX, |n| n.len());
-    if !starts || !name.chars().all(|c| is_letter(c) || c == '.') || size > MAX_NAME {
-        return Err(format!(
-            "'{name}' cannot be the name of a field: at most {MAX_NAME} letters, digits, _ and $"
-        ));
-    }
-    let (data_type, editing) = rest.split_once(", ").unwrap_or((rest, ""));
-    let data_type = known(&TYPES, data_type.trim()).ok_or_else(|| {
-        let types = TYPES.map(|t| t.0).join(", ");
-        format!("field {name}: a new field can have the types {types}")
-    })?;
-    let editing = known(&EDITING, editing.trim()).ok_or_else(|| {
-        let kinds = EDITING.map(|t| t.0).join(", ");
-        format!("field {name}: after the type and a comma, one of these is expected: {kinds}")
-    })?;
-    use FieldEditing::{Computed, Editable};
-    if data_type == FieldType::RichText && ![Editable, Computed].contains(&editing) {
-        return Err(format!(
-            "field {name}: rich text can only be editable or computed"
-        ));
-    }
-    Ok(NewField {
-        name: name.to_owned(),
-        data_type,
-        editing,
-        description: String::new(),
-        formulas: Vec::new(),
-    })
-}
-
-/// Takes the fields that the line has out of the list.
-fn parts_of(
-    line: &str,
-    source: &DesignSource,
-    fields: &mut Vec<NewField>,
-) -> std::result::Result<Vec<LinePart>, String> {
-    if line.starts_with("| ") {
-        return Err(format!("'{line}': tables cannot get new cells"));
-    }
-    let mut out = Vec::new();
-    let mut rest = line;
-    while let Some((before, name, after)) = rest.split_once('[').and_then(|(before, rest)| {
-        let (name, after) = rest.split_once(']')?;
-        Some((before, name, after))
-    }) {
-        let Some(at) = fields.iter().position(|f| f.name == name) else {
-            let is_present = source.fields.iter().any(|f| same_field(&f.name, name));
-            return Err(match is_present {
-                true => format!("[{name}]: the form has this field already"),
-                false => format!(
-                    "[{name}]: brackets are for new fields, and the section 'fields' has no \
-                     other line '{name}: text, editable' or similar"
-                ),
-            });
-        };
-        if !before.is_empty() {
-            out.push(LinePart::Text(before.to_owned()));
-        }
-        out.push(LinePart::Field(fields.remove(at)));
-        rest = after;
-    }
-    if !rest.is_empty() {
-        out.push(LinePart::Text(rest.to_owned()));
-    }
-    Ok(out)
-}
-
-/// Add lines with text and fields to forms, subforms and pages, given by their
-/// note IDs, and formulas to fields that have none.
+/// Change the lines with text and fields of forms, subforms and pages, given by
+/// their note IDs.
 ///
 /// A new line has the paragraph style, font and color of the one before it. So
-/// it is hidden with it, if the style has a formula for that. The signature is removed.
+/// it is hidden with it, if the style has a formula for that. A changed line keeps
+/// its look. Fields that get another name keep it in all other places, such as
+/// formulas and views. The signature is removed, and compiled LotusScript if a
+/// field with LotusScript is removed.
 ///
-/// Returns an error, and never a partial result, if a place is in a table, section
+/// Returns an error, and never a partial result, if a new line is in a table, section
 /// or hotspot or a formula cannot be compiled. Only ODS 55 can be written.
 pub fn change_forms(
     db: &Database,
@@ -458,68 +224,187 @@ pub fn change_forms(
         let note = find_note(db, *id, "form")?;
         let source = db.design_source(&note);
         let source = source.ok_or_else(|| refuse("form", "is no design element"))?;
+        let title = &source.title;
         let names = db.bucket_descriptor_block()?;
         let items = db.note_items(&note);
+        let name_of = |i: &NoteItem<'_>| names.as_ref().and_then(|n| n.name(i.name_id));
         let named = |i: &NoteItem<'_>, wanted: &str| {
-            let name = names.as_ref().and_then(|n| n.name(i.name_id));
-            name.is_some_and(|n| n.eq_ignore_ascii_case(wanted))
+            name_of(i).is_some_and(|n| n.eq_ignore_ascii_case(wanted))
         };
         let bodies = items.iter().enumerate().filter(|i| named(i.1, "$Body"));
         let bodies: Vec<(usize, &[u8])> = bodies.map(|(i, item)| (i, item.data())).collect();
-        let body = Body::read(&source.title, &bodies)?;
-        let mut edits = body.new_lines(&source, &changes.lines, locale, changed)?;
-        let mut formulas: BTreeMap<&str, Vec<(FieldFormula, &str)>> = BTreeMap::new();
-        for (name, event, text) in &changes.formulas {
-            formulas.entry(name).or_default().push((*event, text));
-        }
-        for (name, formulas) in &formulas {
-            edits.push(body.new_formulas(&source.title, name, formulas, locale, changed)?);
-        }
+        let body = Body::read(title, &bodies)?;
+        let mut plan = Plan::new(title, &body);
+        change_fields(&mut plan, title, changes, locale, changed)?;
+        body.change_lines(&mut plan, &source, changes, locale, changed)?;
+        let new_bodies = plan.finish(&bodies);
 
-        // The last one first, so that the numbers and places still fit.
+        // The last one first, so that the numbers still fit.
         let mut new: BTreeMap<usize, Vec<Vec<u8>>> = BTreeMap::new();
-        for (item, data) in &bodies {
-            let mut edits: Vec<&Edit> = edits.iter().filter(|e| e.item == *item).collect();
-            if edits.is_empty() {
-                continue;
+        for ((item, old), (_, data)) in bodies.iter().zip(&new_bodies) {
+            if data.is_empty() {
+                return Err(refuse(
+                    title,
+                    "this change is not possible in Notes data of this form",
+                ));
             }
-            edits.sort_by_key(|e| e.start);
-            let mut data = data.to_vec();
-            for edit in edits.iter().rev() {
-                data.resize(data.len().max(edit.start), 0);
-                data.splice(edit.start..edit.start + edit.len, edit.data.clone());
+            if old != data {
+                // It is split if it is too long for one item.
+                new.insert(*item, rich_text(title, data, &[])?);
             }
-            // It is split if it is too long for one item.
-            new.insert(*item, rich_text(&source.title, &data, &[])?);
         }
-        let bodies: Vec<(usize, Vec<u8>)> = bodies
-            .iter()
-            .map(|(i, data)| (*i, new.get(i).map_or(data.to_vec(), |n| n.concat())))
-            .collect();
-        let bodies: Vec<(usize, &[u8])> = bodies.iter().map(|(i, d)| (*i, &d[..])).collect();
-        let body = Body::read(&source.title, &bodies)?;
-        if let Some(at) = items.iter().position(|i| named(i, "$Fields")) {
+        let new_bodies: Vec<_> = new_bodies.iter().map(|(i, d)| (*i, &d[..])).collect();
+        let new_body = Body::read(title, &new_bodies)?;
+        let mut record = Record::read(db, &note, title)?;
+        let mut list = None;
+        let mut is_list = false;
+        if let Some(item) = items.iter().find(|i| named(i, "$Fields")) {
             let kind = names.as_ref();
-            let kind = kind.map_or(FieldKind::Unknown, |n| n.field_kind(items[at].name_id));
-            if items[at].effective_kind(kind) == FieldKind::TextList {
-                let listed = list_of(items[at].data());
-                if let Some(list) = body.new_list(&source.title, listed, &changes.lines)? {
-                    let list: Vec<&str> = list.iter().map(String::as_str).collect();
-                    let list = encode_value("$Fields", FieldValue::TextList(&list))?;
-                    new.insert(at, list.values);
+            let kind = kind.map_or(FieldKind::Unknown, |n| n.field_kind(item.name_id));
+            let listed = match item.effective_kind(kind) {
+                FieldKind::TextList => {
+                    is_list = true;
+                    Some(list_of(item.data()))
+                }
+                FieldKind::Text => Some(vec![decode_lmbcs(item.data())]),
+                _ => None,
+            };
+            if let Some(listed) = listed {
+                let order = body.list_order(&listed);
+                let name = name_of(item).unwrap_or("$Fields").to_owned();
+                list = new_body
+                    .new_list(title, listed, order, changes)?
+                    .map(|l| (name, l));
+            }
+        }
+        record.count_version(changed);
+        for (item, parts) in new.into_iter().rev() {
+            record.replace_at(item, title, parts)?;
+        }
+        // Now the numbers of the items no longer matter.
+        if let Some((name, list)) = list {
+            let texts: Vec<&str> = list.iter().map(String::as_str).collect();
+            let new = encode_value(&name, FieldValue::TextList(&texts))?;
+            let at = record.position(&name);
+            match at.filter(|_| is_list) {
+                Some(at) => record.replace_at(at, title, new.values)?,
+                None => {
+                    // A single name can be stored as text.
+                    let number = image.all_name_numbers(&[(&name, new.kind)])?;
+                    let old = items.iter().find(|i| named(i, &name));
+                    let flags = old.map_or(0, |i| i.type_flags & ITEM_SIGN);
+                    record.take_items(&[&name]);
+                    record.add_value(&name, number[0].0, number[0].1, new)?;
+                    record.add_flags_to_last(flags);
+                    record.move_last_to(at);
                 }
             }
         }
-        let mut record = Record::read(db, &note, &source.title)?;
-        record.count_version(changed);
-        for (item, parts) in new.into_iter().rev() {
-            record.replace_at(item, &source.title, parts)?;
+        let mut without = vec!["$Signature".to_owned()];
+        without.extend(marks(&items, &name_of, changes));
+        let scripts = changes.removed_fields.iter().map(|f| format!("field {f}"));
+        let scripts: Vec<String> = scripts.collect();
+        let codes = source.codes.iter().enumerate();
+        let codes = codes
+            .filter(|(_, c)| c.language == CodeLanguage::LotusScript && scripts.contains(&c.place));
+        let codes: Vec<(usize, String)> = codes.map(|(i, _)| (i, String::new())).collect();
+        for (i, _) in &codes {
+            let item = source.codes[*i].location.and_then(|l| items.get(l.item));
+            // Others are in the body, with the records of the field.
+            let name = item
+                .and_then(name_of)
+                .filter(|n| !n.eq_ignore_ascii_case("$Body"));
+            without.extend(name.map(str::to_owned));
         }
-        record.take_items(&["$Signature"]);
+        without.extend(compiled_scripts(db, &note, &source, &codes)?);
+        let without: Vec<&str> = without.iter().map(String::as_str).collect();
+        record.take_items(&without);
         store_in(&mut image, &note, record)?;
     }
     design_changed(&mut image, changed)?;
     image.finish()
+}
+
+/// Designer stores an item for each stored field, with its name and type but no
+/// value. Those of fields that are gone or have another type are not needed.
+fn marks<'n>(
+    items: &[NoteItem<'_>],
+    name_of: &dyn Fn(&NoteItem<'_>) -> Option<&'n str>,
+    changes: &FormChanges,
+) -> Vec<String> {
+    let kinds = changes.fields.iter();
+    let kinds = kinds.filter(|f| f.kind.is_some_and(|(old, new)| old.0 != new.0));
+    let gone = changes.removed_fields.iter();
+    let gone = gone.chain(changes.renamed.iter().map(|r| &r.0));
+    let gone = gone.chain(kinds.map(|f| &f.name));
+    let is_mark = |i: &&NoteItem<'_>| {
+        i.type_flags & ITEM_PLACEHOLDER != 0 && i.data().is_empty()
+            || i.type_flags & ITEM_SUMMARY == 0 && i.data().len() == 8
+    };
+    let mut found: Vec<String> = Vec::new();
+    for field in gone {
+        // Their case can be another one.
+        let named = |i: &&NoteItem<'_>| name_of(i).is_some_and(|n| same_field(n, field));
+        let same = items.iter().filter(named);
+        if same.clone().all(|i| is_mark(&i)) {
+            found.extend(same.filter_map(name_of).map(str::to_owned));
+        }
+    }
+    found
+}
+
+/// Give the fields that stay their new properties.
+fn change_fields(
+    plan: &mut Plan<'_, '_>,
+    title: &str,
+    changes: &FormChanges,
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<()> {
+    let mut names: Vec<&String> = changes.renamed.iter().map(|r| &r.0).collect();
+    names.extend(changes.fields.iter().map(|f| &f.name));
+    names.extend(changes.formulas.iter().map(|f| &f.0));
+    names.extend(changes.removed_formulas.iter().map(|f| &f.0));
+    names.sort();
+    names.dedup();
+    for name in names {
+        plan.change_field(name, |field| {
+            for (_, event) in changes.removed_formulas.iter().filter(|f| f.0 == *name) {
+                field.set_formula(*event, Vec::new());
+            }
+            for (_, event, text) in changes.formulas.iter().filter(|f| f.0 == *name) {
+                if field.has_formula(*event) {
+                    let event = name_of(&FORMULAS, event);
+                    let detail = format!("field {name}: its {event} is there, but not readable");
+                    return Err(refuse(title, detail));
+                }
+                field.set_formula(*event, compile(title, name, *event, text, locale, changed)?);
+            }
+            if let Some(change) = changes.fields.iter().find(|f| f.name == *name) {
+                if let Some((old, new)) = change.kind {
+                    field.set_kind(title, name, old, new)?;
+                }
+                if let Some(text) = &change.description {
+                    field.set_description(match text.is_empty() {
+                        true => Vec::new(),
+                        false => encode_text(title, text)?,
+                    });
+                }
+                if let Some(choices) = &change.choices {
+                    let list: Vec<&str> = choices.iter().map(String::as_str).collect();
+                    let list = encode_value(title, FieldValue::TextList(&list))?;
+                    let mut list = list.values.concat();
+                    list.resize(list.len().next_multiple_of(2), 0);
+                    field.set_choices(list);
+                }
+            }
+            if let Some((_, new)) = changes.renamed.iter().find(|r| r.0 == *name) {
+                field.set_name(encode_text(title, new)?);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 fn list_of(data: &[u8]) -> Vec<String> {
@@ -534,22 +419,14 @@ fn list_of(data: &[u8]) -> Vec<String> {
     texts.collect()
 }
 
-/// New data for a place in an item.
-struct Edit {
-    item: usize,
-    start: usize,
-    len: usize,
-    data: Vec<u8>,
-}
-
 struct Part<'a> {
     item: usize,
     start: usize,
     signature: u16,
     bytes: &'a [u8],
     body: &'a [u8],
-    /// The length with the byte that fills it up.
-    len: usize,
+    /// The record with the byte that fills it up.
+    raw: &'a [u8],
     /// Whether it is outside of tables, sections and hotspots.
     is_outside: bool,
 }
@@ -560,6 +437,14 @@ struct Look {
     font: [u8; 4],
     /// Records with other colors.
     colors: Vec<u8>,
+}
+
+fn has_font(part: &Part<'_>) -> bool {
+    match part.signature {
+        TEXT => part.body.len() > 4,
+        FIELD => part.body.len() >= FIELD_PARTS,
+        _ => false,
+    }
 }
 
 struct Body<'a> {
@@ -602,7 +487,7 @@ impl<'a> Body<'a> {
                 parts.push(Part {
                     item: *item,
                     start,
-                    len: end.min(data.len()) - start,
+                    raw: &data[start..end.min(data.len())],
                     signature: record.signature,
                     bytes: record.bytes,
                     body: record.body,
@@ -613,16 +498,49 @@ impl<'a> Body<'a> {
         Ok(Self { parts })
     }
 
-    fn new_lines(
+    /// Change, remove and add lines, in this order.
+    fn change_lines(
         &self,
+        plan: &mut Plan<'_, 'a>,
         source: &DesignSource,
-        lines: &[NewLine],
+        changes: &FormChanges,
         locale: &Locale,
         changed: Timedate,
-    ) -> Result<Vec<Edit>> {
+    ) -> Result<()> {
+        let title = &source.title;
+        let mut fields = BTreeMap::new();
+        for name in plan.moved_fields(source, changes)? {
+            let records = plan.take_field(&name)?;
+            fields.insert(name, records);
+        }
+        for name in &changes.removed_fields {
+            plan.take_field(name)?;
+        }
+        for (line, parts) in &changes.edited_lines {
+            plan.edit_line(source, *line, parts, &mut |at, part| {
+                let (label, field) = self.looks_in_line(at);
+                new_part(title, part, &label, &field, &fields, locale, changed)
+            })?;
+        }
+        for line in &changes.removed_lines {
+            plan.remove_line(source, *line)?;
+        }
+        plan.write_texts()?;
+        plan.remove_paragraphs(source, &changes.removed_lines);
+        self.new_lines(plan, source, &changes.lines, &fields, locale, changed)
+    }
+
+    fn new_lines(
+        &self,
+        plan: &mut Plan<'_, 'a>,
+        source: &DesignSource,
+        lines: &[NewLine],
+        fields: &BTreeMap<String, Vec<u8>>,
+        locale: &Locale,
+        changed: Timedate,
+    ) -> Result<()> {
         let title = &source.title;
         let total = source.text.lines().count();
-        let mut out = Vec::new();
         for (i, first) in lines.iter().enumerate() {
             let after = first.after;
             if i > 0 && lines[i - 1].after == after {
@@ -646,58 +564,84 @@ impl<'a> Body<'a> {
             let at = self.parts.partition_point(is_before);
             let (before, behind) = self.parts.split_at(at);
             let is_style = |p: &&Part<'_>| p.is_outside && p.signature == STYLE;
-            let label = self.look(at, TEXT);
-            let field = self.look(at, FIELD);
-            let default = Look {
-                font: [1, 0, 0, 10],
-                colors: Vec::new(),
-            };
-            let label = label.or(field.clone()).unwrap_or(default);
-            let field = field.unwrap_or(label.clone());
+            let (label, field) = self.looks(at);
 
             let mut contents = Vec::new();
             for line in lines.iter().filter(|l| l.after == after) {
-                contents.push(new_contents(title, line, &label, &field, locale, changed)?);
+                let mut content = Vec::new();
+                for part in &line.parts {
+                    content.extend(new_part(
+                        title, part, &label, &field, fields, locale, changed,
+                    )?);
+                }
+                contents.push(content);
             }
             let paragraph = short(PARAGRAPH, &[]);
-            let (item, start, data) = match before.iter().rfind(is_style) {
+            match before.iter().rfind(is_style) {
                 Some(style) => {
-                    let new = |c: &Vec<u8>| [&paragraph[..], style.bytes, c].concat();
-                    let data: Vec<_> = contents.iter().map(new).collect();
-                    // The last record may not be filled up.
-                    (place.item, place.start.next_multiple_of(2), data)
+                    for content in &contents {
+                        plan.insert(at, &[&paragraph[..], style.bytes, content].concat());
+                    }
                 }
                 None => {
                     // The first paragraph has the definitions of the styles in front of its own.
-                    let style = behind.iter().find(is_style);
-                    let style = style
+                    let number = behind.iter().position(|p| is_style(&p));
+                    let number = number
                         .ok_or_else(|| fail("everything is in a table, a section or a hotspot"))?;
-                    let new = |c: &Vec<u8>| [style.bytes, c, &paragraph].concat();
-                    (style.item, style.start, contents.iter().map(new).collect())
+                    let style = behind[number].bytes;
+                    for content in &contents {
+                        plan.insert(
+                            at + number,
+                            &match plan.is_removed(at + number) {
+                                true => [&paragraph[..], style, content].concat(),
+                                false => [style, content, &paragraph].concat(),
+                            },
+                        );
+                    }
                 }
-            };
-            out.push(Edit {
-                item,
-                start,
-                len: 0,
-                data: data.concat(),
-            });
+            }
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// How new texts and fields look at a place.
+    fn looks(&self, at: usize) -> (Look, Look) {
+        let label = self.look(at, TEXT);
+        let field = self.look(at, FIELD);
+        let default = Look {
+            font: [1, 0, 0, 10],
+            colors: Vec::new(),
+        };
+        let label = label.or(field.clone()).unwrap_or(default);
+        let field = field.unwrap_or(label.clone());
+        (label, field)
+    }
+
+    /// The same for a paragraph that is there, also in a table.
+    fn looks_in_line(&self, at: usize) -> (Look, Look) {
+        let is_paragraph = |p: &Part<'_>| p.signature == PARAGRAPH;
+        let start = self.parts[..at].iter().rposition(is_paragraph);
+        let start = start.unwrap_or(0);
+        let rest = self.parts[at..].iter().position(is_paragraph);
+        let end = rest.map_or(self.parts.len(), |n| at + n);
+        let find = |signature: u16| {
+            let mut parts = self.parts[start..end].iter();
+            let found = parts.position(|p| p.signature == signature && has_font(p))?;
+            self.look_of(start + found)
+        };
+        let (label, field) = (find(TEXT), find(FIELD));
+        let other = self.looks(at);
+        (
+            label.clone().or(field.clone()).unwrap_or(other.0),
+            field.or(label).unwrap_or(other.1),
+        )
     }
 
     /// How the text or fields look in the paragraph before this place, or else in
     /// the nearest one that has some, those before the place first.
     fn look(&self, at: usize, signature: u16) -> Option<Look> {
         let is_paragraph = |p: &Part<'_>| p.is_outside && p.signature == PARAGRAPH;
-        let has = |p: &Part<'_>| {
-            let has_font = match p.signature {
-                TEXT => p.body.len() > 4,
-                FIELD => p.body.len() >= FIELD_PARTS,
-                _ => false,
-            };
-            p.is_outside && p.signature == signature && has_font
-        };
+        let has = |p: &Part<'_>| p.is_outside && p.signature == signature && has_font(p);
         let found = self.parts[..at].iter().rposition(has).map(|last| {
             // The first one of its paragraph.
             let start = self.parts[..last].iter().rposition(is_paragraph);
@@ -705,9 +649,13 @@ impl<'a> Body<'a> {
             start + self.parts[start..].iter().position(has).unwrap_or(0)
         });
         let after = || Some(at + self.parts[at..].iter().position(has)?);
-        let found = found.or_else(after)?;
+        self.look_of(found.or_else(after)?)
+    }
+
+    /// How a text or field looks.
+    fn look_of(&self, found: usize) -> Option<Look> {
         let body = self.parts[found].body;
-        let font = match signature {
+        let font = match self.parts[found].signature {
             TEXT => &body[..4],
             _ => &body[14..18],
         };
@@ -724,44 +672,8 @@ impl<'a> Body<'a> {
         })
     }
 
-    /// Give a field formulas that it does not have.
-    fn new_formulas(
-        &self,
-        title: &str,
-        name: &str,
-        formulas: &[(FieldFormula, &str)],
-        locale: &Locale,
-        changed: Timedate,
-    ) -> Result<Edit> {
-        let fields = self.parts.iter().filter(|p| p.signature == FIELD);
-        let mut fields = fields.filter(|p| field_name(p.body).as_deref() == Some(name));
-        let (Some(field), None) = (fields.next(), fields.next()) else {
-            let detail = format!("the field {name} is not there exactly once");
-            return Err(refuse(title, detail));
-        };
-        let mut body = field.body.to_vec();
-        for (event, text) in formulas {
-            let formula = compile(title, name, *event, text, locale, changed)?;
-            let number = *event as usize;
-            let sizes = FIELD_SIZES[..number].iter();
-            let start = FIELD_PARTS + sizes.map(|s| u16_of(&body, *s)).sum::<usize>();
-            if u16_of(&body, FIELD_SIZES[number]) != 0 || start > body.len() {
-                let event = name_of(&FORMULAS, event);
-                let detail = format!("field {name}: its {event} is there, but not readable");
-                return Err(refuse(title, detail));
-            }
-            put_size(title, &mut body, number, formula.len())?;
-            body.splice(start..start, formula);
-        }
-        Ok(Edit {
-            item: field.item,
-            start: field.start,
-            len: field.len,
-            data: long(title, FIELD, &body)?,
-        })
-    }
-
-    /// The list of the names of the fields with the new ones, if there are some.
+    /// The list of the names of the fields without the removed ones and with the
+    /// new ones, if it is another one.
     ///
     /// Designer lists the fields that are stored, the last one of the form first.
     /// The import of DXL lists all in the order of the form.
@@ -770,42 +682,50 @@ impl<'a> Body<'a> {
     fn new_list(
         &self,
         title: &str,
-        mut list: Vec<String>,
-        lines: &[NewLine],
+        listed: Vec<String>,
+        order: ListOrder,
+        changes: &FormChanges,
     ) -> Result<Option<Vec<String>>> {
-        let new = lines.iter().flat_map(|l| &l.parts).filter_map(|p| match p {
-            LinePart::Field(field) => Some(field),
-            LinePart::Text(_) => None,
-        });
-        let new: Vec<&NewField> = new.collect();
-        if let Some(field) = new
-            .iter()
-            .find(|f| list.iter().any(|l| same_field(l, &f.name)))
-        {
-            let detail = format!("the form has a field {} already, in a subform", field.name);
-            return Err(refuse(title, detail));
-        }
-        let fields = self.parts.iter().filter(|p| p.signature == FIELD);
-        let fields = fields.filter_map(|p| Some((field_name(p.body)?, u16_of(p.body, 0))));
-        let fields: Vec<(String, usize)> = fields.collect();
-        let place = |list: &[String], name: &str| list.iter().position(|l| l == name);
-        let places = fields.iter().filter_map(|f| place(&list, &f.0));
-        let places: Vec<usize> = places.collect();
-        let is_reversed = places.first() > places.last();
-        let is_new = |name: &str| new.iter().any(|f| f.name == name);
-        let is_shown_only = |flags: usize| flags & SHOWN_ONLY.0 == SHOWN_ONLY.1;
-        let is_omitted = |f: &(String, usize)| {
-            is_shown_only(f.1) && !is_new(&f.0) && place(&list, &f.0).is_none()
+        let renamed = |name: &str| {
+            let new = changes.renamed.iter().find(|r| r.0 == name);
+            new.map_or(name, |r| &r.1).to_owned()
         };
-        let without_shown = is_reversed || fields.iter().any(is_omitted);
-        let old = list.len();
-        for (i, (name, flags)) in fields.iter().enumerate() {
-            if !is_new(name) || is_shown_only(*flags) && without_shown {
+        let edited = changes.edited_lines.iter().map(|l| &l.1);
+        let parts = changes.lines.iter().map(|l| &l.parts).chain(edited);
+        let mut new: Vec<String> = Vec::new();
+        // Those that move are listed again, at their new place.
+        let mut again: Vec<String> = Vec::new();
+        for part in parts.flatten() {
+            match part {
+                LinePart::Field(field) => new.push(field.name.clone()),
+                LinePart::Present(name) if listed.contains(name) => again.push(renamed(name)),
+                _ => {}
+            }
+        }
+        // Another kind can be stored now, or no longer.
+        let kinds = changes.fields.iter().filter(|f| f.kind.is_some());
+        again.extend(kinds.map(|f| renamed(&f.name)));
+        let old = listed
+            .iter()
+            .filter(|l| !changes.removed_fields.contains(l));
+        let mut list: Vec<String> = old.map(|l| renamed(l)).collect();
+        for (at, name) in list.iter().enumerate() {
+            let is_twice = |other: &String| same_field(name, other);
+            if new.iter().any(is_twice) || list[..at].iter().any(is_twice) {
+                let detail = format!("the form has a field {name} already, in a subform");
+                return Err(refuse(title, detail));
+            }
+        }
+        list.retain(|name| !again.contains(name));
+        new.extend(again);
+        let fields = self.fields();
+        for (i, (name, is_shown_only)) in fields.iter().enumerate() {
+            if !new.contains(name) || *is_shown_only && order.without_shown {
                 continue;
             }
-            let before = fields[..i].iter().rev();
-            let before = before.filter_map(|f| place(&list, &f.0)).next();
-            let at = match (before, is_reversed) {
+            let place = |name: &str| list.iter().position(|l| l == name);
+            let before = fields[..i].iter().rev().find_map(|f| place(&f.0));
+            let at = match (before, order.is_reversed) {
                 (Some(before), true) => before,
                 (Some(before), false) => before + 1,
                 (None, true) => list.len(),
@@ -813,8 +733,39 @@ impl<'a> Body<'a> {
             };
             list.insert(at, name.clone());
         }
-        Ok((list.len() > old).then_some(list))
+        Ok((list != listed).then_some(list))
     }
+
+    /// The names of the fields, and whether they are only shown.
+    fn fields(&self) -> Vec<(String, bool)> {
+        let fields = self.parts.iter().filter(|p| p.signature == FIELD);
+        let fields = fields.filter_map(|p| {
+            let is_shown_only = u16_of(p.body, 0) & SHOWN_ONLY.0 == SHOWN_ONLY.1;
+            Some((field_name(p.body)?, is_shown_only))
+        });
+        fields.collect()
+    }
+
+    fn list_order(&self, listed: &[String]) -> ListOrder {
+        let fields = self.fields();
+        let place = |name: &str| listed.iter().position(|l| l == name);
+        let places = fields.iter().filter_map(|f| place(&f.0));
+        let places: Vec<usize> = places.collect();
+        let is_reversed = places.first() > places.last();
+        let is_omitted = |f: &(String, bool)| f.1 && place(&f.0).is_none();
+        ListOrder {
+            is_reversed,
+            without_shown: is_reversed || fields.iter().any(is_omitted),
+        }
+    }
+}
+
+/// How the fields of a form are listed.
+#[derive(Clone, Copy)]
+struct ListOrder {
+    is_reversed: bool,
+    /// Without those that are only shown.
+    without_shown: bool,
 }
 
 fn field_name(body: &[u8]) -> Option<String> {
@@ -846,39 +797,70 @@ fn compile(
     formula.map_err(|e| refuse(title, format!("field {name}, {event} (formula): {e}")))
 }
 
-/// The records of a line after its style.
-fn new_contents(
+/// The records of a piece of a line. `fields` are those of fields that move.
+fn new_part(
     title: &str,
-    line: &NewLine,
+    part: &LinePart,
     label: &Look,
     field: &Look,
+    fields: &BTreeMap<String, Vec<u8>>,
     locale: &Locale,
     changed: Timedate,
 ) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    for part in &line.parts {
-        match part {
-            LinePart::Text(text) => {
-                let body = [&label.font[..], &encode_text(title, text)?].concat();
-                let text = long(title, TEXT, &body)?;
-                out.extend(match label.colors.is_empty() {
-                    true => text,
-                    false => enclosed(TEXT, &[&text, &label.colors]),
-                });
-            }
-            LinePart::Field(new) => {
-                let mut more = vec![0; 76];
-                if new.data_type == FieldType::Time {
-                    more.truncate(44);
-                    more.extend(TIME_FORMAT);
-                }
-                let more = long(title, FIELD_EXTENSION, &more)?;
-                let record = new_record(title, new, &field.font, locale, changed)?;
-                out.extend(enclosed(FIELD, &[&more, &record, &field.colors]));
+    let unknown = || refuse(title, "a line has an unknown part");
+    Ok(match part {
+        LinePart::Text(text) => {
+            let body = [&label.font[..], &encode_text(title, text)?].concat();
+            let text = long(title, TEXT, &body)?;
+            match label.colors.is_empty() {
+                true => text,
+                false => enclosed(TEXT, &[&text, &label.colors]),
             }
         }
-    }
-    Ok(out)
+        LinePart::Field(new) => {
+            let mut more = vec![0; EXTENSION];
+            if new.data_type == FieldType::Time {
+                more.truncate(EXTENSION - FORMAT);
+                more.extend(TIME_FORMAT);
+            }
+            let more = long(title, FIELD_EXTENSION, &more)?;
+            let record = new_record(title, new, &field.font, locale, changed)?;
+            enclosed(FIELD, &[&more, &record, &field.colors])
+        }
+        LinePart::Present(name) => fields.get(name).ok_or_else(unknown)?.clone(),
+        LinePart::Other(_) => return Err(unknown()),
+    })
+}
+
+/// The flags, the type and the separators of a field, as Notes sets them.
+fn field_head(data_type: FieldType, editing: FieldEditing) -> (u16, u16, u16) {
+    use FieldEditing::*;
+    use FieldType::*;
+    let is_rich = data_type == RichText;
+    let editing_flags = match editing {
+        Editable if is_rich => 0x02,
+        _ if is_rich => 0,
+        Editable => 0x0A,
+        Computed => 0x108,
+        ComputedForDisplay => 0x100,
+        ComputedWhenComposed => 0,
+    };
+    let (kind, flags) = match data_type {
+        Text => (0x500, 0),
+        Number => (0x300, 0),
+        Time => (0x400, 0),
+        Names => (0x500, 4),
+        Authors => (0x700, 4),
+        Readers => (0x500, 0x14),
+        RichText => (1, 0),
+    };
+    let separators = match data_type {
+        RichText => 0,
+        Number | Time | Authors => 0x3000,
+        _ if editing == Editable => 0x3000,
+        _ => 0,
+    };
+    (editing_flags | flags, kind, separators)
 }
 
 fn new_record(
@@ -888,34 +870,9 @@ fn new_record(
     locale: &Locale,
     changed: Timedate,
 ) -> Result<Vec<u8>> {
-    use FieldEditing::*;
-    use FieldType::*;
-    let is_rich = field.data_type == RichText;
-    let editing = match field.editing {
-        Editable if is_rich => 0x02,
-        _ if is_rich => 0,
-        Editable => 0x0A,
-        Computed => 0x108,
-        ComputedForDisplay => 0x100,
-        ComputedWhenComposed => 0,
-    };
-    let (kind, flags) = match field.data_type {
-        Text => (0x500, 0),
-        Number => (0x300, 0),
-        Time => (0x400, 0),
-        Names => (0x500, 4),
-        Authors => (0x700, 4),
-        Readers => (0x500, 0x14),
-        RichText => (1, 0),
-    };
-    let separators: u16 = match field.data_type {
-        RichText => 0,
-        Number | Time | Authors => 0x3000,
-        _ if field.editing == Editable => 0x3000,
-        _ => 0,
-    };
+    let (flags, kind, separators) = field_head(field.data_type, field.editing);
     let mut body = vec![0; FIELD_PARTS];
-    for (at, value) in [(0, 0x80 | editing | flags), (2, kind), (4, separators)] {
+    for (at, value) in [(0, 0x80 | flags), (2, kind), (4, separators)] {
         body[at..at + 2].copy_from_slice(&value.to_le_bytes());
     }
     body[14..18].copy_from_slice(font);
@@ -955,7 +912,9 @@ mod tests {
             description: String::new(),
             formulas: Vec::new(),
         };
-        new_record("", &new, &[1, 0, 0, 9], &Locale::us(), TIME).unwrap()
+        let record = new_record("", &new, &[1, 0, 0, 9], &Locale::us(), TIME).unwrap();
+        let more = long("", FIELD_EXTENSION, &[0; EXTENSION]).unwrap();
+        enclosed(FIELD, &[&more, &record])
     }
 
     /// A form with a title, a field in a table and two fields after it.
@@ -1105,72 +1064,307 @@ mod tests {
         assert_eq!(looks("y "), (2, 5, false));
     }
 
+    /// The text of the form after this change of its text.
+    fn changed(raw: &[u8], id: u32, from: &[(&str, &str)]) -> (Vec<u8>, String) {
+        let mut edited = source(raw, id).text(None);
+        for (from, to) in from {
+            assert_eq!(edited.matches(from).count(), 1, "{from}\n{edited}");
+            edited = edited.replace(from, to);
+        }
+        let new = change(raw, id, &edited).unwrap();
+        let text = source(&new, id).text(None);
+        // Nothing is left to change.
+        let rest = design_text_changes(&source(&new, id), None, &text);
+        assert!(rest.unwrap().is_empty());
+        (new, text)
+    }
+
+    /// The records of the body: their signatures and, for texts, the font and text.
+    fn records(raw: &[u8], id: u32) -> Vec<String> {
+        let db = Database::open(raw).unwrap();
+        let note = find_note(&db, id, "").unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let items = db.note_items(&note);
+        let body = items
+            .iter()
+            .find(|i| names.name(i.name_id) == Some("$Body"));
+        let walk = walk_cd(body.unwrap().data());
+        assert_eq!(walk.unread, 0);
+        let records = walk.records.iter().map(|r| match r.signature {
+            TEXT => format!("{}{}", r.body[0], decode_lmbcs(&r.body[4..])),
+            FIELD => format!("[{}]", field_name(r.body).unwrap()),
+            STYLE => format!("s{}", r.body[0]),
+            other => format!("{other:X}"),
+        });
+        records.collect()
+    }
+
+    #[test]
+    fn texts_are_changed() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let changes = [
+            ("Title\n", "A new title: [N]!\n"),
+            // Also in a table, where no lines can be added.
+            ("Cell [A]", "Cells: [A] (all)"),
+            ("B: [B] [C]", "B = [B][C]"),
+            (
+                "\nA: text, editable",
+                "\nN: number, editable\nA: text, editable",
+            ),
+        ];
+        let (new, text) = changed(&raw, id, &changes);
+        assert!(text.contains("\nA new title: [N]!\n[subform: S]\nCells: [A] (all)\nB = [B][C]\n"));
+        assert_eq!(listed(&new, id), ["B", "A", "N"]);
+        let expected = "81 FF82 s1 DD 3A new title:  D2 DE DD FFFE [N] D2 DE DD 3! D2 DE \
+                        81 s2 A3 FF7E 7F A4 81 s3 4Cells:  [A] 4 (all) A5 81 s2 5B =  [B] [C]";
+        let plain = |name: &str| format!("DD FFFE [{name}] DE");
+        let (_, small) = form(b"C", &[]);
+        assert_eq!(small, id);
+        let found = records(&new, id).join(" ");
+        let found = ["A", "B", "C"].iter().fold(found, |found, name| {
+            found.replace(&plain(name), &format!("[{name}]"))
+        });
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn lines_are_removed() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        // The definition of the style goes to the next paragraph.
+        let (new, text) = changed(&raw, id, &[("Title\n", "")]);
+        assert!(text.contains("---- text ----\n[subform: S]\n"));
+        assert!(records(&new, id).join(" ").starts_with("81 FF82 s2 A3"));
+        // A cell keeps a paragraph, and so does the place after a table.
+        let changes = [
+            ("Cell [A]\n", ""),
+            ("B: [B] [C]\n", ""),
+            ("A: text, editable\n", ""),
+            ("B: text, editable\n", ""),
+            ("C: text, computed for display\n", ""),
+        ];
+        let (new, text) = changed(&raw, id, &changes);
+        assert!(!text.contains("fields") && text.ends_with("\nTitle\n[subform: S]\n"));
+        let found = records(&new, id).join(" ");
+        assert!(found.ends_with("A4 81 s3 A5 81 s2"), "{found}");
+        assert!(listed(&new, id).is_empty());
+    }
+
+    #[test]
+    fn fields_are_changed_moved_and_removed() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let formulas = "\n---- field A, default value (formula) ----\n\"a\"\n\n\
+                        ---- field A, input validation (formula) ----\n@Success\n";
+        let end = "C: text, computed for display\n";
+        let (raw, text) = changed(&raw, id, &[(end, &format!("{end}{formulas}"))]);
+        assert!(text.ends_with(formulas));
+
+        // A new name, also in the headings or not. The formulas stay.
+        let names = [("[A]", "[New]"), ("\nA: text", "\nNew: text")];
+        let headings = [
+            ("field A, default", "field New, default"),
+            ("field A, input", "field New, input"),
+        ];
+        let expected = text
+            .replace("[A]", "[New]")
+            .replace("\nA: ", "\nNew: ")
+            .replace("field A,", "field New,");
+        let (new, found) = changed(&raw, id, &names);
+        assert_eq!(found, expected);
+        assert_eq!(listed(&new, id), ["B", "New"]);
+        assert_eq!(changed(&raw, id, &[names, headings].concat()).1, expected);
+        // With another formula at the same time.
+        let edited = expected.replace("\"a\"", "\"b\"");
+        let changes = design_text_changes(&source(&raw, id), None, &edited).unwrap();
+        assert_eq!(changes.codes, [(0, "\"b\"".to_owned())]);
+        assert_eq!(changes.form.renamed, [("A".to_owned(), "New".to_owned())]);
+        let notes = changes.form.notes();
+        assert!(notes.len() == 1 && notes[0].starts_with("the field A is now New;"));
+
+        // Another type and kind, a description, and a formula less.
+        let kind = "\nA: number, computed\n    description: how many\n";
+        let changes = [
+            ("\nA: text, editable\n", kind),
+            (
+                "\n---- field A, input validation (formula) ----\n@Success\n",
+                "",
+            ),
+        ];
+        let (new, found) = changed(&raw, id, &changes);
+        assert!(found.contains(kind) && !found.contains("validation"));
+        assert_eq!(listed(&new, id), ["B", "A"]);
+
+        // To another line, with a field that is removed and one that is added.
+        let changes = [
+            ("Title\n", "Title [A]\n"),
+            ("Cell [A]\n", "Cell\n"),
+            ("B: [B] [C]", "B: [X] [C]"),
+            ("\nB: text, editable\n", "\nX: names, editable\n"),
+        ];
+        let (new, found) = changed(&raw, id, &changes);
+        assert!(found.contains("\nTitle [A]\n[subform: S]\nCell\nB: [X] [C]\n"));
+        assert!(found.ends_with(formulas));
+        assert_eq!(listed(&new, id), ["X", "A"]);
+    }
+
+    #[test]
+    fn shared_fields_can_only_be_moved_and_removed() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let formula = "\n---- field B, default value (formula) ----\n1\n";
+        let raw = change(&raw, id, &format!("{FORM}{formula}")).unwrap();
+        let mut source = source(&raw, id);
+        source.fields[1].is_shared = true;
+        let text = source.text(None);
+        let line = "\nB: text, editable, shared\n";
+        assert!(text.contains(line) && text.ends_with(formula));
+        let changes = |edits: &[(&str, &str)]| {
+            let edited = edits.iter().fold(text.clone(), |text, (from, to)| {
+                assert_eq!(text.matches(from).count(), 1, "{from}");
+                text.replace(from, to)
+            });
+            design_text_changes(&source, None, &edited)
+        };
+        for edits in [
+            &[(formula, "\n---- field B, default value (formula) ----\n2\n")][..],
+            &[(formula, "")],
+            &[(line, "\nB: number, editable, shared\n")],
+            &[(line, "\nB: text, editable\n")],
+            &[(line, "\nX: text, editable, shared\n"), ("[B]", "[X]")],
+            &[(
+                "1\n",
+                "1\n\n---- field B, input validation (formula) ----\n1\n",
+            )],
+        ] {
+            let message = changes(edits).unwrap_err().to_string();
+            assert!(message.contains("B is a shared field"), "{message}");
+        }
+        let moved = changes(&[("B: [B] [C]", "B: [C]"), ("Title\n", "Title [B]\n")]);
+        assert_eq!(moved.unwrap().form.edited_lines.len(), 2);
+        let removed = changes(&[("B: [B] [C]", "B: [C]"), (line, "\n"), (formula, "")]);
+        let removed = removed.unwrap().form;
+        assert_eq!(removed.removed_fields, ["B"]);
+        assert!(removed.notes().is_empty() && !removed.removes_script(&source));
+        source.codes[0].language = CodeLanguage::LotusScript;
+        assert!(removed.removes_script(&source));
+    }
+
+    #[test]
+    fn breaks_stay_in_a_text() {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let body = [
+            short(PARAGRAPH, &[]),
+            short(STYLE, &[1, 0]),
+            long("", TEXT, b"\x01\0\0\x0a One\0Two  \0Three").unwrap(),
+        ];
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Body", 1, 0, body.concat()),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        let raw = image.finish().unwrap();
+        for (from, to, expected) in [
+            ("Two", "2", "1 One\n2  \nThree"),
+            ("One\n", "", "1Two  \nThree"),
+            ("Two\n", "", "1 One\nThree"),
+            ("Two\nThree", "3", "1 One\n3"),
+        ] {
+            let edited = source(&raw, id).text(None).replace("Two  \n", "Two\n");
+            let edited = edited.replace(from, to);
+            let new = change(&raw, id, &edited).unwrap();
+            let found = records(&new, id).join(" ").replace(['\0', '\r'], "\n");
+            assert_eq!(found, format!("81 s1 {expected}"));
+        }
+    }
+
     #[test]
     fn other_changes_are_refused() {
         let (raw, id) = form(b"C", &["A", "B", "C"]);
-        let error = |from: &str, to: &str| {
-            let edited = FORM.replace(from, to);
-            assert_ne!(edited, FORM);
+        let error = |changes: &[(&str, &str)]| {
+            let mut edited = FORM.to_owned();
+            for (from, to) in changes {
+                assert!(edited.contains(from), "{from}");
+                edited = edited.replace(from, to);
+            }
             change(&raw, id, &edited).unwrap_err().to_string()
         };
-        let fields = |line: &str| error("\nA: text", &format!("\n{line}\nA: text"));
+        let one = |from: &str, to: &str| error(&[(from, to)]);
+        let fields = |line: &str| one("\nA: text", &format!("\n{line}\nA: text"));
+        let placed = |line: &str| {
+            let list = format!("\n{line}\nA: text");
+            error(&[("Title\n", "Title [X]\n"), ("\nA: text", &list)])
+        };
         for (message, expected) in [
+            (one("title: Form", "title: X"), "only the text, fields"),
             (
-                error("title: Form", "title: X"),
-                "only formulas and scripts",
-            ),
-            (error("Title\n", "Other\n"), "the line 'Title' is missing"),
-            (
-                error("B: text, editable\n", ""),
-                "the line 'B: text, editable' is missing",
-            ),
-            (
-                error("---- fields ----\n", ""),
+                one("---- fields ----\n", ""),
                 "'---- fields ----' is missing",
             ),
             (
-                error("Title\n", "Title\n[X]\n"),
-                "[X]: brackets are for new fields",
+                one("Title\n", "Title\n[X]\n"),
+                "[X]: brackets are for fields",
             ),
+            (one("Title\n", "Title\n[B]\n"), "[B] is there twice"),
             (
-                error("Title\n", "Title\n[b]\n"),
-                "[b]: the form has this field already",
-            ),
-            (
-                error("Title\n", "Title\n| x\n"),
+                one("Title\n", "Title\n| x\n"),
                 "tables cannot get new cells",
+            ),
+            (
+                one("[subform: S]\n", ""),
+                "'[subform: S]' cannot be removed",
+            ),
+            (
+                one("[subform: S]", "[subform: T]"),
+                "'[subform: S]' cannot be removed",
+            ),
+            (one("Cell [A]", "Cell"), "the field A has no place"),
+            (
+                one("B: text, editable\n", ""),
+                "[B]: the section 'fields' has no line",
             ),
             (fields("X: text, editable"), "the field X has no place"),
             (fields("a: text, editable"), "the field a is there twice"),
+            (placed("X: color, editable"), "a field can get the types"),
+            (placed("X: text"), "after the type and a comma"),
             (
-                fields("X: color, editable"),
-                "a new field can have the types",
-            ),
-            (fields("X: text"), "after the type and a comma"),
-            (
-                fields("X: rich text, computed for display"),
+                placed("X: rich text, computed for display"),
                 "rich text can only be",
             ),
-            (fields("X: text, computed"), "needs a formula"),
+            (placed("X: text, computed"), "needs a formula"),
             (
-                fields("1X: text, editable"),
+                error(&[
+                    ("Title\n", "Title [1X]\n"),
+                    ("\nA: text", "\n1X: text, editable\nA: text"),
+                ]),
                 "cannot be the name of a field",
             ),
             (fields("X"), "'X' is no field"),
-            (fields("    choice: a"), "'choice: a' cannot be added"),
+            (fields("    choice: a"), "'choice: a' belongs to no field"),
             (
-                error(
+                one("\nA: text, editable\n", "\nA: text, computed\n"),
+                "the field A is computed and needs a formula",
+            ),
+            (
+                one("\nA: text, editable\n", "\nA: choices, editable\n"),
+                "a field can get the types",
+            ),
+            (
+                one("\nA: text, editable\n", "\nA: text, editable\n    x: y\n"),
+                "'x: y' cannot be added",
+            ),
+            (
+                one(
                     "\nA: text, editable\n",
-                    "\nA: text, editable\n    description: x\n",
+                    "\nA: text, editable\n    choice: y\n",
                 ),
-                "'description: x' cannot be added",
+                "only the choices of a list can be changed",
             ),
         ] {
             assert!(message.contains(expected), "{message}\n{expected}");
         }
         for (heading, code, expected) in [
             ("X, default value", "1", "has no line for this field"),
-            ("A, default value", "", "the formula is missing"),
+            ("A, default value", "", "the code is missing"),
             (
                 "A, default value",
                 "1 +",
@@ -1197,8 +1391,9 @@ mod tests {
         let note = find_note(&db, id, "").unwrap();
         let bodies = db.note_items(&note);
         let body = Body::read("", &[(3, bodies[3].data())]).unwrap();
-        let edits = body.new_lines(&db_source, &changes.form.lines, &Locale::us(), TIME);
-        let message = edits.err().unwrap().to_string();
+        let mut plan = Plan::new("", &body);
+        let edits = body.change_lines(&mut plan, &db_source, &changes.form, &Locale::us(), TIME);
+        let message = edits.unwrap_err().to_string();
         assert!(message.contains("after the line 'Cell [A]'"), "{message}");
     }
 }

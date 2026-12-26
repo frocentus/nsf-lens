@@ -1084,6 +1084,20 @@ impl Record {
         Ok(())
     }
 
+    /// The number of the first item with this name.
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        let names = self.names.as_ref()?;
+        let mut items = self.items.iter();
+        items.position(|i| names.name(i.name) == Some(name))
+    }
+
+    /// Bring the last item to a place.
+    pub(crate) fn move_last_to(&mut self, at: Option<usize>) {
+        if let Some(at) = at.filter(|at| *at < self.items.len()) {
+            self.items[at..].rotate_right(1);
+        }
+    }
+
     /// Append a field. `same_type` tells if its name implies the type.
     pub(crate) fn add_value(
         &mut self,
