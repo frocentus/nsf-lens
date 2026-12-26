@@ -49,6 +49,49 @@ pub struct CdRecord<'a> {
     pub body: &'a [u8],
 }
 
+/// Records that begin and end something that can have several paragraphs:
+/// tables, nested tables, hotspots and sections, links and subforms, HTML, an
+/// unknown one, and layout regions.
+const CONTAINERS: [(u16, u16); 8] = [
+    (0xA3, 0xA5),
+    (0xCF, 0xD1),
+    (0xFFA9, 0xAA),
+    (0xFFAD, 0xAE),
+    (0xFF7E, 0x7F),
+    (0xFFCC, 0xFFCD),
+    (0xFFE6, 0xFFE7),
+    (0xB7, 0xB9),
+];
+
+/// Tells whether a record of rich text is in a table, section or hotspot.
+#[derive(Debug, Clone, Default)]
+pub struct CdNesting {
+    open: [u32; CONTAINERS.len()],
+    has_problem: bool,
+}
+
+impl CdNesting {
+    /// Goes on to the next record.
+    pub fn read(&mut self, record: &CdRecord<'_>) {
+        for (open, (begin, end)) in self.open.iter_mut().zip(CONTAINERS) {
+            if record.signature == begin {
+                *open += 1;
+            } else if record.signature == end {
+                match open.checked_sub(1) {
+                    Some(left) => *open = left,
+                    None => self.has_problem = true,
+                }
+            }
+        }
+    }
+
+    /// Whether the place after the last record is in none of them. This is never
+    /// said if something ended that had not begun.
+    pub fn is_outside(&self) -> bool {
+        !self.has_problem && self.open.iter().all(|open| *open == 0)
+    }
+}
+
 /// The records of one item.
 #[derive(Debug, Clone, Default)]
 pub struct CdWalk<'a> {

@@ -424,7 +424,8 @@ Without `--write`, the server only reads. With it, there are four more tools:
 - A change is written to a new file first, which then replaces the working copy. Close the copy in Notes before; otherwise
   the change can fail.
 - For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
-  formulas and scripts can be changed. Formulas are compiled, and a mistake is reported without a change.
+  formulas and scripts can be changed, and the columns of views; forms can get more lines and fields. Formulas are compiled, and a
+  mistake is reported without a change.
 - LotusScript has to be compiled by Notes, and agents have to be signed, before they run:
   [`sign_design`](#sign-design-elements) does both. XPages, custom controls and Java files keep their old compiled classes until
   Designer builds the project.
@@ -552,7 +553,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
 - In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
-  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited.
+  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. Forms can get more [lines and fields](#new-lines-and-fields-in-forms).
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
@@ -618,8 +619,8 @@ The text file of a form has a section for each formula and script. The lines bel
 window.close();
 ```
 
-- The headings and all other lines, such as the text and the list of fields, have to stay as they are. A section cannot be
-  added or removed.
+- The headings and all other lines have to stay as they are, and no section can be removed. What can be added is described
+  [below](#new-lines-and-fields-in-forms).
 - LotusScript has to be [compiled by Notes](#compile-lotusscript) before it runs. All LotusScript of the element loses its
   compiled code, except for shared actions, where only that of the changed action does.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
@@ -628,6 +629,38 @@ window.close();
 - Simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
 - A button can have a signature of its own. It is removed if its formula changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula.
+
+#### New lines and fields in forms
+
+New lines can be inserted into the text of a form or subform, with text and with new fields in brackets. Each new field also
+needs a line in the section `fields`. New sections give fields their formulas:
+
+```text
+---- text ----
+Subject: [Subject]
+Due: [Due] Days: [Days]
+
+---- fields ----
+Subject: text, editable
+Due: date/time, editable
+Days: number, computed
+    description: Days until then
+
+---- field Days, default value (formula) ----
+(Due - @Today) / 86400
+```
+
+- The types are `text`, `number`, `date/time`, `names`, `authors`, `readers` and `rich text`. After the type comes `editable`,
+  `computed`, `computed for display` or `computed when composed`; rich text can only be editable or computed.
+- The formulas are `default value`, `input translation` and `input validation`. A computed field needs the first one, which is its
+  value. Fields that are in the form already can get formulas that they do not have, but not for `choices`.
+- A new line looks like the one before it: it has the same style, font and color. If a formula hides the paragraphs of this
+  style, it hides the new line too.
+- Dates are shown without the time, in the format of the user. All other properties are changed in Designer.
+- A line can only be added between paragraphs, but not within a table, a section or a hotspot. `The place is in a table …` is reported then.
+- Text and fields that are there cannot be changed, moved or removed. Pages can get lines with text, but no fields.
+- An empty line is not written.
+- Whether a subform has a field with the same name is only checked with the list of fields that Designer stores in the form.
 
 #### Formulas and columns of views
 

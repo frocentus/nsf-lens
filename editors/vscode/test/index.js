@@ -129,6 +129,22 @@ async function testWriting(files) {
   assert.strictEqual(document.isDirty, false);
   assert.strictEqual(await read(view), document.getText());
 
+  // A new field in a form without tables.
+  for (const file of files.filter((f) => /^forms\/.*\.txt$/.test(f)).slice(0, 5)) {
+    const uri = vscode.Uri.joinPath(root, file);
+    const form = await vscode.workspace.openTextDocument(uri);
+    const fields = form.getText().indexOf('\n---- fields ----\n');
+    if (fields < 0 || form.getText().includes('| ')) {
+      continue;
+    }
+    const lines = new vscode.WorkspaceEdit();
+    lines.insert(uri, form.positionAt(fields), 'New: [ZzNew]\n');
+    lines.insert(uri, form.positionAt(fields + 18), 'ZzNew: text, editable\n');
+    assert.ok(await vscode.workspace.applyEdit(lines));
+    assert.ok(await form.save(), file);
+    assert.match(await read(uri), /\nNew: \[ZzNew\]\n[^]*\nZzNew: text, editable\n/);
+  }
+
   // A mistake is not saved.
   const good = fs.readFileSync(copy);
   const wrong = document.getText().replace('"Written"', '');

@@ -1,6 +1,6 @@
 //! Forms, views, agents and other design elements as readable source.
 
-use crate::cd::{image_ext, walk_cd, CdRecord};
+use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
 use crate::formula::Formula;
 use crate::frames::{
@@ -144,6 +144,17 @@ impl CodeLocation {
     }
 }
 
+/// A place where paragraphs can be added to a form or page: before a paragraph or
+/// at the end, and in no table, section or hotspot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextPlace {
+    /// How many lines of [`DesignSource::text`] come before it.
+    pub lines: usize,
+    /// The number of the item in [`Database::note_items`].
+    pub item: usize,
+    pub start: usize,
+}
+
 /// A field of a form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesignField {
@@ -180,6 +191,8 @@ pub struct DesignSource {
     pub fields: Vec<DesignField>,
     /// The text of a form or page, with fields as `[name]`.
     pub text: String,
+    /// Where paragraphs can be added to it.
+    pub places: Vec<TextPlace>,
     pub agent: Option<AgentSettings>,
     /// The arrangement of a frameset.
     pub frames: Option<FrameSet>,
@@ -227,6 +240,7 @@ impl Database {
             codes: Vec::new(),
             fields: Vec::new(),
             text: String::new(),
+            places: Vec::new(),
             agent: None,
             frames: None,
             entries: Vec::new(),
@@ -275,7 +289,21 @@ impl Database {
                 reader.out.problems.push(problem.into());
             }
         }
-        reader.out.text = std::mem::take(&mut reader.text).trim().to_owned();
+        let text = std::mem::take(&mut reader.text);
+        let leading = text.len() - text.trim_start().len();
+        for (len, record, is_after) in std::mem::take(&mut reader.places) {
+            let mut found = items.0.iter().enumerate().filter_map(|(item, i)| {
+                let start = record.start.checked_sub(i.2.data().as_ptr() as usize)?;
+                (start < i.2.data().len()).then_some((item, start))
+            });
+            let place = found.next().map(|(item, start)| TextPlace {
+                lines: text.get(leading..len).unwrap_or_default().lines().count(),
+                item,
+                start: start + if is_after { record.len } else { 0 },
+            });
+            reader.out.places.extend(place);
+        }
+        reader.out.text = text.trim().to_owned();
         // The older item has the same actions without what is new.
         match items.has("$V5ACTIONS") {
             true => reader.read(&items, "$V5ACTIONS"),
@@ -787,6 +815,9 @@ struct Contents<'a, 'd> {
     event: Option<Event>,
     /// The records of a frameset.
     frames: Vec<FrameRecord<'d>>,
+    /// Places for new paragraphs: the length of the text before them, a record,
+    /// and whether they are after it.
+    places: Vec<(usize, CodeLocation, bool)>,
 }
 
 struct Event {
@@ -806,6 +837,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             pending: Vec::new(),
             event: None,
             frames: Vec::new(),
+            places: Vec::new(),
         }
     }
 
@@ -814,6 +846,8 @@ impl<'a, 'd> Contents<'a, 'd> {
             "$BackgroundR5" => "background".to_owned(),
             _ => String::new(),
         };
+        let mut nesting = CdNesting::default();
+        let mut last = None;
         for (_, _, item) in items.named(name).filter(|i| i.1 == FieldKind::RichText) {
             let walk = walk_cd(item.data());
             if walk.unread > 0 {
@@ -821,8 +855,20 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.out.problems.push(problem);
             }
             for record in &walk.records {
+                nesting.read(record);
+                let is_paragraph = name == "$Body" && record.signature == PARAGRAPH;
+                if is_paragraph && nesting.is_outside() {
+                    self.new_line();
+                    let place = CodeLocation::in_memory(record.bytes);
+                    self.places.push((self.text.len(), place, false));
+                }
                 self.record(record);
+                last = Some(CodeLocation::in_memory(record.bytes));
             }
+        }
+        if name == "$Body" && nesting.is_outside() {
+            let end = last.map(|last| (self.text.len(), last, true));
+            self.places.extend(end);
         }
         self.end_event();
         while !self.hotspots.is_empty() {
@@ -1288,6 +1334,7 @@ mod tests {
             codes: Vec::new(),
             fields: Vec::new(),
             text: String::new(),
+            places: Vec::new(),
             agent: None,
             frames: None,
             entries: Vec::new(),

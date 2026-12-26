@@ -6,6 +6,7 @@ use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Result,
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
+use crate::form_lines::change_forms;
 use crate::new_design::NewKind;
 use crate::scripts::replace_code;
 use crate::view_formulas::{replace_view_formulas, views_with_shared_column};
@@ -29,7 +30,7 @@ const BUILD: &str = "the compiled classes are still the old ones: build the proj
 /// first, then the text or the only script.
 ///
 /// Texts of forms, views and similar elements can have other formulas and
-/// scripts, but nothing else can be different. XPages, custom controls and Java
+/// scripts. Views can also have other columns, and forms more lines and fields. XPages, custom controls and Java
 /// files keep their compiled classes.
 ///
 /// Returns an error if the file cannot be written. Only ODS 55 can be written.
@@ -140,7 +141,8 @@ fn replace_text(
         View | Folder | SharedColumn => db.view_design(&note)?,
         _ => None,
     };
-    let (formulas, codes) = design_text_changes(source, view.as_ref(), text)?;
+    let changes = design_text_changes(source, view.as_ref(), text)?;
+    let (formulas, codes) = (changes.view, changes.codes);
     let mut notes = Vec::new();
     let mut bytes = None;
     if !formulas.is_empty() {
@@ -167,6 +169,14 @@ fn replace_text(
                 replace_design_codes(&db, &[(note_id, codes)], locale, changed)?
             }
             None => replace_design_codes(db, &[(note_id, codes)], locale, changed)?,
+        };
+        bytes = Some(new);
+    }
+    if !changes.form.is_empty() {
+        let form = [(note_id, changes.form)];
+        let new = match &bytes {
+            Some(bytes) => change_forms(&Database::open(bytes)?, &form, locale, changed)?,
+            None => change_forms(db, &form, locale, changed)?,
         };
         bytes = Some(new);
     }

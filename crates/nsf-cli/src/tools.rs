@@ -97,7 +97,10 @@ const WRITING_TOOLS: [Tool; 4] = [
                       the whole text back. In the texts of forms, views and similar elements, \
                       only the formulas and scripts below their headings can be changed. In \
                       views, columns can also be changed, added, removed and moved, with their \
-                      lines; a new one can come without a name. With `create`, a new style \
+                      lines; a new one can come without a name. Forms can get new lines in the \
+                      section text, with new fields such as [Total] that also have a line \
+                      such as `Total: number, computed` in the section fields, and new \
+                      sections such as `---- field Total, default value (formula) ----`. With `create`, a new style \
                       sheet, image, theme, file, view, folder, agent or script library is \
                       created instead. Formulas are compiled, so mistakes are reported.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],

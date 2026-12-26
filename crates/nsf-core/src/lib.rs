@@ -60,8 +60,8 @@ pub use calculated_view::{
     ViewContents,
 };
 pub use cd::{
-    parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdRecord, CdWalk, Link,
-    LinkTarget, RichText,
+    parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdNesting, CdRecord,
+    CdWalk, Link, LinkTarget, RichText,
 };
 pub use colors::{color_by_number, nearest_color};
 pub use cx::{
@@ -72,7 +72,9 @@ pub use database::{
     ContainerStatus, Database, Enumeration, Inspection, ResolvedNote, WithheldEntry,
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
-pub use design::{AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource};
+pub use design::{
+    AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource, TextPlace,
+};
 pub use eml::Mail;
 pub use error::{Error, Result};
 pub use formula::{

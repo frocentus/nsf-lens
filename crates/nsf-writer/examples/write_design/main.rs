@@ -2,7 +2,8 @@
 //! themes, other files, XPages, custom controls and Java files from a folder that
 //! `nsf-lens design` has written. In the text files of forms, pages, views and
 //! similar elements, the formulas and scripts can be edited, for views
-//! also those of the selection and the columns. Script libraries and agents can
+//! also those of the selection and the columns. Views can get other columns, forms new
+//! lines and fields. Script libraries and agents can
 //! be edited as well. LotusScript has to be compiled by Notes afterwards, which
 //! `sign_design` does with `compile=new`.
 //!
@@ -33,9 +34,9 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    create_design, delete_design, design_text_changes, record_author, replace_code,
+    change_forms, create_design, delete_design, design_text_changes, record_author, replace_code,
     replace_compiled_source, replace_design_codes, replace_design_files, replace_view_formulas,
-    views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, ViewFormulas,
+    views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -111,10 +112,8 @@ struct Change {
     source: DesignSource,
     /// Empty for those that are a text.
     files: Vec<Vec<u8>>,
-    /// Of the selection and the columns of a view.
-    formulas: ViewFormulas,
-    /// The numbers of the other formulas and scripts with their new text.
-    codes: Vec<(usize, String)>,
+    /// For a text.
+    changes: TextChanges,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -276,8 +275,7 @@ fn write(
                     id,
                     source,
                     files,
-                    formulas: ViewFormulas::default(),
-                    codes: Vec::new(),
+                    changes: TextChanges::default(),
                 });
             }
         }
@@ -318,22 +316,30 @@ fn write(
             println!("LotusScript has to be compiled, for instance by sign_design compile=new");
         }
     }
-    if texts.iter().any(|c| !c.formulas.is_empty()) {
-        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.formulas.clone()))).collect();
+    if texts.iter().any(|c| !c.changes.view.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.view.clone()))).collect();
         let before = Database::open(&image)?;
         image = replace_view_formulas(&before, &new, &Locale::us(), now()?)?;
         report_names(&before, &Database::open(&image)?, &texts)?;
     }
     let is_script = |c: &Change| {
-        let mut codes = c.codes.iter().filter_map(|n| c.source.codes.get(n.0));
+        let mut codes = c
+            .changes
+            .codes
+            .iter()
+            .filter_map(|n| c.source.codes.get(n.0));
         codes.any(|c| c.language == CodeLanguage::LotusScript)
     };
     if texts.iter().any(is_script) {
         println!("LotusScript has to be compiled, for instance by sign_design compile=new");
     }
-    if texts.iter().any(|c| !c.codes.is_empty()) {
-        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.codes.clone()))).collect();
+    if texts.iter().any(|c| !c.changes.codes.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.codes.clone()))).collect();
         image = replace_design_codes(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+    }
+    if texts.iter().any(|c| !c.changes.form.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.form.clone()))).collect();
+        image = change_forms(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
     if let Some(user) = &options.user {
         let all = sources.iter().chain(&simple).chain(&codes).chain(&texts);
@@ -408,7 +414,7 @@ fn report_names(
         Ok(source.map(|s| s.title))
     };
     let mut changed: Vec<(u32, String)> = Vec::new();
-    for view in views.iter().filter(|v| !v.formulas.is_empty()) {
+    for view in views.iter().filter(|v| !v.changes.view.is_empty()) {
         changed.push((view.id, view.source.title.clone()));
         // The views that use a shared column are changed as well.
         for (id, column) in views_with_shared_column(before, view.id)? {
@@ -428,7 +434,7 @@ fn report_names(
     for (id, title) in changed {
         let (old, new) = (columns(before, id)?, columns(after, id)?);
         let view = views.iter().find(|v| v.id == id);
-        let order = view.and_then(|v| v.formulas.order.clone());
+        let order = view.and_then(|v| v.changes.view.order.clone());
         let order = order.unwrap_or_else(|| (0..old.len()).map(ColumnPlace::Present).collect());
         for (i, (place, new)) in order.iter().zip(&new).enumerate() {
             match place {
@@ -636,10 +642,10 @@ fn edited(
             return fail("is not in UTF-8");
         };
         let new = new.trim_start_matches('\u{FEFF}');
-        let (formulas, codes) = design_text_changes(&source, design.as_ref(), new)
+        let changes = design_text_changes(&source, design.as_ref(), new)
             .map_err(|e| format!("{file}: {e}"))?;
-        if formulas.is_empty() && codes.is_empty() {
-            println!("has no other formulas or scripts: {file}");
+        if changes.is_empty() {
+            println!("has no changes that can be written: {file}");
             return Ok(None);
         }
         let id = note.rrv_identifier;
@@ -648,8 +654,7 @@ fn edited(
             id,
             source,
             files: Vec::new(),
-            formulas,
-            codes,
+            changes,
         }));
     }
     let mut files = Vec::new();
@@ -699,8 +704,7 @@ fn edited(
         id,
         source,
         files,
-        formulas: ViewFormulas::default(),
-        codes: Vec::new(),
+        changes: TextChanges::default(),
     }))
 }
 

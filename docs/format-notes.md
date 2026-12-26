@@ -477,6 +477,13 @@ browsers.
 | 26, 28, 30 | `u16` lengths of name, description and choices |
 | 32 | these six in this order; the choices are a text list, or `u16` 0 and a formula |
 
+A new field with text or numbers has 76 zeros in `FE FF`. In front of these records is `DD 06` and after them `DE 06`, both with
+`00 00 8A FF`; for a text with other colors it is the same with `00 00 85 FF`, and the colors are records `D2 08` after the
+text. Each paragraph begins with `81 02`, the definition of its style if it is the first with it, and `83 04` with the number of the style.
+
+`$Fields` lists the names of the fields. Designer leaves out those for display and writes the last one of the form first; the
+import from DXL writes all, in the order of the form. Names of fields that no document has are not in the table of field names.
+
 A computed field that is not stored is one for display. One without the flag for "computed" that cannot be edited is
 computed when the document is composed. In front of a field, `FE FF` has more about it: the `u16` at 74, 41 and 72 are the lengths of
 formulas for the label of a group, the online name and "input enabled", which are at the end in this order. `B0 FF`
@@ -829,7 +836,8 @@ missing.
   descendants of the selected documents are added.
 
 **Partial hierarchy.** With `0x0020` in the second flags word of `$ViewFormat` (+8; `showhierarchies` in DXL), a view with a
-hierarchy also shows responses whose parent is not in the database. In a view without hierarchy, the flag changes nothing.
+hierarchy also shows responses whose parent is not in the database. With this flag, Notes does not show the rows of categories, also in
+a view without hierarchy, and there no totals either. They are in the index, and `nsf-lens view` shows them.
 
 - The parent has a row of its own with the note ID of its deletion stub, or of the empty note that Notes creates for a parent
   that never was there. It is a main document with an empty text in each column. Notes counts these rows, but does not show

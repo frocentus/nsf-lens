@@ -18,6 +18,7 @@ pub mod design;
 pub mod edit;
 mod element;
 pub mod files;
+mod form_lines;
 pub mod icon;
 mod import;
 mod index;
@@ -42,7 +43,7 @@ mod view_index;
 pub use acl::set_access_control_list;
 pub use attach::{attach_file, remove_file, NewFile};
 pub use author::record_author;
-pub use codes::{design_text_changes, replace_design_codes};
+pub use codes::{design_text_changes, replace_design_codes, TextChanges};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{
@@ -52,6 +53,9 @@ pub use design::{
 pub use edit::{add_field, set_field, FieldValue};
 pub use element::{replace_element_file, ReplacedFile};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
+pub use form_lines::{
+    change_forms, FieldEditing, FieldFormula, FieldType, FormChanges, LinePart, NewField, NewLine,
+};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,

@@ -10,6 +10,7 @@ use nsf_core::{
 
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
+use crate::form_lines::{compare, take_new_formulas, FormChanges};
 use crate::lotusscript::designer_source;
 use crate::outline::replace_formula;
 use crate::record::Record;
@@ -59,23 +60,41 @@ const OLD_ACTIONS: &str = "$ACTIONS";
 /// The entries of an outline.
 const ENTRIES: &str = "$SiteMapList";
 
+/// What is different in the edited text of a design element.
+#[derive(Debug, Clone, Default)]
+pub struct TextChanges {
+    /// The formulas and columns of a view.
+    pub view: ViewFormulas,
+    /// The numbers of the codes in [`DesignSource::codes`] with their new text.
+    pub codes: Vec<(usize, String)>,
+    /// What was added to a form.
+    pub form: FormChanges,
+}
+
+impl TextChanges {
+    pub fn is_empty(&self) -> bool {
+        self.view.is_empty() && self.codes.is_empty() && self.form.is_empty()
+    }
+}
+
 /// Compares the text of a design element, as [`DesignSource::text`] returns it,
-/// with an edited one. Returns the numbers of the codes that were edited, with
-/// their new text, and the edited formulas of the columns of a view.
+/// with an edited one.
 ///
 /// Returns an error if something else was edited.
 pub fn design_text_changes(
     source: &DesignSource,
     view: Option<&ViewDesign>,
     edited: &str,
-) -> Result<(ViewFormulas, Vec<(usize, String)>)> {
-    let fail = |detail: String| Err(refuse(&source.title, detail));
+) -> Result<TextChanges> {
+    let error = |detail: String| refuse(&source.title, detail);
+    let fail = |detail: String| Err(error(detail));
     let without_codes = DesignSource {
         codes: Vec::new(),
         ..source.clone()
     };
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
+    let (edited, formulas) = take_new_formulas(source, &edited).map_err(error)?;
     let mut rest = &edited[..];
     let mut parts = Vec::new();
     for code in &source.codes {
@@ -93,13 +112,12 @@ pub fn design_text_changes(
     }
     parts.push(rest);
 
-    let mut columns = ViewFormulas::default();
+    let mut out = TextChanges::default();
     if view.is_some() {
-        columns = ViewFormulas::from_text(&head, parts[0])?;
-    } else if !same_text(&head, parts[0]) {
-        return fail("only formulas and scripts can be changed, in their sections".into());
+        out.view = ViewFormulas::from_text(&head, parts[0])?;
+    } else {
+        out.form = compare(source, &head, parts[0], formulas).map_err(error)?;
     }
-    let mut changes = Vec::new();
     for (i, (code, text)) in source.codes.iter().zip(&parts[1..]).enumerate() {
         if same_text(&code.source, text) {
             continue;
@@ -108,13 +126,13 @@ pub fn design_text_changes(
             let heading = code.heading();
             return fail(format!("{heading}: the code is missing"));
         }
-        changes.push((i, text.trim_end().to_owned()));
+        out.codes.push((i, text.trim_end().to_owned()));
     }
-    Ok((columns, changes))
+    Ok(out)
 }
 
 /// Some editors remove white space at the end of lines.
-fn same_text(a: &str, b: &str) -> bool {
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
     let lines = |text: &str| -> Vec<String> {
         let lines = text.trim_end().lines();
         lines.map(|l| l.trim_end().to_owned()).collect()
@@ -224,7 +242,7 @@ fn compiled_scripts(
 }
 
 /// A piece of new data for a place in an item.
-struct Change<'a> {
+pub(crate) struct Change<'a> {
     code: &'a DesignCode,
     start: usize,
     len: usize,
@@ -382,7 +400,7 @@ fn same_place(data: &[u8], old: &[u8], start: usize, len: usize) -> Option<usize
 }
 
 /// The records of an item with new code, for one or more items.
-fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Result<Vec<Vec<u8>>> {
+pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Result<Vec<Vec<u8>>> {
     let walk = walk_cd(data);
     if walk.unread > 0 {
         return Err(refuse(title, "has contents that are not readable"));
@@ -839,11 +857,14 @@ mod tests {
         let source = source(&raw, id);
         let text = source.text(None);
         let changes = |text: &str| design_text_changes(&source, None, text);
-        assert_eq!(changes(&text).unwrap().1, []);
+        assert!(changes(&text).unwrap().is_empty());
         let edited = text.replace("\"Title\"", "\"Title\" + \n \"b\"  \n");
         let expected = vec![(0, "\"Title\" + \n \"b\"".to_owned())];
-        assert_eq!(changes(&edited).unwrap().1, expected);
-        assert_eq!(changes(&edited.replace('\n', "\r\n")).unwrap().1, expected);
+        assert_eq!(changes(&edited).unwrap().codes, expected);
+        assert_eq!(
+            changes(&edited.replace('\n', "\r\n")).unwrap().codes,
+            expected
+        );
         for (from, to) in [
             ("title: Form", "title: Other"),
             ("\"Title\"", ""),

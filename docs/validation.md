@@ -409,6 +409,20 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   properties, and `nfixup` reports nothing new. Four views were refused, one because of its sorting, the others because their
   stored formulas do not fit the columns.
 
+### New lines and fields in forms
+
+- Notes imported a form from DXL in 30 variants, each with one more line and other fields. In 23 of them, the form that the writer
+  made from the first variant had the same bytes. The others have formats of numbers and dates, a list of choices or several values,
+  which the writer does not write.
+- 1,312 of 1,336 forms, subforms and pages in 26 templates got 4,391 lines, most with a field of one of six types, and a formula.
+  The text read from them was the expected one, all old records were still there, in the same order, and no new line was in a table.
+  The others were refused, as everything in them is enclosed, in mails for example by records `E6 FF` and `E7 FF`, whose purpose is
+  not known. In these forms, 80 % of the paragraphs are in tables, where no line can be added.
+- The DXL export of Notes had all 3,992 lines in 25 of these templates. In the other one, it cannot export 6 elements in the
+  original either.
+- Notes calculated a document with a form that got five formulas for two new and two present fields: default values, translation and
+  validation had the right results. `nfixup` reported nothing.
+
 ### New views and folders
 
 - 33 views and folders that Notes imported from DXL were created again from their text. All items have the same bytes, except
@@ -561,6 +575,7 @@ The client checks more than the programming interface. A person looked at these 
 | a view and a folder with formulas and columns changed in text files: titles, widths, categories, sorting, alignment, totals | rows, categories, totals and the sorting by a click are correct, the folder keeps its documents; Designer opens and saves them |
 | script libraries, agents and a form with LotusScript and formulas changed in text files, compiled and signed by `sign_design` | all changes work without a security alert; Designer shows the single procedures and saves them |
 | new images, style sheet, theme, files, script libraries and agents made from files, and three of them deleted again | the picture is shown and the agents run; Designer opens all of them, and the deleted ones are missing |
+| an outline with two formulas changed in its text file, in a frameset | the hidden entry is gone, the other one shows the new message; Designer opens the outline |
 | a new view and a new folder made from text files | rows, totals and sorting are correct; a document can be put into the folder, and removed with the menu of the actions |
 | documents changed by a formula | the view and the properties show the new values; the documents can be edited and saved |
 
@@ -610,6 +625,8 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
   the formulas as expected. It returned the new agent after the copy was signed.
 - In Visual Studio Code, a formula of a view was edited and saved, a wrong one was refused, and an agent was created and
   deleted. The original had the same bytes afterwards.
+- A person asked an AI program about documents and the outline of a database through the server, and opened a database as a folder in Visual
+  Studio Code, where files, colors and search worked.
 - Its messages were compared with the specification of the protocol, also those of older versions. It was not tried with all
   programs that support the protocol.
 

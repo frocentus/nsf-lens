@@ -21,6 +21,8 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 
 - In the texts of forms, views and similar elements, only the formulas and scripts can be changed. If a formula has a
   mistake, the file is not saved, and the message names the place.
+- Forms can get new lines with text and fields, such as `Due: [Due]` in the text and `Due: date/time, editable` in the list of
+  fields. A section `---- field Due, default value (formula) ----` gives a field a formula.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views and folders (`.txt`),
