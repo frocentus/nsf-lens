@@ -19,7 +19,7 @@ use crate::record::Record;
 mod compare;
 mod plan;
 
-pub(crate) use compare::{compare, take_new_sections};
+pub(crate) use compare::{can_be_new, compare, take_new_sections};
 use plan::Plan;
 
 /// What is changed in a form, as [`design_text_changes`](crate::design_text_changes)
@@ -893,7 +893,7 @@ fn new_record(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::design::insert_own_note;
     use crate::{create_database, design_text_changes};
@@ -918,7 +918,7 @@ mod tests {
     }
 
     /// A form with a title, a field in a table and two fields after it.
-    fn form(kind: &[u8], list: &[&str]) -> (Vec<u8>, u32) {
+    pub(crate) fn form(kind: &[u8], list: &[&str]) -> (Vec<u8>, u32) {
         let raw = create_database("Test", TIME).unwrap();
         let db = Database::open(&raw).unwrap();
         let mut image = Image::new(&db, Some(TIME)).unwrap();
@@ -988,7 +988,7 @@ mod tests {
         change_forms(&db, &[(id, changes.form)], &Locale::us(), TIME)
     }
 
-    const FORM: &str = "title: Form\n\n---- text ----\nTitle\n[subform: S]\nCell [A]\n\
+    pub(crate) const FORM: &str = "title: Form\n\n---- text ----\nTitle\n[subform: S]\nCell [A]\n\
         B: [B] [C]\n\n---- fields ----\nA: text, editable\nB: text, editable\nC: text, computed for display\n";
 
     #[test]

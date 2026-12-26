@@ -69,6 +69,12 @@ pub(crate) fn take_new_sections(
     Ok((rest, found))
 }
 
+/// Whether a form can get a section with this heading.
+pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
+    matches!(source.kind, DesignKind::Form | DesignKind::Subform)
+        && new_section(source, heading).is_some()
+}
+
 fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
     let place = heading.strip_prefix("field ")?;
     let languages = [

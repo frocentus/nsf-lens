@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { Design } = require('./design');
+const problems = require('./problems');
 const suggestions = require('./suggestions');
 
 const SCHEME = 'nsf';
@@ -75,6 +76,13 @@ class DesignFiles {
       return { fields: [] };
     }
     return (await this.design(split(uri).database, uri)).design.names();
+  }
+
+  /** The mistakes in the text of a file of a working copy. */
+  async check(uri, text) {
+    const { database, inside } = split(uri);
+    const { design } = await this.design(database, uri);
+    return design.canWrite ? design.check(inside, text) : [];
   }
 
   /** The editor shows such errors to the user. */
@@ -333,6 +341,7 @@ function activate(context) {
     files,
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
+    ...problems.register((uri, text) => files.check(uri, text)),
     vscode.commands.registerCommand('nsfLens.open', open),
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),

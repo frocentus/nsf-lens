@@ -161,6 +161,19 @@ const tests = {
     const lookup = '@DbLookup(""; ""; "▮"; "K"; 2)';
     const found = '@DbLookup(""; ""; "By \\"Date\\"\\\\All"; "K"; 2)';
     assert.strictEqual(choose('By "Date"\\All', lookup, 'formula'), found);
+    // Without quotation marks, too, and without being asked for.
+    const quoted = '"By "Date"\\All"';
+    for (const start of ['@DbLookup("Notes":"Cache"; @DbName; ▮', '@DbLookup("";"";▮)']) {
+      assert.deepStrictEqual(labels(start, 'formula'), [quoted], start);
+    }
+    assert.strictEqual(choose(quoted, '@DbLookup(""; ""; B▮; "K"; 2)', 'formula'), found);
+    const mixed = labels('@DbLookup(""; ""; St▮', 'formula');
+    assert.ok(mixed[0] === quoted && mixed.includes('Status'));
+    assert.deepStrictEqual(labels('SELECT Form = ▮', 'formula'), ['"Order"']);
+    for (const start of ['@DbLookup(▮', '@DbLookup(""; "" ▮', '@DbLookup(""; "V" ▮', 'A = ▮']) {
+      assert.deepStrictEqual(labels(start, 'formula'), [], start);
+    }
+    assert.deepStrictEqual(labels('@DbLookup(""; ""; ▮"V")', 'formula'), []);
     assert.deepStrictEqual(labels('SELECT Form = "▮', 'formula'), ['Order']);
     assert.deepStrictEqual(labels('SELECT Form = "a" : "▮', 'formula'), ['Order']);
     assert.deepStrictEqual(labels('XForm = "▮', 'formula'), []);

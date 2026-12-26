@@ -649,6 +649,12 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 - The suggestions of the extension were tested in Visual Studio Code: a field, its line in the list and the heading of its formula were made of
   suggestions only, and the form was saved with them. The keywords that belong to 20 functions contain all that 47,000 formulas
   in 26 templates use there.
+- 872 forms, views and other elements of 26 templates were checked for mistakes as the extension does while typing. There was none in the unchanged
+  texts. Of 2,600 texts with a random mistake or a missing line, exactly those were reported that cannot be written. For single
+  mistakes, the marked line was the changed one in 94 % of the cases. In the mail template, a check took 3 ms, for the largest
+  form 0.24 s.
+- In Visual Studio Code, a wrong function was underlined while typing, and no longer after it was corrected. A person used the suggestions and
+  the marks of mistakes in a form and a view, and found the new field in Notes after saving.
 - In Visual Studio Code, a formula of a view was edited and saved, a wrong one was refused, and an agent was created and
   deleted. The original had the same bytes afterwards.
 - A person asked an AI program about documents and the outline of a database through the server, and opened a database as a folder in Visual

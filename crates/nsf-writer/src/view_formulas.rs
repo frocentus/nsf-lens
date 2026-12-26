@@ -32,7 +32,7 @@ const USES_TIME: &str = "$FormulaTV";
 const TIME_FUNCTIONS: [&str; 5] = ["Now", "Today", "Yesterday", "Tomorrow", "Accessed"];
 /// Notes calculates these when it shows the row. The column then has a code as
 /// its constant value.
-const ROW_FUNCTIONS: [&str; 9] = [
+pub(crate) const ROW_FUNCTIONS: [&str; 9] = [
     "DocNumber",
     "DocChildren",
     "DocDescendants",

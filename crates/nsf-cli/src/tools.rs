@@ -9,8 +9,9 @@ use std::time::SystemTime;
 
 use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
-    create_design, delete_design, documents_from_json, import_documents, record_author,
-    replace_element_file, ImportState, NewDesign, NewKind, NAME_INDEX,
+    check_element_file, check_new_element, create_design, delete_design, documents_from_json,
+    import_documents, record_author, replace_element_file, ImportState, NewDesign, NewKind,
+    NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
@@ -81,8 +82,8 @@ struct Tool {
     arguments: &'static [&'static str],
 }
 
-/// Tools that change databases.
-const WRITING_TOOLS: [Tool; 4] = [
+/// Tools for changing databases.
+const WRITING_TOOLS: [Tool; 5] = [
     Tool {
         name: "create_working_copy",
         title: "Create a working copy",
@@ -106,6 +107,15 @@ const WRITING_TOOLS: [Tool; 4] = [
                       sheet, image, theme, file, view, folder, agent or script library is \
                       created instead. Formulas are compiled, so mistakes are reported.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],
+    },
+    Tool {
+        name: "check_design_file",
+        title: "Check a design file",
+        description: "Check whether write_design_file would accept a text, without writing. If \
+                      there is no such file yet, it is checked as a new one. One line for each \
+                      mistake has the line, the first and the last character, and the message. \
+                      Formulas are checked, scripts are not.",
+        arguments: &["!database", "!path", "!contents"],
     },
     Tool {
         name: "delete_design_element",
@@ -333,7 +343,8 @@ impl Tools {
 
     pub fn list(&self) -> Value {
         let tools = self.offered().map(|tool| {
-            let writes = WRITING_TOOLS.iter().any(|t| t.name == tool.name);
+            let writes = tool.name != "check_design_file"
+                && WRITING_TOOLS.iter().any(|t| t.name == tool.name);
             let mut properties = Map::new();
             for argument in tool.arguments {
                 let name = argument.trim_start_matches('!');
@@ -555,6 +566,10 @@ impl Tools {
                     false => self.write_design_file(database, path, &contents),
                 }
             }
+            "check_design_file" => {
+                let (path, contents) = (arguments.text("path")?, arguments.text("contents")?);
+                self.check_design_file(database, path, contents)
+            }
             "delete_design_element" => self.delete_element(database, arguments.text("path")?),
             "write_documents" => {
                 let documents = arguments.get("documents").unwrap_or(&Value::Null);
@@ -677,15 +692,7 @@ impl Tools {
         let place = self.working_copy(database)?;
         let settings = self.reader.settings()?;
         let open = &self.open[place];
-        let same = |f: &DesignFile| f.path.to_lowercase() == path.to_lowercase();
-        if open.files()?.iter().any(same) {
-            return Err(format!("{path} exists already"));
-        }
-        let (kind, title) = NewKind::of_file(path).ok_or(
-            "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
-             views/….txt, folders/….txt, agents/….lss or .formula, and script-libraries/….lss, \
-             .js or .jss",
-        )?;
+        let (kind, title) = open.new_element(path)?;
         let new = NewDesign {
             kind,
             title: &title,
@@ -702,6 +709,43 @@ impl Tools {
         let path = file.map_or(path, |f| &f.path);
         let notes = kind.next_steps().iter().map(|n| format!("Note: {n}\n"));
         Ok(format!("{path} was created\n{}", notes.collect::<String>()))
+    }
+
+    /// One line for each mistake, such as `3:5-9: unknown function`.
+    fn check_design_file(
+        &mut self,
+        database: &str,
+        path: &str,
+        contents: &str,
+    ) -> Result<String, String> {
+        let place = self.working_copy(database)?;
+        let settings = self.reader.settings()?;
+        let (locale, now) = (&settings.locale, settings.now);
+        let open = &self.open[place];
+        let file = open.files()?.iter().find(|f| f.path == path);
+        let problems = match file {
+            Some(file) => {
+                let id = file.note.rrv_identifier;
+                check_element_file(&open.db, id, file.number, contents, locale, now)
+            }
+            None => {
+                let (kind, title) = open.new_element(path)?;
+                let new = NewDesign {
+                    kind,
+                    title: &title,
+                    contents: contents.as_bytes(),
+                };
+                check_new_element(&open.db, &new, locale, now)
+            }
+        };
+        let result = format!("{path} was not checked");
+        let problems = problems.map_err(|e| refused(database, &result, &e))?;
+        let lines = problems.iter().map(|p| {
+            let (line, start) = (p.line + 1, p.start + 1);
+            let end = p.end.max(start);
+            format!("{line}:{start}-{end}: {}\n", printable(&p.message))
+        });
+        Ok(page(problems.len(), 0, &lines.collect::<Vec<_>>()))
     }
 
     fn delete_element(&mut self, database: &str, path: &str) -> Result<String, String> {
@@ -881,6 +925,20 @@ impl Open {
             }
         }
         Ok(self.files.get_or_init(|| files))
+    }
+
+    /// The kind and title of an element that can be created with this path.
+    fn new_element(&self, path: &str) -> Result<(NewKind, String), String> {
+        let same = |f: &DesignFile| f.path.to_lowercase() == path.to_lowercase();
+        if self.files()?.iter().any(same) {
+            return Err(format!("{path} exists already"));
+        }
+        let new = NewKind::of_file(path).ok_or(
+            "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
+             views/….txt, folders/….txt, agents/….lss or .formula, and script-libraries/….lss, \
+             .js or .jss",
+        )?;
+        Ok(new)
     }
 
     fn files_of(&self, kind: Option<&str>) -> Result<Vec<&DesignFile>, String> {

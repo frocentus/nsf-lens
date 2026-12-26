@@ -432,6 +432,13 @@ mod tests {
         let agent = "agents/Mark.formula";
         assert!(text("write_design_file", write(db, agent, "@All", false)).is_err());
         assert!(text("write_design_file", write(db, agent, "@Al(", true)).is_err());
+        let check = |path: &str, contents: &str| json!({ "database": db, "path": path, "contents": contents });
+        let mut checked = |path, contents| text("check_design_file", check(path, contents));
+        assert_eq!(checked(agent, "@All"), Ok("0 found\n\n".into()));
+        let wrong = "1 found\n\n2:1-3: unknown function\n";
+        assert_eq!(checked(agent, "\n@Al("), Ok(wrong.into()));
+        assert_eq!(checked(css, "b {"), Ok("0 found\n\n".into()));
+        assert!(checked("forms/New.txt", "").is_err());
         let made = text("write_design_file", write(db, agent, "@All", true)).unwrap();
         assert!(
             made.starts_with("agents/Mark.formula was created\nNote: "),

@@ -16,15 +16,23 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 
 While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the names from the database.
 
-- **Formulas:** functions with their arguments, keywords such as `[CN]` that belong to a function, fields, and variables. In quotation marks, the
+- **Formulas:** functions with their arguments, keywords such as `[CN]` that belong to a function, fields, and variables. Also the
   names of views in `@DbLookup` and `@DbColumn`, of forms after `Form =`, and of fields, agents and pages in functions and
-  commands that need one.
+  commands that need one; the quotation marks are added.
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
 - **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
 - **Sections:** after `--`, the headings for formulas that a field can still get.
 - **Columns of views:** a new column, and properties such as `ascending` that fit the others.
 
 For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.
+
+## Mistakes
+
+In a working copy, mistakes are underlined in red shortly after typing, and the list **Problems** shows them all: wrong formulas, unknown types
+of fields, fields without a place in the text, unknown properties of columns, changes that cannot be written, and so on. Such a text
+would not be saved, either. All wrong formulas are found, but only the first of the other mistakes.
+
+LotusScript and JavaScript are not checked. This needs the program `nsf-lens` from the same release or a newer one.
 
 ## Edit
 

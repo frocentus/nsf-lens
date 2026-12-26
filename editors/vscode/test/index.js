@@ -149,6 +149,7 @@ async function testWriting(files) {
   }
 
   await testSuggestions(root, files);
+  await testProblems(document, view);
 
   // A mistake is not saved.
   const good = fs.readFileSync(copy);
@@ -225,6 +226,8 @@ async function testSuggestions(root, files) {
     views = await labels(lookup);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  const quoted = (await labels('x := @DbLookup(""; ""; ')).slice(0, views.length);
+  assert.deepStrictEqual(quoted.sort(), views.map((v) => `"${v}"`).sort());
   const file = files.find((f) => /^views\/[\w ]+\.txt$/.test(f));
   assert.ok(!file || views.includes(file.slice(6, -4)), `${file}: ${views}`);
   const help = await vscode.commands.executeCommand(
@@ -249,6 +252,41 @@ async function testSuggestions(root, files) {
   assert.strictEqual(await accept('x := @DbLooku'), 'x := @DbLookup()');
   await vscode.commands.executeCommand('workbench.action.files.revert');
   await vscode.workspace.fs.delete(uri);
+}
+
+/** Mistakes are underlined while typing, and no longer when they are corrected. */
+async function testProblems(document, uri) {
+  const shown = async (isExpected) => {
+    let found;
+    for (let i = 0; i < 100; i++) {
+      found = vscode.languages.getDiagnostics(uri);
+      if (isExpected(found)) {
+        return found;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`unexpected mistakes: ${JSON.stringify(found)}`);
+  };
+  const replace = async (from, to) => {
+    const at = document.getText().indexOf(from);
+    assert.ok(at >= 0, from);
+    const edit = new vscode.WorkspaceEdit();
+    const range = [at, at + from.length].map((n) => document.positionAt(n));
+    edit.replace(uri, new vscode.Range(...range), to);
+    assert.ok(await vscode.workspace.applyEdit(edit));
+  };
+  await vscode.window.showTextDocument(document);
+  await replace('Form = "Written"', 'Form = @Lef("Written"; 1)');
+  const [mistake] = await shown((found) => found.length === 1);
+  assert.strictEqual(document.getText(mistake.range), '@Lef');
+  assert.strictEqual(mistake.message, 'unknown function');
+  await replace('@Lef("Written"; 1)', '@Left("Written"; 1)');
+  await shown((found) => found.length === 0);
+  await replace('@Left("Written"; 1)', '');
+  await shown((found) => found.length === 1);
+  await vscode.commands.executeCommand('workbench.action.files.revert');
+  await shown((found) => found.length === 0);
+  assert.ok(document.getText().includes('Form = "Written"'));
 }
 
 async function run() {

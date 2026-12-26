@@ -29,8 +29,9 @@ function toItem(item, line, position) {
   out.detail = item.detail;
   out.documentation = item.documentation;
   out.filterText = item.filter || item.label;
-  // Names from other elements come last.
-  out.sortText = `${item.later ? 1 : 0}${item.label.toLowerCase()}`;
+  // Names that are expected here come first, those from other elements last.
+  const rank = item.first ? 0 : item.later ? 2 : 1;
+  out.sortText = `${rank}${item.label.toLowerCase()}`;
   const start = position.character - item.before;
   out.range = new vscode.Range(line, start, line, position.character + item.after);
   if (item.snippet) {
@@ -105,7 +106,7 @@ function register(namesOf) {
   const suggestions = new Suggestions(namesOf);
   const { registerCompletionItemProvider, registerSignatureHelpProvider } = vscode.languages;
   return [
-    registerCompletionItemProvider(LANGUAGES, suggestions, '@', '[', '"', '-', ' ', '('),
+    registerCompletionItemProvider(LANGUAGES, suggestions, '@', '[', '"', '-', ' ', '(', ';'),
     registerSignatureHelpProvider(LANGUAGES, suggestions, '(', ';'),
   ];
 }

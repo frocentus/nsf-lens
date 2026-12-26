@@ -181,6 +181,19 @@ class Design {
     return notes(answer.text);
   }
 
+  /** The mistakes in a text, with places that count from 0. Nothing is written. */
+  async check(path, contents) {
+    const answer = await this.server.call('check_design_file', { path, contents });
+    return rows(answer.text).flatMap((row) => {
+      const match = /^(\d+):(\d+)-(\d+): (.*)$/.exec(row);
+      if (!match) {
+        return [];
+      }
+      const [line, start, end] = match.slice(1, 4).map(Number);
+      return [{ line: line - 1, start: start - 1, end, message: match[4] }];
+    });
+  }
+
   async delete(path) {
     await this.server.call('delete_design_element', { path });
     this.forget();

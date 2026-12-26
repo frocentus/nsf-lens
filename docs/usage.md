@@ -383,12 +383,13 @@ Many other programs have a file with such an entry:
 nsf-lens mcp C:\Databases --write
 ```
 
-Without `--write`, the server only reads. With it, there are four more tools:
+Without `--write`, the server only reads. With it, there are five more tools:
 
 | Tool | Does |
 |---|---|
 | `create_working_copy` | copies `orders.nsf` to `orders.work.nsf`, in the same directory |
 | `write_design_file` | replaces a design file, or creates an element with `create` |
+| `check_design_file` | shows the mistakes in a text with their places, without writing it |
 | `delete_design_element` | deletes the element of a design file |
 | `write_documents` | creates and changes documents, from the JSON of `read_document` |
 

@@ -213,6 +213,14 @@ function inFormula({ lines, after, all, names, fields, place, invoked }) {
   }
   const range = { before: typed.length, after: 0 };
   const call = state.calls[state.calls.length - 1];
+  const escaped = (name) => name.replace(/[\\"]/g, '\\$&');
+  /** What a text can name that begins here. */
+  const named = (before) => {
+    const kind = nameKind(before, call, place);
+    const known = kind === 'fields' ? [...fields, ...names.fields] : (kind && names[kind]) || [];
+    const icon = kind === 'fields' ? 'field' : 'name';
+    return unique(known.map((item) => ({ ...item, label: item.name, icon })));
+  };
   if (state.inside === 'keyword') {
     if (/^\s*\d/.test(typed)) {
       return [];
@@ -229,18 +237,15 @@ function inFormula({ lines, after, all, names, fields, place, invoked }) {
     if (text[state.from - 1] !== '"') {
       return [];
     }
-    const kind = nameKind(text.slice(0, state.from - 1), call, place);
     const close = after.startsWith('"') ? '' : '"';
-    const known = kind === 'fields' ? [...fields, ...names.fields] : (kind && names[kind]) || [];
-    const items = known.map((item) => ({
+    return named(text.slice(0, state.from - 1)).map((item) => ({
       label: item.name,
       detail: item.kind,
-      insert: item.name.replace(/[\\"]/g, '\\$&') + close,
-      filter: item.name.replace(/[\\"]/g, '\\$&'),
-      kind: kind === 'fields' ? 'field' : 'name',
+      insert: escaped(item.name) + close,
+      filter: escaped(item.name),
+      kind: item.icon,
       ...range,
     }));
-    return unique(items);
   }
   if (typed.startsWith('@')) {
     const hasArguments = /^\s*\(/.test(after);
@@ -258,12 +263,27 @@ function inFormula({ lines, after, all, names, fields, place, invoked }) {
       };
     });
   }
-  if (/^[\d.]/.test(typed) || (typed === '' && !invoked)) {
+  if (/^[\d.]/.test(typed)) {
     return [];
+  }
+  // Where a name is expected, it comes with its quotation marks.
+  const before = text.slice(0, state.from);
+  const canBegin = /[;(:=>]\s*$/.test(before) && !after.startsWith('"');
+  const quoted = (canBegin ? named(before) : []).map((item) => ({
+    label: `"${item.name}"`,
+    detail: item.kind,
+    insert: `"${escaped(item.name)}"`,
+    filter: item.name,
+    kind: item.icon,
+    first: true,
+  }));
+  if (typed === '' && !invoked) {
+    return quoted.map((item) => ({ ...item, ...range }));
   }
   const variables = [...all.matchAll(/([\p{L}_$][\p{L}\d_$.]*)\s*:=/gu)].map((m) => m[1]);
   const statement = /(^|;)\s*$/.test(text.slice(0, state.from)) && state.calls.length === 0;
   return unique([
+    ...quoted,
     ...(statement
       ? Object.entries(STATEMENTS).map(([label, detail]) => ({ label, detail, kind: 'keyword' }))
       : []),
