@@ -2,6 +2,16 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 
 **Prototype.** Only change copies of databases, and check the result in Notes.
 
+**New in this version**
+
+- Forms: change, add, move, rename and remove texts and fields in the text of the design
+- Visual Studio Code: suggestions for functions, fields, views and headings while typing
+- Visual Studio Code: mistakes are underlined while typing, before saving
+- Server for AI programs: the tool `check_design_file` shows mistakes in a design text without writing it
+- If a database cannot be changed because it is open in Notes, the message says so
+
+Update both, the program and the extension: the marks of mistakes need this version of `nsf-lens`.
+
 | File | For |
 |---|---|
 | `nsf-lens-*-windows-x64.zip` | Windows 10 and 11, 64 bits |
