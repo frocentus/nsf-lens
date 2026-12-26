@@ -400,7 +400,7 @@ Without `--write`, the server only reads. With it, there are four more tools:
   another file with the same ID; the path is on the tab "Info". For a database outside the data directory, it can also report
   "No replica found". The normal properties show the right document in both cases.
 - A change is written to a new file first, which then replaces the working copy. Close the copy in Notes before; otherwise
-  the change can fail.
+  the change is refused, and the message says that the database is open.
 - For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
   formulas and scripts can be changed, and the columns of views; in forms, lines and fields can be changed as well. Formulas are compiled, and a
   mistake is reported without a change.

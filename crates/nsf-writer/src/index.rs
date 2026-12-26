@@ -210,6 +210,10 @@ fn listed_pages(file: &[u8], table: usize) -> Option<Vec<(usize, usize)>> {
         .collect()
 }
 
+/// The index of names in error messages. It is mostly not readable because
+/// the database is open in Notes.
+pub const NAME_INDEX: &str = "index of names";
+
 /// Make Notes build the index of names anew when it opens the database next.
 ///
 /// Its entries depend on rules of Notes about which elements can be found by
@@ -239,8 +243,9 @@ pub(crate) fn invalidate_names(image: &mut Image<'_>) -> Result<()> {
         .map(|at| &mut image.bytes[at..at + 2])
         .filter(|s| **s == [0, 0] || NAME_HEADERS.iter().any(|h| **s == *h))
         .ok_or_else(|| Error::Unsupported {
-            what: "index of names",
-            detail: "unknown layout".into(),
+            what: NAME_INDEX,
+            // Notes writes the head late when it fills a new index.
+            detail: "unknown layout; is the database open in Notes?".into(),
         })?;
     signature.fill(0);
     Ok(())
@@ -570,14 +575,23 @@ mod tests {
         assert_eq!(u32_of(&image.bytes, HEADER_NAME_INDEX), NO_INDEX);
         // Never touch something else.
         image.bytes[at[0]] = 0x55;
+        let unreadable = |e: Error| {
+            matches!(
+                e,
+                Error::Unsupported {
+                    what: NAME_INDEX,
+                    ..
+                }
+            )
+        };
         put_u32(
             &mut image.bytes,
             HEADER_NAME_INDEX,
             u32_of(&before, HEADER_NAME_INDEX),
         );
-        assert!(invalidate_names(&mut image).is_err());
+        assert!(invalidate_names(&mut image).is_err_and(unreadable));
         put_u32(&mut image.bytes, HEADER_NAME_INDEX, 0xFFF2);
-        assert!(invalidate_names(&mut image).is_err());
+        assert!(invalidate_names(&mut image).is_err_and(unreadable));
     }
 
     #[test]

@@ -61,6 +61,7 @@ pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,
 };
+pub use index::NAME_INDEX;
 pub use json::documents_from_json;
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};

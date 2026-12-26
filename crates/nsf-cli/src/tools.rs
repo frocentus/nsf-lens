@@ -7,10 +7,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-use nsf_core::{base64, Database, ResolvedNote};
+use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
     create_design, delete_design, documents_from_json, import_documents, record_author,
-    replace_element_file, ImportState, NewDesign, NewKind,
+    replace_element_file, ImportState, NewDesign, NewKind, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
@@ -658,7 +658,7 @@ impl Tools {
         })?;
         let (id, locale, now) = (file.note.rrv_identifier, &settings.locale, settings.now);
         let new = replace_element_file(&open.db, id, file.number, contents, locale, now);
-        let new = new.map_err(|e| format!("{path} was not written: {e}"))?;
+        let new = new.map_err(|e| refused(database, &format!("{path} was not written"), &e))?;
         let Some(bytes) = new.bytes else {
             return Ok(format!("{path} has these contents already\n"));
         };
@@ -692,7 +692,8 @@ impl Tools {
             contents,
         };
         let created = create_design(&open.db, &[new], &settings.locale, settings.now);
-        let (bytes, ids) = created.map_err(|e| format!("{path} was not created: {e}"))?;
+        let (bytes, ids) =
+            created.map_err(|e| refused(database, &format!("{path} was not created"), &e))?;
         let bytes = self.with_author(place, bytes, ids[0])?;
         self.store(place, &bytes)?;
         // The text of a view can have another title.
@@ -715,7 +716,7 @@ impl Tools {
         let gone = files.iter().filter(|f| f.note.rrv_identifier == id);
         let gone: String = gone.map(|f| format!("{} was deleted\n", f.path)).collect();
         let bytes = delete_design(&open.db, &[id], now);
-        let bytes = bytes.map_err(|e| format!("{path} was not deleted: {e}"))?;
+        let bytes = bytes.map_err(|e| refused(database, &format!("{path} was not deleted"), &e))?;
         self.store(place, &bytes)?;
         Ok(gone)
     }
@@ -732,12 +733,12 @@ impl Tools {
                 fields.remove("@message");
             }
         }
-        let wrong = |e: String| format!("nothing was written: {e}");
-        let documents = documents_from_json(&documents.to_string()).map_err(wrong)?;
+        let documents = documents_from_json(&documents.to_string())
+            .map_err(|e| format!("nothing was written: {e}"))?;
         let user = Some(&self.reader.user[..]).filter(|u| !u.is_empty());
         let db = &self.open[place].db;
         let new = import_documents(db, &documents, user, false, now);
-        let new = new.map_err(|e| wrong(e.to_string()))?;
+        let new = new.map_err(|e| refused(database, "nothing was written", &e))?;
         let has_changes = new.documents.iter().any(|d| d.state != ImportState::Same);
         if has_changes {
             self.store(place, &new.bytes)?;
@@ -754,6 +755,17 @@ impl Tools {
             )
         });
         Ok(lines.collect())
+    }
+}
+
+/// Why a change of a working copy failed.
+fn refused(database: &str, result: &str, error: &Error) -> String {
+    match error {
+        Error::Unsupported { what, .. } if *what == NAME_INDEX => format!(
+            "{database} is probably open in Notes. Close it there and try again; {result} \
+             ({what} not readable)"
+        ),
+        _ => format!("{result}: {error}"),
     }
 }
 
@@ -1053,5 +1065,24 @@ fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
             "type": "resource",
             "resource": { "uri": format!("nsf:///{path}"), "mimeType": kind, "blob": base64(data) },
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_is_open_in_notes_is_named() {
+        let error = |what| Error::Unsupported {
+            what,
+            detail: "unknown layout".into(),
+        };
+        let message = refused("a.work.nsf", "x was not written", &error(NAME_INDEX));
+        assert!(message.starts_with("a.work.nsf is probably open in Notes. Close it there"));
+        assert_eq!(
+            refused("a.work.nsf", "x was not written", &error("field")),
+            "x was not written: unsupported field: unknown layout"
+        );
     }
 }
