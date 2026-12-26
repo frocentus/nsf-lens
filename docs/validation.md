@@ -578,10 +578,16 @@ The client checks more than the programming interface. A person looked at these 
 | an outline with two formulas changed in its text file, in a frameset | the hidden entry is gone, the other one shows the new message; Designer opens the outline |
 | a new view and a new folder made from text files | rows, totals and sorting are correct; a document can be put into the folder, and removed with the menu of the actions |
 | documents changed by a formula | the view and the properties show the new values; the documents can be edited and saved |
+| documents changed and created from a JSON file | rows and totals are correct, the properties show a date and a list; the new documents can be edited and saved |
+| profile documents created from a file | a form shows their values with `@GetProfileField` |
+| a copy that the server for AI programs changed: a document, an outline, a new view | everything is correct; the original is unchanged |
+| a view with columns added, removed and moved in its text file | columns, categories, totals, fonts and the sorting by a click are correct; Designer opens the view |
+| a form with new lines and fields from its text file, with default values, a computed field and a validation | look and values are correct, a document without the needed value is not saved; Designer opens and saves the form |
+| a working copy edited in Visual Studio Code: a selection formula, columns, a field with a default value, a new agent | everything is there, and a wrong formula was refused with its place |
 
 ## Robustness
 
-- 349 tests pass, `clippy` has no warnings.
+- 409 tests pass, `clippy` has no warnings.
 - Truncated and altered copies of all files: up to 2,062 cases, no crash.
 - 20,000 random inputs each for the decoders of attachments, MIME and rich text: no crash.
 - 4,800 copies of four databases with damage in the pages of view indexes: no crash, at most 0.1 seconds per copy.
