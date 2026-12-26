@@ -49,22 +49,15 @@ ODS is the version of the file format; `nsf-lens inspect` shows it.
 
 ## Installation
 
-[Rust](https://www.rust-lang.org/tools/install) 1.75 or later is required.
+Download the program for Windows, Linux or macOS and the extension for Visual Studio Code from the page
+[Releases](https://github.com/frocentus/nsf-lens/releases). The [installation guide](docs/installation.md) explains each step,
+and how to build everything yourself.
+
+With [Rust](https://www.rust-lang.org/tools/install) 1.75 or later, this builds and installs the command `nsf-lens`:
 
 ```powershell
-git clone https://github.com/frocentus/nsf-lens.git
+cargo install --locked --git https://github.com/frocentus/nsf-lens nsf-lens
 ```
-
-```powershell
-cd nsf-lens
-```
-
-```powershell
-cargo install --path crates/nsf-cli
-```
-
-After that, the command `nsf-lens` is available. If the linker is missing on Windows, see
-[Build and test](docs/development.md#build-and-test).
 
 ## Quick start
 
@@ -212,6 +205,7 @@ The usage page lists all limitations and size limits for [reading](docs/usage.md
 
 | Document | Contents |
 |---|---|
+| [Installation](docs/installation.md) | downloads, extension for VS Code, building from source |
 | [Usage](docs/usage.md) | all commands, field types and limits |
 | [Development](docs/development.md) | layout, tests, comparison with Notes |
 | [Format notes](docs/format-notes.md) | how NSF files are structured |

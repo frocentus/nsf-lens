@@ -35,18 +35,17 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 
 ## Installation
 
-1. Install `nsf-lens` as described in its [README](https://github.com/frocentus/nsf-lens#installation).
-2. Pack the extension and install it, in this directory:
+1. Install `nsf-lens` as described in the [installation guide](https://github.com/frocentus/nsf-lens/blob/main/docs/installation.md).
+2. Download `nsf-lens-vscode-<version>.vsix` from the page [Releases](https://github.com/frocentus/nsf-lens/releases) and install
+   it:
 
    ```powershell
-   node pack.js nsf-lens.vsix
-   ```
-
-   ```powershell
-   code --install-extension nsf-lens.vsix
+   code --install-extension nsf-lens-vscode-<version>.vsix
    ```
 
 3. If `nsf-lens` is not in the `PATH`, enter its full path in the setting `nsfLens.program`.
+
+To pack the extension yourself, run `node pack.js nsf-lens.vsix` in this directory. It needs nothing but Node.js.
 
 ## Test
 
