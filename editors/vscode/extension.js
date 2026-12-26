@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { Design } = require('./design');
+const suggestions = require('./suggestions');
 
 const SCHEME = 'nsf';
 const MOST_LINES = 1000;
@@ -66,6 +67,14 @@ class DesignFiles {
       throw vscode.FileSystemError.FileNotFound(uri);
     }
     return { entry, inside, known };
+  }
+
+  /** The names in the database of a file, for suggestions. */
+  async names(uri) {
+    if (uri.scheme !== SCHEME) {
+      return { fields: [] };
+    }
+    return (await this.design(split(uri).database, uri)).design.names();
   }
 
   /** The editor shows such errors to the user. */
@@ -323,6 +332,7 @@ function activate(context) {
   context.subscriptions.push(
     files,
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
+    ...suggestions.register((uri) => files.names(uri)),
     vscode.commands.registerCommand('nsfLens.open', open),
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),

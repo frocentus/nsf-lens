@@ -22,6 +22,31 @@ function notes(text) {
   return text.split('\n').flatMap((line) => (line.startsWith('Note: ') ? [line.slice(6)] : []));
 }
 
+/** Folders whose elements formulas can name, with the kind of name. */
+const NAMED = {
+  agents: 'agents',
+  folders: 'views',
+  forms: 'forms',
+  framesets: 'framesets',
+  pages: 'pages',
+  subforms: 'subforms',
+  views: 'views',
+};
+
+/** The lines with fields in the texts of forms, each name once. */
+function fieldsIn(lines) {
+  const types = 'text|number|date/time|names|authors|readers|rich text|choices|formula|other';
+  const field = new RegExp(`^(\\S+): ((?:${types}), (?:editable|computed)[^,]*)(?:, shared)?$`);
+  const found = new Map();
+  for (const { text } of lines) {
+    const match = field.exec(text);
+    if (match && !found.has(match[1].toLowerCase())) {
+      found.set(match[1].toLowerCase(), { name: match[1], kind: match[2] });
+    }
+  }
+  return [...found.values()];
+}
+
 /** Only databases with this ending can be changed. */
 const WORKING_COPY = '.work.nsf';
 
@@ -34,6 +59,8 @@ class Design {
     this.database = database;
     this.server = new Server(program, database);
     this.tree = undefined;
+    this.known = undefined;
+    this.reading = undefined;
     this.canWrite = database.toLowerCase().endsWith(WORKING_COPY);
     // They are shown even if they are empty, so that files can be added.
     this.folders = new Set(this.canWrite ? NEW : []);
@@ -52,6 +79,52 @@ class Design {
   /** Forget what was read, because the database was changed. */
   forget() {
     this.tree = undefined;
+    this.reading = undefined;
+  }
+
+  /**
+   * The names of fields, forms, views and so on, for suggestions. After a
+   * change, these are the old ones until the new ones are read.
+   */
+  async names() {
+    if (!this.reading) {
+      const reading = this.readNames();
+      this.reading = reading;
+      reading.then(
+        (names) => (this.known = names),
+        // The next try reads again.
+        () => (this.reading = this.reading === reading ? undefined : this.reading),
+      );
+    }
+    return this.known || this.reading;
+  }
+
+  async readNames() {
+    const names = { fields: [] };
+    Object.values(NAMED).forEach((kind) => (names[kind] = []));
+    const list = await this.server.call('list_design', { limit: ALL });
+    for (const row of rows(list.text)) {
+      const [path, , title] = row.split('\t');
+      const kind = NAMED[path.split('/')[0]];
+      if (kind && title) {
+        names[kind].push({ name: title });
+      }
+    }
+    const lines = [];
+    for (const kind of ['forms', 'subforms', 'shared-fields']) {
+      lines.push(...(await this.search(', editable', ALL, kind)));
+      lines.push(...(await this.search(', computed', ALL, kind)));
+    }
+    names.fields = fieldsIn(lines);
+    for (const folder of ['forms', 'views', 'folders']) {
+      for (const { text, line } of await this.search('alias: ', ALL, folder)) {
+        // Only at the top; the same text can be in a script.
+        if (text.startsWith('alias: ') && line < 20) {
+          names[NAMED[folder]].push({ name: text.slice(7), kind: 'alias' });
+        }
+      }
+    }
+    return names;
   }
 
   /** Paths with the size of files, and with the names in directories. */
@@ -120,8 +193,8 @@ class Design {
   }
 
   /** The lines with a text, each with its file and number. */
-  async search(text, limit) {
-    const found = await this.server.call('search_design', { text, limit });
+  async search(text, limit, kind) {
+    const found = await this.server.call('search_design', { text, limit, kind });
     return rows(found.text).flatMap((row) => {
       const match = /^(.*?):(\d+): (.*)$/.exec(row);
       return match ? [{ path: match[1], line: Number(match[2]), text: match[3] }] : [];

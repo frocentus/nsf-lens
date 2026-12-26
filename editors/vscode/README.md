@@ -12,6 +12,20 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 - LotusScript and formulas are shown in colors, also inside of the texts of forms, views and similar elements. For such
   a text that `nsf-lens design` has written to the disk, choose the language "Notes Design" at the bottom right.
 
+## Suggestions
+
+While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the names from the database.
+
+- **Formulas:** functions with their arguments, keywords such as `[CN]` that belong to a function, fields, and variables. In quotation marks, the
+  names of views in `@DbLookup` and `@DbColumn`, of forms after `Form =`, and of fields, agents and pages in functions and
+  commands that need one.
+- **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
+- **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
+- **Sections:** after `--`, the headings for formulas that a field can still get.
+- **Columns of views:** a new column, and properties such as `ascending` that fit the others.
+
+For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.
+
 ## Edit
 
 > **Experimental.** Check the result in Notes before you use it.
@@ -48,6 +62,12 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 To pack the extension yourself, run `node pack.js nsf-lens.vsix` in this directory. It needs nothing but Node.js.
 
 ## Test
+
+This tests the suggestions, without VS Code:
+
+```powershell
+node test/completion.js
+```
 
 This starts a second VS Code with its own settings, which compares all files with those that `nsf-lens design`
 writes, and edits a working copy of a copy:

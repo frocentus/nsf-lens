@@ -599,6 +599,7 @@ The client checks more than the programming interface. A person looked at these 
 | a copy that the server for AI programs changed: a document, an outline, a new view | everything is correct; the original is unchanged |
 | a view with columns added, removed and moved in its text file | columns, categories, totals, fonts and the sorting by a click are correct; Designer opens the view |
 | a form with new lines and fields from its text file, with default values, a computed field and a validation | look and values are correct, a document without the needed value is not saved; Designer opens and saves the form |
+| a form with changed texts, also in a table, and with fields moved, renamed and removed, another type, one more choice and a validation | texts keep their font and color, new documents get the new default value, a missing value is refused, Designer opens and saves the form |
 | a working copy edited in Visual Studio Code: a selection formula, columns, a field with a default value, a new agent | everything is there, and a wrong formula was refused with its place |
 
 ## Robustness
@@ -645,6 +646,9 @@ opening the file and writing the rows as text. `nupdall -R` also writes the inde
 - In a working copy, the server changed the formulas of a view and an outline, created a view, an agent and a style sheet,
   and changed and created a document. `nfixup` found no error, and Notes showed the rows of the views, the documents and
   the formulas as expected. It returned the new agent after the copy was signed.
+- The suggestions of the extension were tested in Visual Studio Code: a field, its line in the list and the heading of its formula were made of
+  suggestions only, and the form was saved with them. The keywords that belong to 20 functions contain all that 47,000 formulas
+  in 26 templates use there.
 - In Visual Studio Code, a formula of a view was edited and saved, a wrong one was refused, and an agent was created and
   deleted. The original had the same bytes afterwards.
 - A person asked an AI program about documents and the outline of a database through the server, and opened a database as a folder in Visual

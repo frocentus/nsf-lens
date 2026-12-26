@@ -1,0 +1,593 @@
+'use strict';
+// What fits at a place in the text of a design element or in a formula. This
+// file does not need VS Code, so it can be tested without it.
+
+const WORDS = require('./formula-words.json');
+const { HELP, KEYWORDS } = require('./formula-help');
+
+const HEADING = /^---- (.*) ----$/;
+/** New fields can have these types, all but the last one with each kind. */
+const TYPES = ['text', 'number', 'date/time', 'names', 'authors', 'readers', 'rich text'];
+const KINDS = {
+  editable: 'the user enters the value',
+  computed: 'the formula "default value" calculates it',
+  'computed for display': 'calculated, but not stored in the document',
+  'computed when composed': 'calculated once, when the document is created',
+};
+const FORMULAS = {
+  'default value': 'the first value, or the value of a computed field',
+  'input translation': 'changes what the user entered, when saving',
+  'input validation': '@Success, or @Failure with a message',
+};
+/** Properties of columns; only one of a group is possible. */
+const COLUMN = [
+  { ascending: 'sorted from A to Z', descending: 'sorted from Z to A' },
+  { category: 'rows with the same value are below a heading; needs a sorting' },
+  { 'click ascending': 'a click on the title sorts from A to Z' },
+  { 'click descending': 'a click on the title sorts from Z to A' },
+  { hidden: 'the column is not shown' },
+  { 'responses only': 'only for response documents' },
+  { 'separate values': 'a row for each value of a list; needs a sorting' },
+  { right: 'aligned right', centered: 'aligned in the center' },
+  {
+    sum: 'the total',
+    'average per child': 'the average of the rows below',
+    'average per document': 'the average of all documents',
+    'percent of all': 'the share of the total of the view',
+    'percent of parent': 'the share of the total of the category',
+  },
+];
+const STATEMENTS = {
+  SELECT: 'the documents for which this is true',
+  FIELD: 'FIELD name := value stores a value in the document',
+  DEFAULT: 'DEFAULT name := value is used if the document has no such field',
+  ENVIRONMENT: 'ENVIRONMENT name := value stores a value in notes.ini',
+  REM: 'REM "text"; is a remark',
+};
+/** Arguments with the name of something in the database, counted from 0. */
+const NAMED = {
+  DBLOOKUP: { 2: 'views', 4: 'fields' },
+  DBCOLUMN: { 2: 'views' },
+  GETFIELD: { 0: 'fields' },
+  SETFIELD: { 0: 'fields' },
+  GETDOCFIELD: { 1: 'fields' },
+  SETDOCFIELD: { 1: 'fields' },
+  GETPROFILEFIELD: { 0: 'forms', 1: 'fields' },
+  SETPROFILEFIELD: { 0: 'forms', 1: 'fields' },
+  DIALOGBOX: { 0: 'forms' },
+};
+/** The same for commands. */
+const NAMED_BY_COMMAND = {
+  COMPOSE: 'forms',
+  EDITPROFILE: 'forms',
+  EDITPROFILEDOCUMENT: 'forms',
+  SWITCHFORM: 'forms',
+  VIEWSWITCHFORM: 'forms',
+  OPENVIEW: 'views',
+  SWITCHVIEW: 'views',
+  VIEWCHANGE: 'views',
+  FILEOPENDATABASE: 'views',
+  FOLDER: 'views',
+  FOLDERDOCUMENTS: 'views',
+  TOOLSRUNMACRO: 'agents',
+  RUNAGENT: 'agents',
+  OPENPAGE: 'pages',
+  OPENFRAMESET: 'framesets',
+  EDITGOTOFIELD: 'fields',
+};
+
+/** How a formula is read up to the cursor: where it is, and in which calls. */
+function scan(text) {
+  const calls = [];
+  let i = 0;
+  while (i < text.length) {
+    const rest = text.slice(i);
+    const remark = /^REM\s*(?=["{])/i.exec(rest);
+    const isRemark = remark && !/[\p{L}\d_$@]$/u.test(text.slice(0, i));
+    const at = isRemark ? i + remark[0].length : i;
+    const sign = text[at];
+    if (sign === '"' || sign === '{') {
+      const end = endOfText(text, at);
+      if (end < 0) {
+        return { calls, inside: isRemark ? 'remark' : 'text', from: at + 1 };
+      }
+      i = end;
+    } else if (sign === '[' && !/[\p{L}\d_$)]$/u.test(text.slice(0, at))) {
+      // Behind a name, it is the number of a value.
+      const end = text.indexOf(']', at);
+      if (end < 0) {
+        return { calls, inside: 'keyword', from: at + 1 };
+      }
+      const call = calls[calls.length - 1];
+      if (call && call.argument === 0 && !call.keyword) {
+        call.keyword = text.slice(at + 1, end).trim();
+      }
+      i = end + 1;
+    } else if (sign === '(') {
+      const name = /@([\p{L}\d]+)\s*$/u.exec(text.slice(0, at));
+      calls.push({ name: name ? name[1] : '', argument: 0 });
+      i = at + 1;
+    } else {
+      if (sign === ')') {
+        calls.pop();
+      } else if (sign === ';' && calls.length > 0) {
+        calls[calls.length - 1].argument += 1;
+      }
+      i = at + 1;
+    }
+  }
+  const word = /@?[\p{L}\d_$.]*$/u.exec(text)[0];
+  return { calls, inside: 'code', from: text.length - word.length };
+}
+
+/** After the closing mark, or -1. */
+function endOfText(text, start) {
+  if (text[start] === '{') {
+    return text.indexOf('}', start) + 1 || -1;
+  }
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') {
+      i += 1;
+    } else if (text[i] === '"') {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** The sections of a text, with their first line after the heading. */
+function sectionsOf(lines) {
+  const sections = [];
+  lines.forEach((line, number) => {
+    const heading = HEADING.exec(line);
+    if (heading) {
+      sections.push({ name: heading[1], first: number + 1, end: lines.length });
+      if (sections.length > 1) {
+        sections[sections.length - 2].end = number;
+      }
+    }
+  });
+  return sections;
+}
+
+/** The fields that the text of a form lists. */
+function fieldsOf(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'fields');
+  const found = section ? lines.slice(section.first, section.end) : [];
+  return found.flatMap((line) => {
+    const match = /^(\S.*?): (.*)$/.exec(line);
+    return match ? [{ name: match[1], kind: match[2] }] : [];
+  });
+}
+
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+/** Each name once, whatever its case is. */
+function unique(items) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const key = item.label.toLowerCase();
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
+/** `A; [B]; …` as a list. */
+function parametersOf(name) {
+  const help = HELP[name];
+  return help ? help[0].split('; ').filter((p) => p !== '') : undefined;
+}
+
+function countText([least, most]) {
+  const plural = (n) => `${n} argument${n === 1 ? '' : 's'}`;
+  if (most === 0) {
+    return 'no arguments';
+  }
+  if (most === 255) {
+    return least === 0 ? 'arguments' : `at least ${plural(least)}`;
+  }
+  return least === most ? plural(most) : `${least} to ${plural(most)}`;
+}
+
+function titleOf(name) {
+  const parameters = parametersOf(name);
+  const limits = WORDS.functions[name];
+  if (limits[1] === 0) {
+    return `@${name}`;
+  }
+  return `@${name}(${parameters ? parameters.join('; ') : countText(limits)})`;
+}
+
+const functionNames = new Map(Object.keys(WORDS.functions).map((n) => [n.toUpperCase(), n]));
+
+/**
+ * The suggestions for a formula.
+ * `lines` from the start of the formula, the last one up to the cursor;
+ * `after` is the rest of the last line, and `all` the text of the formula.
+ */
+function inFormula({ lines, after, all, names, fields, place, invoked }) {
+  const text = lines.join('\n');
+  const state = scan(text);
+  const typed = text.slice(state.from);
+  if (typed.includes('\n') || state.inside === 'remark') {
+    return [];
+  }
+  const range = { before: typed.length, after: 0 };
+  const call = state.calls[state.calls.length - 1];
+  if (state.inside === 'keyword') {
+    if (/^\s*\d/.test(typed)) {
+      return [];
+    }
+    const name = call ? call.name.toUpperCase() : '';
+    const isCommand = ['COMMAND', 'POSTEDCOMMAND'].includes(name) && call.argument === 0;
+    const known = functionNames.get(name);
+    const words = isCommand ? WORDS.commands : KEYWORDS[known] || WORDS.keywords;
+    const close = /^[\p{L}\d]*\]/u.exec(after);
+    range.after = close ? close[0].length : 0;
+    return words.map((label) => ({ label, insert: `${label}]`, kind: 'keyword', ...range }));
+  }
+  if (state.inside === 'text') {
+    if (text[state.from - 1] !== '"') {
+      return [];
+    }
+    const kind = nameKind(text.slice(0, state.from - 1), call, place);
+    const close = after.startsWith('"') ? '' : '"';
+    const known = kind === 'fields' ? [...fields, ...names.fields] : (kind && names[kind]) || [];
+    const items = known.map((item) => ({
+      label: item.name,
+      detail: item.kind,
+      insert: item.name.replace(/[\\"]/g, '\\$&') + close,
+      filter: item.name.replace(/[\\"]/g, '\\$&'),
+      kind: kind === 'fields' ? 'field' : 'name',
+      ...range,
+    }));
+    return unique(items);
+  }
+  if (typed.startsWith('@')) {
+    const hasArguments = /^\s*\(/.test(after);
+    return Object.entries(WORDS.functions).map(([name, limits]) => {
+      const opens = limits[1] > 0 && !hasArguments;
+      return {
+        label: `@${name}`,
+        detail: titleOf(name),
+        documentation: HELP[name] && HELP[name][1],
+        insert: `@${name}${opens ? '(' : ''}`,
+        // The cursor is between the parentheses; without arguments, behind them.
+        closes: opens,
+        kind: 'function',
+        ...range,
+      };
+    });
+  }
+  if (/^[\d.]/.test(typed) || (typed === '' && !invoked)) {
+    return [];
+  }
+  const variables = [...all.matchAll(/([\p{L}_$][\p{L}\d_$.]*)\s*:=/gu)].map((m) => m[1]);
+  const statement = /(^|;)\s*$/.test(text.slice(0, state.from)) && state.calls.length === 0;
+  return unique([
+    ...(statement
+      ? Object.entries(STATEMENTS).map(([label, detail]) => ({ label, detail, kind: 'keyword' }))
+      : []),
+    ...variables
+      .filter((name) => !same(name, typed))
+      .map((label) => ({ label, detail: 'in this formula', kind: 'variable' })),
+    ...fields.map((f) => ({ label: f.name, detail: f.kind, kind: 'field' })),
+    ...names.fields.map((f) => ({ label: f.name, detail: f.kind, kind: 'field', later: true })),
+  ]).map((item) => ({ insert: item.label, ...item, ...range }));
+}
+
+/** What the text that begins here names: views, forms, fields and so on. */
+function nameKind(before, call, place) {
+  if (/(^|[^\p{L}\d_$@])Form\s*(=|!=|<>)\s*("[^"]*"\s*:\s*)*$/iu.test(before)) {
+    return 'forms';
+  }
+  if (call) {
+    const name = call.name.toUpperCase();
+    if (['COMMAND', 'POSTEDCOMMAND'].includes(name)) {
+      return call.argument > 0 && NAMED_BY_COMMAND[(call.keyword || '').toUpperCase()];
+    }
+    if (NAMED[name]) {
+      return NAMED[name][call.argument];
+    }
+  }
+  return /^subform, value/.test(place) ? 'subforms' : undefined;
+}
+
+/** The formula that a line of a design text belongs to. */
+function formulaAt(lines, line, section) {
+  if (/\(formula\)$/.test(section.name)) {
+    return { first: section.first, end: section.end, place: section.name };
+  }
+  if (section.name !== 'columns' || !lines[line].startsWith('    ')) {
+    return undefined;
+  }
+  const isInside = (n) => n >= section.first && n < section.end && lines[n].startsWith('    ');
+  let first = line;
+  while (isInside(first - 1)) {
+    first -= 1;
+  }
+  let end = line + 1;
+  while (isInside(end)) {
+    end += 1;
+  }
+  const head = first > section.first ? lines[first - 1] : '';
+  const isFormula = /^(selection:|column \d+:|  hidden when:)/.test(head);
+  return isFormula && !lines[first].startsWith('    constant:')
+    ? { first, end, place: head }
+    : undefined;
+}
+
+/** The formula at a place, for a text of the design or a file with one formula. */
+function findFormula({ language, lines, line }) {
+  if (language === 'nsf-formula') {
+    return { first: 0, end: lines.length, place: '' };
+  }
+  const section = sectionsOf(lines).find((s) => line >= s.first && line < s.end);
+  return section && formulaAt(lines, line, section);
+}
+
+const NO_NAMES = { fields: [] };
+
+/**
+ * The suggestions at a place. `kind` is the folder of the element, such as
+ * `forms`, and `names` are those of the database. Each suggestion replaces
+ * `before` characters in front of the cursor and `after` behind it.
+ */
+function suggest({ language, kind, lines, line, character, names = NO_NAMES, invoked = false }) {
+  const before = lines[line].slice(0, character);
+  const after = lines[line].slice(character);
+  const isForm = language !== 'nsf-formula' && ['forms', 'subforms'].includes(kind);
+  const fields = language === 'nsf-formula' ? [] : fieldsOf(lines);
+  const sections = language === 'nsf-formula' ? [] : sectionsOf(lines);
+  const section = sections.find((s) => line >= s.first && line < s.end);
+  const formula = findFormula({ language, lines, line });
+
+  if (isForm && (formula ? /^--/ : /^-/).test(before) && !HEADING.test(lines[line])) {
+    return headings({ lines, line, before, after, sections, fields });
+  }
+  if (formula) {
+    return inFormula({
+      lines: [...lines.slice(formula.first, line), before],
+      after,
+      all: lines.slice(formula.first, formula.end).join('\n'),
+      names,
+      fields,
+      place: formula.place,
+      invoked,
+    });
+  }
+  if (!section) {
+    return [];
+  }
+  if (isForm && section.name === 'text') {
+    return inText({ lines, before, after, sections, section, fields, names });
+  }
+  if (isForm && section.name === 'fields') {
+    return inFields({ lines, line, before, after, sections, fields, invoked });
+  }
+  if (section.name === 'columns' && ['views', 'folders'].includes(kind)) {
+    return inColumns({ lines, line, before, after, section, invoked });
+  }
+  return [];
+}
+
+/** Formulas that a field can get, and the list of fields. */
+function headings({ lines, line, before, after, sections, fields }) {
+  const range = { before: before.length, after: after.length };
+  const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
+  const names = new Set(sections.map((s) => s.name.toLowerCase()));
+  const item = (heading, detail) => ({
+    label: heading,
+    detail,
+    insert: `${gap}---- ${heading} ----\n`,
+    filter: `---- ${heading} ----`,
+    kind: 'heading',
+    ...range,
+  });
+  const items = names.has('fields') ? [] : [item('fields', 'the types of the fields')];
+  for (const { name, kind } of fields) {
+    const [type, editing] = kind.split(', ');
+    const possible = TYPES.includes(type) && !kind.endsWith(', shared');
+    const all = editing === 'editable' && type !== 'rich text';
+    for (const [event, detail] of possible ? Object.entries(FORMULAS) : []) {
+      const heading = `field ${name}, ${event} (formula)`;
+      if ((all || event === 'default value') && !names.has(heading.toLowerCase())) {
+        items.push(item(heading, detail));
+      }
+    }
+  }
+  return items;
+}
+
+/** After a `[` in the text of a form: fields that are not in it yet. */
+function inText({ lines, before, after, sections, section, fields, names }) {
+  const open = /\[([^\][]*)$/.exec(before);
+  if (!open || /^\S+: /.test(open[1])) {
+    return [];
+  }
+  const typed = open[1];
+  const rest = /^[^\][]*\]/.exec(after);
+  const range = { before: typed.length, after: rest ? rest[0].length : 0 };
+  const text = lines.slice(section.first, section.end).join('\n');
+  const whole = typed + (rest ? rest[0].slice(0, -1) : '');
+  const present = [...text.matchAll(/\[([^\][]*)\]/g)].map((m) => m[1]);
+  const isPresent = (name) => !same(name, whole) && present.some((p) => same(p, name));
+  const isListed = (name) => fields.some((f) => same(f.name, name));
+
+  const list = sections.find((s) => s.name === 'fields');
+  const line = (name, kind) => {
+    if (list) {
+      let last = list.end;
+      while (last > list.first && lines[last - 1].trim() === '') {
+        last -= 1;
+      }
+      return { line: last - 1, character: lines[last - 1].length, text: `\n${name}: ${kind}` };
+    }
+    return section.end < lines.length
+      ? { line: section.end, character: 0, text: `---- fields ----\n${name}: ${kind}\n\n` }
+      : undefined;
+  };
+  const isName = /^[\p{L}_$][\p{L}\d_$.]*$/u;
+  const added = names.fields.filter((f) => !isListed(f.name) && !isPresent(f.name));
+  const items = [
+    ...fields
+      .filter((f) => !isPresent(f.name))
+      .map((f) => ({ label: f.name, detail: f.kind, kind: 'field' })),
+    ...added.map((f) => {
+      const [type] = f.kind.split(', ');
+      const kind = `${TYPES.includes(type) ? type : 'text'}, editable`;
+      const detail = `new here: ${kind}`;
+      return { label: f.name, detail, kind: 'field', later: true, also: line(f.name, kind) };
+    }),
+  ];
+  if (isName.test(typed) && !items.some((i) => same(i.label, typed)) && !isPresent(typed)) {
+    const detail = 'a new field: text, editable';
+    items.push({ label: typed, detail, kind: 'field', also: line(typed, 'text, editable') });
+  }
+  return unique(items).map((item) => ({ insert: `${item.label}]`, ...item, ...range }));
+}
+
+/** In the list of fields: names, types and kinds. */
+function inFields({ lines, line, before, after, sections, fields, invoked }) {
+  const match = /^(\S.*?): (.*)$/.exec(before);
+  if (match) {
+    const [, , value] = match;
+    const comma = value.indexOf(', ');
+    const typed = comma < 0 ? value : value.slice(comma + 2);
+    if (comma < 0) {
+      const rest = /^[^,]*/.exec(after)[0].length;
+      const hasKind = after.slice(rest).startsWith(', ');
+      return TYPES.map((label) => ({
+        label,
+        insert: hasKind ? label : `${label}, `,
+        again: !hasKind,
+        kind: 'type',
+        before: typed.length,
+        after: rest,
+      }));
+    }
+    if (typed.includes(', ')) {
+      return [];
+    }
+    const isRich = value.startsWith('rich text, ');
+    const possible = isRich ? ['editable', 'computed'] : Object.keys(KINDS);
+    return possible.map((label) => ({
+      label,
+      detail: KINDS[label],
+      insert: label,
+      kind: 'type',
+      before: typed.length,
+      after: /^[^,]*/.exec(after)[0].length,
+    }));
+  }
+  if (/^ /.test(before)) {
+    // Below a field; only lists have choices.
+    if (!/^ +\w*$/.test(before)) {
+      return [];
+    }
+    let owner = line;
+    while (owner > 0 && lines[owner].startsWith(' ')) {
+      owner -= 1;
+    }
+    const words = [{ label: 'description', detail: 'the help of the field' }];
+    if (/: choices\b/.test(lines[owner])) {
+      words.push({ label: 'choice', detail: 'one more choice of the list' });
+    }
+    return words.map((item) => ({
+      ...item,
+      insert: `    ${item.label}: `,
+      filter: `    ${item.label}`,
+      kind: 'type',
+      before: before.length,
+      after: after.length,
+    }));
+  }
+  if (!/^[^\s:]*$/.test(before) || after !== '' || (before === '' && !invoked)) {
+    return [];
+  }
+  const text = sections.find((s) => s.name === 'text');
+  const inside = text ? lines.slice(text.first, text.end).join('\n') : '';
+  const present = [...inside.matchAll(/\[([\p{L}_$][\p{L}\d_$.]*)\]/gu)].map((m) => m[1]);
+  const missing = present.filter((name) => !fields.some((f) => same(f.name, name)));
+  return unique(
+    missing.map((label) => ({
+      label,
+      detail: 'in the text, but not in this list',
+      insert: `${label}: `,
+      again: true,
+      kind: 'field',
+      before: before.length,
+      after: 0,
+    })),
+  );
+}
+
+/** New columns, and the properties of a column. */
+function inColumns({ lines, line, before, after, section, invoked }) {
+  const inside = /^column \d+: .*\((width [\d.]*(?:, .*)?|w?i?d?t?h?)$/.exec(before);
+  if (inside) {
+    const parts = inside[1].split(', ');
+    const typed = parts.pop();
+    if (parts.length === 0) {
+      const insert = 'width 10';
+      const item = { label: insert, detail: 'in characters', insert, kind: 'type' };
+      const isEmpty = !/ /.test(typed) && /^\)?$/.test(after);
+      return isEmpty ? [{ ...item, before: typed.length, after: 0 }] : [];
+    }
+    const rest = /^[^,)]*/.exec(after)[0];
+    const others = after.slice(rest.length).replace(/\)$/, '').split(', ');
+    const used = [...parts, ...others].map((p) => p.trim());
+    const isSorted = used.includes('ascending') || used.includes('descending');
+    return COLUMN.filter((group) => !Object.keys(group).some((name) => used.includes(name)))
+      .flatMap((group) => Object.entries(group))
+      .filter(([name]) => name !== 'category' || isSorted)
+      .map(([label, detail]) => ({
+        label,
+        detail,
+        insert: label,
+        kind: 'type',
+        before: typed.length,
+        after: rest.length,
+      }));
+  }
+  if (!/^\w*$/.test(before) || after !== '' || (before === '' && !invoked)) {
+    return [];
+  }
+  const count = lines.slice(section.first, line).filter((l) => /^column \d+:/.test(l)).length;
+  return [
+    {
+      label: 'column',
+      detail: 'a new column',
+      snippet: `column ${count + 1}: "\${1:Title}" (width \${2:10})\n    \${0:Formula}`,
+      insert: '',
+      kind: 'heading',
+      before: before.length,
+      after: 0,
+    },
+  ];
+}
+
+/** The function whose arguments the cursor is in. */
+function signature({ language, lines, line, character }) {
+  const formula = findFormula({ language, lines, line });
+  if (!formula) {
+    return undefined;
+  }
+  const text = [...lines.slice(formula.first, line), lines[line].slice(0, character)].join('\n');
+  const state = scan(text);
+  const call = [...state.calls].reverse().find((c) => c.name !== '');
+  const name = call && functionNames.get(call.name.toUpperCase());
+  if (!name || state.inside === 'remark') {
+    return undefined;
+  }
+  const parameters = parametersOf(name) || [];
+  const more = parameters.indexOf('…');
+  const active = more >= 0 && call.argument > more ? more : call.argument;
+  return {
+    label: titleOf(name),
+    documentation: HELP[name] && HELP[name][1],
+    parameters,
+    active,
+  };
+}
+
+module.exports = { suggest, signature, scan, parametersOf };

@@ -1,0 +1,212 @@
+'use strict';
+// node test/completion.js
+//
+// Tests the suggestions without VS Code. A `▮` is the cursor.
+
+const assert = require('assert');
+const { suggest, signature, scan, parametersOf } = require('../completion');
+const { HELP, KEYWORDS } = require('../formula-help');
+const WORDS = require('../formula-words.json');
+
+const names = {
+  fields: [
+    { name: 'Status', kind: 'choices, editable' },
+    { name: 'Customer', kind: 'names, computed' },
+  ],
+  forms: [{ name: 'Order' }, { name: 'order', kind: 'alias' }],
+  views: [{ name: 'By "Date"\\All' }],
+  agents: [{ name: '(Clean)' }],
+  subforms: [{ name: 'Address' }],
+};
+
+function at(text, kind = 'forms', more = {}) {
+  const start = text.indexOf('▮');
+  assert.ok(start >= 0, text);
+  const lines = text.replace('▮', '').split('\n');
+  const before = text.slice(0, start).split('\n');
+  const line = before.length - 1;
+  const language = kind === 'formula' ? 'nsf-formula' : 'nsf-design';
+  return { language, kind, lines, line, character: before[line].length, names, ...more };
+}
+
+const items = (...args) => suggest(at(...args));
+const labels = (...args) => items(...args).map((i) => i.label);
+
+/** The text after the choice of a suggestion. */
+function choose(label, text, kind) {
+  const place = at(text, kind);
+  const item = suggest(place).find((i) => i.label === label);
+  assert.ok(item, `${label} in ${text}`);
+  const { lines, line, character } = place;
+  const edits = [
+    { line, from: character - item.before, to: character + item.after, text: item.insert },
+  ];
+  if (item.also) {
+    const { also } = item;
+    edits.unshift({ line: also.line, from: also.character, to: also.character, text: also.text });
+  }
+  for (const edit of edits.sort((a, b) => b.line - a.line)) {
+    const old = lines[edit.line];
+    lines[edit.line] = old.slice(0, edit.from) + edit.text + old.slice(edit.to);
+  }
+  return lines.join('\n');
+}
+
+const FORM = `title: Order
+
+---- text ----
+Subject: [Subject]
+Total: [Total]▮
+
+---- fields ----
+Subject: text, editable
+Total: number, computed
+    description: All
+Old: rich text, editable
+Shared: text, editable, shared
+
+---- field Total, default value (formula) ----
+1 + 1
+`;
+const place = (from, to) => {
+  const text = FORM.replace('▮', '');
+  assert.strictEqual(text.split(from).length, 2, from);
+  return text.replace(from, to);
+};
+
+const tests = {
+  'the text of a form'() {
+    assert.deepStrictEqual(labels(FORM), []);
+    const text = place('Total: [Total]', 'Total: [Total] [▮');
+    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Status', 'Customer']);
+    assert.ok(choose('Old', text).includes('[Total] [Old]\n'));
+    // A field that is new in this form also gets its line.
+    const added = choose('Customer', text);
+    assert.ok(added.includes('[Total] [Customer]\n'));
+    assert.ok(added.includes('\nShared: text, editable, shared\nCustomer: names, editable\n\n'));
+    assert.ok(choose('Status', text).includes('\nStatus: text, editable\n'));
+    const typed = choose('New', place('Total: [Total]', 'Total: [Total] [New▮]'));
+    assert.ok(typed.includes('[Total] [New]\n') && typed.includes('\nNew: text, editable\n\n'));
+    assert.ok(labels(place('[Total]', '[To▮tal]')).includes('Total'));
+    assert.deepStrictEqual(labels(place('Total: [Total]', '[subform: ▮')), []);
+    // Without a list of fields.
+    const first = choose('New', 'title: A\n\n---- text ----\nA: [New▮\n\n---- x ----\n');
+    assert.strictEqual(
+      first,
+      'title: A\n\n---- text ----\nA: [New]\n\n---- fields ----\nNew: text, editable\n\n---- x ----\n',
+    );
+    assert.deepStrictEqual(labels(text, 'pages'), []);
+  },
+  'the list of fields'() {
+    const types = labels(place('Subject: text, editable', 'Subject: ▮'));
+    assert.deepStrictEqual(types.slice(0, 3), ['text', 'number', 'date/time']);
+    assert.ok(choose('names', place('text, editable\nT', 'te▮xt, editable\nT')).includes('Subject: names, editable\n'));
+    assert.ok(choose('number', place('text, editable\nT', '▮\nT')).includes('Subject: number, \n'));
+    assert.strictEqual(labels(place('text, editable\nT', 'text, ▮\nT')).length, 4);
+    const rich = labels(place('rich text, editable', 'rich text, ▮'));
+    assert.deepStrictEqual(rich, ['editable', 'computed']);
+    assert.deepStrictEqual(labels(place('Subject: text, editable', 'S▮')), ['Subject']);
+    assert.deepStrictEqual(labels(place('    description', '  ▮\n    description')), ['description']);
+    assert.ok(labels('---- fields ----\nA: choices, editable\n    c▮').includes('choice'));
+  },
+  headings() {
+    const all = labels(place('---- field Total', '--▮\n---- field Total'));
+    assert.deepStrictEqual(all, [
+      'field Subject, default value (formula)',
+      'field Subject, input translation (formula)',
+      'field Subject, input validation (formula)',
+      'field Old, default value (formula)',
+    ]);
+    const text = place('1 + 1\n', '1 + 1\n----▮');
+    assert.ok(choose(all[2], text).endsWith(`1 + 1\n\n---- ${all[2]} ----\n`));
+    assert.deepStrictEqual(labels(place('1 + 1', '-▮')), []);
+    assert.deepStrictEqual(labels(text, 'views'), []);
+  },
+  columns() {
+    const view = (line) => `---- columns ----\nselection:\n    SELECT @All\n${line}`;
+    const properties = labels(view('column 1: A "B" (width 10, ▮)'), 'views');
+    assert.ok(properties.includes('ascending') && !properties.includes('category'));
+    const sorted = labels(view('column 1: A "B" (width 10, ascending, sum, c▮)'), 'views');
+    assert.ok(sorted.includes('category') && !sorted.includes('descending'));
+    assert.ok(!sorted.includes('average per child'));
+    const changed = choose('descending', view('column 1: "B" (width 10, asc▮ending)'), 'views');
+    assert.ok(changed.endsWith('(width 10, descending)'));
+    assert.ok(choose('width 10', view('column 1: "B" (▮)'), 'views').endsWith('(width 10)'));
+    const column = items(view('column 1: A (width 5)\n    A\ncol▮'), 'views')[0];
+    assert.ok(column.snippet.startsWith('column 2: '));
+    assert.ok(labels(view('column 1: A (width 5)\n    Sta▮'), 'views').includes('Status'));
+    assert.deepStrictEqual(labels(view('column 1: A (width 5)\n    constant: S▮'), 'views'), []);
+  },
+  functions() {
+    assert.ok(labels('@▮', 'formula').includes('@DbLookup'));
+    assert.strictEqual(choose('@Left', 'A := @Le▮', 'formula'), 'A := @Left(');
+    assert.strictEqual(choose('@Left', 'A := @Le▮(B; 1)', 'formula'), 'A := @Left(B; 1)');
+    assert.strictEqual(choose('@Today', '@To▮', 'formula'), '@Today');
+    for (const text of ['REM "@▮', 'REM {a "@▮', '"@▮', '{@▮', '1▮', '12.▮', 'A; ▮']) {
+      assert.deepStrictEqual(labels(text, 'formula'), [], text);
+    }
+    assert.ok(labels('REM "a"; @▮', 'formula').length > 100);
+    assert.ok(!Object.keys(WORDS.functions).some((n) => n.startsWith('~')));
+  },
+  keywords() {
+    assert.deepStrictEqual(labels('@DbLookup("";"";"V";A;2;[▮', 'formula'), KEYWORDS.DbLookup);
+    assert.ok(labels('@Command([▮])', 'formula').includes('FileSave'));
+    assert.ok(labels('@Command([Compose]; ""; "A"; [▮', 'formula').includes('Modeless'));
+    assert.strictEqual(choose('CN', '@Name([▮]; A)', 'formula'), '@Name([CN]; A)');
+    assert.deepStrictEqual(labels('@Date([1▮', 'formula'), []);
+    // The place in a list is no keyword.
+    assert.ok(labels('Count := 1; List[C▮', 'formula').includes('Count'));
+  },
+  names() {
+    const lookup = '@DbLookup(""; ""; "▮"; "K"; 2)';
+    const found = '@DbLookup(""; ""; "By \\"Date\\"\\\\All"; "K"; 2)';
+    assert.strictEqual(choose('By "Date"\\All', lookup, 'formula'), found);
+    assert.deepStrictEqual(labels('SELECT Form = "▮', 'formula'), ['Order']);
+    assert.deepStrictEqual(labels('SELECT Form = "a" : "▮', 'formula'), ['Order']);
+    assert.deepStrictEqual(labels('XForm = "▮', 'formula'), []);
+    assert.deepStrictEqual(labels('@Command([RunAgent]; "▮', 'formula'), ['(Clean)']);
+    const subform = '---- text ----\n\n---- subform, value (formula) ----\n"▮';
+    assert.deepStrictEqual(labels(subform), ['Address']);
+    assert.ok(labels(place('1 + 1', '@GetField("S▮')).includes('Subject'));
+    const words = labels(place('1 + 1', 'Sum := 1; S▮'));
+    for (const word of ['Sum', 'Subject', 'Status', 'SELECT']) {
+      assert.ok(words.includes(word), word);
+    }
+    assert.ok(!labels('@If(S▮', 'formula').includes('SELECT'));
+  },
+  'arguments of a function'() {
+    const help = (text) => signature(at(text, 'formula')) || {};
+    assert.strictEqual(help('@Left(@Trim(A); ▮').label, '@Left(text; number or part)');
+    assert.strictEqual(help('@Left(@Trim(A); ▮').active, 1);
+    assert.strictEqual(help('@Left((A ▮').active, 0);
+    assert.strictEqual(help('@If(A; "("; B; C; ▮').active, 2);
+    assert.strictEqual(help('@Left(A; 1)▮').label, undefined);
+    assert.strictEqual(help('@BitAnd(▮').label, '@BitAnd(at least 1 argument)');
+  },
+  'descriptions fit the compiler'() {
+    for (const name of Object.keys(HELP)) {
+      const [least, most] = WORDS.functions[name];
+      const parameters = parametersOf(name);
+      const optional = parameters.filter((p) => p === '…' || p.startsWith('['));
+      if (most < 255) {
+        assert.ok(!parameters.includes('…'), name);
+        assert.deepStrictEqual([parameters.length - optional.length, parameters.length], [least, most], name);
+      }
+    }
+    for (const [name, words] of Object.entries(KEYWORDS)) {
+      assert.ok(WORDS.functions[name], name);
+      words.forEach((word) => assert.ok(WORDS.keywords.includes(word), `${name}: ${word}`));
+    }
+    assert.deepStrictEqual(scan('REM {x}; @If(A; "\\""; [CN]); ').calls, []);
+  },
+};
+
+for (const [name, test] of Object.entries(tests)) {
+  try {
+    test();
+  } catch (error) {
+    error.message = `${name}: ${error.message}`;
+    throw error;
+  }
+}
+console.log(`ok: ${Object.keys(tests).length} tests of suggestions`);

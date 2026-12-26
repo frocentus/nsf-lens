@@ -130,6 +130,7 @@ async function testWriting(files) {
   assert.strictEqual(await read(view), document.getText());
 
   // A new field in a form without tables.
+  let fieldsMade = 0;
   for (const file of files.filter((f) => /^forms\/.*\.txt$/.test(f)).slice(0, 5)) {
     const uri = vscode.Uri.joinPath(root, file);
     const form = await vscode.workspace.openTextDocument(uri);
@@ -143,7 +144,11 @@ async function testWriting(files) {
     assert.ok(await vscode.workspace.applyEdit(lines));
     assert.ok(await form.save(), file);
     assert.match(await read(uri), /\nNew: \[ZzNew\]\n[^]*\nZzNew: text, editable\n/);
+    await testNewField(form, read);
+    fieldsMade += 1;
   }
+
+  await testSuggestions(root, files);
 
   // A mistake is not saved.
   const good = fs.readFileSync(copy);
@@ -166,7 +171,84 @@ async function testWriting(files) {
   await assert.rejects(async () => vscode.workspace.fs.createDirectory(other));
 
   assert.ok(fs.readFileSync(NSF_LENS_DATABASE).equals(before));
-  return 'a working copy was changed';
+  return `a working copy was changed, ${fieldsMade} field(s) made of suggestions`;
+}
+
+/** A field and its formula, made of suggestions only, can be saved. */
+async function testNewField(form, read) {
+  const editor = await vscode.window.showTextDocument(form);
+  const accept = async (before, text) => {
+    const place = form.positionAt(form.getText().indexOf(before));
+    await editor.edit((edit) => edit.insert(place, `${text}\n`));
+    const end = place.translate(0, text.length);
+    editor.selection = new vscode.Selection(end, end);
+    const old = form.getText();
+    for (let i = 0; i < 20 && form.getText() === old; i++) {
+      await vscode.commands.executeCommand('editor.action.triggerSuggest');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await vscode.commands.executeCommand('acceptSelectedSuggestion');
+    }
+  };
+  await accept('\n---- fields ----\n', '[ZzTwo');
+  assert.match(form.getText(), /\[ZzTwo\]\n[^]*\nZzTwo: text, editable\n/);
+  await editor.edit((edit) => {
+    edit.insert(form.positionAt(form.getText().length), '\n@Success\n');
+  });
+  await accept('\n@Success\n', '---- field ZzTwo, input val');
+  assert.ok(await form.save());
+  const saved = '\n---- field ZzTwo, input validation (formula) ----\n@Success\n';
+  const stored = await read(form.uri);
+  assert.ok(stored.replace(/\n\n+/g, '\n').includes(saved), stored);
+}
+
+/** Suggestions with the names of the database, and the arguments of functions. */
+async function testSuggestions(root, files) {
+  const uri = vscode.Uri.joinPath(root, 'agents', 'Suggestions.formula');
+  await vscode.workspace.fs.writeFile(uri, Buffer.from('SELECT @All'));
+  const document = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(document);
+  const type = async (text) => {
+    const end = document.positionAt(document.getText().length);
+    await editor.edit((edit) => edit.replace(new vscode.Range(0, 0, end.line, end.character), text));
+    return document.positionAt(text.length);
+  };
+  const labels = async (text) => {
+    const place = await type(text);
+    const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, place);
+    return list.items.map((item) => item.label);
+  };
+  assert.ok((await labels('SELECT @DbL')).includes('@DbLookup'));
+  const lookup = 'x := @DbLookup(""; ""; "';
+  let views;
+  // Large databases need some seconds for the first time.
+  for (let i = 0; i < 40 && !(views && views.length > 0); i++) {
+    views = await labels(lookup);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const file = files.find((f) => /^views\/[\w ]+\.txt$/.test(f));
+  assert.ok(!file || views.includes(file.slice(6, -4)), `${file}: ${views}`);
+  const help = await vscode.commands.executeCommand(
+    'vscode.executeSignatureHelpProvider',
+    uri,
+    await type('x := @Left("a"; '),
+  );
+  assert.strictEqual(help.signatures[0].label, '@Left(text; number or part)');
+  assert.strictEqual(help.activeParameter, 1);
+
+  // Accepted in the editor like a user does.
+  const accept = async (text) => {
+    const place = await type(text);
+    editor.selection = new vscode.Selection(place, place);
+    for (let i = 0; i < 20 && document.getText() === text; i++) {
+      await vscode.commands.executeCommand('editor.action.triggerSuggest');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await vscode.commands.executeCommand('acceptSelectedSuggestion');
+    }
+    return document.getText();
+  };
+  assert.strictEqual(await accept('x := @DbLooku'), 'x := @DbLookup()');
+  await vscode.commands.executeCommand('workbench.action.files.revert');
+  await vscode.workspace.fs.delete(uri);
 }
 
 async function run() {

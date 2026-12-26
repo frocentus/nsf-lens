@@ -1241,3 +1241,44 @@ pub(super) const ARGUMENTS: &[(u8, u8, &[u16])] = &[
     (7, 8, &[77]),
     (16, 19, &[288]),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The extension for VS Code suggests these words. To write its file anew,
+    /// run this test with `NSF_LENS_WRITE_WORDS=1`.
+    #[test]
+    fn the_extension_knows_the_same_words() {
+        let functions = FUNCTIONS.iter().filter(|f| !f.1.starts_with('~'));
+        let functions = functions.map(|(number, name)| {
+            let limits = ARGUMENTS.iter().find(|a| a.2.contains(number));
+            let (least, most, _) = limits.unwrap_or(&(0, u8::MAX, &[]));
+            format!("    \"{name}\": [{least}, {most}]")
+        });
+        let keywords = |of: fn(u32) -> bool| {
+            let words = KEYWORDS.iter().filter(|k| of(k.0) && !k.1.starts_with('@'));
+            let mut words: Vec<_> = words.map(|k| format!("    \"{}\"", k.1)).collect();
+            words.sort();
+            words.dedup();
+            words.join(",\n")
+        };
+        let mut functions: Vec<_> = functions.collect();
+        functions.sort();
+        let expected = format!(
+            "{{\n  \"functions\": {{\n{}\n  }},\n  \"keywords\": [\n{}\n  ],\n  \"commands\": [\n{}\n  ]\n}}\n",
+            functions.join(",\n"),
+            keywords(|number| number < 1000),
+            keywords(|number| number >= 1000),
+        );
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../editors/vscode/formula-words.json"
+        );
+        if std::env::var_os("NSF_LENS_WRITE_WORDS").is_some() {
+            std::fs::write(file, &expected).unwrap();
+        }
+        let found = std::fs::read_to_string(file).unwrap().replace('\r', "");
+        assert_eq!(found, expected);
+    }
+}
