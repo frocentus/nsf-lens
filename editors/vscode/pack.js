@@ -19,6 +19,7 @@ const FILES = [
   'formula.json',
   'syntaxes/lotusscript.json',
   'syntaxes/formula.json',
+  'syntaxes/design.json',
 ];
 
 const escape = (text) =>

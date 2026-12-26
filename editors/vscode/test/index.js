@@ -46,16 +46,39 @@ async function test() {
     const { languageId } = await vscode.workspace.openTextDocument(script);
     assert.strictEqual(languageId, 'lotusscript');
   }
+  assert.strictEqual(document.languageId, 'nsf-design');
+  await testColors(files);
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('nsfLens.open') && commands.includes('nsfLens.search'));
   await assert.rejects(async () => vscode.workspace.fs.writeFile(first, Buffer.from('x')));
   return `${files.length} files are the same; ${await testWriting(files.map(inside))}`;
 }
 
+/** Formulas in the text of a view have the colors of formulas. */
+async function testColors(files) {
+  let view;
+  for (const uri of files.filter((f) => /\/views\/.*\.txt$/.test(f.path))) {
+    const document = await vscode.workspace.openTextDocument(uri);
+    assert.strictEqual(document.languageId, 'nsf-design', uri.path);
+    view = view || (/^selection:\n    SELECT /m.test(document.getText()) ? uri : undefined);
+  }
+  assert.ok(view, 'no view with a selection formula');
+  // The command with which VS Code tests its own grammars sees only the name of the file.
+  const associations = { '*.txt': 'nsf-design' };
+  const settings = vscode.workspace.getConfiguration('files');
+  await settings.update('associations', associations, vscode.ConfigurationTarget.Global);
+  const tokens = await vscode.commands.executeCommand('_workbench.captureSyntaxTokens', view);
+  const scopes = (text) => tokens.filter((t) => t.c.trim() === text).map((t) => t.t);
+  assert.ok(scopes('---- columns ----')[0].includes('markup.heading'), view.path);
+  const select = scopes('SELECT')[0];
+  assert.ok(select.includes('meta.embedded.block.nsf-formula'), select);
+  assert.ok(select.includes('keyword.control.nsf-formula'), select);
+}
+
 /** In a working copy: edits a formula, creates an agent and deletes it. */
 async function testWriting(files) {
   const before = fs.readFileSync(NSF_LENS_DATABASE);
-  const added = new Promise((resolve, reject) => {
+  const opened = new Promise((resolve, reject) => {
     vscode.workspace.onDidChangeWorkspaceFolders(resolve);
     setTimeout(() => reject(new Error('the working copy was not opened')), 20000);
   });
@@ -64,7 +87,7 @@ async function testWriting(files) {
   if (!fs.existsSync(copy)) {
     return 'not written, as the database is not in ODS 55';
   }
-  await added;
+  await opened;
   const root = vscode.Uri.file(copy).with({ scheme: 'nsf' });
   assert.ok(vscode.workspace.workspaceFolders.some((f) => f.uri.toString() === root.toString()));
   const read = async (uri) => Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();

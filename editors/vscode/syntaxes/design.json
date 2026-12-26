@@ -1,0 +1,117 @@
+{
+  "name": "Notes Design",
+  "scopeName": "source.nsf-design",
+  "patterns": [
+    { "include": "#formula-section" },
+    { "include": "#lotusscript-section" },
+    { "include": "#javascript-section" },
+    { "include": "#columns-section" },
+    { "include": "#fields-section" },
+    { "include": "#lines-section" },
+    { "include": "#text-section" },
+    {
+      "match": "^(title|alias|comment)(:) (.*)$",
+      "captures": {
+        "1": { "name": "keyword.other.nsf-design" },
+        "2": { "name": "punctuation.separator.nsf-design" },
+        "3": { "name": "string.unquoted.nsf-design" }
+      }
+    }
+  ],
+  "repository": {
+    "formula-section": {
+      "begin": "^---- (?:.+ \\(formula\\)|formula) ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "contentName": "meta.embedded.block.nsf-formula",
+      "patterns": [{ "include": "source.nsf-formula" }]
+    },
+    "lotusscript-section": {
+      "begin": "^---- (?:.+ \\(LotusScript\\)|LotusScript) ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "contentName": "meta.embedded.block.lotusscript",
+      "patterns": [{ "include": "source.lotusscript" }]
+    },
+    "javascript-section": {
+      "begin": "^---- (?:.+ \\((?:server )?JavaScript\\)|(?:server )?JavaScript) ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "contentName": "meta.embedded.block.javascript",
+      "patterns": [{ "include": "source.js" }]
+    },
+    "columns-section": {
+      "begin": "^---- columns ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^    (constant)(:) (.*)$",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" },
+            "3": { "name": "string.unquoted.nsf-design" }
+          }
+        },
+        {
+          "begin": "^(?=    )",
+          "while": "^    ",
+          "contentName": "meta.embedded.block.nsf-formula",
+          "patterns": [{ "include": "source.nsf-formula" }]
+        },
+        {
+          "match": "^(column \\d+)(:) (.*?)( \".*\")?( \\([^\"]*\\))?$",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" },
+            "3": { "name": "variable.other.nsf-design" },
+            "4": { "name": "string.quoted.double.nsf-design" }
+          }
+        },
+        {
+          "match": "^(responses in a hierarchy|selection|  hidden when)(:)",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        }
+      ]
+    },
+    "fields-section": {
+      "begin": "^---- fields ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^    (description|choice)(:) (.*)$",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" },
+            "3": { "name": "string.unquoted.nsf-design" }
+          }
+        },
+        {
+          "match": "^(\\S.*?)(:) ",
+          "captures": {
+            "1": { "name": "variable.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        }
+      ]
+    },
+    "lines-section": {
+      "begin": "^---- (?:frames|entries) ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        { "name": "keyword.other.nsf-design", "match": "^\\s*(entry \\d+|frame|rows|columns)\\b" },
+        { "name": "string.quoted.double.nsf-design", "match": "\".*?\"" }
+      ]
+    },
+    "text-section": {
+      "begin": "^---- .+ ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)"
+    }
+  }
+}

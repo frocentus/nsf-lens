@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {
@@ -56,12 +56,29 @@
         "extensions": [".formula"],
         "configuration": "./formula.json"
       },
+      {
+        "id": "nsf-design",
+        "aliases": ["Notes Design"],
+        "filenamePatterns": [
+          "**/*.{nsf,ntf}/{agents,folders,forms,framesets,help,outlines,pages,shared-actions,shared-columns,shared-fields,subforms,views}/**/*.txt"
+        ]
+      },
       { "id": "xml", "extensions": [".xsp", ".xsp-config", ".theme"] },
       { "id": "javascript", "extensions": [".jss"] }
     ],
     "grammars": [
       { "language": "lotusscript", "scopeName": "source.lotusscript", "path": "./syntaxes/lotusscript.json" },
-      { "language": "nsf-formula", "scopeName": "source.nsf-formula", "path": "./syntaxes/formula.json" }
+      { "language": "nsf-formula", "scopeName": "source.nsf-formula", "path": "./syntaxes/formula.json" },
+      {
+        "language": "nsf-design",
+        "scopeName": "source.nsf-design",
+        "path": "./syntaxes/design.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.nsf-formula": "nsf-formula",
+          "meta.embedded.block.lotusscript": "lotusscript",
+          "meta.embedded.block.javascript": "javascript"
+        }
+      }
     ]
   }
 }

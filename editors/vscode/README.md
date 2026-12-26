@@ -9,7 +9,8 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 - **Search the Design of a Notes Database** finds a text in all files. The search of VS Code itself does not look into
   such folders.
 - If Notes or another program changes the database, the files are read again.
-- LotusScript and formulas are shown in colors.
+- LotusScript and formulas are shown in colors, also inside of the texts of forms, views and similar elements. For such
+  a text that `nsf-lens design` has written to the disk, choose the language "Notes Design" at the bottom right.
 
 ## Edit
 
