@@ -63,6 +63,8 @@ cargo install --locked --git https://github.com/frocentus/nsf-lens nsf-lens
 
 ## Quick start
 
+The [tutorial](docs/tutorial.md) shows step by step, with pictures, how to change a sample database and check the result in Notes.
+
 Get an overview of a database:
 
 ```powershell
@@ -209,6 +211,7 @@ The usage page lists all limitations and size limits for [reading](docs/usage.md
 | Document | Contents |
 |---|---|
 | [Installation](docs/installation.md) | downloads, extension for VS Code, building from source |
+| [Tutorial](docs/tutorial.md) | change a sample database in VS Code, with Git and with an AI program, step by step with pictures |
 | [Usage](docs/usage.md) | all commands, field types and limits |
 | [Text format of the design](docs/design-text.md) | what the text files of forms, views and other elements contain, and what they do not |
 | [Development](docs/development.md) | layout, tests, comparison with Notes |
