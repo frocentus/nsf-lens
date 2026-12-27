@@ -53,6 +53,85 @@ const TYPEFACES = {
   multilingual: 'a typeface with the letters of many languages',
 };
 const each = (list, detail) => Object.fromEntries(list.map((name) => [name, detail]));
+const COLORS = {
+  ...each(['white', 'black', 'red', 'lime', 'blue', 'magenta', 'yellow', 'cyan'], 'color'),
+  ...each(['dark red', 'green', 'dark blue', 'purple', 'olive', 'teal', 'gray'], 'color'),
+  'light gray': 'color',
+  '#': 'any other color, such as #336699',
+};
+const YES_NO = { yes: '', no: '' };
+/** Options of views: what each means, and its values. The last one is the usual value. */
+const VIEW = {
+  'responses in a hierarchy': ['responses are below their documents', YES_NO, 'no'],
+  background: ['the color behind the rows', COLORS, 'white'],
+  'alternate rows': ['the color of every second row', { none: '', ...COLORS }, 'none'],
+  grid: [
+    'lines between rows and columns, such as solid, gray',
+    { none: '', 'solid, ': '', 'dashed, ': '', 'dotted, ': '', 'dashed and dotted, ': '' },
+    'none',
+  ],
+  headings: ['how the titles look', { beveled: '', simple: '', flat: '', none: '' }, 'beveled'],
+  'heading background': ['the color behind the titles', COLORS, 'white'],
+  'heading lines': ['how many lines the titles have, 1 to 5', each(['1', '2', '3', '4', '5'], ''), '1'],
+  'lines per row': [
+    'how many lines a row can have, 1 to 9',
+    each(['1', '2', '3', '4', '5', '6', '7', '8', '9'], ''),
+    '1',
+  ],
+  'shrink rows': ['rows are only as high as their contents', YES_NO, 'no'],
+  'row spacing': ['', each(['1', '1.25', '1.5', '1.75', '2'], ''), '1'],
+  'extend last column': ['it uses the width of the window', YES_NO, 'no'],
+  'unread marks': [
+    '',
+    {
+      none: '',
+      'documents only': 'not for categories and responses that are collapsed',
+      standard: 'also for collapsed rows',
+    },
+    'none',
+  ],
+  'unread rows': [
+    'color of the text, and bold if wanted',
+    { ...COLORS, transparent: 'the colors of the columns' },
+    'black',
+  ],
+  totals: ['the color of the totals', COLORS, 'black'],
+  'selection margin': ['the space at the left for marks', YES_NO, 'yes'],
+  margin: ['around the rows, such as 2px or 1px 2px 3px 4px from the top clockwise', {}, '0px'],
+  'margin background': ['the color of the margin', COLORS, 'white'],
+  'margin border': ['a line at the selection margin', YES_NO, 'yes'],
+  'space below headings': ['such as 2px', {}, '0px'],
+  collapsed: ['only the first level is shown when it is opened', YES_NO, 'no'],
+  'opens at': ['', { 'last position': '', top: '', bottom: '' }, 'last position'],
+  'on refresh': [
+    'what happens when documents have changed',
+    { 'show indicator': '', refresh: '', 'refresh from top': '', 'refresh from bottom': '' },
+    'show indicator',
+  ],
+  'evaluate actions': ['formulas of actions run for each selected document', YES_NO, 'no'],
+  'new documents': ['documents can be created in the rows of the view', YES_NO, 'no'],
+  customizations: ['people can change width and order of the columns', YES_NO, 'yes'],
+  'view switcher': ['', YES_NO, 'no'],
+  navigator: ['', YES_NO, 'no'],
+  'colored icons': ['icons have the color of the scheme', YES_NO, 'no'],
+  'show in menu': ['it is in the menu View', YES_NO, 'no'],
+  'default design': ['new views and folders look like it', YES_NO, 'no'],
+  'public access': ['for people with access to public documents', YES_NO, 'no'],
+  'empty categories': ['also those without documents that one may read', YES_NO, 'yes'],
+  'unique keys': ['only one document for each value of the sorted columns', YES_NO, 'no'],
+  'index refresh': [
+    '',
+    { 'after first use': '', automatic: '', manual: '', 'every 12 hours': 'or another number' },
+    'after first use',
+  ],
+  'index discard': [
+    '',
+    { 'after 45 days': 'or another number of days or hours', 'after each use': '' },
+    'after 45 days',
+  ],
+  'restricted initial build': ['only designers and managers can build the index first', YES_NO, 'no'],
+  'log updates': ['in the transaction log of the server', YES_NO, 'no'],
+};
 /** Properties of fonts and paragraphs; only one of a group is possible. */
 const FONT = [
   { bold: '' },
@@ -467,6 +546,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (isForm && section.name === 'fields') {
     return inFields({ lines, line, before, after, sections, fields, invoked });
   }
+  if (section.name === 'view' && ['views', 'folders'].includes(kind)) {
+    return inOptions({ lines, before, after, section, invoked });
+  }
   if (section.name === 'columns' && ['views', 'folders'].includes(kind)) {
     return inColumns({ lines, line, before, after, section, invoked });
   }
@@ -581,6 +663,46 @@ function inStyles({ lines, before, after, section, invoked }) {
       kind: 'type',
       ...range,
     }));
+}
+
+/** In the options of a view: those that are missing, and their values. */
+function inOptions({ lines, before, after, section, invoked }) {
+  const colon = before.indexOf(':');
+  if (colon < 0) {
+    if (before === '' && !invoked) {
+      return [];
+    }
+    const rest = /^[^:]*(: ?)?/.exec(after)[0];
+    const own = lines.slice(section.first, section.end).map((l) => l.split(':')[0].trim());
+    const present = (before + rest).split(':')[0].trim();
+    const isFree = (name) => name === present || !own.includes(name);
+    return Object.entries(VIEW)
+      .filter(([name]) => isFree(name))
+      .map(([label, [detail, , usual]]) => ({
+        label,
+        detail: `${detail}${detail ? '; ' : ''}usually ${usual}`,
+        insert: `${label}: `,
+        kind: 'heading',
+        before: before.length,
+        after: rest.length,
+      }));
+  }
+  const name = before.slice(0, colon).trim();
+  const option = Object.hasOwn(VIEW, name) ? VIEW[name] : undefined;
+  const parts = before.slice(colon + 1).split(',');
+  const typed = parts.pop().replace(/^ /, '');
+  const second = { grid: COLORS, 'unread rows': { bold: '' } }[name];
+  const values = parts.length === 0 ? option && option[1] : parts.length === 1 && second;
+  const rest = /^[^,]*/.exec(after)[0];
+  const isKept = after.length > rest.length;
+  return Object.entries(values || {}).map(([label, detail]) => ({
+    label: label.replace(/, $/, ''),
+    detail,
+    insert: isKept ? label.replace(/, $/, '') : label,
+    kind: 'type',
+    before: typed.length,
+    after: rest.length,
+  }));
 }
 
 /** After a `[` in the text of a form: fields that are not in it yet. */

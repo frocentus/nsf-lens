@@ -566,8 +566,10 @@ With `new=add`, a text file in `views` or `folders` becomes a new view or folder
 title: Expensive projects
 alias: expensive
 
+---- view ----
+alternate rows: #f0f4fa
+
 ---- columns ----
-responses in a hierarchy: no
 selection:
     SELECT Form = "Project" & Total >= 90000
 column 1: Area "Area" (width 15, ascending, category)
@@ -580,7 +582,8 @@ column 3: Total "Total" (width 12, right, sum)
   that of the field to show. A column with a formula can do without: it gets a free name such as `$1`.
 - `title:`, `alias:`, `comment:` and `selection:` are optional. Without a title, the name of the file is used; without a selection, the
   view shows all documents. A folder has no selection.
-- The view is plain, with black text on white. Fonts, colors and actions can be added in Designer.
+- The section `view` with [the options](#options-of-views) is optional, too. Without it, the view has black text on white. Fonts and
+  actions can be added in Designer.
 - It has the actions of Notes for its menu, as the views of the Notes templates: categorize, edit, send and forward a document, move it to a
   folder, and remove it from a folder.
 - An existing view cannot be copied together with its actions or shared columns this way: these are refused.
@@ -700,6 +703,68 @@ These changes are refused:
 
 The fonts of buttons, links and titles of sections, and effects such as shadow, are not in the text and stay as they are.
 
+#### Options of views
+
+The section `view` in the text files of views and folders has their look and behavior:
+
+```text
+---- view ----
+responses in a hierarchy: yes
+background: white
+alternate rows: #eaf1fb
+grid: dotted, light gray
+headings: flat
+lines per row: 2
+unread marks: standard
+unread rows: dark red, bold
+margin: 4px 10px
+index refresh: every 12 hours
+```
+
+Each line can be changed. Lines can be added in any order. **An option without a line has its usual value**, so removing a line
+sets it back.
+
+| Option | Values, the usual one first |
+|---|---|
+| `responses in a hierarchy` | `no`, `yes`: responses are below their documents |
+| `background`, `heading background`, `margin background` | `white` or another color |
+| `alternate rows` | `none` or a color for every second row |
+| `grid` | `none`, or `solid`, `dashed`, `dotted` or `dashed and dotted` with a color, as in `solid, gray` |
+| `headings` | `beveled`, `simple`, `flat`, `none` |
+| `heading lines`, `lines per row` | `1`, up to 5 and 9 |
+| `shrink rows` | `no`, `yes`: rows are only as high as their contents |
+| `row spacing` | `1`, `1.25`, `1.5`, `1.75`, `2` |
+| `extend last column` | `no`, `yes`: it uses the width of the window |
+| `unread marks` | `none`, `documents only`, `standard` (also for collapsed rows) |
+| `unread rows` | `black` or another color, or `transparent` for the colors of the columns; `, bold` can follow |
+| `totals` | `black` or another color |
+| `selection margin`, `margin border` | `yes`, `no`: the space for marks at the left, and its line |
+| `margin` | `0px`; one size, or those of the top, right, bottom and left, as in CSS |
+| `space below headings` | `0px` |
+| `collapsed` | `no`, `yes`: shows only the first level when it is opened |
+| `opens at` | `last position`, `top`, `bottom` |
+| `on refresh` | `show indicator`, `refresh`, `refresh from top`, `refresh from bottom` |
+| `evaluate actions` | `no`, `yes`: the formulas of the actions run for each selected document |
+| `new documents` | `no`, `yes`: people can create documents in the rows |
+| `customizations` | `yes`, `no`: people can change the columns for themselves |
+| `view switcher`, `navigator`, `colored icons` | `no`, `yes` |
+| `show in menu` | `no`, `yes` |
+| `default design` | `no`, `yes`: new views and folders look like it |
+| `public access` | `no`, `yes`: for people who may only read public documents |
+| `empty categories` | `yes`, `no`: also categories without a document that the reader may see |
+| `unique keys` | `no`, `yes`: only one document for each value of the sorted columns |
+| `index refresh` | `after first use`, `automatic`, `manual`, `every 12 hours` |
+| `index discard` | `after 45 days` or another number of days or hours, `after each use` |
+| `restricted initial build` | `no`, `yes`: only designers and managers can build the index first |
+| `log updates` | `no`, `yes`: in the transaction log |
+
+- Colors have the same names as [in forms](design-text.md#the-section-styles), or are written as `#1f4e79`.
+- The section itself cannot be missing in a view that exists.
+- `unknown` stands for a value that the program does not know. It can stay, or be replaced.
+- Calendars keep their own colors and headings in a format that is not in the text. Options that only lists have do nothing there.
+- For a view with the option "show response documents without their parents", the hierarchy can only be changed in Designer.
+- Views that were last saved by an old version of Notes can have no place for some options. These are refused.
+
 #### Formulas and columns of views
 
 In the text files of views and folders, these formulas can be edited: the selection, the formulas of the columns, and those
@@ -710,8 +775,8 @@ column 2: Status "Status" (width 12.5, ascending, category)
     @If(Status = ""; "(open)"; Status)
 ```
 
-- Each line of a formula starts with 4 spaces. Apart from the lines of the columns, all others have to stay as
-  they are; nothing is written if one was changed.
+- Each line of a formula starts with 4 spaces. Apart from the lines of the columns and [the options](#options-of-views), all
+  others have to stay as they are; nothing is written if one was changed.
 - **Columns can be added, removed and moved:** insert, delete or move their lines. The order of the lines counts, the numbers do not
   have to fit. A new column looks as in a [new view](#new-views-and-folders), with the fonts of the column in front of it:
 

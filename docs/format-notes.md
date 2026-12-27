@@ -1026,6 +1026,25 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   follow. Flags: 1 descending, 2 and 4 as `0x4000` and `0x8000` of the column, 8 separate rows, `10` separate rows without
   sorting, `20`, `40` and `80` as the bits 0 to 2 at +24 of the 46 bytes. `$Collation` has all columns that are sorted or have
   separate rows. For each order by a click, there is one more sorting with this column and maybe the second one.
+- **Options of a view** are in the 10 bytes at the start of `$ViewFormat`, in the 38 bytes behind the texts of the columns, and in the 66
+  bytes behind the data of the columns:
+
+  | Place | Meaning |
+  |---|---|
+  | start +6 | `01` collapsed, `02` no hierarchy, `04` unread marks also for collapsed rows, `10` only for documents, `20` opens at the top, `40` at the bottom, `80` alternate rows have a color |
+  | start +7 | `01` no headings, `02` no selection margin, `04` simple headings, `08` shrink rows, `10` refresh from the top, `20` from the bottom, `30` refresh, `40` extend the last column |
+  | start +8 | `01` flat headings, `02` colored icons, `20` responses without their parents |
+  | 38 bytes, +12, +16, +20, +26 | old color numbers: unread rows, totals, alternate rows, background |
+  | 38 bytes, +24, +25, +28 | lines per row, row spacing (0 to 4 for 1 to 2 in quarters), lines of the headings |
+  | 66 bytes, +2 | `01`, `02`, `04`, `08` grid solid, dashed, dotted, dashed and dotted; `10` no customizations, `20` evaluate actions, `40` no margin border, `80` bold unread rows |
+  | 66 bytes, +3 | `01` new documents, `08` view switcher, `10` navigator, `20` conversations |
+  | 66 bytes, +6, +12, +18, +32, +38, +46, +52 | colors of the background, alternate rows, grid, margin, headings, unread rows, totals: `u16` flags (1 exact color, 4 no color), then red, green and blue |
+  | 66 bytes, +24, +26, +28, +30, +44 | `u16` margins at the top, left, right and bottom, and below the headings |
+
+  A color without the flag 1 has the old number. `$Index` has the index settings: `/O` automatic, `/M` manual, `/R=5` every 5 hours, `/T`
+  discarded after each use, `/P=240` after 240 hours without use, `/B` restricted first build, `/C` no empty categories, `/L` no index on the server. In `$Flags`, `Y` keeps
+  the view out of the menu, and `d` makes it the model for new ones. The byte at +4 of `$Collation` is 1 for unique keys. `$LogViewUpdates` and
+  `$PublicAccess` are `1` if they are switched on. With the hierarchy, `$Formula` has the name `$REF` behind `$Conflict`.
 - The color of the background is in `$ViewFormat` three times. Behind the texts of the columns, there are 38 bytes (`26 00`), 46
   bytes per column and 66 bytes (`42 00`). Two old color numbers are at +2 and +26 of the 38 bytes (0 black, 1 white), and red,
   green and blue are at +8 of the 66 bytes. A view that is imported from DXL without `bgcolor` has 0 there: black text on black.

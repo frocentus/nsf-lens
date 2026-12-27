@@ -11,6 +11,7 @@ use crate::reader::{slice, u16_at, u32_at};
 use crate::row_codes::add_category_codes;
 use crate::{
     decode_lmbcs, Database, Error, FieldKind, Formula, NoteItem, ResolvedNote, Result, Timedate,
+    ViewOptions,
 };
 
 /// In the table of pages (object of `$ViewContainer`), behind the object header.
@@ -74,6 +75,10 @@ const COLUMN_FORMAT2: usize = 46;
 const COLUMN_SIGNATURE2: u16 = 0x4357;
 const COLUMN_SIGNATURE: u16 = 0x4356;
 const FLAG_FLAT_INDEX: u16 = 0x0002;
+/// In `$Collation`: each key is in the view only once.
+const UNIQUE_KEYS: u8 = 0x01;
+/// In `$Flags`.
+const SHARED_COLUMN: char = '^';
 /// In the second word with flags.
 const FLAG_PARTIAL_HIERARCHY: u16 = 0x0020;
 const COLUMN_SORTED: u16 = 0x0001;
@@ -331,6 +336,8 @@ pub struct ViewDesign {
     pub columns: Vec<ViewColumn>,
     /// Are responses below the document they belong to?
     pub hierarchical: bool,
+    /// Its look and behavior. A shared column has none.
+    pub options: Option<ViewOptions>,
 }
 
 impl Database {
@@ -348,8 +355,25 @@ impl Database {
         let Some(format) = item("$ViewFormat") else {
             return Ok(None);
         };
+        let text = |name: &str| item(name).map_or(String::new(), |i| decode_lmbcs(i.data()));
+        let flags = text("$Flags");
+        let options = (!flags.contains(SHARED_COLUMN)).then(|| {
+            let [head, view, more] = view_parts(format.data());
+            let unique = |i: &NoteItem<'_>| i.data().get(4).is_some_and(|b| b & UNIQUE_KEYS != 0);
+            ViewOptions {
+                head,
+                view,
+                more,
+                index: text("$Index"),
+                flags,
+                unique_keys: item("$Collation").is_some_and(unique),
+                logs_updates: text("$LogViewUpdates") == "1",
+                public_access: text("$PublicAccess") == "1",
+            }
+        });
         let format = view_format(format.data())?;
         Ok(Some(ViewDesign {
+            options,
             selection: item("$Formula").map(|i| Formula::from_compiled(i.data())),
             columns: format.columns,
             hierarchical: format.hierarchical,
@@ -574,6 +598,29 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
         hierarchical: u16_of(format, 6)? & FLAG_FLAT_INDEX == 0,
         partial: u16_of(format, 8)? & FLAG_PARTIAL_HIERARCHY != 0,
     })
+}
+
+/// What `$ViewFormat` has about the whole view: its start, a part behind the texts
+/// of the columns, and one behind the data of the columns. Old views do not have
+/// all of them; the others are empty.
+fn view_parts(format: &[u8]) -> [Vec<u8>; 3] {
+    let size_at = |at: usize| u16_of(format, at).map_or(0, usize::from);
+    let part = |at: usize, size: usize| format.get(at..at + size).unwrap_or_default().to_vec();
+    let count = size_at(2);
+    let sizes = (0..count).flat_map(|i| (0..4).map(move |k| (i, 4 + 2 * k)));
+    let texts: usize = sizes
+        .map(|(i, at)| size_at(VIEW_FORMAT_HEADER + i * COLUMN_FORMAT + at))
+        .sum();
+    let view_at = VIEW_FORMAT_HEADER + count * COLUMN_FORMAT + texts;
+    let view = part(view_at, size_at(view_at));
+    let columns_at = view_at + view.len();
+    let is_known = |i| size_at(columns_at + i * COLUMN_FORMAT2) == usize::from(COLUMN_SIGNATURE2);
+    let more_at = columns_at + count * COLUMN_FORMAT2;
+    let more = match (0..count).all(is_known) {
+        true => part(more_at, size_at(more_at)),
+        false => Vec::new(),
+    };
+    [part(0, VIEW_FORMAT_HEADER), view, more]
 }
 
 /// The formulas that hide columns. They are behind the texts of the columns, in

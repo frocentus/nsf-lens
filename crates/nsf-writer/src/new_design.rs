@@ -183,8 +183,6 @@ pub fn create_design(
                 let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
                 let mut items = view.items(is_folder, locale, created)?;
                 items.push(text("$TITLE", &title));
-                let flags = element.kind.flags().into();
-                items.push(("$Flags", TYPE_TEXT, ITEM_SUMMARY, flags));
                 items
             }
             None => items(element, locale, created)?,
@@ -395,13 +393,18 @@ mod tests {
 
     #[test]
     fn views_are_made_from_their_text() {
-        let view = "title: Expensive\nalias: x\ncomment: Some\n\n---- columns ----\n\
-                    responses in a hierarchy: yes\nselection:\n    SELECT Total > 5\n\
+        let view = "title: Expensive\nalias: x\ncomment: Some\n\n---- view ----\n\
+                    responses in a hierarchy: yes\nbackground: #fffff0\nalternate rows: light gray\n\
+                    grid: solid, red\nheadings: simple\nlines per row: 3\nunread marks: standard\n\
+                    margin: 1px 2px\npublic access: yes\nunique keys: yes\nindex refresh: manual\n\n\
+                    ---- columns ----\nselection:\n    SELECT Total > 5\n\
                     column 1: Area \"Area\" (width 12.5, ascending, category)\n\
                     column 2: $1 \"Name\" (width 20, click descending)\n    @UpperCase(Name)\n\
                     \x20 hidden when:\n    Area = \"a\"\n\
                     column 3: Total \"Total\" (width 9, right, sum)\n";
-        let folder = "title: Marked\n\n---- columns ----\nresponses in a hierarchy: no\nselection:\n    SELECT @All\n\
+        let folder = "title: Marked\n\n---- view ----\nresponses in a hierarchy: yes\n\
+                      background: white\nalternate rows: none\ngrid: none\nheadings: beveled\n\
+                      lines per row: 1\nunread marks: none\n\n---- columns ----\nselection:\n    SELECT @All\n\
                       column 1: Name \"Name\" (width 10)\n";
         let elements = [
             new(NewKind::View, "a", view.as_bytes()),
@@ -417,6 +420,13 @@ mod tests {
             assert_eq!(source.text(columns.as_ref()).trim_end(), text.trim_end());
         }
 
+        // Options that are not there are the usual ones, and the hierarchy can have its
+        // former place.
+        let short = "title: Marked\n---- columns ----\nresponses in a hierarchy: yes\n\
+                     column 1: Name \"Name\" (width 10)\n";
+        let (image, ids) = create(&[new(NewKind::Folder, "Marked", short.as_bytes())]).unwrap();
+        assert_eq!(text_of(&image, ids[0]).trim_end(), folder.trim_end());
+
         // The program finds a name for a column.
         let unnamed = view.replace("$1 \"Name\"", "\"Name\"");
         let (named, _) = create(&[new(NewKind::View, "a", unnamed.as_bytes())]).unwrap();
@@ -427,6 +437,115 @@ mod tests {
             Some(db.design_source(n)?.text(columns.as_ref()))
         });
         assert!(texts.into_iter().any(|t| t.trim_end() == view.trim_end()));
+    }
+
+    fn text_of(image: &[u8], id: u32) -> String {
+        let db = Database::open(image).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
+        let view = db.view_design(note).unwrap();
+        db.design_source(note).unwrap().text(view.as_ref())
+    }
+
+    #[test]
+    fn options_of_a_view_are_changed() {
+        let view = "---- columns ----\nselection:\n    SELECT @All\n\
+                    column 1: A \"A\" (width 10, ascending, click descending)\n";
+        let (image, ids) = create(&[new(NewKind::View, "a", view.as_bytes())]).unwrap();
+        let change = |image: &[u8], edited: &str| {
+            let db = Database::open(image).unwrap();
+            let notes = db.enumerate_notes().unwrap().notes;
+            let note = notes.iter().find(|n| n.rrv_identifier == ids[0]).unwrap();
+            let view = db.view_design(note).unwrap();
+            let source = db.design_source(note).unwrap();
+            let changes = crate::design_text_changes(&source, view.as_ref(), edited)?;
+            let changes = [(ids[0], changes.view)];
+            crate::replace_view_formulas(&db, &changes, &Locale::us(), TIME)
+        };
+        let names = |image: &[u8]| {
+            let db = Database::open(image).unwrap();
+            let notes = db.enumerate_notes().unwrap().notes;
+            let note = notes.iter().find(|n| n.rrv_identifier == ids[0]).unwrap();
+            let names = db.bucket_descriptor_block().unwrap().unwrap();
+            let items = db.note_items(note).into_iter();
+            let items = items.map(|i| (names.name(i.name_id).unwrap().into(), i.data().to_vec()));
+            items.collect::<std::collections::HashMap<String, Vec<u8>>>()
+        };
+        let old = text_of(&image, ids[0]);
+        let new = old
+            .replace("hierarchy: no", "hierarchy: yes")
+            .replace("alternate rows: none", "alternate rows: #f0f4fa")
+            .replace(
+                "\n\n---- columns",
+                "\nshow in menu: yes\npublic access: yes\nempty categories: no\n\
+                 unique keys: yes\nlog updates: yes\n\n---- columns",
+            )
+            .replace("width 10, ascending", "width 10, descending");
+        let changed = change(&image, &new).unwrap();
+        assert_eq!(text_of(&changed, ids[0]), new);
+        let items = names(&changed);
+        assert_eq!(
+            (&items["$Index"][..], &items["$Flags"][..]),
+            (&b"/C"[..], &b""[..])
+        );
+        assert_eq!((items["$Collation"][4], items["$Collation1"][4]), (1, 0));
+        let has_parents = |formula: &[u8]| formula.windows(13).any(|w| w == b"$Conflict$REF");
+        assert!(has_parents(&items["$Formula"]));
+
+        // Together with a new column in front, and one that goes.
+        let column = "column 1: A \"A\" (width 10, descending, click descending)\n";
+        let both = new
+            .replace("grid: none", "grid: solid, red")
+            .replace("unread marks: none\n", "unread marks: none\nmargin: 3px\n")
+            .replace(
+                column,
+                "column 1: B \"B\" (width 5)\ncolumn 2: A \"A\" (width 10, descending, click descending)\n",
+            );
+        let more = change(&changed, &both).unwrap();
+        assert_eq!(text_of(&more, ids[0]), both);
+        assert_eq!(names(&more)["$Collation"][4], 1);
+        let less = change(&more, &new).unwrap();
+        assert_eq!(text_of(&less, ids[0]), new);
+
+        // Without a line, the usual counts again; and all is as before.
+        let back = change(&changed, &old).unwrap();
+        assert_eq!(text_of(&back, ids[0]), old);
+        let (before, after) = (names(&image), names(&back));
+        for name in ["$Formula", "$ViewFormat", "$Index", "$Flags", "$Collation"] {
+            // The color of alternate rows stays, though nobody sees it.
+            assert_eq!(before[name].len(), after[name].len(), "{name}");
+            assert!(
+                name == "$ViewFormat" || before[name] == after[name],
+                "{name}"
+            );
+        }
+        assert!(!after.contains_key("$PublicAccess") && !after.contains_key("$LogViewUpdates"));
+
+        for (from, to, reason) in [
+            (
+                "headings: beveled",
+                "headings: round",
+                "line 8: this is one of: beveled",
+            ),
+            ("grid: none", "gird: none", "line 7: 'gird' is no option"),
+            (
+                "grid: none",
+                "grid",
+                "line 7: an option is a name and a value",
+            ),
+            (
+                "grid: none",
+                "headings: flat",
+                "line 8: 'headings' is given twice",
+            ),
+            ("grid: none", "grid: none\n    x", "line 7: the lines below"),
+            ("---- view ----\n", "", "is missing"),
+        ] {
+            let error = change(&image, &old.replace(from, to))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(reason), "{error}");
+        }
     }
 
     #[test]
@@ -456,6 +575,10 @@ mod tests {
             "shared",
         );
         refused(&column("sorting: a"), "not understood");
+        refused(
+            "---- view ----\ngrid: wavy\n",
+            "line 2: this is one of: none, solid",
+        );
         // A folder has the same names as views.
         let text = "---- columns ----\n".as_bytes();
         let error = create(&[

@@ -5,6 +5,7 @@
     { "include": "#formula-section" },
     { "include": "#lotusscript-section" },
     { "include": "#javascript-section" },
+    { "include": "#view-section" },
     { "include": "#columns-section" },
     { "include": "#fields-section" },
     { "include": "#styles-section" },
@@ -41,6 +42,21 @@
       "while": "^(?!---- .+ ----$)",
       "contentName": "meta.embedded.block.javascript",
       "patterns": [{ "include": "source.js" }]
+    },
+    "view-section": {
+      "begin": "^---- view ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^([^:]+)(:)",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        },
+        { "name": "constant.numeric.nsf-design", "match": "#[0-9A-Fa-f]{6}\\b|\\b\\d+(?:\\.\\d+)?(?:px\\b)?" }
+      ]
     },
     "columns-section": {
       "begin": "^---- columns ----$",

@@ -32,8 +32,8 @@ written in Rust and consists of a command line program and two libraries. One of
 - Create empty databases, set or change access control list and icon
 - Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
 - Bring the whole design to the state of a template
-- Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, columns
-  of views, and the lines, fields, fonts and paragraph styles of forms
+- Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, options
+  and columns of views, and the lines, fields, fonts and paragraph styles of forms
 - Create files, script libraries, agents, views and folders from new text files, and delete elements
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text with links, pictures and tables, MIME messages

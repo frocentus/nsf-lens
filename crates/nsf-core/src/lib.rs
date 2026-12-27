@@ -50,6 +50,7 @@ pub use search::DocumentUpdate;
 mod superblock;
 mod time;
 mod view;
+mod view_options;
 
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
 pub use address_book::AddressBook;
@@ -114,3 +115,4 @@ pub use view::{
     ColumnAlignment, ColumnSort, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow, ViewTotal,
     ViewValue,
 };
+pub use view_options::ViewOptions;

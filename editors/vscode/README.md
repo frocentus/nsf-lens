@@ -23,6 +23,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
 - **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
 - **Sections:** after `--`, the headings for formulas that a field can still get.
+- **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
 - **Columns of views:** a new column, and properties such as `ascending` that fit the others.
 
 For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.

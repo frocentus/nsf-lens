@@ -4,14 +4,16 @@ use crate::design::{CodeLanguage, DesignCode, DesignSource};
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
-use crate::{Formula, Locale, Result};
+use crate::{Formula, Locale, Result, ViewOptions};
 
 impl DesignSource {
     /// Everything in the element that is text, in sections. Views and folders
     /// need their [`ViewDesign`] for the selection and the columns. Formulas are
     /// written with the regional settings of the USA.
     pub fn text(&self, view: Option<&ViewDesign>) -> String {
-        text(self, view.map(view_text).as_deref())
+        let options = view.and_then(|v| v.options.as_ref());
+        let options = options.map(ViewOptions::text);
+        text(self, options.as_deref(), view.map(view_text).as_deref())
     }
 }
 
@@ -56,8 +58,7 @@ fn total_label(total: ViewTotal) -> &'static str {
 }
 
 fn view_text(design: &ViewDesign) -> String {
-    let hierarchical = if design.hierarchical { "yes" } else { "no" };
-    let mut out = format!("responses in a hierarchy: {hierarchical}\n");
+    let mut out = String::new();
     if let Some(selection) = &design.selection {
         out += &format!("selection:\n{}\n", source_text(selection, true));
     }
@@ -288,7 +289,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// Everything that is text in an element, in sections.
-fn text(element: &DesignSource, columns: Option<&str>) -> String {
+fn text(element: &DesignSource, options: Option<&str>, columns: Option<&str>) -> String {
     let mut out = format!("title: {}\n", one_line(&element.title));
     let aliases = element.aliases.iter().filter(|a| **a != element.title);
     for alias in aliases {
@@ -300,6 +301,9 @@ fn text(element: &DesignSource, columns: Option<&str>) -> String {
     let mut section = |heading: &str, text: &str| {
         out += &format!("\n---- {heading} ----\n{}\n", text.trim_end());
     };
+    if let Some(options) = options {
+        section("view", options);
+    }
     if let Some(columns) = columns {
         section("columns", columns);
     }

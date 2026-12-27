@@ -1,11 +1,11 @@
 //! Views and folders that are made from their text.
 
-use nsf_core::{encode_lmbcs, Formula, Locale, Result, Timedate, ITEM_SUMMARY};
+use nsf_core::{encode_lmbcs, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY};
 
 use super::layout::{ColumnPlace, NewColumn};
 use super::{
-    parts, uses_time, Combined, Format, Place, FORMULA, ITEM_SIGN, SORTING, TOTALS, TYPE_SORTING,
-    TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
+    options, parts, uses_time, Combined, Format, Part, Place, FORMULA, ITEM_SIGN, SORTING, TOTALS,
+    TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
 };
 use crate::design::OwnItem;
 use crate::edit::refuse;
@@ -16,16 +16,17 @@ const TYPE_RICH_TEXT: u16 = 0x0001;
 
 /// What Notes writes for a view with a white background and no other settings:
 /// its start, a column, more about the view, more about a column, and even more
-/// about the view. Without the background, the view would be black on black.
+/// about the view. Without the background, the view would be black on black. Rows and
+/// headings have one line.
 const HEAD_FLAT: [u8; 10] = [1, 0, 0, 0, 0, 0, 0x0A, 2, 0, 0];
-const FLAT: u8 = 2;
+const HIERARCHY: &str = "responses in a hierarchy:";
 pub(super) const COLUMN: [u8; 32] = [
     0x56, 0x43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0, 1, 0, 0, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
     2, 0, 0, 0,
 ];
 const ABOUT_VIEW: [u8; 38] = [
-    0x26, 0, 1, 0, 0, 0, 1, 1, 0, 9, 1, 0, 0, 0x0A, 1, 1, 0, 0x0A, 0, 0, 1, 0, 0xAD, 0x2B, 0, 0, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x26, 0, 1, 0, 0, 0, 1, 1, 0, 9, 1, 0, 0, 0x0A, 1, 1, 0, 0x0A, 0, 0, 1, 0, 0xAD, 0x2B, 1, 0, 1,
+    0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 pub(super) const ABOUT_COLUMN: [u8; 46] = [
     0x57, 0x43, 1, 0, 0, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0,
@@ -62,7 +63,7 @@ pub(crate) struct NewView {
     pub title: String,
     pub aliases: Vec<String>,
     comment: String,
-    hierarchical: bool,
+    options: Vec<(String, String)>,
     selection: Option<String>,
     columns: Vec<NewColumn>,
 }
@@ -74,12 +75,18 @@ impl NewView {
             title: name.to_owned(),
             aliases: Vec::new(),
             comment: String::new(),
-            hierarchical: false,
+            options: Vec::new(),
             selection: None,
             columns: Vec::new(),
         };
         let mut in_columns = false;
-        for part in parts(text) {
+        let all = parts(text);
+        let is_option = |part: &&Part| part.place == Some(Place::Option);
+        let given: Vec<&Part> = all.iter().filter(is_option).collect();
+        let options = options::parse(&given).map_err(|detail| refuse(name, detail))?;
+        // What is not named is like in a new view of Designer.
+        out.options = options;
+        for part in all {
             let fail = |detail: &str| {
                 let detail = format!("line {}: {detail}", part.number);
                 Err(refuse(name, detail))
@@ -111,6 +118,7 @@ impl NewView {
                     continue;
                 }
                 Some(Place::Selection) => return fail("there are two selections"),
+                Some(Place::Option) => continue,
                 None => {}
             }
             let value = |start: &str| line.strip_prefix(start).map(|v| v.trim().to_owned());
@@ -118,17 +126,18 @@ impl NewView {
                 continue;
             } else if line.starts_with("---- ") {
                 in_columns = line == "---- columns ----";
-                if !in_columns {
-                    return fail("a new view can only have columns, no other sections");
+                if !in_columns && line != options::HEADING {
+                    return fail("a new view can only have options and columns, no other sections");
                 }
-            } else if let Some(hierarchy) =
-                value("responses in a hierarchy:").filter(|_| in_columns)
-            {
-                out.hierarchical = match &hierarchy[..] {
-                    "yes" => true,
-                    "no" => false,
-                    _ => return fail("this is either yes or no"),
-                };
+            } else if let Some(hierarchy) = value(HIERARCHY).filter(|_| in_columns) {
+                // Its place before there were options.
+                if !["yes", "no"].contains(&&hierarchy[..]) {
+                    return fail("this is either yes or no");
+                }
+                let options = out.options.iter_mut();
+                for option in options.filter(|o| HIERARCHY.trim_end_matches(':') == o.0) {
+                    option.1.clone_from(&hierarchy);
+                }
             } else if let Some(title) = value("title:").filter(|_| !in_columns) {
                 out.title = title;
             } else if let Some(alias) = value("alias:").filter(|_| !in_columns) {
@@ -167,11 +176,15 @@ impl NewView {
         };
         let selection = compile("selection", selection)?.compile(locale, created)?;
 
-        let format = self.format(locale, created)?;
-        let mut added = vec![b"$Conflict".to_vec()];
-        if self.hierarchical {
-            added.push(b"$REF".to_vec());
+        let mut format = self.format(locale, created)?;
+        let mut plain = plain_options();
+        if is_folder {
+            plain.flags = "F3Y".into();
         }
+        let options = options::changed(&plain, &self.options).map_err(fail)?;
+        let added = options::names(&plain, &options, vec![b"$Conflict".to_vec()]).map_err(fail)?;
+        let put = format.put_options(&options);
+        put.ok_or_else(|| fail("the options do not fit".into()))?;
         let empty = Combined {
             columns: Vec::new(),
             names: Vec::new(),
@@ -186,7 +199,13 @@ impl NewView {
         let mut items = vec![
             text("$FormulaClass", "1"),
             ("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, system_actions()),
-            text("$Index", ""),
+            text("$Index", &options.index),
+            (
+                "$Flags",
+                TYPE_TEXT,
+                ITEM_SUMMARY,
+                encode_lmbcs(&options.flags),
+            ),
             (FORMULA, TYPE_FORMULA, signed, formula),
             (VIEW_FORMAT, TYPE_FORMAT, signed, format.write()?),
             text("$Comment", &self.comment),
@@ -211,16 +230,25 @@ impl NewView {
             let name = name.ok_or_else(|| fail("too many columns can be sorted".into()))?;
             items.push((name, TYPE_SORTING, ITEM_SUMMARY, sorting));
         }
+        if options.unique_keys {
+            if let Some(first) = items.iter_mut().find(|i| i.0 == SORTING) {
+                options::set_unique_keys(&mut first.3, true);
+            }
+        }
+        for (name, on) in [
+            ("$LogViewUpdates", options.logs_updates),
+            ("$PublicAccess", options.public_access),
+        ] {
+            if on {
+                items.push(text(name, "1"));
+            }
+        }
         Ok(items)
     }
 
     pub(super) fn format(&self, locale: &Locale, created: Timedate) -> Result<Format> {
-        let mut head = HEAD_FLAT.to_vec();
-        if self.hierarchical {
-            head[6] &= !FLAT;
-        }
         let mut format = Format {
-            head,
+            head: HEAD_FLAT.to_vec(),
             columns: Vec::new(),
             rest: [&ABOUT_VIEW[..], &MORE_ABOUT_VIEW].concat(),
         };
@@ -229,6 +257,18 @@ impl NewView {
         let arranged = format.arrange(&columns, locale, created);
         arranged.map_err(|e| refuse(&self.title, e))?;
         Ok(format)
+    }
+}
+
+/// The options of a view that has nothing but the usual ones.
+pub(super) fn plain_options() -> ViewOptions {
+    ViewOptions {
+        head: HEAD_FLAT.to_vec(),
+        view: ABOUT_VIEW.to_vec(),
+        more: MORE_ABOUT_VIEW[..usize::from(MORE_ABOUT_VIEW[0])].to_vec(),
+        index: String::new(),
+        flags: "Y".into(),
+        ..ViewOptions::default()
     }
 }
 

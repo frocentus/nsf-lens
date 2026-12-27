@@ -18,6 +18,7 @@ use layout::number_of;
 mod columns;
 mod layout;
 mod new;
+mod options;
 
 pub use columns::ColumnChange;
 pub use layout::{ColumnPlace, NewColumn};
@@ -82,6 +83,9 @@ pub struct ViewFormulas {
     /// Formulas that hide columns. Only columns that have one can get another.
     pub hidden: Vec<(usize, String)>,
     pub properties: Vec<(usize, ColumnChange)>,
+    /// Options of the view with their new values, as [`nsf_core::ViewOptions`] has
+    /// them.
+    pub options: Vec<(String, String)>,
     /// The columns in their new order, if some are added, removed or moved. The other
     /// changes have the numbers from before.
     pub order: Option<Vec<ColumnPlace>>,
@@ -90,6 +94,8 @@ pub struct ViewFormulas {
 /// Which formula of the text a part belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
+    /// A line of the section with the options.
+    Option,
     Selection,
     Column(usize),
     Hidden(usize),
@@ -110,13 +116,14 @@ impl ViewFormulas {
         let others = layout::compare_columns(&old, &new, &mut formulas);
         let numbers = layout::check_numbers(&new);
         let (old, new) = others.map_err(fail)?;
+        let (old, new) = options::compare(old, new, &mut formulas).map_err(fail)?;
         for (i, part) in new.iter().enumerate() {
             if old.get(i).is_some_and(|o| o.line == part.line) {
                 continue;
             }
             let detail = format!(
-                "line {}: only the formulas and the columns can be changed, and each line of a \
-                 formula starts with 4 spaces",
+                "line {}: only the options, the formulas and the columns can be changed, and each \
+                 line of a formula starts with 4 spaces",
                 part.number
             );
             return Err(fail(detail));
@@ -183,11 +190,12 @@ impl Part {
 
 fn parts(text: &str) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
-    let mut in_columns = false;
+    let (mut in_columns, mut in_options) = (false, false);
     let mut column = 0;
     for (i, line) in text.lines().enumerate() {
         if line.starts_with("---- ") {
             in_columns = line.trim_end() == "---- columns ----";
+            in_options = line.trim_end() == options::HEADING;
         }
         let below = parts.last_mut().filter(|p| p.place.is_some());
         if let Some(part) = below.filter(|_| line.trim().is_empty() || line.starts_with("    ")) {
@@ -204,6 +212,7 @@ fn parts(text: &str) -> Vec<Part> {
                 .checked_sub(1)
         };
         let place = match line {
+            _ if in_options && line != options::HEADING && !line.is_empty() => Some(Place::Option),
             _ if !in_columns => None,
             "selection:" => Some(Place::Selection),
             "  hidden when:" => Some(Place::Hidden(column)),
@@ -406,6 +415,7 @@ fn replace(
     let sortings = format.sortings();
     let totals = format.totals();
     let mut selection = old.selection.clone();
+    let mut option_items = None;
     if let Some(text) = &formulas.selection {
         if source.kind != DesignKind::View {
             return Err(fail("a folder or shared column has no selection".into()));
@@ -482,6 +492,19 @@ fn replace(
         format.arrange(order, locale, changed).map_err(fail)?;
     }
 
+    let added = match formulas.options.is_empty() {
+        true => added,
+        false => {
+            let design = db.view_design(note)?.and_then(|d| d.options);
+            let before = design.ok_or_else(|| fail("a shared column has no options".into()))?;
+            let after = options::changed(&before, &formulas.options).map_err(fail)?;
+            let added = options::names(&before, &after, added).map_err(fail)?;
+            (format.put_options(&after)).ok_or_else(|| unknown(VIEW_FORMAT))?;
+            option_items = Some((before, after));
+            added
+        }
+    };
+
     let mut record = Record::read(db, note, title)?;
     record.take_items(&["$Signature"]);
     record.count_version(changed);
@@ -495,21 +518,34 @@ fn replace(
         .filter(|(name, _)| is_sorting(name))
         .collect();
     stored.sort_by_key(|(name, _)| (name.len(), name.to_ascii_lowercase()));
+    // The first sorting tells whether the keys are unique.
+    let unique = stored
+        .first()
+        .is_some_and(|(_, data)| options::has_unique_keys(data));
+    let marked = |mut sortings: Option<Vec<Vec<u8>>>| {
+        if let Some(first) = sortings.as_mut().and_then(|s| s.first_mut()) {
+            options::set_unique_keys(first, unique);
+        }
+        sortings
+    };
+    let sortings = marked(sortings);
     let is_arranged = formulas.order.is_some();
     let resorts = formulas.properties.iter().any(|(_, c)| c.sorts())
-        || is_arranged && sortings != format.sortings();
-    let sortings = sortings.zip(format.sortings()).and_then(|(old, new)| {
-        // Those that stay the same can have a layout of their own.
-        let is_same = |at: usize| old.len() == new.len() && old[at] == new[at];
-        let can_differ = resorts && renamed.is_empty();
-        let is_known = |at: usize| old[at] == stored[at].1 || can_differ && is_same(at);
-        let is_known = old.len() == stored.len() && (0..old.len()).all(is_known);
-        let new = new.iter().enumerate().map(|(at, new)| {
-            let stays = stored.get(at).filter(|_| is_same(at));
-            stays.map_or_else(|| new.clone(), |(_, data)| data.to_vec())
+        || is_arranged && sortings != marked(format.sortings());
+    let sortings = sortings
+        .zip(marked(format.sortings()))
+        .and_then(|(old, new)| {
+            // Those that stay the same can have a layout of their own.
+            let is_same = |at: usize| old.len() == new.len() && old[at] == new[at];
+            let can_differ = resorts && renamed.is_empty();
+            let is_known = |at: usize| old[at] == stored[at].1 || can_differ && is_same(at);
+            let is_known = old.len() == stored.len() && (0..old.len()).all(is_known);
+            let new = new.iter().enumerate().map(|(at, new)| {
+                let stays = stored.get(at).filter(|_| is_same(at));
+                stays.map_or_else(|| new.clone(), |(_, data)| data.to_vec())
+            });
+            is_known.then(|| new.collect::<Vec<_>>())
         });
-        is_known.then(|| new.collect::<Vec<_>>())
-    });
     let new_sortings = match sortings {
         Some(new) => Some(new),
         // The sorting of a shared column matters only in the views.
@@ -582,6 +618,10 @@ fn replace(
     let all = numbers.iter().zip(new_sortings.into_iter().flatten());
     for (name, sorting) in all.skip(stored.len()) {
         new.push((name, TYPE_SORTING, ITEM_SUMMARY, sorting));
+    }
+    if let Some((before, after)) = &option_items {
+        let present: Vec<&str> = items.iter().filter_map(name).collect();
+        new.extend(options::store(&mut record, &present, before, after)?);
     }
     add_own_items(image, &mut record, &new, sequence)?;
     store_in(image, note, record)

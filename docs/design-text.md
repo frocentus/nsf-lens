@@ -25,7 +25,7 @@ does not show stays as it is.
 | Form, subform | `.txt` | text, fields, formulas, scripts | no |
 | Page | `.txt` | text, formulas, scripts | no |
 | Shared field | `.txt` | formulas, scripts | no |
-| View, folder | `.txt` | columns, selection, formulas, scripts | yes |
+| View, folder | `.txt` | options, columns, selection, formulas, scripts | yes |
 | Shared column | `.txt` | the column | no |
 | Shared actions | `.txt` | formulas, scripts | no |
 | Frameset | `.txt` | formulas | no |
@@ -64,7 +64,7 @@ End Sub
 ```
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
-- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `columns`, `frames`,
+- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `columns`, `frames`,
   `entries`, `styles`, `text`, `fields`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two buttons have the same label; the order tells them apart.
@@ -171,8 +171,16 @@ known.
 ## Views, folders and shared columns
 
 ```text
----- columns ----
+---- view ----
 responses in a hierarchy: no
+background: white
+alternate rows: #f0f4fa
+grid: none
+headings: beveled
+lines per row: 1
+unread marks: none
+
+---- columns ----
 selection:
     SELECT Form = "Order"
 column 1: Status "Status" (width 12.5, ascending, category)
@@ -183,13 +191,15 @@ column 2: $7 "Total" (width 10, right, sum, shared column Total)
     @ClientType = "Web"
 ```
 
+- The section `view` has [the options of the view](usage.md#options-of-views): colors, lines, margins, unread marks, index settings and others.
+  Seven of them are always there. Another one that is not there has its usual value. Shared columns have no such section.
 - A column has its programmatic name, its title in quotation marks, and [its properties](usage.md#formulas-and-columns-of-views) in parentheses. A column without a formula shows
   the field with this name, or a constant (`constant:`).
 - The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column.
 - Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
   `globals` and `LotusScript` are their scripts.
 
-[What can be edited](usage.md#formulas-and-columns-of-views) and [how to create views](usage.md#new-views-and-folders).
+What can be edited: [options](usage.md#options-of-views), [formulas and columns](usage.md#formulas-and-columns-of-views) and [how to create views](usage.md#new-views-and-folders).
 
 ## Framesets
 
@@ -260,7 +270,7 @@ names what Notes knows about an element and the text does not show.
 | Fields | several values and their separators, formats of numbers and dates, size and border, hint and HTML ID, tab order, signing and encryption, lookup of names, and how a list looks (check boxes, radio buttons) |
 | Forms | type (response), default form, menu, colors and background, action bar, launch settings, field inheritance, conflict handling, access rights for new documents |
 | Actions | actions without a formula or script of their own, such as those of Notes; icon, position, where they are shown; that an action of a form or view comes from the shared ones |
-| Views | style, colors, lines, row height, unread marks, index settings, calendar format, form and frame to open, default view, unique keys |
+| Views | calendar format, form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | formats of numbers, dates and names, fonts, icons, colors, `show twistie`, `hide detail rows`, sorting with case and accents, the second column of a click sorting, changes by users |
 | Framesets | fonts and colors of the captions, HTML names |
 | Outlines | – nothing found for the entries |

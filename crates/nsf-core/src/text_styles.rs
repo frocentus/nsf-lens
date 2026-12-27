@@ -167,7 +167,7 @@ impl fmt::Display for FontStyle {
     }
 }
 
-fn color_text(color: Option<[u8; 3]>) -> String {
+pub(crate) fn color_text(color: Option<[u8; 3]>) -> String {
     let Some(rgb) = color else {
         return SYSTEM_COLOR.to_owned();
     };
@@ -178,7 +178,7 @@ fn color_text(color: Option<[u8; 3]>) -> String {
     }
 }
 
-fn parse_color(text: &str) -> Option<Option<[u8; 3]>> {
+pub(crate) fn parse_color(text: &str) -> Option<Option<[u8; 3]>> {
     if text == SYSTEM_COLOR {
         return Some(None);
     }

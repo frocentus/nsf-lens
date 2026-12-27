@@ -450,6 +450,19 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes calculated a document with a form in which texts, a type, choices, names and places of fields had been changed and a validation added: the
   default value was the new one, and an empty subject was refused.
 
+### Options of views
+
+- **Places:** Notes made 478 views from DXL, one for each option and value, and 320 of them for colors. The bytes that differ from a view
+  without the option are the table in the [format notes](format-notes.md).
+- **Reading:** 9,670 options of 262 views in six templates were compared with the DXL export of Notes. All are the same, except for 4 in three
+  calendars, whose headings and colors are in the format of the calendar, and 3 where Notes exports 0 for one line of headings.
+- **Writing:** 529 of 532 views and folders in 26 templates got random options, two thirds of the 37 each. Read again, all are as wanted, and the
+  columns and formulas are the same as before. The three others were refused, as their formulas are not understood. The DXL export of Notes has the new options in 181 views of
+  five templates (6,691 values), except for 12 in the same three calendars. `nfixup` reports nothing.
+- 80 new views and folders made of texts with random options are exported by Notes with these options.
+- Notes built the index of a view after its hierarchy was switched on, and again after it was switched off and unique keys were switched on. The
+  rows are those that `nsf-lens view` calculates.
+
 ### New views and folders
 
 - 33 views and folders that Notes imported from DXL were created again from their text. All items have the same bytes, except

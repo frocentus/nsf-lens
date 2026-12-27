@@ -145,6 +145,22 @@ const tests = {
     assert.deepStrictEqual(labels(place('1 + 1', '-▮')), []);
     assert.deepStrictEqual(labels(text, 'views'), []);
   },
+  'options of views'() {
+    const view = (line) => `---- view ----\nbackground: white\n${line}\n\n---- columns ----\n`;
+    const all = items(view('▮'), 'views', { invoked: true }).map((i) => i.label);
+    assert.ok(all.includes('grid') && !all.includes('background'));
+    assert.deepStrictEqual(labels(view('▮'), 'views'), []);
+    assert.deepStrictEqual(labels(view('g▮'), 'forms'), []);
+    assert.ok(choose('alternate rows', view('al▮'), 'views').includes('\nalternate rows: \n'));
+    assert.ok(choose('unread rows', view('un▮: red'), 'views').includes('\nunread rows: red\n'));
+    assert.deepStrictEqual(labels(view('collapsed: ▮'), 'folders'), ['yes', 'no']);
+    assert.ok(choose('blue', view('totals: r▮ed'), 'views').includes('\ntotals: blue\n'));
+    assert.ok(choose('solid', view('grid: ▮'), 'views').includes('\ngrid: solid, \n'));
+    assert.ok(choose('dotted', view('grid: ▮solid, red'), 'views').includes('\ngrid: dotted, red\n'));
+    assert.ok(labels(view('grid: solid, ▮'), 'views').includes('gray'));
+    assert.deepStrictEqual(labels(view('unread rows: red, ▮'), 'views'), ['bold']);
+    assert.deepStrictEqual(labels(view('constructor: ▮'), 'views'), []);
+  },
   columns() {
     const view = (line) => `---- columns ----\nselection:\n    SELECT @All\n${line}`;
     const properties = labels(view('column 1: A "B" (width 10, ▮)'), 'views');
