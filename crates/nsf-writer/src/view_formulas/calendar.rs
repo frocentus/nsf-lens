@@ -318,6 +318,22 @@ mod tests {
     }
 
     #[test]
+    fn calendars_can_be_without_properties() {
+        let (raw, id) = create(NewKind::View, COLUMNS).unwrap();
+        let styles = "---- styles ----\n";
+        for lines in ["", "\n", "\n\n", "\ntoday: red\n\n"] {
+            let new = format!("---- calendar ----\n{lines}{styles}");
+            let changed = change(&raw, id, styles, &new).unwrap();
+            let shown = text(&changed, id);
+            assert!(section(&shown).contains("\ntoday: red\n"), "{lines:?}");
+            assert!(section(&shown).contains("\nfirst format: last used\n"));
+        }
+        let made = create(NewKind::View, &format!("---- calendar ----\n\n{COLUMNS}"));
+        let (raw, id) = made.unwrap();
+        assert!(section(&text(&raw, id)).contains("\ntoday: red\n"));
+    }
+
+    #[test]
     fn headings_of_calendars_have_one_place() {
         let (raw, id) = create(NewKind::View, &format!("{CALENDAR}{COLUMNS}")).unwrap();
         let wrong = change(&raw, id, "grid: none", "grid: none\nheadings: flat");

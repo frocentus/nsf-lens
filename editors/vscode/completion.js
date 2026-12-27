@@ -1374,12 +1374,16 @@ function inOptions({ lines, before, after, section, invoked, options }) {
     const own = lines.slice(section.first, section.end).map((l) => l.split(':')[0].trim());
     const present = (before + rest).split(':')[0].trim();
     const isFree = (name) => name === present || !own.includes(name);
+    // The values come next, if there is none yet. Fonts have the names of the styles.
+    const hasValues = (label, values) => / font$/.test(label) || Object.keys(values || {}).length > 0;
+    const isOpen = after.length === rest.length;
     return Object.entries(options)
       .filter(([name]) => isFree(name))
-      .map(([label, [detail, , usual]]) => ({
+      .map(([label, [detail, values, usual]]) => ({
         label,
         detail: `${detail}${detail ? '; ' : ''}usually ${usual}`,
         insert: `${label}: `,
+        again: isOpen && hasValues(label, values),
         kind: 'heading',
         before: before.length,
         after: rest.length,

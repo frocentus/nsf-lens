@@ -1073,7 +1073,7 @@ font titles: sans-serif 9
 font big: Segoe UI 14, bold
 ```
 
-**Adding this section to a list makes it a calendar, and removing it makes the calendar a list again.** The lines can be in any order. As in the section
+**Adding this section to a list makes it a calendar, and removing it makes the calendar a list again.** The heading alone is enough. The lines can be in any order. As in the section
 `view`, a property without a line has its usual value.
 
 A calendar needs a first column that is sorted and has the date and time, and a second one with the length in minutes. Usually both are `hidden`. The other

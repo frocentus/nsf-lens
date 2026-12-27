@@ -309,6 +309,22 @@ const tests = {
     assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 8);
     assert.deepStrictEqual(labels('title: A\n\n-▮', 'agents'), []);
   },
+  valuesAfterOptions() {
+    const again = (text, kind) => {
+      const all = items(text, kind, INVOKED).map((item) => [item.label, item.again]);
+      return Object.fromEntries(all);
+    };
+    const view = again('title: V\n\n---- view ----\ngrid: none\n▮', 'views');
+    assert.ok(view.customizations && view['default design'] && view.background);
+    // Nothing can be suggested for these.
+    assert.strictEqual(view.margin, false);
+    const calendar = again('title: V\n\n---- calendar ----\n▮', 'views');
+    assert.ok(calendar.trash && calendar.formats && calendar['day font']);
+    assert.ok(again('title: F\n\n---- form ----\n▮', 'forms').anonymous);
+    // A value that is already there stays.
+    const kept = again('title: V\n\n---- view ----\nback▮: red', 'views');
+    assert.strictEqual(kept.background, false);
+  },
   calendars() {
     const view = (calendar) =>
       `title: V\n\n---- view ----\ngrid: none\n\n---- calendar ----\n${calendar}\n\n` +

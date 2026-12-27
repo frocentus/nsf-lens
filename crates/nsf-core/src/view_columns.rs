@@ -370,6 +370,8 @@ mod tests {
         for (text, reason) in [
             ("round", "no format of numbers"),
             ("fixed", "how many decimals"),
+            ("currency, , thousands separators", "how many decimals"),
+            ("fixed, 2 decimals, ", "a comma without anything"),
             ("fixed, 16 decimals", "0 to 15"),
             ("general, 2 decimals", "only with another format"),
             ("fixed, 2 decimals, any decimals", "does not fit"),

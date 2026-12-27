@@ -240,6 +240,10 @@ fn parts(text: &str) -> Vec<Part> {
             continue;
         }
         let line = line.trim_end();
+        // Below other lines, an empty one belongs to them. The heading goes with its section.
+        if in_calendar && line.is_empty() {
+            continue;
+        }
         let number = |rest: &str| {
             rest.split_once(':')?
                 .0

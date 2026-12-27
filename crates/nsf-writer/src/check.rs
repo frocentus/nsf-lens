@@ -590,7 +590,20 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
         true => list.filter(|(_, l)| l.starts_with(&start)).last(),
         false => list.find(|(_, l)| l.starts_with(&start)),
     };
-    line.map(|l| l.0).or_else(|| bracket(name))
+    let line = line.map(|l| property_in(lines, l.0, detail).unwrap_or(l.0));
+    line.or_else(|| bracket(name))
+}
+
+/// The line below a field that has a value which the message quotes.
+fn property_in(lines: &[&str], field: usize, detail: &str) -> Option<usize> {
+    let quoted: Vec<&str> = detail.split('\'').skip(1).step_by(2).collect();
+    let below = lines.iter().enumerate().skip(field + 1);
+    let mut below = below.take_while(|(_, l)| l.starts_with([' ', '\t']));
+    let has_it = |line: &str| {
+        let values = line.split_once(':').map_or("", |l| l.1);
+        values.split(',').any(|v| quoted.contains(&v.trim()))
+    };
+    below.find(|(_, l)| has_it(l)).map(|l| l.0)
 }
 
 /// The line in the section `text` for messages about the rows and cells of a table.
@@ -774,6 +787,12 @@ mod tests {
                 "<A: choices, editable>",
             ),
             ("\nB: text", "\n    x: y\nB: text", "    <x: y>"),
+            (
+                "\nA: text, editable",
+                "\nA: choices, editable\n    options: several values, new values\n    \
+                 shown as: check boxes\n    choice: x",
+                "    options: several values, <new values>",
+            ),
             ("t1: fixed", "t1: narrow", "<t1: narrow width>"),
             ("columns: 0cm", "colums: 0cm", "    <colums: 0cm>"),
             ("    columns: 0cm\n", "", "<t1: fixed width>"),

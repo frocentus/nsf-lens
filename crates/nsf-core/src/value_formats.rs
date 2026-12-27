@@ -140,9 +140,14 @@ pub(crate) fn parse_numbers(text: &str) -> Result<([u8; 4], Vec<u8>), String> {
         )
     })?;
     let mut decimals = None;
+    let mut has_gap = false;
     let (mut flags, mut position) = (0, 0);
     let (mut decimal, mut thousands, mut currency) = (None, None, None);
     for part in &parts[1..] {
+        if part.is_empty() {
+            has_gap = true;
+            continue;
+        }
         let digits = part
             .strip_suffix(" decimals")
             .or(part.strip_suffix(" decimal"));
@@ -188,6 +193,9 @@ pub(crate) fn parse_numbers(text: &str) -> Result<([u8; 4], Vec<u8>), String> {
         (_, Some(None)) => 0,
         (_, Some(Some(digits))) => digits,
     };
+    if has_gap {
+        return Err("there is a comma without anything behind it".into());
+    }
     if matches!(decimals, Some(None)) || format == 0 {
         flags |= ANY_DECIMALS;
     }
