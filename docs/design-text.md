@@ -140,11 +140,45 @@ Empty paragraphs are left out. Links and hotspots show their text only.
 Each field has a line `<name>: <type>, <kind>`, in the order of the form:
 
 - **Types:** `text`, `number`, `date/time`, `names`, `authors`, `readers`, `rich text`, `choices` (check boxes, radio buttons, lists),
-  `formula` and `other` (such as passwords, colors and time zones).
+  `password`, `color`, `time zone`, `rich text lite`, `formula` and `other`.
 - **Kinds:** `editable`, `computed`, `computed for display`, `computed when composed`.
 - `shared` at the end is a reference to a shared field. The form can have a copy of its formulas, but Notes uses the shared field. Its
   properties are therefore changed in its own file.
 - `description:` is the help of the field, and each `choice:` one of the choices of a list, unless a formula calculates them.
+
+Below it are its other properties, each in a line with four spaces in front. Those with their usual value are left out.
+
+| Property | Values |
+|---|---|
+| `hint` | the text in the empty field |
+| `options` | see below, separated by commas |
+| `shown as` | `dialog list`, `check boxes`, `radio buttons`, `combo box` or `list box`; then `3 columns`, and `inset border`, `single border` or `no border` |
+| `control` | a control of the operating system: `5cm wide`, `50% wide` or `20 characters wide`; `1cm high`; `grows` or `as high as the font`; `several lines`; `aligned with the text`; a border, except for choices; `background white` or another color |
+| `typed separators` | between several values, when they are entered: `space`, `comma`, `semicolon`, `new line`, `blank line` |
+| `shown separator` | one of them, or `none` |
+| `numbers`, `dates` | the same formats as in [columns](usage.md#fonts-numbers-and-dates-of-columns) |
+| `chosen from` | `address book`, `access control list`, or `view "People", column 2, database "names.nsf"` |
+| `tab order` | a number |
+| `HTML id`, `HTML class`, `HTML style`, `HTML title`, `HTML attributes` | texts for browsers |
+
+| Option | Meaning |
+|---|---|
+| `several values` | the field is a list |
+| `new values` | values that are not in the list are possible |
+| `initial focus` | the cursor is here when the document opens |
+| `refresh on change` | another choice calculates the fields of the form again |
+| `refresh choices` | the choices are calculated again when the document is refreshed |
+| `calculated after validation` | the field is calculated after the input validation |
+| `no button`, `no brackets` | without the button for the choices, without the brackets around the field |
+| `only for editors` | needs the access of an editor |
+| `signed`, `encrypted` | when a document is signed or encrypted |
+| `tab leaves the field` | instead of adding a tab |
+| `names while typing`, `names on refresh` | looks names up |
+| `online status` | shows who is online |
+| `exiting on change` | runs the script `Exiting` when the value changes |
+| `applet in browsers`, `own control in browsers` | how a browser shows the field |
+| `fields as values` | for formulas: names of fields stay as they are |
+| `stored as MIME` | for rich text |
 
 ### Headings
 
@@ -166,6 +200,7 @@ known.
 ### What can be edited
 
 - [Texts, fields and lines](usage.md#lines-and-fields-of-forms): change, add, remove, move.
+- [Properties of fields](usage.md#properties-of-fields): change, add, remove.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
 - [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
@@ -313,7 +348,7 @@ names what Notes knows about an element and the text does not show.
 | Pictures | that there is one, its size, its text and its links; an image from the database only if a formula selects it |
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
-| Fields | several values and their separators, formats of numbers and dates, size and border, hint and HTML ID, tab order, signing and encryption, lookup of names, and how a list looks (check boxes, radio buttons) |
+| Fields | what a field of the type rich text lite can contain, and its help text |
 | Forms | type (response), default form, menu, colors and background, launch settings, field inheritance, conflict handling, access rights for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
@@ -328,7 +363,7 @@ names what Notes knows about an element and the text does not show.
 - title, alias, comment; the lines of framesets and outlines; the fields of shared fields apart from their formulas
 - simple actions, and the formulas inside of them
 - subforms, embedded elements and buttons in the text: they cannot be moved, renamed or removed
-- the parameters of a field that the section `fields` does not show; [more limits for forms](usage.md#lines-and-fields-of-forms)
+- the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
 - the help documents and the database script
 
 **Not examined:** whether Notes uses the copy of a shared action that a form has, or the shared action itself. In 26 templates, two of three copies

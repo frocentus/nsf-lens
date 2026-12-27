@@ -119,7 +119,7 @@
       "while": "^(?!---- .+ ----$)",
       "patterns": [
         {
-          "match": "^    (description|choice)(:) (.*)$",
+          "match": "^    (description|choice|hint|options|shown as|control|typed separators|shown separator|numbers|dates|chosen from|tab order|HTML (?:id|class|style|title|attributes))(:) (.*)$",
           "captures": {
             "1": { "name": "keyword.other.nsf-design" },
             "2": { "name": "punctuation.separator.nsf-design" },

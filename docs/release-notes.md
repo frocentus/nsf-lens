@@ -13,6 +13,8 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 - Calendars: change their formats, time slots, colors, fonts and buttons as text, and turn lists into calendars and back
 - Actions of forms, subforms, pages, views and folders: change, add, remove and move them, with icons, menus, commands of Notes and shared
   actions, and change the look of their bar
+- Fields of forms: change all common properties as text, such as several values, hint, size, border, tab order, formats of numbers and
+  dates, lookup of names, encryption, and lists as check boxes, radio buttons and combo boxes; add fields with choices
 - Visual Studio Code: suggestions for these styles, options and properties
 
 Update both, the program and the extension.

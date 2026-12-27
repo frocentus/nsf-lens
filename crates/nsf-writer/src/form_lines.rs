@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use nsf_core::{
     decode_lmbcs, walk_cd, CdNesting, CodeLanguage, Database, DesignCode, DesignSource, FieldKind,
-    Formula, Locale, NoteItem, Result, Timedate, ITEM_PLACEHOLDER, ITEM_SUMMARY,
+    FieldLook, Formula, Locale, NoteItem, Result, Timedate, ITEM_PLACEHOLDER, ITEM_SUMMARY,
 };
 
 use crate::codes::{compiled_scripts, rich_text};
@@ -78,6 +78,8 @@ pub struct FieldChange {
     pub kind: Option<((FieldType, FieldEditing), (FieldType, FieldEditing))>,
     pub description: Option<String>,
     pub choices: Option<Vec<String>>,
+    /// Other properties with their new values, for [`FieldLook::set_all`].
+    pub look: Vec<(String, String)>,
 }
 
 /// A new paragraph. It looks like the one before it.
@@ -106,6 +108,9 @@ pub struct NewField {
     pub data_type: FieldType,
     pub editing: FieldEditing,
     pub description: String,
+    pub choices: Vec<String>,
+    /// Other properties, for [`FieldLook::set_all`].
+    pub look: Vec<(String, String)>,
     pub formulas: Vec<(FieldFormula, String)>,
 }
 
@@ -119,6 +124,11 @@ pub enum FieldType {
     Authors,
     Readers,
     RichText,
+    /// One or more of a list.
+    Choices,
+    Password,
+    Color,
+    TimeZone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,9 +146,23 @@ pub enum FieldFormula {
     DefaultValue,
     InputTranslation,
     InputValidation,
+    /// Calculates the list of a field with choices.
+    Choices,
 }
 
-const TYPES: [(&str, FieldType); 7] = [
+impl FieldFormula {
+    /// The number of the part of the record in which it is stored.
+    fn part(self) -> usize {
+        match self {
+            Self::DefaultValue => 0,
+            Self::InputTranslation => 1,
+            Self::InputValidation => 2,
+            Self::Choices => CHOICES,
+        }
+    }
+}
+
+const TYPES: [(&str, FieldType); 11] = [
     ("text", FieldType::Text),
     ("number", FieldType::Number),
     ("date/time", FieldType::Time),
@@ -146,6 +170,10 @@ const TYPES: [(&str, FieldType); 7] = [
     ("authors", FieldType::Authors),
     ("readers", FieldType::Readers),
     ("rich text", FieldType::RichText),
+    ("choices", FieldType::Choices),
+    ("password", FieldType::Password),
+    ("color", FieldType::Color),
+    ("time zone", FieldType::TimeZone),
 ];
 const EDITING: [(&str, FieldEditing); 4] = [
     ("editable", FieldEditing::Editable),
@@ -153,10 +181,11 @@ const EDITING: [(&str, FieldEditing); 4] = [
     ("computed for display", FieldEditing::ComputedForDisplay),
     ("computed when composed", FieldEditing::ComputedWhenComposed),
 ];
-const FORMULAS: [(&str, FieldFormula); 3] = [
+const FORMULAS: [(&str, FieldFormula); 4] = [
     ("default value", FieldFormula::DefaultValue),
     ("input translation", FieldFormula::InputTranslation),
     ("input validation", FieldFormula::InputValidation),
+    ("choices", FieldFormula::Choices),
 ];
 
 const PARAGRAPH: u16 = 0x81;
@@ -167,6 +196,10 @@ const COLOR: u16 = 0xD2;
 const TEXT: u16 = 0xFF85;
 const FIELD: u16 = 0xFF8A;
 const FIELD_EXTENSION: u16 = 0xFFFE;
+const FIELD_MORE: u16 = 0xFFB0;
+const CONTROL: u16 = 0xFFF7;
+const HINT: u16 = 0xFFE9;
+const HTML: u16 = 0xFF7A;
 /// Records that begin a table, a hotspot, a section and so on.
 const BEGINS: [u16; 8] = [0xA3, 0xCF, 0xFFA9, 0xFFAD, 0xFF7E, 0xFFCC, 0xFFE6, 0xB7];
 
@@ -174,6 +207,8 @@ const BEGINS: [u16; 8] = [0xA3, 0xCF, 0xFFA9, 0xFFAD, 0xFF7E, 0xFFCC, 0xFFE6, 0x
 const FIELD_SIZES: [usize; 6] = [18, 20, 24, 26, 28, 30];
 const FIELD_PARTS: usize = 32;
 const NAME_SIZE: usize = 26;
+/// The part with the choices.
+const CHOICES: usize = 5;
 /// Flags of a field: those of its type and kind, and those that are only shown.
 const KIND_FLAGS: u16 = 0x011F;
 const SHOWN_ONLY: (usize, usize) = (0x108, 0x100);
@@ -384,8 +419,12 @@ fn change_fields(
                 field.set_formula(*event, compile(title, name, *event, text, locale, changed)?);
             }
             if let Some(change) = changes.fields.iter().find(|f| f.name == *name) {
-                if let Some((old, new)) = change.kind {
-                    field.set_kind(title, name, old, new)?;
+                let changed = change_look(&mut field.look, change);
+                changed.map_err(|e| refuse(title, format!("field {name}: {e}")))?;
+                if change.kind.is_some_and(|(old, new)| {
+                    old.0 == FieldType::Choices && new.0 != FieldType::Choices
+                }) {
+                    field.set_choices(Vec::new());
                 }
                 if let Some(text) = &change.description {
                     field.set_description(match text.is_empty() {
@@ -393,12 +432,14 @@ fn change_fields(
                         false => encode_text(title, text)?,
                     });
                 }
-                if let Some(choices) = &change.choices {
-                    let list: Vec<&str> = choices.iter().map(String::as_str).collect();
-                    let list = encode_value(title, FieldValue::TextList(&list))?;
-                    let mut list = list.values.concat();
-                    list.resize(list.len().next_multiple_of(2), 0);
-                    field.set_choices(list);
+                let mut formulas = changes.formulas.iter();
+                let is_calculated = formulas.any(|f| f.0 == *name && f.1 == FieldFormula::Choices);
+                match &change.choices {
+                    Some(choices) if !choices.is_empty() => {
+                        field.set_choices(choices_list(title, choices)?);
+                    }
+                    Some(_) if !is_calculated => field.set_choices(Vec::new()),
+                    _ => {}
                 }
             }
             if let Some((_, new)) = changes.renamed.iter().find(|r| r.0 == *name) {
@@ -406,6 +447,69 @@ fn change_fields(
             }
             Ok(())
         })?;
+    }
+    Ok(())
+}
+
+fn choices_list(title: &str, choices: &[String]) -> Result<Vec<u8>> {
+    let list: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let list = encode_value(title, FieldValue::TextList(&list))?;
+    let mut list = list.values.concat();
+    list.resize(list.len().next_multiple_of(2), 0);
+    Ok(list)
+}
+
+/// Give a field that stays its new type and properties.
+fn change_look(look: &mut FieldLook, change: &FieldChange) -> std::result::Result<(), String> {
+    if let Some((old, new)) = change.kind {
+        set_kind(look, old, new)?;
+    }
+    look.set_all(&change.look)
+}
+
+/// Change the type or the kind. What the user has set for the old one, and what still
+/// makes sense, stays.
+fn set_kind(
+    look: &mut FieldLook,
+    old: (FieldType, FieldEditing),
+    new: (FieldType, FieldEditing),
+) -> std::result::Result<(), String> {
+    if old.0 != new.0 {
+        let lengths = [41, 72, 74].map(|at| look.format.get(at..at + 2));
+        if look.format.len() < EXTENSION || lengths.iter().any(|l| *l != Some(&[0, 0])) {
+            return Err("its type can only be changed in Designer, as it has more formulas".into());
+        }
+    }
+    let is_multiple = look.is_multiple();
+    if old.0 != new.0 && old.0 == FieldType::Choices {
+        look.forget_choices();
+    }
+    let word = |at: usize| u16_of(&look.head, at) as u16;
+    let (flags, kind, separators) = (word(0), word(2), word(4));
+    let (_, _, old_default) = field_head(old.0, old.1);
+    let (new_flags, new_kind, new_default) = field_head(new.0, new.1);
+    // Notes marks authors in this way if they have several values.
+    let is_marked = old.0 == new.0 && new.0 == FieldType::Authors;
+    let marks = if is_marked { flags & 1 } else { 0 };
+    let flags = flags & !KIND_FLAGS | new_flags | marks;
+    let new_kind = if old.0 == new.0 { kind } else { new_kind };
+    let separators = match separators == old_default || new.0 == FieldType::RichText {
+        true => new_default,
+        false => separators,
+    };
+    for (at, value) in [(0, flags), (2, new_kind), (4, separators)] {
+        look.head[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    if old.0 != new.0 {
+        look.set_special_type(name_of(&TYPES, &new.0));
+        // The format of numbers and dates, and the width in characters, which is set
+        // again with the other properties.
+        look.head[6..14].fill(0);
+        look.format = usual_format(new.0);
+        if is_multiple && !look.is_multiple() {
+            // Not all can have several values.
+            let _ = look.set_multiple(true);
+        }
     }
     Ok(())
 }
@@ -669,6 +773,11 @@ impl<'a> Body<'a> {
             .rfind(|p| [BEGIN, END, PARAGRAPH].contains(&p.signature))
             .is_some_and(|p| p.signature == BEGIN);
         let colors = colors.filter(|p| is_enclosed && p.signature == COLOR);
+        // The second one of a field is the background of its control.
+        let colors = colors.take(match self.parts[found].signature {
+            FIELD => 1,
+            _ => usize::MAX,
+        });
         Some(Look {
             font: font.try_into().ok()?,
             colors: colors.flat_map(|p| p.bytes.iter().copied()).collect(),
@@ -796,8 +905,16 @@ fn compile(
 ) -> Result<Vec<u8>> {
     let formula = Formula::parse(text, locale).map_err(|e| e.to_string());
     let formula = formula.and_then(|f| f.compile(locale, changed).map_err(|e| e.to_string()));
-    let event = name_of(&FORMULAS, &event);
-    formula.map_err(|e| refuse(title, format!("field {name}, {event} (formula): {e}")))
+    let event_name = name_of(&FORMULAS, &event);
+    let formula =
+        formula.map_err(|e| refuse(title, format!("field {name}, {event_name} (formula): {e}")))?;
+    // A list would have the number of its texts here.
+    let start = if event == FieldFormula::Choices {
+        &[0, 0][..]
+    } else {
+        &[]
+    };
+    Ok([start, &formula].concat())
 }
 
 /// The records of a piece of a line. `fields` are those of fields that move.
@@ -821,14 +938,15 @@ fn new_part(
             }
         }
         LinePart::Field(new) => {
-            let mut more = vec![0; EXTENSION];
-            if new.data_type == FieldType::Time {
-                more.truncate(EXTENSION - FORMAT);
-                more.extend(TIME_FORMAT);
-            }
-            let more = long(title, FIELD_EXTENSION, &more)?;
-            let record = new_record(title, new, &field.font, locale, changed)?;
-            enclosed(FIELD, &[&more, &record, &field.colors])
+            let mut look = new_look(new.data_type, new.editing);
+            look.head[14..18].copy_from_slice(&field.font);
+            let colors = walk_cd(&field.colors).records;
+            look.colors = colors.iter().map(|c| c.body.to_vec()).collect();
+            let set = look.set_all(&new.look);
+            set.map_err(|e| refuse(title, format!("field {}: {e}", new.name)))?;
+            let parts = new_parts(title, new, locale, changed)?;
+            let record = plan::FieldRecord::new(look, parts);
+            record.enclosed(title)?
         }
         LinePart::Present(name) => fields.get(name).ok_or_else(unknown)?.clone(),
         LinePart::Other(_) => return Err(unknown()),
@@ -856,43 +974,66 @@ fn field_head(data_type: FieldType, editing: FieldEditing) -> (u16, u16, u16) {
         Authors => (0x700, 4),
         Readers => (0x500, 0x14),
         RichText => (1, 0),
+        Choices => (0x500, 0x200),
+        Password => (0x500, 0x2000),
+        Color | TimeZone => (0x500, 0),
     };
     let separators = match data_type {
         RichText => 0,
         Number | Time | Authors => 0x3000,
+        Choices => 0x2000,
+        Password | Color | TimeZone => 0,
         _ if editing == Editable => 0x3000,
         _ => 0,
     };
     (editing_flags | flags, kind, separators)
 }
 
-fn new_record(
+/// How a field shows numbers and dates.
+fn usual_format(data_type: FieldType) -> Vec<u8> {
+    let mut format = vec![0; EXTENSION];
+    if data_type == FieldType::Time {
+        format.truncate(EXTENSION - FORMAT);
+        format.extend(TIME_FORMAT);
+    }
+    format
+}
+
+/// The usual properties of a new field.
+fn new_look(data_type: FieldType, editing: FieldEditing) -> FieldLook {
+    let (flags, kind, separators) = field_head(data_type, editing);
+    let mut look = FieldLook {
+        head: vec![0; FIELD_PARTS],
+        format: usual_format(data_type),
+        ..FieldLook::default()
+    };
+    for (at, value) in [(0, 0x80 | flags), (2, kind), (4, separators)] {
+        look.head[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    look.set_special_type(name_of(&TYPES, &data_type));
+    look
+}
+
+/// The formulas, the name, the description and the choices of a new field.
+fn new_parts(
     title: &str,
     field: &NewField,
-    font: &[u8; 4],
     locale: &Locale,
     changed: Timedate,
-) -> Result<Vec<u8>> {
-    let (flags, kind, separators) = field_head(field.data_type, field.editing);
-    let mut body = vec![0; FIELD_PARTS];
-    for (at, value) in [(0, 0x80 | flags), (2, kind), (4, separators)] {
-        body[at..at + 2].copy_from_slice(&value.to_le_bytes());
+) -> Result<[Vec<u8>; 6]> {
+    let mut parts: [Vec<u8>; 6] = Default::default();
+    if !field.choices.is_empty() {
+        parts[CHOICES] = choices_list(title, &field.choices)?;
     }
-    body[14..18].copy_from_slice(font);
     for (event, text) in &field.formulas {
-        let formula = compile(title, &field.name, *event, text, locale, changed)?;
-        put_size(title, &mut body, *event as usize, formula.len())?;
-        body.extend(formula);
+        parts[event.part()] = compile(title, &field.name, *event, text, locale, changed)?;
     }
     for (number, text) in [(3, &field.name), (4, &field.description)] {
-        let text = match text.is_empty() {
-            true => Vec::new(),
-            false => encode_text(title, text)?,
-        };
-        put_size(title, &mut body, number, text.len())?;
-        body.extend(text);
+        if !text.is_empty() {
+            parts[number] = encode_text(title, text)?;
+        }
     }
-    long(title, FIELD, &body)
+    Ok(parts)
 }
 
 #[cfg(test)]
@@ -909,15 +1050,18 @@ pub(crate) mod tests {
 
     fn field(name: &str, editing: FieldEditing) -> Vec<u8> {
         let new = NewField {
-            name: name.into(),
+            name: name.to_owned(),
             data_type: FieldType::Text,
             editing,
             description: String::new(),
+            choices: Vec::new(),
+            look: Vec::new(),
             formulas: Vec::new(),
         };
-        let record = new_record("", &new, &[1, 0, 0, 9], &Locale::us(), TIME).unwrap();
-        let more = long("", FIELD_EXTENSION, &[0; EXTENSION]).unwrap();
-        enclosed(FIELD, &[&more, &record])
+        let mut look = new_look(new.data_type, new.editing);
+        look.head[14..18].copy_from_slice(&[1, 0, 0, 9]);
+        let parts = new_parts("", &new, &Locale::us(), TIME).unwrap();
+        plan::FieldRecord::new(look, parts).enclosed("").unwrap()
     }
 
     /// A form with a title, a field in a table and two fields after it.
@@ -1219,6 +1363,85 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn properties_of_fields_are_changed() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let old = "\nA: text, editable\n";
+        let new = "\nA: text, editable\n    hint: Please enter\n    options: several values, no brackets, only for \
+                   editors\n    control: 5cm wide, grows, no border, background white\n    \
+                   typed separators: new line\n    shown separator: new line\n    tab order: 3\n    \
+                   HTML class: big\n";
+        let (all, found) = changed(&raw, id, &[(old, new)]);
+        assert!(found.contains(new), "{found}");
+        let expected = "dd fff7 fffe ffb0 ff8a ff7a ffe9 d2 d2 de";
+        assert_eq!(field_records(&all, id, "A"), expected);
+        // Back to how it was, together with another place.
+        let (back, found) = changed(&all, id, &[(new, old)]);
+        assert!(found.contains(old), "{found}");
+        assert_eq!(field_records(&back, id, "A"), "dd fffe ffb0 ff8a de");
+        let places = [("Title\n", "Title [A]\n"), ("Cell [A]\n", "Cell\n")];
+        let (moved, found) = changed(&raw, id, &[&places[..], &[(old, new)]].concat());
+        assert!(
+            found.contains("\nTitle [A]\n") && found.contains(new),
+            "{found}"
+        );
+        assert_eq!(field_records(&moved, id, "A"), expected);
+
+        // Lists and formulas with choices.
+        let list =
+            "\nA: choices, editable\n    options: new values, refresh on change\n    shown as: \
+                    combo box\n    choice: Open\n    choice: Done | 2\n";
+        let (raw, found) = changed(&raw, id, &[(old, list)]);
+        assert!(found.contains(list), "{found}");
+        let boxes = "\nA: choices, editable\n    shown as: check boxes, 3 columns, no border\n";
+        let end = "C: text, computed for display\n";
+        let formula = "\n---- field A, choices (formula) ----\n\"a\" : \"b\"\n";
+        let with_formula = format!("{end}{formula}");
+        let (raw, found) = changed(&raw, id, &[(list, boxes), (end, &with_formula)]);
+        assert!(found.contains(boxes) && found.contains(formula), "{found}");
+        let (new, found) = changed(&raw, id, &[(boxes, list), (formula, "")]);
+        assert!(
+            found.contains(list) && !found.contains("formula"),
+            "{found}"
+        );
+        let (new, found) = changed(&new, id, &[(list, old)]);
+        assert!(found.contains(old), "{found}");
+        assert_eq!(field_records(&new, id, "A"), "dd fffe ffb0 ff8a de");
+
+        // New fields can have all of this at once.
+        let added = format!("\nX: date/time, editable\n    dates: month day, time zone{boxes}")
+            .replace("\nA: ", "\nY: ");
+        let changes = [
+            ("Title\n", "Title [X] [Y]\n"),
+            (boxes, &format!("{added}    choice: One\n{}", &boxes[1..])),
+        ];
+        let (_, found) = changed(&raw, id, &changes);
+        assert!(found.contains(&added), "{found}");
+    }
+
+    /// The records of a field.
+    fn field_records(raw: &[u8], id: u32, name: &str) -> String {
+        let db = Database::open(raw).unwrap();
+        let note = find_note(&db, id, "form").unwrap();
+        let items = db.note_items(&note);
+        let bodies = items.iter().filter(|i| i.data().first() == Some(&0x81));
+        let data: Vec<u8> = bodies.flat_map(|i| i.data().iter().copied()).collect();
+        let records = walk_cd(&data).records;
+        let is_field = |r: &&nsf_core::CdRecord| {
+            r.signature == FIELD && field_name(r.body).as_deref() == Some(name)
+        };
+        let at = records.iter().position(|r| is_field(&r)).unwrap();
+        let start = records[..at].iter().rposition(|r| r.signature == BEGIN);
+        let end = at
+            + records[at..]
+                .iter()
+                .position(|r| r.signature == END)
+                .unwrap();
+        let found = records[start.unwrap()..=end].iter();
+        let found: Vec<String> = found.map(|r| format!("{:x}", r.signature)).collect();
+        found.join(" ")
+    }
+
+    #[test]
     fn shared_fields_can_only_be_moved_and_removed() {
         let (raw, id) = form(b"C", &["B", "A"]);
         let formula = "\n---- field B, default value (formula) ----\n1\n";
@@ -1336,7 +1559,12 @@ pub(crate) mod tests {
             ),
             (fields("X: text, editable"), "the field X has no place"),
             (fields("a: text, editable"), "the field a is there twice"),
-            (placed("X: color, editable"), "a field can get the types"),
+            (placed("X: colour, editable"), "a field can get the types"),
+            (placed("X: choices, editable"), "has no choices: add lines"),
+            (
+                placed("X: rich text, editable\n    options: several values"),
+                "field X: this type of field cannot have 'several values'",
+            ),
             (placed("X: text"), "after the type and a comma"),
             (
                 placed("X: rich text, computed for display"),
@@ -1358,7 +1586,21 @@ pub(crate) mod tests {
             ),
             (
                 one("\nA: text, editable\n", "\nA: choices, editable\n"),
-                "a field can get the types",
+                "has no choices: add lines",
+            ),
+            (
+                one(
+                    "\nA: text, editable\n",
+                    "\nA: text, editable\n    numbers: fixed, 2 decimals\n",
+                ),
+                "field A: 'numbers' is only for fields with numbers",
+            ),
+            (
+                one(
+                    "\nA: text, editable\n",
+                    "\nA: text, editable\n    hint: a\n    hint: b\n",
+                ),
+                "the field A has two lines with 'hint'",
             ),
             (
                 one("\nA: text, editable\n", "\nA: text, editable\n    x: y\n"),
@@ -1369,7 +1611,7 @@ pub(crate) mod tests {
                     "\nA: text, editable\n",
                     "\nA: text, editable\n    choice: y\n",
                 ),
-                "only the choices of a list can be changed",
+                "only fields with the type 'choices'",
             ),
         ] {
             assert!(message.contains(expected), "{message}\n{expected}");
@@ -1383,6 +1625,7 @@ pub(crate) mod tests {
                 "field A, default value (formula)",
             ),
             ("C, input translation", "C", "only editable fields"),
+            ("A, choices", "\"a\"", "only the type 'choices' can have"),
         ] {
             let text = format!("{FORM}\n---- field {heading} (formula) ----\n{code}\n");
             let message = change(&raw, id, &text).unwrap_err().to_string();

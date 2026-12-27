@@ -567,14 +567,14 @@ fn parse_lines(text: &str) -> Option<u16> {
     is_whole.then_some(halves as u16)
 }
 
-fn twips_text(twips: u16) -> String {
+pub(crate) fn twips_text(twips: u16) -> String {
     let cm = f64::from(twips) / TWIPS_PER_CM;
     let texts = (0..5).map(|digits| format!("{cm:.digits$}"));
     let mut exact = texts.filter(|t| parse_twips(t) == Some(twips));
     exact.next().unwrap_or_else(|| cm.to_string()) + "cm"
 }
 
-fn parse_twips(cm: &str) -> Option<u16> {
+pub(crate) fn parse_twips(cm: &str) -> Option<u16> {
     let twips = (cm.trim().parse::<f64>().ok()? * TWIPS_PER_CM).round();
     (0.0..=65535.0).contains(&twips).then_some(twips as u16)
 }

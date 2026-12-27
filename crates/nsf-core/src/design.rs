@@ -3,6 +3,7 @@
 use crate::actions::ActionBar;
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
+use crate::field_looks::FieldLook;
 use crate::formula::Formula;
 use crate::frames::{
     caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAMESET,
@@ -32,7 +33,10 @@ const STYLE_DEFINITION: u16 = 0xFF82;
 const FIELD_ID: u16 = 0xFFF7;
 /// More about the field in the next record of the kind above.
 const FIELD_EXTENSION: u16 = 0xFFFE;
-const HTML_ATTRIBUTES: u16 = 0xFFB0;
+/// More flags of a field, and the formula for its HTML attributes.
+const FIELD_MORE: u16 = 0xFFB0;
+const FIELD_HINT: u16 = 0xFFE9;
+const HTML: u16 = 0xFF7A;
 const STYLE_FORMULA: u16 = 0xFFBB;
 const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
 const HOTSPOT_ENDS: [u16; 3] = [0xAA, 0xAE, 0x7F];
@@ -66,11 +70,8 @@ const HOTSPOT_SCRIPT: u32 = 0x100;
 const HOTSPOT_COMPUTED: u32 = 0x4_0000;
 
 // Flags of a field.
-const FIELD_AUTHORS: u16 = 1;
 const FIELD_EDITABLE: u16 = 2;
-const FIELD_NAMES: u16 = 4;
 const FIELD_STORED: u16 = 8;
-const FIELD_READERS: u16 = 0x10;
 const FIELD_COMPUTED: u16 = 0x100;
 const FIELD_KEYWORDS: u16 = 0x200;
 const FIELD_SHARED: u16 = 0x800;
@@ -211,6 +212,8 @@ pub struct DesignField {
     pub is_shared: bool,
     /// The choices of a list, if a formula does not calculate them.
     pub choices: Vec<String>,
+    /// The other properties.
+    pub look: FieldLook,
 }
 
 /// How an agent is started.
@@ -962,6 +965,12 @@ struct Contents<'a, 'd> {
     faces: HashMap<u8, String>,
     /// How many pieces there were when the present enclosure began.
     enclosure: Option<usize>,
+    /// The records of the field in the present enclosure.
+    field_look: FieldLook,
+    /// Whether the field itself is one of them already.
+    has_field: bool,
+    /// Whether there was a color.
+    has_color: bool,
 }
 
 /// A piece of the text.
@@ -998,6 +1007,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             definitions: Definitions::new(),
             faces: HashMap::new(),
             enclosure: None,
+            field_look: FieldLook::default(),
+            has_field: false,
+            has_color: false,
         }
     }
 
@@ -1080,10 +1092,18 @@ impl<'a, 'd> Contents<'a, 'd> {
                 let definition = self.definitions.entry(u16_at(body, 0)).or_default();
                 definition.1 = &body[10..];
             }
-            BEGIN => self.enclosure = Some(self.parts.len()),
+            BEGIN => {
+                self.enclosure = Some(self.parts.len());
+                self.has_color = false;
+            }
             END | PARAGRAPH => self.enclosure = None,
             COLOR => {
                 let first = self.enclosure.unwrap_or(self.parts.len());
+                // The second one is the background of a control.
+                if self.enclosure.is_some() && self.has_color {
+                    return;
+                }
+                self.has_color = true;
                 let fonts = self.parts[first..].iter_mut();
                 let fonts = fonts.filter_map(|p| p.font.as_mut());
                 fonts.for_each(|font| font.read_color(body));
@@ -1123,6 +1143,7 @@ impl<'a, 'd> Contents<'a, 'd> {
         if ![EVENT_DATA, CLIENT_EVENT_DATA].contains(&record.signature) {
             self.end_event();
         }
+        self.field_part(record);
         match record.signature {
             TEXT if body.len() >= 4 => {
                 let text = decode_lmbcs(&body[4..]);
@@ -1143,8 +1164,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
             FIELD if body.len() >= 32 => self.field(body),
             FIELD_EXTENSION if body.len() >= 76 => self.field_extension(body),
-            HTML_ATTRIBUTES if body.len() > 20 => {
-                self.pending.push(("HTML attributes", &body[20..]));
+            FIELD_MORE => {
+                let formula = FieldLook::html_formula(body);
+                self.pending.extend(formula.map(|f| ("HTML attributes", f)));
             }
             STYLE_FORMULA if body.len() > 10 => {
                 let place = std::mem::replace(
@@ -1207,6 +1229,35 @@ impl<'a, 'd> Contents<'a, 'd> {
         }
     }
 
+    /// Collect the records around a field that belong to it.
+    fn field_part(&mut self, record: &CdRecord<'d>) {
+        let look = &mut self.field_look;
+        let part = match record.signature {
+            BEGIN | END | PARAGRAPH => {
+                *look = FieldLook::default();
+                self.has_field = false;
+                return;
+            }
+            COLOR => {
+                look.colors.push(record.body.to_vec());
+                None
+            }
+            FIELD_ID => Some(&mut look.control),
+            FIELD_EXTENSION => Some(&mut look.format),
+            FIELD_MORE => Some(&mut look.more),
+            // Those of rich text can have another one, about what is possible.
+            FIELD_HINT if FieldLook::is_hint(record.body) => Some(&mut look.hint),
+            HTML => Some(&mut look.html),
+            _ => return,
+        };
+        if let Some(part) = part {
+            *part = record.body.to_vec();
+        }
+        if let Some(field) = self.out.fields.last_mut().filter(|_| self.has_field) {
+            field.look = look.clone();
+        }
+    }
+
     fn new_line(&mut self) {
         if !self.text.is_empty() && !self.text.ends_with('\n') {
             self.text.push('\n');
@@ -1241,13 +1292,19 @@ impl<'a, 'd> Contents<'a, 'd> {
                 _ => list = text_list(choices).unwrap_or_default(),
             }
         }
+        self.field_look.head = body[..32].to_vec();
+        // The sizes of the texts are no properties.
+        self.field_look.head[18..22].fill(0);
+        self.field_look.head[24..].fill(0);
+        self.has_field = true;
+        let look = self.field_look.clone();
         self.out.fields.push(DesignField {
             name,
             description,
-            data_type: data_type(u16_at(body, 2), flags),
+            data_type: look.data_type(),
             editing: match flags {
                 // Notes has only these two for rich text.
-                f if f & FIELD_EDITABLE == 0 && u16_at(body, 2) == 1 => "computed",
+                f if f & FIELD_EDITABLE == 0 && look.data_type() == "rich text" => "computed",
                 f if f & FIELD_EDITABLE != 0 => "editable",
                 f if f & FIELD_COMPUTED == 0 => "computed when composed",
                 f if f & FIELD_STORED == 0 => "computed for display",
@@ -1255,6 +1312,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             },
             is_shared: flags & FIELD_SHARED != 0 && self.out.kind != DesignKind::SharedField,
             choices: list,
+            look,
         });
         for (event, formula) in std::mem::take(&mut self.pending) {
             self.formula(event, formula);
@@ -1491,22 +1549,6 @@ fn text_list(data: &[u8]) -> Option<Vec<String>> {
     Some(list)
 }
 
-fn data_type(number: u16, flags: u16) -> &'static str {
-    match number {
-        0x0001 => "rich text",
-        0x0300 | 0x0301 => "number",
-        0x0400 | 0x0401 => "date/time",
-        0x0600 => "formula",
-        0x0700 => "authors",
-        0x0500 | 0x0501 if flags & FIELD_READERS != 0 => "readers",
-        0x0500 | 0x0501 if flags & FIELD_AUTHORS != 0 => "authors",
-        0x0500 | 0x0501 if flags & FIELD_NAMES != 0 => "names",
-        0x0500 | 0x0501 if flags & FIELD_KEYWORDS != 0 => "choices",
-        0x0500 | 0x0501 => "text",
-        _ => "other",
-    }
-}
-
 fn hotspot_name(kind: u16, flags: u32) -> &'static str {
     match kind {
         1 | 22 if flags & HOTSPOT_COMPUTED != 0 => "computed text",
@@ -1625,7 +1667,7 @@ mod tests {
         let mut extension = with_words(76, &[(72, FORMULA.len())]);
         extension.extend(b".,$");
         extension.extend(FORMULA);
-        let mut attributes = vec![0; 20];
+        let mut attributes = with_words(20, &[(4, 2), (16, FORMULA.len())]);
         attributes.extend(FORMULA);
         let mut event = with_words(28, &[(4, 1), (6, 1), (8, FORMULA.len())]);
         event.extend(FORMULA);
@@ -1637,7 +1679,7 @@ mod tests {
         let out = read(&[
             word(TEXT, b"\0\0\0\0Your name: "),
             word(FIELD_EXTENSION, &extension),
-            word(HTML_ATTRIBUTES, &attributes),
+            word(FIELD_MORE, &attributes),
             word(FIELD, &field),
             // What comes after the field does not belong to it.
             vec![0xDE, 6, 0, 0, 0x8A, 0xFF],
@@ -1662,6 +1704,7 @@ mod tests {
             editing: "editable",
             is_shared: true,
             choices: vec!["a".into(), "bb".into()],
+            look: out.fields[0].look.clone(),
         };
         assert_eq!(out.fields, [expected]);
     }

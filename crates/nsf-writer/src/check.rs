@@ -696,7 +696,7 @@ mod tests {
         ] {
             assert_eq!(one(&[(from, to)]).0, place, "{to}");
         }
-        assert_eq!(placed("X: color, editable"), "<X: color, editable>");
+        assert_eq!(placed("X: colour, editable"), "<X: colour, editable>");
         assert_eq!(placed("X: text"), "<X: text>");
         assert_eq!(placed("X: text, computed"), "<X: text, computed>");
         let (_, message) = one(&[("Title\n", "Title\n[X]\n")]);

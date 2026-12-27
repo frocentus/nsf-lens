@@ -7,7 +7,19 @@ const { HELP, KEYWORDS } = require('./formula-help');
 
 const HEADING = /^---- (.*) ----$/;
 /** New fields can have these types, all but the last one with each kind. */
-const TYPES = ['text', 'number', 'date/time', 'names', 'authors', 'readers', 'rich text'];
+const TYPES = [
+  'text',
+  'number',
+  'date/time',
+  'names',
+  'authors',
+  'readers',
+  'rich text',
+  'choices',
+  'password',
+  'color',
+  'time zone',
+];
 const KINDS = {
   editable: 'the user enters the value',
   computed: 'the formula "default value" calculates it',
@@ -18,6 +30,7 @@ const FORMULAS = {
   'default value': 'the first value, or the value of a computed field',
   'input translation': 'changes what the user entered, when saving',
   'input validation': '@Success, or @Failure with a message',
+  choices: 'calculates the list, instead of lines with "choice"',
 };
 const each = (list, detail) => Object.fromEntries(list.map((name) => [name, detail]));
 /** Properties of columns; only one of a group is possible. */
@@ -76,6 +89,78 @@ const COLUMN_LINES = {
   numbers: 'how numbers look',
   dates: 'how dates and times look',
   'hidden when': 'a formula that hides the column',
+};
+const WITH_NAMES = ['names', 'authors', 'readers'];
+const FROM_LISTS = ['choices', ...WITH_NAMES];
+const SEVERAL = 'several values';
+/** What a field can have in the lines below it, and for which types. */
+const FIELD_LINES = {
+  description: ['the help at the bottom of the window'],
+  hint: ['what the field shows while it is empty'],
+  options: ['such as several values, refresh on change'],
+  'shown as': ['such as check boxes or a combo box', ['choices']],
+  control: ['a control of the operating system, with its size'],
+  'typed separators': ['between several values, when entering them', SEVERAL],
+  'shown separator': ['between several values, when showing them', SEVERAL],
+  numbers: ['how numbers look', ['number']],
+  dates: ['how dates and times look', ['date/time']],
+  'chosen from': ['a dialog with names or a view', FROM_LISTS],
+  'tab order': ['the number of the field for the tab key'],
+  'HTML id': ['for browsers'],
+  'HTML class': ['for browsers'],
+  'HTML style': ['for browsers'],
+  'HTML title': ['for browsers'],
+  'HTML attributes': ['for browsers, such as size="20"'],
+  choice: ['one more choice of the list', ['choices']],
+};
+/** The options with the types of fields that can have them. */
+const FIELD_OPTIONS = {
+  [SEVERAL]: ['', ['text', 'number', 'date/time', ...FROM_LISTS]],
+  'new values': ['users can enter values that are not in the list', FROM_LISTS],
+  'initial focus': ['the cursor is here when the document opens'],
+  'refresh on change': ['calculates all fields when another value is chosen', ['choices']],
+  'refresh choices': ['calculates the choices when the document is refreshed', ['choices']],
+  'calculated after validation': [''],
+  'no button': ['without the button for the choices', FROM_LISTS],
+  'no brackets': ['without the brackets around the field'],
+  'only for editors': ['authors can only fill it in new documents'],
+  signed: ['when saving in a section or mailing'],
+  encrypted: ['with the keys of the document'],
+  'tab leaves the field': ['the tab key goes to the next field'],
+  'names while typing': ['looks names up while typing', FROM_LISTS],
+  'names on refresh': ['looks names up when the document is refreshed', FROM_LISTS],
+  'online status': ['shows who is online'],
+  'exiting on change': ['runs the script "Exiting" when the value changes'],
+  'applet in browsers': [''],
+  'own control in browsers': [''],
+  'stored as MIME': ['HTML instead of the own format', ['rich text']],
+};
+const FIELD_BORDERS = { 'inset border': '', 'single border': '', 'no border': '' };
+const SHOWN_AS = [
+  {
+    'dialog list': '',
+    'check boxes': '',
+    'radio buttons': '',
+    'combo box': '',
+    'list box': '',
+  },
+  { '3 columns': 'or another number' },
+  FIELD_BORDERS,
+];
+const CONTROL = [
+  { '5cm wide': 'or another size', '50% wide': 'of the window', '20 characters wide': '' },
+  { '1cm high': 'or another size' },
+  { grows: 'with its contents', 'as high as the font': '' },
+  { 'several lines': '' },
+  { 'aligned with the text': '' },
+  FIELD_BORDERS,
+  { 'background white': 'or another color' },
+];
+const SEPARATORS = { comma: '', semicolon: '', 'new line': '', 'blank line': '', space: '' };
+const CHOSEN_FROM = {
+  'address book': '',
+  'access control list': '',
+  'view "Name", column 1': 'of this database; for another one, add database "file.nsf"',
 };
 const NUMBERS = [
   { general: '', fixed: 'with decimals', scientific: 'with an exponent', currency: '' },
@@ -816,7 +901,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inText({ lines, before, after, sections, section, fields, names });
   }
   if (isForm && section.name === 'fields') {
-    return inFields({ lines, line, before, after, sections, fields, invoked });
+    return inFields({ lines, line, before, after, sections, fields, invoked, names });
   }
   if (section.name === 'view' && isView) {
     const options = { ...VIEW };
@@ -875,9 +960,11 @@ function headings({ lines, line, before, after, sections, fields, isForm, kind }
     const [type, editing] = kind.split(', ');
     const possible = TYPES.includes(type) && !kind.endsWith(', shared');
     const all = editing === 'editable' && type !== 'rich text';
+    const canHave = (event) =>
+      event === 'default value' || (event === 'choices' ? type === 'choices' : all);
     for (const [event, detail] of possible ? Object.entries(FORMULAS) : []) {
       const heading = `field ${name}, ${event} (formula)`;
-      if ((all || event === 'default value') && !names.has(heading.toLowerCase())) {
+      if (canHave(event) && !names.has(heading.toLowerCase())) {
         items.push(item(heading, detail));
       }
     }
@@ -1130,7 +1217,9 @@ function inText({ lines, before, after, sections, section, fields, names }) {
       .map((f) => ({ label: f.name, detail: f.kind, kind: 'field' })),
     ...added.map((f) => {
       const [type] = f.kind.split(', ');
-      const kind = `${TYPES.includes(type) ? type : 'text'}, editable`;
+      // One with choices would need its list.
+      const isKnown = TYPES.includes(type) && type !== 'choices';
+      const kind = `${isKnown ? type : 'text'}, editable`;
       const detail = `new here: ${kind}`;
       return { label: f.name, detail, kind: 'field', later: true, also: line(f.name, kind) };
     }),
@@ -1143,7 +1232,7 @@ function inText({ lines, before, after, sections, section, fields, names }) {
 }
 
 /** In the list of fields: names, types and kinds. */
-function inFields({ lines, line, before, after, sections, fields, invoked }) {
+function inFields({ lines, line, before, after, sections, fields, invoked, names }) {
   const match = /^(\S.*?): (.*)$/.exec(before);
   if (match) {
     const [, , value] = match;
@@ -1176,26 +1265,7 @@ function inFields({ lines, line, before, after, sections, fields, invoked }) {
     }));
   }
   if (/^ /.test(before)) {
-    // Below a field; only lists have choices.
-    if (!/^ +\w*$/.test(before)) {
-      return [];
-    }
-    let owner = line;
-    while (owner > 0 && lines[owner].startsWith(' ')) {
-      owner -= 1;
-    }
-    const words = [{ label: 'description', detail: 'the help of the field' }];
-    if (/: choices\b/.test(lines[owner])) {
-      words.push({ label: 'choice', detail: 'one more choice of the list' });
-    }
-    return words.map((item) => ({
-      ...item,
-      insert: `    ${item.label}: `,
-      filter: `    ${item.label}`,
-      kind: 'type',
-      before: before.length,
-      after: after.length,
-    }));
+    return belowField({ lines, line, before, after, names });
   }
   if (!/^[^\s:]*$/.test(before) || after !== '' || (before === '' && !invoked)) {
     return [];
@@ -1215,6 +1285,103 @@ function inFields({ lines, line, before, after, sections, fields, invoked }) {
       after: 0,
     })),
   );
+}
+
+/** The lines with the properties of a field, and their values. */
+function belowField({ lines, line, before, after, names }) {
+  let first = line;
+  while (first > 0 && lines[first].startsWith(' ')) {
+    first -= 1;
+  }
+  let end = line + 1;
+  while (end < lines.length && lines[end].startsWith(' ')) {
+    end += 1;
+  }
+  const kind = /^\S.*?: ([^,]*)/.exec(lines[first]);
+  const type = kind ? kind[1].trim() : '';
+  const own = lines.slice(first + 1, end);
+  const hasSeveral = own.some((l) => /^ +options: /.test(l) && l.includes(SEVERAL));
+  const canHave = (types) =>
+    types === undefined || (types === SEVERAL ? hasSeveral : types.includes(type));
+  const value = /^ +([^:]+): ?(.*)$/.exec(before);
+  if (!value) {
+    if (!/^ +[\w ]*$/.test(before)) {
+      return [];
+    }
+    const isThere = (label) => label !== 'choice' && own.some((l) => l.trim().startsWith(`${label}:`));
+    return Object.entries(FIELD_LINES)
+      .filter(([label, [, types]]) => canHave(types) && !isThere(label))
+      .map(([label, [detail]]) => ({
+        label,
+        detail,
+        insert: `    ${label}: `,
+        filter: `    ${label}`,
+        again: Object.hasOwn(FIELD_LINES, label) && !/^(description|hint|HTML|choice$)/.test(label),
+        kind: 'type',
+        before: before.length,
+        after: after.length,
+      }));
+  }
+  const [, key, typed] = value;
+  const alone = (words) =>
+    Object.entries(words).map(([label, detail]) => ({
+      label,
+      detail,
+      insert: label,
+      kind: 'type',
+      before: typed.length,
+      after: after.length,
+    }));
+  const each = (words) => Object.entries(words).map(([label, detail]) => ({ [label]: detail }));
+  switch (key) {
+    case 'options': {
+      const possible = Object.entries(FIELD_OPTIONS).filter(([, [, types]]) => canHave(types));
+      const words = Object.fromEntries(possible.map(([label, [detail]]) => [label, detail]));
+      return inList({ groups: each(words), value: typed, after });
+    }
+    case 'shown as': {
+      const hasControl = own.some((l) => /^ +control:/.test(l));
+      const groups = SHOWN_AS.filter((group) =>
+        group === FIELD_BORDERS
+          ? hasControl || !typed.startsWith('dialog list')
+          : !('3 columns' in group) || /^(check|radio)/.test(typed),
+      );
+      return inList({ groups, value: typed, after, hasFirst: true });
+    }
+    case 'control': {
+      if (/(^|, *)background [^,]*$/.test(typed)) {
+        const color = /background ([^,]*)$/.exec(typed)[1];
+        const rest = /^[^,]*/.exec(after)[0].length;
+        return Object.entries(COLORS).map(([label, detail]) => ({
+          label,
+          detail,
+          insert: label,
+          kind: 'type',
+          before: color.length,
+          after: rest,
+        }));
+      }
+      // The border of choices belongs to `shown as`.
+      const groups = CONTROL.filter((group) => type !== 'choices' || group !== FIELD_BORDERS);
+      return inList({ groups, value: typed, after });
+    }
+    case 'typed separators':
+      return inList({ groups: each(SEPARATORS), value: typed, after });
+    case 'shown separator':
+      return alone({ ...SEPARATORS, none: '' });
+    case 'numbers':
+      return inNumbers(typed, after);
+    case 'dates':
+      return inList({ groups: DATES, value: typed, after });
+    case 'chosen from': {
+      const views = Object.fromEntries(
+        (names.views || []).map((view) => [`view "${view.name}", column 1`, 'of this database']),
+      );
+      return alone({ ...CHOSEN_FROM, ...views });
+    }
+    default:
+      return [];
+  }
 }
 
 /** New columns, and the properties of a column. */
@@ -1315,9 +1482,28 @@ function inLook({ lines, name, value, after }) {
         after: after.length,
       }));
   }
+  const isNumbers = name === 'numbers';
+  return isNumbers ? inNumbers(value, after) : inList({ groups: DATES, value, after });
+}
+
+function inNumbers(value, after) {
+  // The general format has no fixed number of decimals, and each other one needs it.
+  const isGeneral = /^general\b/.test(value);
+  const groups = NUMBERS.filter((group) => !(isGeneral && '2 decimals' in group));
+  return inList({ groups, value, after, hasFirst: true }).map((item) => {
+    const needs = Object.hasOwn(NUMBERS[0], item.label) && item.label !== 'general';
+    return needs && after === '' ? { ...item, insert: `${item.insert}, 2 decimals` } : item;
+  });
+}
+
+/**
+ * The next word of a list. Of each group, one word is possible; with `hasFirst`, the list
+ * begins with one of the first group.
+ */
+function inList({ groups, value, after, hasFirst = false }) {
   // Commas in quotation marks do not count.
   const split = (text) => text.match(/(?:"[^"]*"?|[^",])+/g) || [''];
-  const parts = split(/,\s*$/.test(value) ? `${value} ` : value);
+  const parts = split(value.endsWith(',') ? `${value} ` : value);
   const typed = parts.pop().replace(/^ /, '');
   const rest = split(after)[0];
   const isAtEnd = after.startsWith(',') || after === '';
@@ -1325,18 +1511,25 @@ function inLook({ lines, name, value, after }) {
     .map((part) => part.trim())
     .filter((part) => part !== '');
   const start = (word) => word.replace(/ ".*"$/, ' "');
-  const isUsed = (word) =>
-    word === '2 decimals'
-      ? used.some((part) => / decimals$/.test(part))
-      : used.some((part) => part === word || (word.endsWith('"') && part.startsWith(start(word))));
-  return (name === 'numbers' ? NUMBERS : DATES)
-    .filter((group, i) => name === 'dates' || (parts.length === 0) === (i === 0))
+  // With a number or a color, others of the same kind count too.
+  const same = (word) => {
+    const end = /^\d[\d.]*(?:cm|%)?( .*)$/.exec(word);
+    const first = /^(background )/.exec(word);
+    return (part) =>
+      part === word ||
+      (end && /^\d/.test(part) && part.endsWith(end[1].replace(/^ characters/, ''))) ||
+      (first && part.startsWith(first[1])) ||
+      (word.endsWith('"') && part.startsWith(start(word)));
+  };
+  const isUsed = (word) => used.some(same(word));
+  return groups
+    .filter((group, i) => !hasFirst || (parts.length === 0) === (i === 0))
     .filter((group) => !Object.keys(group).some(isUsed))
     .flatMap((group) => Object.entries(group))
     .map(([label, detail]) => ({
       label,
       detail,
-      insert: label,
+      insert: value.endsWith(',') ? ` ${label}` : label,
       kind: 'type',
       before: typed.length,
       after: isAtEnd ? 0 : rest.length,

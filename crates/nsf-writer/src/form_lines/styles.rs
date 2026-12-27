@@ -1,10 +1,12 @@
 //! Give the texts of a form other fonts and paragraph styles.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use nsf_core::{
-    color_number, font_faces, read_marks, stored_styles, DesignKind, FontStyle, ParagraphStyle,
-    StyleLook, TextPartKind, TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
+    color_by_number, color_number, font_faces, read_marks, stored_styles, DesignKind, FontStyle,
+    ParagraphStyle, StyleLook, TextPartKind, TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD,
+    STYLE_NAMES,
 };
 
 use super::plan::{Plan, CELLS};
@@ -107,27 +109,52 @@ impl StyleChanges {
     }
 }
 
+/// A line with its styles, also if spaces at its beginning are missing in one of the
+/// two: the text of an element is shown without those in front of its first line.
+fn matched_line<'c>(own: &str, line: &'c StyledLine) -> Option<Cow<'c, StyledLine>> {
+    if own == line.text {
+        return Some(Cow::Borrowed(line));
+    }
+    let text = line.text.trim_start();
+    if own.trim_start() != text {
+        return None;
+    }
+    let (before, now) = (line.text.len() - text.len(), own.len() - text.len());
+    let fonts = line.fonts.iter();
+    let fonts = fonts.map(|(at, name)| ((*at).max(before) - before + now, name.clone()));
+    Some(Cow::Owned(StyledLine {
+        text: own.to_owned(),
+        paragraph: line.paragraph.clone(),
+        fonts: fonts.collect(),
+    }))
+}
+
 /// The lines of a form by their numbers.
 fn matched<'c>(
     source: &DesignSource,
     changes: &'c StyleChanges,
-) -> Outcome<BTreeMap<usize, &'c StyledLine>> {
+) -> Outcome<BTreeMap<usize, Cow<'c, StyledLine>>> {
     let present = source.text.lines().enumerate();
     let present: Vec<(usize, &str)> = present
         .map(|(i, line)| (i, line.trim_end()))
         .filter(|l| !l.1.is_empty())
         .collect();
-    let same = present.len() == changes.lines.len();
-    let mut pairs = present.iter().zip(&changes.lines);
-    match pairs.find(|(own, line)| own.1 != line.text) {
-        Some((own, _)) => Err(format!("the line '{}' got another text", own.1)),
-        None if !same => Err("the form got another number of lines".into()),
-        None => Ok(present.iter().map(|p| p.0).zip(&changes.lines).collect()),
+    let mut out = BTreeMap::new();
+    for ((number, own), line) in present.iter().zip(&changes.lines) {
+        let found = matched_line(own, line);
+        out.insert(
+            *number,
+            found.ok_or_else(|| format!("the line '{own}' got another text"))?,
+        );
+    }
+    match present.len() == changes.lines.len() {
+        true => Ok(out),
+        false => Err("the form got another number of lines".into()),
     }
 }
 
 /// Refuses names of styles in places where they mean nothing.
-fn check_marks(source: &DesignSource, lines: &BTreeMap<usize, &StyledLine>) -> Outcome<()> {
+fn check_marks(source: &DesignSource, lines: &BTreeMap<usize, Cow<'_, StyledLine>>) -> Outcome<()> {
     for (number, line) in lines {
         let first = source.parts.partition_point(|p| p.line < *number);
         let parts = source.parts[first..].iter();
@@ -649,14 +676,17 @@ impl<'a> Plan<'_, 'a> {
     fn colors(&self, at: usize) -> Vec<usize> {
         let range = self.own_enclosure(at).map_or(at..at, |r| at + 1..r.end);
         let parts = &self.body.parts;
-        range.filter(|i| parts[*i].signature == COLOR).collect()
+        let colors = range.filter(|i| parts[*i].signature == COLOR);
+        // The second one of a field is the background of its control.
+        let is_field = parts[at].signature == FIELD;
+        colors.take(if is_field { 1 } else { usize::MAX }).collect()
     }
 
     fn set_fonts(
         &mut self,
         source: &DesignSource,
         changes: &StyleChanges,
-        lines: &BTreeMap<usize, &StyledLine>,
+        lines: &BTreeMap<usize, Cow<'_, StyledLine>>,
         faces: &mut Faces,
     ) -> Result<()> {
         // What the lines say about each record, with the places in its text.
@@ -752,7 +782,23 @@ impl<'a> Plan<'_, 'a> {
         }
         let mut record = part.raw.to_vec();
         record[place..place + 4].copy_from_slice(&font);
-        if let Some(new) = new_colors {
+        let first = colors.first().filter(|first| {
+            let mut others = self.body.parts[*first + 1..].iter();
+            let mut others = others.by_ref().take_while(|p| p.signature != END);
+            part.signature == FIELD && others.any(|p| p.signature == COLOR)
+        });
+        if let (Some(new), Some(first)) = (&new_colors, first) {
+            // It stays in front of the background of the control, also if the number in
+            // the font is enough.
+            let new = match new.is_empty() {
+                true => match color_by_number(font[2].into()) {
+                    Some([red, green, blue]) => short(COLOR, &[1, 0, red, green, blue, 0]),
+                    None => short(COLOR, &[9, 0, 0, 0, 0, 0]),
+                },
+                false => new.clone(),
+            };
+            self.replaced[*first] = Some(new);
+        } else if let Some(new) = new_colors {
             record.resize(record.len().next_multiple_of(2), 0);
             for i in colors {
                 self.replaced[*i] = Some(Vec::new());

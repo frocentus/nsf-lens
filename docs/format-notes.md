@@ -467,14 +467,20 @@ the length of a segment does not count the byte that fills it up. `$ImagesWide` 
 picture has next to each other. With the flag `v`, `$ImageData0000`, `$ImageData0001` and so on have them one by one for
 browsers.
 
-**Fields of a form** are records `8A FF` in `$Body`:
+### Fields of forms
+
+They are records `8A FF` in `$Body`:
 
 | Offset | Contents |
 |---|---|
 | 0 | `u16` flags: `0x0001` authors, `0x0002` can be edited, `0x0004` names, `0x0008` is stored, `0x0010` readers, `0x0100` computed, `0x0200` choices, `0x0800` refers to a shared field |
 | 2 | `u16` type as in the table of field names; the lowest bit allows several values, except for rich text |
-| 4 | `u16` separators of several values: `0x3000` by default, 0 for text, names and readers that are not editable, and for rich text |
+| 4 | `u16` separators of several values: `0x3000` by default, 0 for text, names and readers that are not editable, and for rich text. For entering: `1` space, `2` comma, `4` semicolon, `8` new line, `10` blank line. For showing, in the highest four bits: 1 to 5 in this order |
+| 6 | format of numbers: decimals, kind, and `u16` flags, as in columns |
+| 10 | format of dates, as in columns |
+| 14 | font: typeface, attributes, color, size |
 | 18, 20, 24 | `u16` lengths of the formulas for default value, input translation and validation |
+| 22 | `u16` tab order |
 | 26, 28, 30 | `u16` lengths of name, description and choices |
 | 32 | these six in this order; the choices are a text list, or `u16` 0 and a formula |
 
@@ -482,8 +488,39 @@ A new field with text or numbers has 76 zeros in `FE FF`. In front of these reco
 `00 00 8A FF`; for a text with other colors it is the same with `00 00 85 FF`, and the colors are records `D2 08` after the
 text. Each paragraph begins with `81 02`, the definition of its style if it is the first with it, and `83 04` with the number of the style.
 
-The records of a field are always between `DD 06` and `DE 06`; if it has an ID for HTML, both have `00 00 F7 FF`. Each cell of a table begins with a
-paragraph of its own. The definitions of a style, `82 FF` and `BB FF`, are only there once, between `81 02` and `83 04`
+Further flags at 0: `0x0400` only for editors, `0x1000` signed, `0x2000` encrypted, `0x4000` check boxes, `0x8000` radio buttons, both of them for new
+values. Rich text that is stored as MIME has the type `0x0019`. Authors with several values have the type `0x0501` and flag 1.
+
+The records of a field are always between `DD 06` and `DE 06`, both with `00 00 F7 FF` if it has a control of its own. Between them are, in this
+order and only if needed:
+
+| Record | Contents |
+|---|---|
+| `F7 FF` | the control: `u32` style (1 several lines), +4 `u16` flags (`20` percent, `100` aligned with the text), +6 width and +8 height in 1/1440 inch, +18 percent |
+| `FE FF` | the longer formats, 76 bytes and texts: up to 42 those for numbers, 43 to 67 those for dates, as in columns; +68 `1` if the `u16` at +70 is the width in characters |
+| `B0 FF` | more flags, see below. Notes only shows a hint and a control if it is there |
+| `8A FF` | the field |
+| `F9 FF`, `DC FF` | JavaScript events |
+| `7A FF` | for HTML: five `u16` lengths of ID, class, style, title and other attributes, from +22 on the texts |
+| `5F FF` | LotusScript |
+| `E9 FF` | the hint: `u16` length, `u16` flags, from +10 on the text. With flag 1 it is the help of a field of the type rich text lite |
+| `D2 08` | the exact color of the font, then with a control that of its background. Flags 9 are the color of the system |
+
+`B0 FF` has 16 bytes, then the texts of a database and a view, and a formula for HTML attributes. The flags are hexadecimal:
+
+| Offset | Meaning |
+|---|---|
+| 0 | `u32`: `1'0000` names while typing, `2'0000` refresh on change, `4'0000` no button, `8'0000` calculated after validation, `10'0000` initial focus, `4000'0000` combo box, `8000'0000` list box; bits 25 to 27 number of columns minus 1; bits 28 and 29 the border |
+| 4 | `u32`: 1 refresh choices, 2 formula for HTML attributes, 4 no brackets, `10` tab leaves the field, `20` password, `40` applet in browsers, `80` has a control, `100` fields as values, `200` grows, `400` exiting on change, `800` time zone, `4000` as high as the font, `1'0040` own control in browsers, `8'0000` rich text lite, `10'0000` color, `80'0000` names on refresh, `200'0000` online status |
+| 8 | `u16` where values are chosen from: 1 address book, 2 access control list, 3 a view |
+| 10, 12, 14 | `u16` lengths of the names of database and view, and the number of the column |
+
+With a control, border 0 is a single line, 1 is inset and 2 is none. Choices without one have an inset border for 0 and a single line for 1. A combo box
+always has an inset border, unless `40'0000` (single line) or `20'0000` (none) is there at +4.
+
+If a field gets another type, these records can keep parts of the old one, which Notes ignores.
+
+Each cell of a table begins with a paragraph of its own. The definitions of a style, `82 FF` and `BB FF`, are only there once, between `81 02` and `83 04`
 of any paragraph.
 
 A form can have a copy of a shared field, or only its name (type 0). Notes calculates with the shared field in both cases: another

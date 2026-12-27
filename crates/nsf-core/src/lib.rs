@@ -26,6 +26,7 @@ mod design;
 mod design_text;
 mod eml;
 mod error;
+mod field_looks;
 mod formula;
 mod frames;
 mod text_styles;
@@ -51,6 +52,7 @@ mod search;
 pub use search::DocumentUpdate;
 mod superblock;
 mod time;
+mod value_formats;
 mod view;
 mod view_columns;
 mod view_options;
@@ -85,6 +87,7 @@ pub use design::{
 };
 pub use eml::Mail;
 pub use error::{Error, Result};
+pub use field_looks::FieldLook;
 pub use formula::{
     DateOrder, Evaluation, EvaluationError, Expr, Formula, FormulaDocument, FormulaError, Function,
     Keyword, Locale, NoteDocument, Operator, Settings, Statement, StatementKind, SummerTime,

@@ -420,6 +420,9 @@ fn text(
             if !field.description.is_empty() {
                 fields += &format!("    description: {}\n", one_line(&field.description));
             }
+            for (key, value) in field.look.lines() {
+                fields += &format!("    {key}: {value}\n");
+            }
             for choice in &field.choices {
                 fields += &format!("    choice: {}\n", one_line(choice));
             }

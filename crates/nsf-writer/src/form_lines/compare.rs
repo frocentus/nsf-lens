@@ -140,19 +140,39 @@ impl Entry<'_> {
         details.filter_map(|d| d.strip_prefix("choice: ")).collect()
     }
 
+    /// The value of another property; nothing if it is the usual one.
+    fn property(&self, key: &str) -> &str {
+        let details = self.details.iter().filter_map(|d| d.split_once(':'));
+        let mut found = details.filter(|d| d.0.trim_end() == key);
+        found.next().map_or("", |d| d.1.trim())
+    }
+
     fn check_details(&self) -> Outcome<()> {
-        let is_description = |d: &&&str| d.starts_with("description: ");
+        let mut found: Vec<&str> = Vec::new();
         for detail in &self.details {
-            if !detail.starts_with("description: ") && !detail.starts_with("choice: ") {
+            let (key, _) = detail.split_once(':').unwrap_or((detail, ""));
+            let key = key.trim_end();
+            if key == "choice" {
+                continue;
+            }
+            if key != "description" && !FieldLook::keys().any(|k| k == key) {
+                let known = ["description", "choice"]
+                    .into_iter()
+                    .chain(FieldLook::keys());
+                let known: Vec<&str> = known.collect();
                 return Err(format!(
-                    "'{detail}' cannot be added to the field {}: only a line with \
-                     'description: ' or, for a list, 'choice: ' is possible",
-                    self.name
+                    "'{detail}' cannot be added to the field {}: possible are lines with {}",
+                    self.name,
+                    known.join(", ")
                 ));
             }
-        }
-        if self.details.iter().filter(is_description).count() > 1 {
-            return Err(format!("the field {} has two descriptions", self.name));
+            if found.contains(&key) {
+                return Err(match key {
+                    "description" => format!("the field {} has two descriptions", self.name),
+                    key => format!("the field {} has two lines with '{key}'", self.name),
+                });
+            }
+            found.push(key);
         }
         Ok(())
     }
@@ -685,8 +705,8 @@ pub(crate) fn compare(
         let event = event.filter(|_| section.language == CodeLanguage::Formula);
         let event = event.ok_or_else(|| {
             format!(
-                "'{heading}' cannot be added: only a default value, an input translation and an \
-                 input validation are possible"
+                "'{heading}' cannot be added: only a default value, an input translation, an \
+                 input validation and choices are possible"
             )
         })?;
         let renamed = out.renamed.iter().find(|r| r.1 == *name).map(|r| &r.0);
@@ -804,18 +824,28 @@ fn new_field(entry: &Entry) -> Outcome<NewField> {
     check_name(name)?;
     let (data_type, editing) = kinds_of(name, entry.kind)?;
     entry.check_details()?;
-    if !entry.choices().is_empty() {
-        return Err(format!(
-            "the field {name} cannot get choices; add them in Designer"
-        ));
+    if !entry.choices().is_empty() && data_type != FieldType::Choices {
+        return Err(only_choices(name));
     }
+    let look: Vec<(String, String)> = (FieldLook::keys())
+        .map(|key| (key.to_owned(), entry.property(key).to_owned()))
+        .filter(|p| !p.1.is_empty())
+        .collect();
+    let set = new_look(data_type, editing).set_all(&look);
+    set.map_err(|e| format!("field {name}: {e}"))?;
     Ok(NewField {
         name: name.to_owned(),
         data_type,
         editing,
         description: entry.description().unwrap_or_default().to_owned(),
+        choices: entry.choices().into_iter().map(str::to_owned).collect(),
+        look,
         formulas: Vec::new(),
     })
+}
+
+fn only_choices(name: &str) -> String {
+    format!("field {name}: only fields with the type 'choices' can have lines with 'choice:'")
 }
 
 /// What is different in the line of a field that stays.
@@ -843,14 +873,17 @@ fn field_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Opti
     if old.description() != new.description() {
         out.description = Some(new.description().unwrap_or_default().to_owned());
     }
+    let field = source.fields.iter().find(|f| f.name == name);
+    let had_choices = field.is_some_and(|f| f.look.is_choice());
+    let has_choices = match out.kind {
+        Some((old, new)) if old.0 != new.0 => new.0 == FieldType::Choices,
+        _ => had_choices,
+    };
+    if !has_choices && !new.choices().is_empty() {
+        return Err(only_choices(name));
+    }
     if old.choices() != new.choices() {
-        if old.choices().is_empty() || new.choices().is_empty() {
-            return Err(format!(
-                "field {name}: only the choices of a list can be changed, and not all removed"
-            ));
-        }
         // Their texts are shown with single spaces.
-        let field = source.fields.iter().find(|f| f.name == name);
         let present = field.map(|f| &f.choices[..]).unwrap_or_default();
         let old = old.choices();
         let choices = new.choices().into_iter().map(|choice| {
@@ -860,7 +893,41 @@ fn field_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Opti
         });
         out.choices = Some(choices.collect());
     }
+    let is_other_type = out.kind.is_some_and(|(old, new)| old.0 != new.0);
+    for key in FieldLook::keys() {
+        // Another type can have other usual values.
+        let value = new.property(key);
+        if is_other_type || value != old.property(key) {
+            out.look.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    let mut look = field.map(|f| f.look.clone()).unwrap_or_default();
+    change_look(&mut look, &out).map_err(|e| format!("field {name}: {e}"))?;
     Ok(Some(out))
+}
+
+/// Whether a field can have a formula: one for input only if users can enter text, and
+/// one for choices only if there are some.
+fn can_have(event: FieldFormula, with_input: bool, is_choice: bool) -> bool {
+    match event {
+        FieldFormula::DefaultValue => true,
+        FieldFormula::Choices => is_choice,
+        _ => with_input,
+    }
+}
+
+/// Choices are either a list or calculated.
+fn one_source(name: &str, has_list: bool, has_formula: bool) -> Outcome<()> {
+    match (has_list, has_formula) {
+        (true, true) => Err(format!(
+            "the field {name} has lines with 'choice:' and also a formula for the choices"
+        )),
+        (false, false) => Err(format!(
+            "the field {name} has no choices: add lines such as 'choice: Open', or a section with \
+             the line '---- field {name}, choices (formula) ----'"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Whether the fields that change have the formulas that they need, and no others.
@@ -877,6 +944,11 @@ fn check_formulas(
         ))
     };
     let not_possible = |name: &str, event: &FieldFormula| {
+        if *event == FieldFormula::Choices {
+            return Err(format!(
+                "field {name}: only the type 'choices' can have a formula for them"
+            ));
+        }
         let event = name_of(&FORMULAS, event);
         Err(format!(
             "field {name}, {event}: only editable fields can have it, and not those with rich text"
@@ -885,9 +957,16 @@ fn check_formulas(
     for field in fields {
         let with_input =
             field.editing == FieldEditing::Editable && field.data_type != FieldType::RichText;
+        let is_choice = field.data_type == FieldType::Choices;
         let mut events = field.formulas.iter().map(|f| f.0);
-        if let Some(event) = events.find(|e| *e != FieldFormula::DefaultValue && !with_input) {
+        let mut other = events.clone();
+        if let Some(event) = other.find(|e| !can_have(*e, with_input, is_choice)) {
             return not_possible(&field.name, &event);
+        }
+        let has_formula = events.any(|e| e == FieldFormula::Choices);
+        let has_dialog = field.look.iter().any(|l| l.0 == "chosen from");
+        if is_choice && !has_dialog {
+            one_source(&field.name, !field.choices.is_empty(), has_formula)?;
         }
         let mut events = field.formulas.iter().map(|f| f.0);
         if field.editing != FieldEditing::Editable
@@ -896,13 +975,20 @@ fn check_formulas(
             return needs(&field.name);
         }
     }
+    // Whether the formula for the choices is removed.
+    let is_without = |name: &str| {
+        let mut removed = changes.removed_formulas.iter();
+        removed.any(|f| f.0 == name && f.1 == FieldFormula::Choices)
+    };
     let formulas = changes.formulas.iter().map(|f| &f.0);
     let without = changes.removed_formulas.iter().map(|f| &f.0);
-    let kinds = changes.fields.iter().filter(|f| f.kind.is_some());
+    let kinds = changes.fields.iter();
+    let kinds = kinds.filter(|f| f.kind.is_some() || f.choices.is_some());
     for old_name in formulas.chain(without).chain(kinds.map(|f| &f.name)) {
         let renamed = changes.renamed.iter().find(|r| r.0 == *old_name);
         let name = renamed.map_or(old_name, |r| &r.1);
-        let kind = all.iter().find(|f| f.name == name).map_or("", |f| f.kind);
+        let entry = all.iter().find(|f| f.name == name);
+        let kind = entry.map_or("", |f| f.kind);
         let is_editable = kind.ends_with(", editable");
         let mut events: Vec<FieldFormula> = (source.codes.iter())
             .filter(|c| field_of(c) == Some(old_name) && c.language == CodeLanguage::Formula)
@@ -915,9 +1001,21 @@ fn check_formulas(
         let new = changes.formulas.iter().filter(|f| f.0 == *old_name);
         events.extend(new.map(|f| f.1));
         let with_input = is_editable && !kind.starts_with("rich text");
-        let other = events.iter().find(|e| **e != FieldFormula::DefaultValue);
-        if let Some(event) = other.filter(|_| !with_input) {
+        let field = source.fields.iter().find(|f| f.name == *old_name);
+        let has_other_type = (changes.fields.iter())
+            .any(|f| f.name == *old_name && f.kind.is_some_and(|(old, new)| old.0 != new.0));
+        let was_choice = field.is_some_and(|f| f.look.is_choice());
+        let is_choice = kind.starts_with("choices, ") || was_choice && !has_other_type;
+        let mut other = events.iter();
+        if let Some(event) = other.find(|e| !can_have(**e, with_input, is_choice)) {
             return not_possible(name, event);
+        }
+        let has_list = entry.is_some_and(|e| !e.choices().is_empty());
+        let has_formula = events.contains(&FieldFormula::Choices);
+        let had_none = was_choice && !has_other_type && field.is_some_and(|f| f.choices.is_empty());
+        let has_dialog = entry.is_some_and(|e| !e.property("chosen from").is_empty());
+        if is_choice && (has_list || !(has_dialog || had_none && !is_without(old_name))) {
+            one_source(name, has_list, has_formula)?;
         }
         if !is_editable && !events.contains(&FieldFormula::DefaultValue) {
             return needs(name);

@@ -463,6 +463,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes built the index of a view after its hierarchy was switched on, and again after it was switched off and unique keys were switched on. The
   rows are those that `nsf-lens view` calculates.
 
+### Properties of fields
+
+- **Places:** Notes made 230 fields from DXL, each with another property or value. The bytes that differ from a field without it are in the
+  [format notes](format-notes.md#fields-of-forms).
+- **Reading:** about 9,200 fields in six templates and these 230 have the same 43,500 properties as in the DXL export of Notes. The 29 others are peculiarities
+  of the export: it leaves out own signs and currencies of numbers in fields, sometimes the kind, and shows another border for some fields with
+  names. The control of a field can appear at the next one there.
+- **Writing:** in three rounds, 9,500 fields of a test form and six templates got random properties, 330 of them another type, and 1,100 fields were
+  added. Read again, all 63,800 properties were as written. The DXL exports of these files with 22,200 fields in all have the same 127,300
+  properties, except for the peculiarities above. `nfixup` reports nothing.
+- All 435 properties and words that the extension suggests for fields were written into a form and read again.
+
 ### Calendars
 
 - **Places:** Notes made 106 calendars from DXL, each with another property or value. The bytes that differ from a calendar without it are in the

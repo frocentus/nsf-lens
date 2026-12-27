@@ -129,8 +129,39 @@ const tests = {
     const rich = labels(place('rich text, editable', 'rich text, ▮'));
     assert.deepStrictEqual(rich, ['editable', 'computed']);
     assert.deepStrictEqual(labels(place('Subject: text, editable', 'S▮')), ['Subject']);
-    assert.deepStrictEqual(labels(place('    description', '  ▮\n    description')), ['description']);
-    assert.ok(labels('---- fields ----\nA: choices, editable\n    c▮').includes('choice'));
+  },
+  'properties of fields'() {
+    const field = (kind, below) => `---- fields ----\nA: ${kind}\n${below}\nB: text, editable\n`;
+    const number = labels(field('number, editable', '    hint: x\n  ▮'));
+    assert.ok(number.includes('numbers') && number.includes('options') && number.includes('HTML id'));
+    assert.ok(!number.some((l) => ['hint', 'dates', 'choice', 'shown separator'].includes(l)));
+    const several = field('text, editable', '    options: several values\n    ▮');
+    assert.ok(labels(several).includes('shown separator'));
+    const list = labels(field('choices, editable', '    choice: a\n    c▮'));
+    assert.ok(['choice', 'shown as', 'chosen from', 'control'].every((l) => list.includes(l)));
+    const options = (kind, text) => labels(field(kind, `    options: ${text}`));
+    assert.ok(options('choices, editable', '▮').includes('refresh on change'));
+    const text = options('text, editable', 'signed, ▮');
+    assert.ok(text.includes('several values') && !text.includes('signed'));
+    assert.ok(!text.includes('refresh on change') && !text.includes('stored as MIME'));
+    const control = (text) => labels(field('text, editable', `    control: ${text}`));
+    const rest = control('3.5cm wide, background red, ▮');
+    assert.ok(rest.includes('1cm high') && rest.includes('no border'));
+    assert.ok(!rest.some((l) => / wide$|^background/.test(l)));
+    assert.ok(!control('20 characters wide, ▮').some((l) => l.endsWith(' wide')));
+    assert.ok(control('background ▮').includes('dark red'));
+    assert.ok(!labels(field('choices, editable', '    control: ▮')).includes('no border'));
+    const shown = (text) => labels(field('choices, editable', `    shown as: ${text}`));
+    assert.strictEqual(shown('▮').length, 5);
+    assert.deepStrictEqual(shown('check boxes, 4 columns, ▮'), ['inset border', 'single border', 'no border']);
+    assert.deepStrictEqual(shown('dialog list, ▮'), []);
+    const from = labels(field('names, editable', '    chosen from: ▮'));
+    assert.ok(from.includes('address book') && from.some((l) => l.startsWith('view ')));
+    const chosen = choose('24 hours', field('date/time, editable', '    dates: year, ▮'));
+    assert.ok(chosen.includes('    dates: year, 24 hours\n'));
+    const heading = labels(`${field('choices, editable', '    choice: a')}\n-▮`);
+    assert.ok(heading.includes('field A, choices (formula)'));
+    assert.ok(!heading.includes('field B, choices (formula)'));
   },
   headings() {
     const all = labels(place('---- field Total', '--▮\n---- field Total'));

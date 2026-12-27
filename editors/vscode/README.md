@@ -21,7 +21,8 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
   commands that need one; the quotation marks are added.
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
 - **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
-- **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
+- **List of fields:** types, kinds such as `computed`, fields that are in the text only, and below a field its properties and options with their
+  values, as far as they fit its type.
 - **Actions:** in the section `actions`, new actions, their properties such as `hidden when editing`, and the options of the bar with their values.
 - **Sections:** after `--`, the headings for formulas that a field or an action can still get.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.

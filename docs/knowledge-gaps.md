@@ -140,8 +140,9 @@ These functions are missing. What the existing ones refuse is listed under
   pictures, schedules of agents and most properties of forms.
 - Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in tables, sections and hotspots, cells, buttons and subforms, fields with choices, and shared fields; rename fields with
-  LotusScript.
+- In forms, add lines in tables, sections and hotspots, cells, buttons and subforms, and shared fields; rename fields with LotusScript.
+- In fields of forms: what a field of the type rich text lite can contain, the types `rich text lite` and `formula` for new fields, and the properties
+  of shared fields in their own file. How Notes and Designer show the changed properties was not checked in their windows yet.
 - In the styles of forms: add a formula that hides paragraphs; show text effects, highlighted text and the fonts of buttons. In
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the item `$NsfLensStyles`) when it saves a form.

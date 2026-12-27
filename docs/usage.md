@@ -642,21 +642,22 @@ Days: number, computed
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
 | move a field | its brackets; it keeps all its properties |
 | rename a field | the name in the brackets and in `fields`, at the same place; headings with the old name can stay |
-| change a field | its type, kind, `description:` and `choice:` lines |
+| change a field | its type, kind, `description:` and `choice:` lines, and its [other properties](#properties-of-fields) |
 | add or remove a formula | its section |
 | remove a field | the brackets and its line in `fields`; its sections can stay |
 | remove a line | the line, and its fields as above |
 
-- The types are `text`, `number`, `date/time`, `names`, `authors`, `readers` and `rich text`. After the type comes `editable`,
-  `computed`, `computed for display` or `computed when composed`; rich text can only be editable or computed.
-- The formulas that can be added are `default value`, `input translation` and `input validation`. A computed field needs the first one, which
-  is its value.
+- The types are `text`, `number`, `date/time`, `names`, `authors`, `readers`, `rich text`, `choices`, `password`, `color` and `time zone`. After the
+  type comes `editable`, `computed`, `computed for display` or `computed when composed`; rich text can only be editable or computed.
+- The formulas that can be added are `default value`, `input translation` and `input validation`, and `choices` for a list. A computed field needs the
+  first one, which is its value.
+- A field with the type `choices` needs lines with `choice:`, a formula for them, or `chosen from:`.
 - **After a field gets another name, only the form knows it.** Documents keep their items with the old name, and other formulas, scripts and
   views are not changed. The program tells this.
 - A new line has the styles of its marks, else `default`. If the file has no section `styles`, the line looks like the one before it. If a formula hides the paragraphs of this
   style, it hides the new line too.
-- New dates are shown without the time, in the format of the user. If a field gets another type, its old format is
-  removed. All other properties are changed in Designer.
+- New dates are shown without the time, in the format of the user. If a field gets another type, its old format of numbers or dates, or
+  its choices, are removed. Its size, hint and so on stay.
 - If a field with LotusScript is removed, its script is removed too, and the form has to be [compiled](#compile-lotusscript) again.
 
 These changes are refused:
@@ -665,11 +666,47 @@ These changes are refused:
   text cannot be moved, renamed or removed.
 - Removing the whole text of a link or hotspot, or putting a field into one.
 - Changing a [shared field](design-text.md#the-section-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
-- Another name for a field with LotusScript; `choices` for new fields or as a new type; the choices of a list that a formula calculates.
+- Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
 - Pages can get lines with text, but no fields.
 
 An empty line is not written. Whether a subform has a field with the same name is only checked with the list of fields that Designer
 stores in the form.
+
+#### Properties of fields
+
+Below the line of a field are its properties, each with four spaces in front. All of them can be added, changed and removed, also for new
+fields:
+
+```text
+---- fields ----
+Customer: names, editable
+    options: several values, new values, names while typing
+    typed separators: comma, semicolon
+    shown separator: new line
+    chosen from: address book
+Total: number, computed
+    numbers: currency, 2 decimals, thousands separators, currency "EUR", currency behind
+Due: date/time, editable
+    hint: When must it be ready?
+    options: initial focus, only for editors
+    control: 4cm wide, single border, background light gray
+    dates: weekday month day year
+    tab order: 1
+Status: choices, editable
+    options: refresh on change
+    shown as: radio buttons, 3 columns, no border
+    choice: Open
+    choice: In work | 2
+```
+
+- The [table of the properties](design-text.md#the-section-fields) shows all of them with their values.
+- **Without its line, a property has its usual value.** Removing a line therefore resets it.
+- The order of the lines and of the words in them does not matter; afterwards, the file has the usual one.
+- `numbers:` and `dates:` have the same words as in [columns](#fonts-numbers-and-dates-of-columns).
+- `check boxes` and `radio buttons` cannot have `new values`. A `dialog list` only has a border together with `control:`.
+- The font and color of a field are in the marks of its line, such as `{f1}[Total]`, see [below](#fonts-and-paragraph-styles-of-forms).
+- New fields with the type `password` are encrypted, as in Designer.
+- The formula for HTML attributes, the script of a field and what the text does not show stay as they are.
 
 #### Fonts and paragraph styles of forms
 

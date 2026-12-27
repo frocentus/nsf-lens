@@ -8,6 +8,8 @@ use super::*;
 
 const STYLE_DEFINITION: u16 = 0xFF82;
 const STYLE_FORMULA: u16 = 0xFFBB;
+const CLIENT_EVENT: u16 = 0xFF5F;
+const FLAGS: u16 = 0x62;
 /// Records that begin a cell.
 pub(super) const CELLS: [u16; 2] = [0xA4, 0xD0];
 /// Records that end a table, a hotspot, a section and so on.
@@ -101,22 +103,82 @@ impl<'b, 'a> Plan<'b, 'a> {
     ) -> Result<()> {
         let (range, at) = self.field(name)?;
         let parts = &self.body.parts;
-        let extension = range
-            .clone()
-            .find(|i| parts[*i].signature == FIELD_EXTENSION);
-        let body = parts[at].body;
-        let extension_body = extension.map(|i| parts[i].body).unwrap_or_default();
-        let record = FieldRecord::read(body, extension_body);
-        let mut record = match record {
-            Some(record) => record,
-            None => return self.fail(format!("the field {name} is not readable")),
+        let old = FieldRecord::read(&parts[range.clone()]);
+        let Some(old) = old else {
+            return self.fail(format!("the field {name} is not readable"));
         };
-        change(&mut record)?;
-        self.replaced[at] = Some(long(self.title, FIELD, &record.write(self.title)?)?);
-        if let Some(i) = extension.filter(|_| record.extension != extension_body) {
-            self.replaced[i] = Some(long(self.title, FIELD_EXTENSION, &record.extension)?);
-        } else if extension.is_none() && !record.extension.is_empty() {
+        let mut new = old.clone();
+        change(&mut new)?;
+        if new.look.format != old.look.format && old.look.format.is_empty() {
             return self.fail(format!("the field {name} is stored in an unknown way"));
+        }
+        let (start, end) = (range.start, range.end - 1);
+        let find = |signature: u16| {
+            let mut numbers = range.clone();
+            numbers.find(|i| parts[*i].signature == signature && !is_help(&parts[*i]))
+        };
+        // What comes behind the field, in this order: its events, the attributes for
+        // HTML, the hint, scripts, the colors and flags.
+        let before = |signatures: &[u16]| {
+            let found = (at + 1..end).find(|i| signatures.contains(&parts[*i].signature));
+            found.unwrap_or(end)
+        };
+        let (looks, record) = (&new.look, new.write(self.title)?);
+        let mut edits = vec![(Some(at), at, long(self.title, FIELD, &record)?)];
+        for (signature, place, old, new) in [
+            (CONTROL, start + 1, &old.look.control, &looks.control),
+            (FIELD_EXTENSION, at, &old.look.format, &looks.format),
+            (FIELD_MORE, at, &old.look.more, &looks.more),
+            (
+                HTML,
+                before(&[HINT, CLIENT_EVENT, COLOR, FLAGS]),
+                &old.look.html,
+                &looks.html,
+            ),
+            (
+                HINT,
+                before(&[CLIENT_EVENT, COLOR, FLAGS]),
+                &old.look.hint,
+                &looks.hint,
+            ),
+        ] {
+            if old != new {
+                let record = match new.is_empty() {
+                    true => Vec::new(),
+                    false => long(self.title, signature, new)?,
+                };
+                edits.push((find(signature), place, record));
+            }
+        }
+        if old.look.colors != looks.colors {
+            let colors = range.clone().filter(|i| parts[*i].signature == COLOR);
+            let mut present = colors.clone();
+            let place = present.next().unwrap_or(before(&[FLAGS]));
+            edits.extend(colors.map(|i| (Some(i), i, Vec::new())));
+            let records = looks.colors.iter().flat_map(|c| short(COLOR, c));
+            edits.push((None, place, records.collect()));
+        }
+        if old.look.control.is_empty() != looks.control.is_empty() {
+            let kind = if looks.control.is_empty() {
+                FIELD
+            } else {
+                CONTROL
+            };
+            for (i, signature) in [(start, BEGIN), (end, END)] {
+                let mut body = parts[i].body.to_vec();
+                let size = body.len();
+                if size < 2 {
+                    return self.fail(format!("the field {name} is stored in an unknown way"));
+                }
+                body[size - 2..].copy_from_slice(&kind.to_le_bytes());
+                edits.push((Some(i), i, short(signature, &body)));
+            }
+        }
+        for (present, place, record) in edits {
+            match present {
+                Some(i) => self.replaced[i] = Some(record),
+                None => self.insert(place, &record),
+            }
         }
         Ok(())
     }
@@ -125,7 +187,11 @@ impl<'b, 'a> Plan<'b, 'a> {
     pub(super) fn take_field(&mut self, name: &str) -> Result<Vec<u8>> {
         let (range, _) = self.field(name)?;
         let mut out = Vec::new();
-        for i in range {
+        for i in range.clone() {
+            if i > range.start {
+                // What is new in front of the field itself stays there.
+                out.append(&mut self.before[i]);
+            }
             out.extend(
                 self.replaced[i]
                     .as_deref()
@@ -615,17 +681,38 @@ impl<'b, 'a> Plan<'b, 'a> {
     }
 }
 
+/// The help text of a rich text field, which is stored like a hint.
+fn is_help(part: &Part<'_>) -> bool {
+    part.signature == HINT && !FieldLook::is_hint(part.body)
+}
+
 /// The parts of the records of a field.
+#[derive(Clone)]
 pub(super) struct FieldRecord {
-    head: Vec<u8>,
+    pub(super) look: FieldLook,
     /// Three formulas, the name, the description and the choices.
     parts: [Vec<u8>; 6],
     end: Vec<u8>,
-    extension: Vec<u8>,
 }
 
 impl FieldRecord {
-    fn read(body: &[u8], extension: &[u8]) -> Option<Self> {
+    pub(super) fn new(look: FieldLook, parts: [Vec<u8>; 6]) -> Self {
+        Self {
+            look,
+            parts,
+            end: Vec::new(),
+        }
+    }
+
+    fn read(records: &[Part<'_>]) -> Option<Self> {
+        let field = records.iter().find(|p| p.signature == FIELD)?;
+        let find = |signature: u16| {
+            let mut found = records.iter().filter(|p| p.signature == signature);
+            let found = found.find(|p| !is_help(p));
+            found.map_or(Vec::new(), |p| p.body.to_vec())
+        };
+        let colors = records.iter().filter(|p| p.signature == COLOR);
+        let body = field.body;
         let head = body.get(..FIELD_PARTS)?;
         let mut at = FIELD_PARTS;
         let mut parts: [Vec<u8>; 6] = Default::default();
@@ -635,15 +722,22 @@ impl FieldRecord {
             at = end;
         }
         Some(Self {
-            head: head.to_vec(),
+            look: FieldLook {
+                head: head.to_vec(),
+                more: find(FIELD_MORE),
+                format: find(FIELD_EXTENSION),
+                control: find(CONTROL),
+                hint: find(HINT),
+                html: find(HTML),
+                colors: colors.map(|c| c.body.to_vec()).collect(),
+            },
             parts,
             end: body[at..].to_vec(),
-            extension: extension.to_vec(),
         })
     }
 
     fn write(&self, title: &str) -> Result<Vec<u8>> {
-        let mut out = self.head.clone();
+        let mut out = self.look.head.clone();
         for (number, part) in self.parts.iter().enumerate() {
             put_size(title, &mut out, number, part.len())?;
         }
@@ -652,12 +746,44 @@ impl FieldRecord {
         Ok(out)
     }
 
+    /// All records of a new field.
+    pub(super) fn enclosed(&self, title: &str) -> Result<Vec<u8>> {
+        let look = &self.look;
+        let field = self.write(title)?;
+        let mut records = Vec::new();
+        for (signature, body) in [
+            (CONTROL, &look.control),
+            (FIELD_EXTENSION, &look.format),
+            (FIELD_MORE, &look.more),
+            (FIELD, &field),
+            (HTML, &look.html),
+            (HINT, &look.hint),
+        ] {
+            if !body.is_empty() {
+                records.push(long(title, signature, body)?);
+            }
+        }
+        records.extend(look.colors.iter().map(|c| short(COLOR, c)));
+        let records: Vec<&[u8]> = records.iter().map(|r| &r[..]).collect();
+        let kind = if look.control.is_empty() {
+            FIELD
+        } else {
+            CONTROL
+        };
+        Ok(enclosed(kind, &records))
+    }
+
     pub(super) fn set_formula(&mut self, event: FieldFormula, formula: Vec<u8>) {
-        self.parts[event as usize] = formula;
+        self.parts[event.part()] = formula;
     }
 
     pub(super) fn has_formula(&self, event: FieldFormula) -> bool {
-        !self.parts[event as usize].is_empty()
+        let part = &self.parts[event.part()];
+        match event {
+            // A list begins with the number of its texts.
+            FieldFormula::Choices => part.len() > 2 && part[..2] == [0, 0],
+            _ => !part.is_empty(),
+        }
     }
 
     pub(super) fn set_name(&mut self, name: Vec<u8>) {
@@ -669,52 +795,6 @@ impl FieldRecord {
     }
 
     pub(super) fn set_choices(&mut self, list: Vec<u8>) {
-        self.parts[5] = list;
-    }
-
-    /// Change the type or the kind. What the user has set for the old one, and
-    /// what still makes sense, stays.
-    pub(super) fn set_kind(
-        &mut self,
-        title: &str,
-        name: &str,
-        old: (FieldType, FieldEditing),
-        new: (FieldType, FieldEditing),
-    ) -> Result<()> {
-        let word = |at: usize| u16_of(&self.head, at) as u16;
-        let (flags, kind, separators) = (word(0), word(2), word(4));
-        let (_, _, old_default) = field_head(old.0, old.1);
-        let (new_flags, new_kind, new_default) = field_head(new.0, new.1);
-        let flags = flags & !KIND_FLAGS | new_flags;
-        let is_multiple = old.0 != FieldType::RichText && kind & 1 != 0;
-        let can_be = [0x300, 0x400, 0x500].contains(&new_kind) && new.0 != FieldType::Readers;
-        let new_kind = match old.0 == new.0 {
-            true => kind,
-            false => new_kind | u16::from(is_multiple && can_be),
-        };
-        let separators = match separators == old_default || new.0 == FieldType::RichText {
-            true => new_default,
-            false => separators,
-        };
-        for (at, value) in [(0, flags), (2, new_kind), (4, separators)] {
-            self.head[at..at + 2].copy_from_slice(&value.to_le_bytes());
-        }
-        if old.0 != new.0 {
-            // The format of numbers and dates.
-            self.head[6..14].fill(0);
-            let lengths = [41, 72, 74].map(|at| self.extension.get(at..at + 2));
-            if self.extension.len() < EXTENSION || lengths.iter().any(|l| *l != Some(&[0, 0])) {
-                let detail = format!(
-                    "field {name}: its type can only be changed in Designer, as it has more formulas"
-                );
-                return Err(refuse(title, detail));
-            }
-            self.extension.truncate(EXTENSION - FORMAT);
-            match new.0 {
-                FieldType::Time => self.extension.extend(TIME_FORMAT),
-                _ => self.extension.resize(EXTENSION, 0),
-            }
-        }
-        Ok(())
+        self.parts[CHOICES] = list;
     }
 }
