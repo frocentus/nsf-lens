@@ -5,13 +5,14 @@
 //! the others of 8 KB have B-trees: one per sorting, and below a row with
 //! categories or responses one for each group. See `docs/format-notes.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::reader::{slice, u16_at, u32_at};
 use crate::row_codes::add_category_codes;
+use crate::text_styles::name_column_fonts;
 use crate::{
-    decode_lmbcs, Database, Error, FieldKind, Formula, NoteItem, ResolvedNote, Result, Timedate,
-    ViewOptions,
+    decode_lmbcs, ColumnLook, Database, Error, FieldKind, Formula, NoteItem, ResolvedNote, Result,
+    TextStyle, Timedate, ViewOptions, STYLE_NAMES,
 };
 
 /// In the table of pages (object of `$ViewContainer`), behind the object header.
@@ -67,10 +68,15 @@ const COLUMN_FORMAT: usize = 32;
 const COLUMN_FLAGS3: usize = 24;
 const COLUMN_HAS_TIME: usize = 0x0040;
 const COLUMN_HAS_NUMBER: usize = 0x0080;
-const COLUMN_HAS_ICON: usize = 0x1000;
+const COLUMN_HAS_NAMES: usize = 0x0800;
+const COLUMN_TITLE_HIDDEN: usize = 0x1000;
 const COLUMN_SHARED: usize = 0x2000;
+const COLUMN_HAS_MORE: usize = 0x8000;
+/// Only Notes 5 hides the column.
+const COLUMN_HIDDEN_IN_5: usize = 0x0400;
 /// Names that belong to columns, such as those of people for awareness.
 const NAMES_SIGNATURE: usize = 0x4360;
+const IMAGE_RECORD: usize = 0xFFF6;
 const COLUMN_FORMAT2: usize = 46;
 const COLUMN_SIGNATURE2: u16 = 0x4357;
 const COLUMN_SIGNATURE: u16 = 0x4356;
@@ -88,6 +94,10 @@ const COLUMN_HIDDEN: u16 = 0x0008;
 const COLUMN_RESPONSES: u16 = 0x0010;
 const COLUMN_CLICK_ASCENDING: u16 = 0x0100;
 const COLUMN_CLICK_DESCENDING: u16 = 0x0200;
+const COLUMN_HAS_SECOND: u16 = 0x1000;
+const COLUMN_SECOND_DESCENDING: u16 = 0x2000;
+/// The number of the second column in `VIEW_COLUMN_FORMAT2`.
+const COLUMN_SECOND: usize = 22;
 /// In the second word with flags of a column.
 const COLUMN_ALIGNMENT: u16 = 0x0003;
 const COLUMN_SEPARATE: u16 = 0x0100;
@@ -152,6 +162,13 @@ pub struct ViewColumn {
     /// The name or alias of the shared column that it was made from.
     #[serde(skip)]
     pub shared: Option<String>,
+    /// Its look, and how numbers and dates are shown.
+    #[serde(skip)]
+    pub look: ColumnLook,
+    /// Another column, by its number from 0, that also sorts the view after a click
+    /// on the title, and whether this is descending.
+    #[serde(skip)]
+    pub second: Option<(usize, bool)>,
     /// Position in the records of the index.
     #[serde(skip)]
     pub(crate) position: Option<usize>,
@@ -192,6 +209,8 @@ impl ViewColumn {
             total,
             constant: None,
             shared: None,
+            look: ColumnLook::default(),
+            second: None,
             position: None,
             formula: Vec::new(),
             hide_formula: Vec::new(),
@@ -338,6 +357,10 @@ pub struct ViewDesign {
     pub hierarchical: bool,
     /// Its look and behavior. A shared column has none.
     pub options: Option<ViewOptions>,
+    /// The fonts of the columns, with names.
+    pub styles: Vec<TextStyle>,
+    /// Which of them the values and the title of each column have.
+    pub fonts: Vec<(usize, usize)>,
 }
 
 impl Database {
@@ -372,7 +395,22 @@ impl Database {
             }
         });
         let format = view_format(format.data())?;
+        // For each typeface its number, its family and its name; not as in forms.
+        let faces = item("$Fonts").and_then(|i| i.as_text_list());
+        let faces = faces.unwrap_or_default();
+        let faces = faces.chunks_exact(3);
+        let faces = faces.filter_map(|f| Some((f[0].parse().ok()?, f[2].clone())));
+        let faces: HashMap<u8, String> = faces.collect();
+        let names = item(STYLE_NAMES).and_then(|i| i.as_text_list());
+        let fonts = |title: bool| {
+            let looks = format.columns.iter().map(|c| c.look.font(title, &faces));
+            looks.collect::<Vec<_>>()
+        };
+        let (styles, fonts) =
+            name_column_fonts(&fonts(false), &fonts(true), &names.unwrap_or_default());
         Ok(Some(ViewDesign {
+            styles,
+            fonts,
             options,
             selection: item("$Formula").map(|i| Formula::from_compiled(i.data())),
             columns: format.columns,
@@ -445,6 +483,8 @@ impl Database {
                 total: None,
                 constant: None,
                 shared: None,
+                look: ColumnLook::default(),
+                second: None,
                 position: None,
                 formula: Vec::new(),
                 hide_formula: Vec::new(),
@@ -580,6 +620,11 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
             total,
             constant: (!texts[3].is_empty()).then(|| ViewValue(texts[3].to_vec())),
             shared: None,
+            look: ColumnLook {
+                column: column.to_vec(),
+                ..ColumnLook::default()
+            },
+            second: None,
             position: None,
             formula: texts[2].to_vec(),
             hide_formula: Vec::new(),
@@ -589,8 +634,28 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
         for (column, formula) in columns.iter_mut().zip(formulas) {
             column.hide_formula = formula.to_vec();
         }
-        for (i, name) in shared_columns(format, text_at, count).unwrap_or_default() {
-            columns[i].shared = Some(name);
+        // Without them, the look is not known and has only its first part.
+        let parts = column_parts(format, text_at, count).unwrap_or_default();
+        for (column, parts) in columns.iter_mut().zip(parts) {
+            let word = |at: usize| usize::from(u16_at(parts.about, at));
+            let flags = word(COLUMN_FLAGS3);
+            column.hidden &= flags & COLUMN_HIDDEN_IN_5 == 0;
+            if let Some(title) = parts.title {
+                column.title = decode_lmbcs(title);
+            }
+            column.shared = parts.shared.map(decode_lmbcs);
+            let first = u16_at(&column.look.column, 2);
+            if first & COLUMN_HAS_SECOND != 0 && word(COLUMN_SECOND) < count {
+                let descending = first & COLUMN_SECOND_DESCENDING != 0;
+                column.second = Some((word(COLUMN_SECOND), descending));
+            }
+            column.look = ColumnLook {
+                column: std::mem::take(&mut column.look.column),
+                about: parts.about.to_vec(),
+                dates: parts.dates.to_vec(),
+                numbers: parts.numbers.to_vec(),
+                more: parts.more.to_vec(),
+            };
         }
     }
     Ok(ViewFormat {
@@ -646,49 +711,79 @@ fn hide_formulas(format: &[u8], at: usize, count: usize) -> Option<Vec<&[u8]>> {
     Some(formulas)
 }
 
-/// The names of the shared columns, for each column that is one.
-///
-/// They are behind the images of the columns and the formats for times and
-/// numbers, which only some columns have.
-fn shared_columns(format: &[u8], at: usize, count: usize) -> Option<Vec<(usize, String)>> {
+/// What `$ViewFormat` has behind the texts about one column.
+#[derive(Default)]
+struct ColumnParts<'a> {
+    about: &'a [u8],
+    dates: &'a [u8],
+    numbers: &'a [u8],
+    /// The title, if the view does not show it.
+    title: Option<&'a [u8]>,
+    /// The name of the shared column.
+    shared: Option<&'a [u8]>,
+    more: &'a [u8],
+}
+
+/// The parts are behind each other: the formats for dates of all columns that have
+/// one, then those for numbers, and so on.
+fn column_parts(format: &[u8], at: usize, count: usize) -> Option<Vec<ColumnParts<'_>>> {
     let size_at = |at: usize| u16_of(format, at).ok().map(usize::from);
     let sum = |at: std::ops::Range<usize>| -> Option<usize> {
         Some(format.get(at)?.iter().map(|b| usize::from(*b)).sum())
     };
     let columns_at = at + size_at(at)?;
     let table_at = columns_at + count * COLUMN_FORMAT2;
-    let mut at = table_at + size_at(table_at)?;
-    let mut flags = Vec::new();
+    // Old views have nothing more.
+    let mut at = table_at + size_at(table_at).unwrap_or(0);
+    let mut all = Vec::new();
     for i in 0..count {
         let column = columns_at + i * COLUMN_FORMAT2;
+        // The formula that hides it, and the image for its categories.
         at += size_at(column + 26)? + size_at(column + 28)?;
-        flags.push(size_at(column + COLUMN_FLAGS3)?);
+        all.push(ColumnParts {
+            about: format.get(column..column + COLUMN_FORMAT2)?,
+            ..Default::default()
+        });
     }
-    let count_of = |flag: usize| flags.iter().filter(|f| **f & flag != 0).count();
-    at += size_at(at)?;
-    for _ in 0..count_of(COLUMN_HAS_TIME) {
-        // Four separators with their lengths.
-        at += 30 + sum(at + 15..at + 19)?;
+    at += size_at(at).unwrap_or(0);
+    if size_at(at) == Some(IMAGE_RECORD) {
+        // The image in the background.
+        at += size_at(at + 2)?.next_multiple_of(2);
     }
-    for _ in 0..count_of(COLUMN_HAS_NUMBER) {
-        // The signs for decimals and thousands and the currency.
-        at += 52 + size_at(at + 8)? + size_at(at + 12)? + sum(at + 33..at + 34)?;
-    }
-    while size_at(at) == Some(NAMES_SIGNATURE) {
-        at += size_at(at + 2).filter(|size| *size > 0)?;
-    }
-    let mut name = || {
-        let start = at + 2;
-        let text = format.get(start..start + size_at(at)?)?;
-        at = start + text.len();
-        Some(decode_lmbcs(text))
+    let mut take = |size: usize| {
+        let part = format.get(at..at + size)?;
+        at += size;
+        Some((part, at))
     };
-    for _ in 0..count_of(COLUMN_HAS_ICON) {
-        name()?;
+    let mut start = take(0)?.1;
+    let has = |parts: &ColumnParts<'_>, flag: usize| {
+        usize::from(u16_at(parts.about, COLUMN_FLAGS3)) & flag != 0
+    };
+    for parts in all.iter_mut().filter(|p| has(p, COLUMN_HAS_TIME)) {
+        // Four separators with their lengths.
+        (parts.dates, start) = take(30 + sum(start + 15..start + 19)?)?;
     }
-    let shared = flags.iter().enumerate();
-    let shared = shared.filter(|(_, f)| **f & COLUMN_SHARED != 0);
-    shared.map(|(i, _)| Some((i, name()?))).collect()
+    for parts in all.iter_mut().filter(|p| has(p, COLUMN_HAS_NUMBER)) {
+        // The signs for decimals and thousands and the currency.
+        let signs = size_at(start + 8)? + size_at(start + 12)? + sum(start + 33..start + 34)?;
+        (parts.numbers, start) = take(52 + signs)?;
+    }
+    for _ in all.iter().filter(|p| has(p, COLUMN_HAS_NAMES)) {
+        let size = (size_at(start)? == NAMES_SIGNATURE).then(|| size_at(start + 2))??;
+        start = take(size)?.1;
+    }
+    for parts in all.iter_mut().filter(|p| has(p, COLUMN_TITLE_HIDDEN)) {
+        let part = take(2 + size_at(start)?)?;
+        (parts.title, start) = (Some(&part.0[2..]), part.1);
+    }
+    for parts in all.iter_mut().filter(|p| has(p, COLUMN_SHARED)) {
+        let part = take(2 + size_at(start)?)?;
+        (parts.shared, start) = (Some(&part.0[2..]), part.1);
+    }
+    for parts in all.iter_mut().filter(|p| has(p, COLUMN_HAS_MORE)) {
+        (parts.more, start) = take(size_at(start + 2)?)?;
+    }
+    Some(all)
 }
 
 fn read_pages(file: &[u8], table: &[u8]) -> Result<Vec<Vec<u8>>> {
@@ -1298,6 +1393,8 @@ mod tests {
             total,
             constant: None,
             shared: None,
+            look: ColumnLook::default(),
+            second: None,
             position: Some(position),
             formula: Vec::new(),
             hide_formula: Vec::new(),

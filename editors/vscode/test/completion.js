@@ -176,6 +176,40 @@ const tests = {
     assert.ok(labels(view('column 1: A (width 5)\n    Sta▮'), 'views').includes('Status'));
     assert.deepStrictEqual(labels(view('column 1: A (width 5)\n    constant: S▮'), 'views'), []);
   },
+  'looks of columns'() {
+    const view = (line) =>
+      '---- styles ----\nfont default: Arial 10\nfont big: Arial 14, bold\n\n' +
+      `---- columns ----\nselection:\n    SELECT @All\n${line}`;
+    const two = (line) => view(`column 1: A "A" (width 5)\n${line}`);
+    const words = labels(view('column 1: A "A" (width 10, icons, ▮)'), 'views');
+    assert.ok(words.includes('fixed width') && words.includes('row 2'));
+    assert.ok(!words.includes('icons') && !words.includes('case sensitive'));
+    assert.ok(labels(view('column 1: A (width 10, ascending, ▮)'), 'views').includes('case sensitive'));
+    const click = labels(two('column 2: B "B" (width 10, click ascending, ▮)'), 'views');
+    assert.ok(click.includes('then by A descending') && !click.includes('then by B ascending'));
+    assert.ok(!labels(two('column 2: B "B" (width 10, ▮)'), 'views').some((l) => /^then/.test(l)));
+
+    const lines = labels(two('  font: big\n  ▮'), 'views');
+    assert.deepStrictEqual(lines, ['title font', 'numbers', 'dates', 'hidden when']);
+    assert.ok(choose('title font', two('  t▮'), 'views').endsWith('\n  title font: '));
+    assert.deepStrictEqual(labels(two('  font: ▮'), 'views'), ['default', 'big']);
+    assert.ok(choose('big', two('  title font: de▮fault'), 'views').endsWith('  title font: big'));
+
+    assert.ok(labels(two('  numbers: ▮'), 'views').includes('currency'));
+    const numbers = labels(two('  numbers: fixed, 3 decimals, ▮'), 'views');
+    assert.ok(numbers.includes('percent') && !numbers.includes('any decimals'));
+    assert.ok(!numbers.includes('fixed'));
+    const signs = labels(two('  numbers: fixed, 3 decimals, decimal sign ",", ▮'), 'views');
+    assert.ok(signs.includes('thousands sign "."') && !signs.includes('decimal sign ","'));
+    const dates = labels(two('  dates: day, ▮'), 'views');
+    assert.ok(dates.includes('hours minutes') && !dates.includes('month'));
+    const changed = choose('year', two('  dates: mo▮nth, 24 hours'), 'views');
+    assert.ok(changed.endsWith('  dates: year, 24 hours'), changed);
+
+    const styles = (line) => `---- styles ----\n${line}\n\n---- columns ----\n`;
+    assert.deepStrictEqual(labels(styles('f▮'), 'views'), ['font']);
+    assert.ok(!labels(styles('font a: Arial 9, ▮'), 'views').includes('system color'));
+  },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));
     assert.strictEqual(choose('@Left', 'A := @Le▮', 'formula'), 'A := @Left(');

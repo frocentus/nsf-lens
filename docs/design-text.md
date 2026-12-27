@@ -180,22 +180,32 @@ headings: beveled
 lines per row: 1
 unread marks: none
 
+---- styles ----
+font default: sans-serif 10
+font titles: sans-serif 9, bold, dark blue
+font money: Consolas 10
+
 ---- columns ----
 selection:
     SELECT Form = "Order"
-column 1: Status "Status" (width 12.5, ascending, category)
+column 1: Status "Status" (width 12.5, ascending, category, twistie)
     @If(Status = ""; "(open)"; Status)
-column 2: $7 "Total" (width 10, right, sum, shared column Total)
+column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
     Total * 1.2
+  font: money
+  numbers: currency, 2 decimals, thousands separators
   hidden when:
     @ClientType = "Web"
 ```
 
 - The section `view` has [the options of the view](usage.md#options-of-views): colors, lines, margins, unread marks, index settings and others.
   Seven of them are always there. Another one that is not there has its usual value. Shared columns have no such section.
+- The section `styles` has the fonts of the columns, written as [in forms](#the-section-styles). `default` is the font of all values and `titles` that of all
+  titles; a column with another one has a line `font:` or `title font:` with its name. Views have no paragraph styles.
 - A column has its programmatic name, its title in quotation marks, and [its properties](usage.md#formulas-and-columns-of-views) in parentheses. A column without a formula shows
   the field with this name, or a constant (`constant:`).
-- The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column.
+- The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column. Lines with 2 spaces have
+  [the fonts and the formats of numbers and dates](usage.md#fonts-numbers-and-dates-of-columns).
 - Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
   `globals` and `LotusScript` are their scripts.
 
@@ -261,7 +271,7 @@ names what Notes knows about an element and the text does not show.
 |---|---|
 | All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes, language, versions and authors. Partly in `index.json` as `flags` |
 | Text of forms and pages | effects such as shadow, highlighted text; fonts of buttons and of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
-| Text of other elements | fonts and paragraph styles |
+| Text of framesets, outlines and others | fonts and paragraph styles |
 | Tables | rows and columns that a cell covers, widths, borders, colors, tabs, HTML IDs |
 | Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
 | Pictures | that there is one, its size, its text and its links; an image from the database only if a formula selects it |
@@ -271,7 +281,7 @@ names what Notes knows about an element and the text does not show.
 | Forms | type (response), default form, menu, colors and background, action bar, launch settings, field inheritance, conflict handling, access rights for new documents |
 | Actions | actions without a formula or script of their own, such as those of Notes; icon, position, where they are shown; that an action of a form or view comes from the shared ones |
 | Views | calendar format, form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
-| Columns | formats of numbers, dates and names, fonts, icons, colors, `show twistie`, `hide detail rows`, sorting with case and accents, the second column of a click sorting, changes by users |
+| Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | fonts and colors of the captions, HTML names |
 | Outlines | – nothing found for the entries |
 | Agents | schedule, server, security level, `run on behalf of`; the details of simple actions for mails and for changing fields by form |

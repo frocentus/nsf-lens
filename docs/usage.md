@@ -582,8 +582,8 @@ column 3: Total "Total" (width 12, right, sum)
   that of the field to show. A column with a formula can do without: it gets a free name such as `$1`.
 - `title:`, `alias:`, `comment:` and `selection:` are optional. Without a title, the name of the file is used; without a selection, the
   view shows all documents. A folder has no selection.
-- The section `view` with [the options](#options-of-views) is optional, too. Without it, the view has black text on white. Fonts and
-  actions can be added in Designer.
+- The section `view` with [the options](#options-of-views) is optional, too. Without it, the view has black text on white. The same is
+  true for [the fonts](#fonts-numbers-and-dates-of-columns) in the section `styles`. Actions can be added in Designer.
 - It has the actions of Notes for its menu, as the views of the Notes templates: categorize, edit, send and forward a document, move it to a
   folder, and remove it from a folder.
 - An existing view cannot be copied together with its actions or shared columns this way: these are refused.
@@ -775,8 +775,8 @@ column 2: Status "Status" (width 12.5, ascending, category)
     @If(Status = ""; "(open)"; Status)
 ```
 
-- Each line of a formula starts with 4 spaces. Apart from the lines of the columns and [the options](#options-of-views), all
-  others have to stay as they are; nothing is written if one was changed.
+- Each line of a formula starts with 4 spaces. Apart from the lines of the columns, [their looks](#fonts-numbers-and-dates-of-columns) and
+  [the options](#options-of-views), all others have to stay as they are; nothing is written if one was changed.
 - **Columns can be added, removed and moved:** insert, delete or move their lines. The order of the lines counts, the numbers do not
   have to fit. A new column looks as in a [new view](#new-views-and-folders), with the fonts of the column in front of it:
 
@@ -785,8 +785,7 @@ column 2: Status "Status" (width 12.5, ascending, category)
       Total * 2
   ```
 
-  A column is known by its name. The others keep all their properties, also those that the text does not show, such as fonts,
-  icons and formats of numbers. Whether formulas or scripts use the name of a removed column is not checked.
+  A column is known by its name. The others keep all their properties, also those that the text does not show. Whether formulas or scripts use the name of a removed column is not checked.
 - **Properties of a column:** the title in quotation marks, and in parentheses the width in characters, then in any order
 
   | Property | Meaning |
@@ -800,6 +799,28 @@ column 2: Status "Status" (width 12.5, ascending, category)
   | `sum`, `average per child`, `average per document`, `percent of all`, `percent of parent` | total |
 
   The sortings and totals of the view are adjusted. A column with the same text for all documents can have no total.
+- More properties, as in the other tabs of Designer:
+
+  | Property | Meaning |
+  |---|---|
+  | `then by Total descending` | for a column with a click: what sorts the rows with the same value, `ascending` or `descending` |
+  | `sorting on demand` | the index for the click is only built when somebody uses it |
+  | `case sensitive`, `accent sensitive` | the sorting distinguishes `A` and `a`, or `e` and `é`; only for columns that sort |
+  | `fixed width` | the user cannot change the width |
+  | `icons` | the value is the number of an icon, or the name of an image |
+  | `links` | the value looks like a link |
+  | `colors`, `colors of the user` | the value is a color for the columns behind it; people can choose it |
+  | `editable` | the value can be changed in the view |
+  | `twistie` | a triangle if the row can be expanded |
+  | `no details` | the value is only in the rows of categories and totals |
+  | `separated by commas`, `spaces`, `semicolons`, `new lines`, `blank lines` | how several values are shown |
+  | `title right`, `title centered`, `hidden title` | the title |
+  | `fills window` | the column uses the width that is left |
+  | `second row below` | the second line of a row begins below this column |
+  | `wrapped if narrow`, `hidden if narrow` | in a narrow window |
+  | `row 2` to `row 9` | the line of the row that has the column, in a narrow window |
+  | `bottom of tile`, `not in tiles` | if the rows are shown as tiles |
+  | `hidden in Notes 5` | later versions show the column |
 - Numbers and dates in the formulas are written as in the USA: `1.5`, `[12/24/2026]`.
 - **A column that showed a field gets another name** if its new formula calculates something, for example `$5`. If it shows
   another field, it gets the name of that field. The program tells the new name. Formulas and scripts that use the
@@ -811,6 +832,41 @@ column 2: Status "Status" (width 12.5, ascending, category)
   another formula before.
 - Notes builds the index of the view anew when it is opened. Until then, `nsf-lens view` shows the old rows with a note;
   `--calculate` shows the new ones.
+
+#### Fonts, numbers and dates of columns
+
+Fonts have names in the section `styles`, as in forms. Lines below a column use them, and say how numbers and dates look:
+
+```text
+---- styles ----
+font default: Segoe UI 10
+font titles: Segoe UI 10, bold, dark blue
+font money: Consolas 10
+
+---- columns ----
+column 1: Customer "Customer" (width 20, ascending)
+column 2: Total "Total" (width 14, right, sum, title right)
+  font: money
+  title font: money
+  numbers: currency, 2 decimals, thousands separators, currency "EUR", currency behind, currency with space
+column 3: Due "Due" (width 18)
+  dates: weekday month day year, format "www DD.MM.YYYY hh:mm"
+```
+
+- **Fonts:** `default` is for all values and `titles` for all titles without a line of their own, so one line changes the whole view. The names stay in the
+  database, in an item that Notes does not use. Views only have the 240 colors of Notes; for another one, the message names the nearest.
+- **`numbers:`** starts with `general`, `fixed`, `scientific` or `currency`. All but `general` need `2 decimals` (0 to 15) or `any decimals`. Then in any order:
+  `thousands separators`, `negative in parentheses`, `percent`, `bytes`, and instead of the settings of the computer
+  `decimal sign ","`, `thousands sign "."`, `currency "EUR"`, `currency behind`, `currency with space`.
+- **`dates:`** has the parts of the date (`date`, `year month day`, `weekday month day year`, `weekday month day`, `month day`, `year month`, `weekday`, `month`, `day`,
+  `year`), of the time (`time`, `hours`, `hours minutes`, `hours minutes seconds`, `hours minutes seconds hundredths`), or both. Then in any order:
+  `time zone`, `time zone if needed`, `today as a word`, `four-digit years`, `four-digit years if needed`, `other years only`, `24 hours`, `Hijri calendar`.
+- **Own formats of dates:** `format "www DD.MM.YYYY hh:mm"` sets the order, the signs between the parts, and how each part looks: `www`, `wwww`, `(www)` or `(wwww)`; `D` or `DD`;
+  `M`, `MM`, `MMM` or `MMMM`; `YY` or `YYYY`. It always has all parts; those that the column does not show are left out. The order is
+  weekday, day, month, year; weekday, month, day, year; or year, month, day, weekday.
+- Without the lines `numbers:` and `dates:`, the values look as the settings of the computer say. Removing a line sets this back.
+- `nsf-lens view` shows the plain values, without these formats.
+- Views that were last saved by a very old version of Notes have no place for these properties. This is refused with a message.
 
 #### XPages, custom controls and Java
 

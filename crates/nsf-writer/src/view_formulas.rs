@@ -6,17 +6,21 @@ use std::collections::HashSet;
 
 use nsf_core::{
     encode_lmbcs, Database, DesignKind, DesignSource, Expr, Formula, Locale, NoteItem,
-    ResolvedNote, Result, Statement, StatementKind, Timedate, ITEM_SUMMARY,
+    ResolvedNote, Result, Statement, StatementKind, Timedate, ITEM_SUMMARY, STYLE_NAMES,
 };
 
 use crate::design::{add_own_items, design_changed, OwnItem};
-use crate::edit::{check_version, next_time, put_u16, refuse, store_in, u16_of, Image};
+use crate::edit::{
+    check_version, encode_value, next_time, put_u16, refuse, store_in, u16_of, FieldValue, Image,
+};
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use layout::number_of;
+use looks::LookLine;
 
 mod columns;
 mod layout;
+mod looks;
 mod new;
 mod options;
 
@@ -27,6 +31,7 @@ pub(crate) use new::NewView;
 const VIEW_FORMAT: &str = "$ViewFormat";
 const FORMULA: &str = "$Formula";
 const TOTALS: &str = "$Totals";
+const FONTS: &str = "$Fonts";
 const SORTING: &str = "$Collation";
 /// An empty item of views whose rows change with the time.
 const USES_TIME: &str = "$FormulaTV";
@@ -89,6 +94,8 @@ pub struct ViewFormulas {
     /// The columns in their new order, if some are added, removed or moved. The other
     /// changes have the numbers from before.
     pub order: Option<Vec<ColumnPlace>>,
+    /// The names of the fonts, for the item that keeps them.
+    pub styles: Option<Vec<String>>,
 }
 
 /// Which formula of the text a part belongs to.
@@ -96,9 +103,13 @@ pub struct ViewFormulas {
 enum Place {
     /// A line of the section with the options.
     Option,
+    /// A line of the section with the fonts.
+    Style,
     Selection,
     Column(usize),
     Hidden(usize),
+    /// A line about the look of the column.
+    Look(usize),
 }
 
 impl ViewFormulas {
@@ -190,12 +201,13 @@ impl Part {
 
 fn parts(text: &str) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
-    let (mut in_columns, mut in_options) = (false, false);
+    let (mut in_columns, mut in_options, mut in_styles) = (false, false, false);
     let mut column = 0;
     for (i, line) in text.lines().enumerate() {
         if line.starts_with("---- ") {
             in_columns = line.trim_end() == "---- columns ----";
             in_options = line.trim_end() == options::HEADING;
+            in_styles = line.trim_end() == looks::HEADING;
         }
         let below = parts.last_mut().filter(|p| p.place.is_some());
         if let Some(part) = below.filter(|_| line.trim().is_empty() || line.starts_with("    ")) {
@@ -213,9 +225,11 @@ fn parts(text: &str) -> Vec<Part> {
         };
         let place = match line {
             _ if in_options && line != options::HEADING && !line.is_empty() => Some(Place::Option),
+            _ if in_styles && line != looks::HEADING && !line.is_empty() => Some(Place::Style),
             _ if !in_columns => None,
             "selection:" => Some(Place::Selection),
             "  hidden when:" => Some(Place::Hidden(column)),
+            _ if LookLine::parse(line).is_some() => Some(Place::Look(column)),
             _ => line.strip_prefix("column ").and_then(number).map(|n| {
                 column = n;
                 Place::Column(n)
@@ -402,6 +416,9 @@ fn replace(
         return Err(unknown("the view"));
     };
     let mut format = Format::read(format_item.data()).ok_or_else(|| unknown(VIEW_FORMAT))?;
+    let faces = item(FONTS).and_then(|i| i.as_text_list());
+    format.faces = faces.unwrap_or_default();
+    let old_faces = format.faces.len();
     let old = Combined::read(formula_item.data()).ok_or_else(|| unknown(FORMULA))?;
     let added = old.added(&format).ok_or_else(|| {
         fail("the formulas of the columns do not fit those of the selection".into())
@@ -523,8 +540,11 @@ fn replace(
         .first()
         .is_some_and(|(_, data)| options::has_unique_keys(data));
     let marked = |mut sortings: Option<Vec<Vec<u8>>>| {
-        if let Some(first) = sortings.as_mut().and_then(|s| s.first_mut()) {
-            options::set_unique_keys(first, unique);
+        if let Some(sortings) = &mut sortings {
+            columns::keep_old_bits(sortings, &stored);
+            if let Some(first) = sortings.first_mut() {
+                options::set_unique_keys(first, unique);
+            }
         }
         sortings
     };
@@ -623,8 +643,26 @@ fn replace(
         let present: Vec<&str> = items.iter().filter_map(name).collect();
         new.extend(options::store(&mut record, &present, before, after)?);
     }
+    let faces = Some(&format.faces).filter(|f| f.len() > old_faces);
+    for (wanted, flags, list) in [
+        (FONTS, ITEM_SUMMARY, faces),
+        (STYLE_NAMES, 0, formulas.styles.as_ref()),
+    ] {
+        let Some(list) = list else { continue };
+        let value = text_list(title, list)?;
+        match item(wanted).and_then(name) {
+            Some(name) => record.replace_data(name, |_| Some(value.clone()))?,
+            None => new.push((wanted, TYPE_TEXT_LIST, flags, value)),
+        }
+    }
     add_own_items(image, &mut record, &new, sequence)?;
     store_in(image, note, record)
+}
+
+fn text_list(title: &str, list: &[String]) -> Result<Vec<u8>> {
+    let list: Vec<&str> = list.iter().map(String::as_str).collect();
+    let encoded = encode_value(title, FieldValue::TextList(&list))?;
+    Ok(encoded.values.concat())
 }
 
 const TYPE_TEXT: u16 = 0x0500;
@@ -816,6 +854,8 @@ struct Format {
     columns: Vec<Column>,
     /// More about the view and its columns.
     rest: Vec<u8>,
+    /// The typefaces, for each one its number, its family and its name.
+    faces: Vec<String>,
 }
 
 impl Format {
@@ -843,6 +883,7 @@ impl Format {
             head: head.to_vec(),
             columns,
             rest: rest.to_vec(),
+            faces: Vec::new(),
         })
     }
 
@@ -1060,6 +1101,7 @@ mod tests {
             head,
             columns,
             rest,
+            faces: Vec::new(),
         }
     }
 
@@ -1417,7 +1459,12 @@ mod tests {
             descending: true,
             category: true,
         };
+        // Now it counts whether the sorting is case and accent sensitive.
+        let group = nsf_core::ColumnLook::find("case sensitive").unwrap().0;
+        let word = |group| ColumnChange::Word { group, word: None };
         let expected = [
+            word(group),
+            word(group + 1),
             ColumnChange::Sort(Some(sort)),
             ColumnChange::Total(Some(ViewTotal::Sum)),
         ];
@@ -1467,6 +1514,7 @@ mod tests {
             heading: "\"New\" (width 5, right)".into(),
             formula: "1 + 2".into(),
             hidden_when: "z".into(),
+            ..NewColumn::default()
         });
         assert_eq!(changes.order.unwrap(), [Present(2), new, Present(0)]);
         assert!(changes.properties.is_empty() && changes.columns.is_empty());
@@ -1521,6 +1569,7 @@ mod tests {
             heading: heading.into(),
             formula: formula.into(),
             hidden_when: hidden_when.into(),
+            ..NewColumn::default()
         })
     }
 

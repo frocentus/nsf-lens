@@ -463,6 +463,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes built the index of a view after its hierarchy was switched on, and again after it was switched off and unique keys were switched on. The
   rows are those that `nsf-lens view` calculates.
 
+### Looks of columns
+
+- **Places:** Notes made 167 views from DXL, one for each option and value. The bytes that differ from a view without the option are the tables in the
+  [format notes](format-notes.md).
+- **Reading:** 2,067 columns of six templates and these views were compared with the DXL export of Notes: fonts, titles, formats of numbers and dates, and
+  all properties. They are the same with two exceptions: in 32 columns, DXL names `colors of the user` without the flag for it, and in 185 columns it has
+  `sans-serif` where the view has the typeface Arial with the family 0. 18 views and shared columns with another number of columns in DXL were left out.
+- **Writing:** in 26 templates, 517 and 519 views with about 3,200 columns got random properties, fonts and formats, in two runs. Read again, all are as wanted. 15 and
+  13 views were refused: last saved by an old version, or with sortings or formulas that do not fit their columns. The DXL export of Notes
+  has the new looks in 2,363 columns of 11 templates, with the first exception in 28 of them, and `sans-serif` for the typeface `Default Sans Serif`. `nfixup` reports nothing.
+- **New views:** 441 of 467 of these views in 25 templates were created in empty databases from their texts. The texts are the same again, except for names that two columns of a view
+  shared. The others have functions such as `@DocNumber`. All 2,171 columns of 9 of these databases are the same in the DXL export of Notes.
+- In a view with a second column for a click, Notes names the same columns and orders, and shows the same rows and totals as `nsf-lens view`. The order after
+  the click itself was not compared.
+
 ### New views and folders
 
 - 33 views and folders that Notes imported from DXL were created again from their text. All items have the same bytes, except

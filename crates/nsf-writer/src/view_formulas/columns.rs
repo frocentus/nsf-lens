@@ -1,6 +1,6 @@
 //! Title, width, sorting and other properties of the columns of a view.
 
-use nsf_core::{encode_lmbcs, ColumnAlignment, ColumnSort, ViewTotal};
+use nsf_core::{encode_lmbcs, ColumnAlignment, ColumnLook, ColumnSort, FontStyle, ViewTotal};
 
 use super::{
     Format, COLUMN_2, COLUMN_FLAGS_2, SEPARATE_VALUES, SORTING_COLUMN, SORTING_HEAD, TOTAL,
@@ -27,6 +27,13 @@ const ALIGNMENT: usize = 0x0003;
 /// The number of the second column, in the 46 bytes of a column.
 pub(super) const SECOND_NUMBER: usize = 22;
 
+/// In the flags of a sorting: Notes builds it when someone needs it.
+const SORTING_FLAGS: usize = 4;
+const ON_DEMAND: u8 = 0x02;
+/// Only Notes 5 hides the column.
+const HIDDEN_IN_5: usize = 0x0400;
+/// Old versions have left these in some keys.
+const OLD_BITS: u8 = 0x06;
 /// The start of a sorting and of its keys.
 const SORTING_MARK: u8 = 0x44;
 const KEY_MARK: u8 = 0x66;
@@ -51,6 +58,20 @@ pub enum ColumnChange {
     SeparateValues(bool),
     Alignment(ColumnAlignment),
     Total(Option<ViewTotal>),
+    /// After a click on the title, the view is also sorted by the column with this
+    /// name, and whether this is descending.
+    Second(Option<(String, bool)>),
+    /// A word of one of the groups in [`ColumnLook::groups`], or none of them.
+    Word {
+        group: usize,
+        word: Option<&'static str>,
+    },
+    Font(FontStyle),
+    TitleFont(FontStyle),
+    /// How numbers look, as in the text of the view; empty for nothing special.
+    Numbers(String),
+    /// How dates and times look; empty if this is left to the user.
+    Dates(String),
 }
 
 impl ColumnChange {
@@ -58,8 +79,8 @@ impl ColumnChange {
     pub(super) fn sorts(&self) -> bool {
         matches!(
             self,
-            Self::Sort(_) | Self::Click { .. } | Self::SeparateValues(_)
-        )
+            Self::Sort(_) | Self::Click { .. } | Self::SeparateValues(_) | Self::Second(_)
+        ) || matches!(self, Self::Word { group, .. } if ColumnLook::concerns_sorting(*group))
     }
 }
 
@@ -77,6 +98,8 @@ pub(super) struct Heading<'a> {
     separate_values: bool,
     alignment: ColumnAlignment,
     total: Option<ViewTotal>,
+    second: Option<(&'a str, bool)>,
+    words: Vec<Option<&'static str>>,
     pub shared: Option<&'a str>,
 }
 
@@ -123,6 +146,8 @@ impl<'a> Heading<'a> {
             separate_values: false,
             alignment: ColumnAlignment::Left,
             total: None,
+            second: None,
+            words: vec![None; ColumnLook::groups().count()],
             shared: None,
         };
         let mut category = false;
@@ -170,7 +195,25 @@ impl<'a> Heading<'a> {
                     out.total = total;
                     is_new
                 }
-                _ => return Err(format!("'{property}' is no property of a column")),
+                _ => {
+                    if let Some(name) = property.strip_prefix("then by ") {
+                        let (name, order) = name.rsplit_once(' ').unwrap_or((name, ""));
+                        let descending = match order {
+                            "ascending" => false,
+                            "descending" => true,
+                            _ => {
+                                let detail = "a second sorting is given as in 'then by Name \
+                                              ascending'";
+                                return Err(detail.into());
+                            }
+                        };
+                        out.second.replace((name.trim(), descending)).is_none()
+                    } else if let Some((group, word)) = ColumnLook::find(property) {
+                        out.words[group].replace(word).is_none()
+                    } else {
+                        return Err(format!("'{property}' is no property of a column"));
+                    }
+                }
             };
             if !is_new {
                 return Err(format!("'{property}' does not fit the other properties"));
@@ -181,7 +224,26 @@ impl<'a> Heading<'a> {
         } else if category {
             return Err("a category has to be ascending or descending".into());
         }
+        let clicks = out.ascending || out.descending;
+        if out.second.is_some() && !clicks {
+            let detail = "'then by' needs 'click ascending' or 'click descending'";
+            return Err(detail.into());
+        }
+        for word in out.words.iter().flatten() {
+            if ColumnLook::is_about_sorting(word) && !out.sorts() {
+                return Err(format!("'{word}' only fits a column that sorts the view"));
+            }
+            if out.hidden && *word == "hidden in Notes 5" {
+                return Err(format!("'{word}' does not fit 'hidden'"));
+            }
+        }
         Ok(out)
+    }
+}
+
+impl Heading<'_> {
+    fn sorts(&self) -> bool {
+        self.sort.is_some() || self.ascending || self.descending
     }
 }
 
@@ -197,12 +259,25 @@ pub(super) fn heading_changes(old: &str, new: &str) -> Result<Vec<ColumnChange>,
         return Err("the title has a character that the text cannot show".into());
     }
     let pairs = all_changes(&old).into_iter().zip(all_changes(&new));
-    Ok(pairs.filter(|(o, n)| o != n).map(|(_, n)| n).collect())
+    // The text of a column that sorted nothing did not have all words.
+    let is_new = |change: &ColumnChange| {
+        let ColumnChange::Word { group, .. } = change else {
+            return false;
+        };
+        let mut words = ColumnLook::groups().nth(*group).into_iter().flatten();
+        new.sorts() && !old.sorts() && words.any(ColumnLook::is_about_sorting)
+    };
+    let changed = pairs.filter(|(o, n)| o != n || is_new(n));
+    Ok(changed.map(|(_, n)| n).collect())
 }
 
 /// All properties of a column.
-pub(super) fn all_changes(heading: &Heading<'_>) -> [ColumnChange; 9] {
-    [
+pub(super) fn all_changes(heading: &Heading<'_>) -> Vec<ColumnChange> {
+    let words = heading.words.iter().enumerate();
+    let mut all: Vec<ColumnChange> = words
+        .map(|(group, word)| ColumnChange::Word { group, word: *word })
+        .collect();
+    all.extend([
         ColumnChange::Title(heading.title.trim().to_owned()),
         ColumnChange::Width(heading.width),
         ColumnChange::Sort(heading.sort),
@@ -215,14 +290,68 @@ pub(super) fn all_changes(heading: &Heading<'_>) -> [ColumnChange; 9] {
         ColumnChange::SeparateValues(heading.separate_values),
         ColumnChange::Alignment(heading.alignment),
         ColumnChange::Total(heading.total),
-    ]
+        ColumnChange::Second(heading.second.map(|(name, down)| (name.to_owned(), down))),
+    ]);
+    all
+}
+
+/// The keys of a sorting: where each begins, and the name of its column.
+fn keys_of(sorting: &[u8]) -> Vec<(usize, &[u8])> {
+    let word = |at: usize| sorting.get(at..at + 2).map(|s| u16_of(s, 0));
+    let count = word(2).unwrap_or(0);
+    let names = SORTING_HEAD + SORTING_COLUMN * count;
+    let key = |i: usize| {
+        let at = SORTING_HEAD + SORTING_COLUMN * i;
+        let start = names + word(at + 3)?;
+        Some((at, sorting.get(start..start + word(at + 5)?)?))
+    };
+    (0..count).map_while(key).collect()
+}
+
+/// Gives the keys the bits of old versions that their columns have in the stored
+/// sortings.
+pub(super) fn keep_old_bits(sortings: &mut [Vec<u8>], stored: &[(&str, &[u8])]) {
+    let mut old: Vec<(&[u8], u8)> = Vec::new();
+    for (_, sorting) in stored {
+        let keys = keys_of(sorting).into_iter();
+        old.extend(keys.map(|(at, name)| (name, sorting[at] & OLD_BITS)));
+    }
+    old.retain(|key| key.1 != 0);
+    for sorting in sortings {
+        let keys: Vec<(usize, u8)> = keys_of(sorting)
+            .into_iter()
+            .filter_map(|(at, name)| Some((at, old.iter().find(|o| o.0 == name)?.1)))
+            .collect();
+        for (at, bits) in keys {
+            sorting[at] |= bits;
+        }
+    }
 }
 
 impl Format {
     pub(super) fn change(&mut self, index: usize, change: &ColumnChange) -> Result<(), String> {
         let count = self.columns.len();
-        let column = (self.columns.get_mut(index))
-            .ok_or_else(|| format!("the view has only {count} columns"))?;
+        if index >= count {
+            return Err(format!("the view has only {count} columns"));
+        }
+        match change {
+            ColumnChange::Title(title) => return self.set_title(index, title),
+            ColumnChange::Second(second) => return self.set_second(index, second.as_ref()),
+            ColumnChange::Word { group, word } => {
+                return self.change_look(index, &|look| look.set(*group, *word))
+            }
+            ColumnChange::Font(font) => return self.set_font(index, false, font),
+            ColumnChange::TitleFont(font) => return self.set_font(index, true, font),
+            ColumnChange::Numbers(text) => {
+                return self.change_look(index, &|look| look.set_numbers(text))
+            }
+            ColumnChange::Dates(text) => {
+                return self.change_look(index, &|look| look.set_dates(text))
+            }
+            _ => {}
+        }
+        let only_in_5 = self.flags_3(index).unwrap_or(0) & HIDDEN_IN_5 != 0;
+        let column = &mut self.columns[index];
         let mut flags = u16_of(&column.data, FLAGS);
         let mut more = u16_of(&column.data, COLUMN_FLAGS_2);
         let set = |word: &mut usize, bit: usize, on: bool| match on {
@@ -230,7 +359,6 @@ impl Format {
             false => *word &= !bit,
         };
         match change {
-            ColumnChange::Title(title) => column.title = encode_lmbcs(title),
             ColumnChange::Width(width) => {
                 column.data[WIDTH..WIDTH + 2].copy_from_slice(&width.to_le_bytes())
             }
@@ -252,7 +380,8 @@ impl Format {
                     set(&mut flags, SECOND_COLUMN | SECOND_DESCENDING, false);
                 }
             }
-            ColumnChange::Hidden(on) => set(&mut flags, HIDDEN, *on),
+            // A column that only Notes 5 hides has the flag, too.
+            ColumnChange::Hidden(on) => set(&mut flags, HIDDEN, *on || only_in_5),
             ColumnChange::ResponsesOnly(on) => set(&mut flags, RESPONSES_ONLY, *on),
             ColumnChange::SeparateValues(on) => set(&mut more, SEPARATE_VALUES, *on),
             ColumnChange::Alignment(alignment) => {
@@ -274,6 +403,8 @@ impl Format {
                     Some(ViewTotal::AveragePerDocument) => 5 << 2,
                 };
             }
+            // Done above.
+            _ => {}
         }
         column.data[FLAGS..FLAGS + 2].copy_from_slice(&(flags as u16).to_le_bytes());
         column.data[COLUMN_FLAGS_2..COLUMN_FLAGS_2 + 2]
@@ -286,6 +417,32 @@ impl Format {
             );
         }
         Ok(())
+    }
+
+    /// The column that sorts the view after this one, if someone clicks on its title.
+    fn set_second(&mut self, index: usize, second: Option<&(String, bool)>) -> Result<(), String> {
+        let data = &mut self.columns[index].data;
+        let flags = u16_of(data, FLAGS) & !(SECOND_COLUMN | SECOND_DESCENDING);
+        let (flags, number) = match second {
+            None => (flags, 0),
+            Some((name, descending)) => {
+                let wanted = encode_lmbcs(name);
+                let mut columns = self.columns.iter().enumerate();
+                let found = columns.position(|(i, c)| i != index && c.name == wanted);
+                let found = found.ok_or_else(|| format!("there is no other column {name}"))?;
+                let down = if *descending { SECOND_DESCENDING } else { 0 };
+                (flags | SECOND_COLUMN | down, found)
+            }
+        };
+        self.columns[index].data[FLAGS..FLAGS + 2].copy_from_slice(&(flags as u16).to_le_bytes());
+        if self.flags_3(index).is_none() {
+            return match second {
+                None => Ok(()),
+                Some(_) => Err("the view was saved by an old version of Notes".into()),
+            };
+        }
+        let at = u16_of(&self.rest, 0) + COLUMN_2 * index + SECOND_NUMBER;
+        put_u16(&mut self.rest, at, number, "column").map_err(|e| e.to_string())
     }
 
     /// The sortings `$Collation`, `$Collation1` and so on: the first one, then those
@@ -332,22 +489,35 @@ impl Format {
         let mut all = vec![sorting(
             sorted.map(|i| key(i, None)).collect::<Option<_>>()?,
         )?];
-        for i in 0..count {
+        let is_unsorted = |i: &usize| flags(*i) & SORTED == 0 && separate(*i) != 0;
+        let unsorted: Vec<usize> = (0..count).filter(is_unsorted).collect();
+        let on_demand = self.sorted_on_demand();
+        for (i, on_demand) in on_demand.into_iter().enumerate().take(count) {
             for (bit, descending) in [(CLICK_ASCENDING, false), (CLICK_DESCENDING, true)] {
                 if flags(i) & bit == 0 {
                     continue;
                 }
+                let mut chosen = vec![i];
                 let mut keys = vec![key(i, Some(descending))?];
                 if flags(i) & SECOND_COLUMN != 0 {
                     let at = u16_of(&self.rest, 0) + COLUMN_2 * i + SECOND_NUMBER;
                     let second = u16_of(&self.rest, at);
                     self.columns.get(second)?;
+                    chosen.push(second);
                     let mut key = key(second, Some(flags(i) & SECOND_DESCENDING != 0))?;
                     // Categories are only possible in the first place.
                     key.0[2] = 0;
                     keys.push(key);
                 }
-                all.push(sorting(keys)?);
+                // Each of several values gets a row in all of them.
+                for more in unsorted.iter().filter(|c| !chosen.contains(c)) {
+                    keys.push(key(*more, None)?);
+                }
+                let mut sorting = sorting(keys)?;
+                if on_demand {
+                    sorting[SORTING_FLAGS] |= ON_DEMAND;
+                }
+                all.push(sorting);
             }
         }
         Some(all)

@@ -8,7 +8,9 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
   whole form
 - Views and folders: all common options can be changed as text, such as colors, alternate rows, grid, margins, row height, unread
   marks, hierarchy, unique keys and index settings
-- Visual Studio Code: suggestions for these styles and options
+- Columns of views: fonts with names as in forms, icons, colors, links, formats of numbers and dates, a second column for the sorting by a click, and all
+  other common properties
+- Visual Studio Code: suggestions for these styles, options and properties
 
 Update both, the program and the extension.
 

@@ -24,7 +24,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
 - **Sections:** after `--`, the headings for formulas that a field can still get.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
-- **Columns of views:** a new column, and properties such as `ascending` that fit the others.
+- **Columns of views:** a new column, properties such as `ascending` that fit the others, and below a column its fonts and formats of numbers and dates.
 
 For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.
 
@@ -51,6 +51,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   the text uses the style `title`.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
+- Fonts of columns have names in the section `styles`, too; `default` and `titles` are for the whole view.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views and folders (`.txt`),
   images, style sheets, themes and files. The name of the file is the name of the element.
 - Notes has to compile LotusScript and sign agents before they run; the status bar says so after saving.

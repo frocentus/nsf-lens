@@ -19,6 +19,7 @@ const FORMULAS = {
   'input translation': 'changes what the user entered, when saving',
   'input validation': '@Success, or @Failure with a message',
 };
+const each = (list, detail) => Object.fromEntries(list.map((name) => [name, detail]));
 /** Properties of columns; only one of a group is possible. */
 const COLUMN = [
   { ascending: 'sorted from A to Z', descending: 'sorted from Z to A' },
@@ -36,6 +37,87 @@ const COLUMN = [
     'percent of all': 'the share of the total of the view',
     'percent of parent': 'the share of the total of the category',
   },
+  { 'fixed width': 'the user cannot change the width' },
+  { icons: 'the value is the number or the name of a picture' },
+  { links: 'the value looks like a link' },
+  { colors: 'the value is the color of the columns behind it' },
+  { 'colors of the user': 'people can choose the colors' },
+  { editable: 'the value can be changed in the view' },
+  { twistie: 'a triangle, if there are rows below' },
+  { 'no details': 'only in the rows of categories and totals' },
+  { 'case sensitive': 'A and a are sorted as different letters' },
+  { 'accent sensitive': 'letters with and without accents are different' },
+  { 'sorting on demand': 'the index for a click is only built with the first click' },
+  {
+    'separated by spaces': 'several values',
+    'separated by commas': 'several values',
+    'separated by semicolons': 'several values',
+    'separated by new lines': 'several values',
+    'separated by blank lines': 'several values',
+  },
+  { 'title right': '', 'title centered': '' },
+  { 'hidden title': 'only Designer shows the title' },
+  { 'fills window': 'the column uses the width that is left' },
+  { 'second row below': 'what does not fit begins below this column' },
+  { 'wrapped if narrow': 'in a narrow window', 'hidden if narrow': 'in a narrow window' },
+  { 'bottom of tile': 'if rows are tiles', 'not in tiles': 'if rows are tiles' },
+  each(
+    [2, 3, 4, 5, 6, 7, 8, 9].map((n) => `row ${n}`),
+    'the line of the row that has the column',
+  ),
+  { 'hidden in Notes 5': 'later versions show it' },
+];
+/** Only for columns that sort the view. */
+const FOR_SORTING = ['category', 'case sensitive', 'accent sensitive'];
+/** The lines below a column, besides its formulas. */
+const COLUMN_LINES = {
+  font: 'a font of the section styles for the values',
+  'title font': 'a font of the section styles for the title',
+  numbers: 'how numbers look',
+  dates: 'how dates and times look',
+  'hidden when': 'a formula that hides the column',
+};
+const NUMBERS = [
+  { general: '', fixed: 'with decimals', scientific: 'with an exponent', currency: '' },
+  { '2 decimals': 'or another number from 0 to 15', 'any decimals': '' },
+  { 'thousands separators': '' },
+  { 'negative in parentheses': '' },
+  { percent: '0.5 is 50%' },
+  { bytes: 'with K, M or G' },
+  { 'decimal sign ","': 'instead of that of the computer' },
+  { 'thousands sign "."': 'instead of that of the computer' },
+  { 'currency "EUR"': 'instead of that of the computer' },
+  { 'currency behind': '' },
+  { 'currency with space': '' },
+];
+const DATES = [
+  {
+    'year month day': '',
+    'weekday month day year': '',
+    'weekday month day': '',
+    'month day': '',
+    'year month': '',
+    weekday: '',
+    month: '',
+    day: '',
+    year: '',
+    date: 'as the computer shows it',
+  },
+  {
+    'hours minutes': '',
+    'hours minutes seconds': '',
+    'hours minutes seconds hundredths': '',
+    hours: '',
+    time: 'as the computer shows it',
+  },
+  { 'time zone if needed': '', 'time zone': 'always' },
+  { 'today as a word': '' },
+  { 'four-digit years': '' },
+  { 'four-digit years if needed': 'not for years of this century' },
+  { 'other years only': 'without the year if it is this one' },
+  { '24 hours': '' },
+  { 'Hijri calendar': '' },
+  { 'format "www DD.MM.YYYY hh:mm"': 'own order and signs' },
 ];
 const TYPEFACES = {
   Arial: '',
@@ -52,7 +134,6 @@ const TYPEFACES = {
   'user-interface': 'the typeface of the menus',
   multilingual: 'a typeface with the letters of many languages',
 };
-const each = (list, detail) => Object.fromEntries(list.map((name) => [name, detail]));
 const COLORS = {
   ...each(['white', 'black', 'red', 'lime', 'blue', 'magenta', 'yellow', 'cyan'], 'color'),
   ...each(['dark red', 'green', 'dark blue', 'purple', 'olive', 'teal', 'gray'], 'color'),
@@ -511,6 +592,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const before = lines[line].slice(0, character);
   const after = lines[line].slice(character);
   const isForm = language !== 'nsf-formula' && ['forms', 'subforms'].includes(kind);
+  const isView = language !== 'nsf-formula' && ['views', 'folders'].includes(kind);
   const hasStyles = isForm || (language !== 'nsf-formula' && kind === 'pages');
   const fields = language === 'nsf-formula' ? [] : fieldsOf(lines);
   const sections = language === 'nsf-formula' ? [] : sectionsOf(lines);
@@ -534,8 +616,8 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (!section) {
     return [];
   }
-  if (hasStyles && section.name === 'styles') {
-    return inStyles({ lines, before, after, section, invoked });
+  if ((hasStyles || isView) && section.name === 'styles') {
+    return inStyles({ lines, before, after, section, invoked, isView });
   }
   if (hasStyles && section.name === 'text' && /\{[^{}[\]]*$/.test(before)) {
     return inBraces({ before, after, styles: stylesOf(lines) });
@@ -546,10 +628,10 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (isForm && section.name === 'fields') {
     return inFields({ lines, line, before, after, sections, fields, invoked });
   }
-  if (section.name === 'view' && ['views', 'folders'].includes(kind)) {
+  if (section.name === 'view' && isView) {
     return inOptions({ lines, before, after, section, invoked });
   }
-  if (section.name === 'columns' && ['views', 'folders'].includes(kind)) {
+  if (section.name === 'columns' && isView) {
     return inColumns({ lines, line, before, after, section, invoked });
   }
   return [];
@@ -606,7 +688,7 @@ function inBraces({ before, after, styles }) {
 }
 
 /** In the list of styles: new ones, and their properties. */
-function inStyles({ lines, before, after, section, invoked }) {
+function inStyles({ lines, before, after, section, invoked, isView }) {
   const head = /^(font|paragraph) [^\s:]+: ?/.exec(before);
   if (!head) {
     if (!/^\w*$/.test(before) || after !== '' || (before === '' && !invoked)) {
@@ -618,10 +700,10 @@ function inStyles({ lines, before, after, section, invoked }) {
       return !own.some((line) => line.startsWith(`${kind} default:`));
     };
     const name = (kind) => (missing(kind) ? 'default' : 'name');
-    return [
+    const items = [
       {
         label: 'font',
-        detail: 'a new style for texts and fields',
+        detail: `a new style for ${isView ? 'columns' : 'texts and fields'}`,
         snippet: `font \${1:${name('font')}}: \${2:Arial} \${3:10}`,
         ...range,
       },
@@ -632,6 +714,8 @@ function inStyles({ lines, before, after, section, invoked }) {
         ...range,
       },
     ];
+    // Views only have fonts.
+    return isView ? items.slice(0, 1) : items;
   }
   const parts = before.slice(head[0].length).split(',');
   const typed = parts.pop().replace(/^ /, '');
@@ -656,6 +740,7 @@ function inStyles({ lines, before, after, section, invoked }) {
   return (isFont ? FONT : PARAGRAPH)
     .filter((group) => !isColor(group) && !Object.keys(group).some(isUsed))
     .flatMap((group) => Object.entries(group))
+    .filter(([name]) => !isView || name !== 'system color')
     .map(([label, detail]) => ({
       label: label.trim(),
       detail,
@@ -844,9 +929,21 @@ function inColumns({ lines, line, before, after, section, invoked }) {
     const others = after.slice(rest.length).replace(/\)$/, '').split(', ');
     const used = [...parts, ...others].map((p) => p.trim());
     const isSorted = used.includes('ascending') || used.includes('descending');
+    const isClicked = used.some((name) => name.startsWith('click '));
+    // A click can sort by one more column.
+    const names = lines.slice(section.first, section.end).flatMap((other, i) => {
+      const name = /^column \d+: ([^\s",(]+)( "|  ?\(width)/.exec(other);
+      return name && section.first + i !== line ? [name[1]] : [];
+    });
+    const second = names.flatMap((name) => [
+      [`then by ${name} ascending`, 'after a click, for rows with the same value'],
+      [`then by ${name} descending`, 'after a click, for rows with the same value'],
+    ]);
+    const hasSecond = !isClicked || used.some((name) => name.startsWith('then by '));
     return COLUMN.filter((group) => !Object.keys(group).some((name) => used.includes(name)))
       .flatMap((group) => Object.entries(group))
-      .filter(([name]) => name !== 'category' || isSorted)
+      .filter(([name]) => !FOR_SORTING.includes(name) || isSorted)
+      .concat(hasSecond ? [] : second)
       .map(([label, detail]) => ({
         label,
         detail,
@@ -854,6 +951,33 @@ function inColumns({ lines, line, before, after, section, invoked }) {
         kind: 'type',
         before: typed.length,
         after: rest.length,
+      }));
+  }
+  const look = /^  (title font|font|numbers|dates): ?(.*)$/.exec(before);
+  if (look) {
+    return inLook({ lines, name: look[1], value: look[2], after });
+  }
+  if (/^ {1,3}[a-z ]*$/.test(before) && after === '') {
+    let first = line;
+    while (first > section.first && !lines[first].startsWith('column ')) {
+      first -= 1;
+    }
+    let end = line + 1;
+    while (end < section.end && !lines[end].startsWith('column ')) {
+      end += 1;
+    }
+    const own = lines.slice(first, end);
+    return Object.entries(COLUMN_LINES)
+      .filter(([label]) => !own.some((l) => l.startsWith(`  ${label}:`)))
+      .map(([label, detail]) => ({
+        label,
+        detail,
+        insert: label === 'hidden when' ? `  ${label}:\n    ` : `  ${label}: `,
+        filter: `  ${label}`,
+        again: label !== 'hidden when',
+        kind: 'heading',
+        before: before.length,
+        after: 0,
       }));
   }
   if (!/^\w*$/.test(before) || after !== '' || (before === '' && !invoked)) {
@@ -871,6 +995,48 @@ function inColumns({ lines, line, before, after, section, invoked }) {
       after: 0,
     },
   ];
+}
+
+/** Below a column: the name of a font, or how numbers and dates look. */
+function inLook({ lines, name, value, after }) {
+  if (name.endsWith('font')) {
+    return stylesOf(lines)
+      .filter((style) => style.kind === 'font')
+      .map((style) => ({
+        label: style.name,
+        detail: style.look,
+        insert: style.name,
+        kind: 'type',
+        before: value.length,
+        after: after.length,
+      }));
+  }
+  // Commas in quotation marks do not count.
+  const split = (text) => text.match(/(?:"[^"]*"?|[^",])+/g) || [''];
+  const parts = split(/,\s*$/.test(value) ? `${value} ` : value);
+  const typed = parts.pop().replace(/^ /, '');
+  const rest = split(after)[0];
+  const isAtEnd = after.startsWith(',') || after === '';
+  const used = [...parts, ...split(isAtEnd ? after : after.slice(rest.length))]
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  const start = (word) => word.replace(/ ".*"$/, ' "');
+  const isUsed = (word) =>
+    word === '2 decimals'
+      ? used.some((part) => / decimals$/.test(part))
+      : used.some((part) => part === word || (word.endsWith('"') && part.startsWith(start(word))));
+  return (name === 'numbers' ? NUMBERS : DATES)
+    .filter((group, i) => name === 'dates' || (parts.length === 0) === (i === 0))
+    .filter((group) => !Object.keys(group).some(isUsed))
+    .flatMap((group) => Object.entries(group))
+    .map(([label, detail]) => ({
+      label,
+      detail,
+      insert: label,
+      kind: 'type',
+      before: typed.length,
+      after: isAtEnd ? 0 : rest.length,
+    }));
 }
 
 /** The function whose arguments the cursor is in. */

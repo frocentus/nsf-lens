@@ -441,7 +441,7 @@ impl Faces {
             }
         }
         for (number, name) in &self.new {
-            let mut entry = vec![*number, family(name)];
+            let mut entry = vec![*number, font_family(name)];
             let name = encode_text(title, name)?;
             entry.extend(&name[..name.len().min(FACE - 3)]);
             entry.resize(FACE, 0);
@@ -454,7 +454,7 @@ impl Faces {
 }
 
 /// The kind of a typeface as in Windows, for computers that do not have it.
-fn family(name: &str) -> u8 {
+pub(crate) fn font_family(name: &str) -> u8 {
     const FIXED: [&str; 4] = ["courier", "consolas", "mono", "lucida console"];
     const SERIF: [&str; 7] = [
         "times", "georgia", "garamond", "cambria", "palatino", "bookman", "century",

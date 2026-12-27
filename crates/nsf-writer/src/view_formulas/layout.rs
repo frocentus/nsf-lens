@@ -2,11 +2,12 @@
 
 use std::collections::HashSet;
 
-use nsf_core::{encode_lmbcs, Formula, Locale, Timedate};
+use nsf_core::{encode_lmbcs, FontStyle, Formula, Locale, Timedate};
 
 use super::columns::{
     all_changes, heading_changes, Heading, FLAGS, SECOND_COLUMN, SECOND_DESCENDING, SECOND_NUMBER,
 };
+use super::looks::{LookLines, Styles};
 use super::new::{ABOUT_COLUMN, COLUMN as PLAIN_COLUMN};
 use super::{
     constant, field, same_name, Column, ColumnChange, Format, Part, Place, ViewFormulas, COLUMN_2,
@@ -38,6 +39,13 @@ pub struct NewColumn {
     pub formula: String,
     /// Empty if no formula hides the column.
     pub hidden_when: String,
+    /// The fonts of the values and the title. Without them, the column looks like the
+    /// one beside it.
+    pub font: Option<FontStyle>,
+    pub title_font: Option<FontStyle>,
+    /// How numbers and dates look, as in the text of the view, or empty.
+    pub numbers: String,
+    pub dates: String,
 }
 
 /// Parts that only some columns have. They are behind each other: first all of
@@ -47,6 +55,8 @@ struct OptionalPart {
     flag: usize,
     size: fn(&[u8]) -> Option<usize>,
 }
+
+const IMAGE_RECORD: [u8; 2] = [0xF6, 0xFF];
 
 fn word(data: &[u8], at: usize) -> Option<usize> {
     data.get(at..at + 2).map(|s| u16_of(s, 0))
@@ -95,21 +105,22 @@ const OPTIONAL: [OptionalPart; 6] = [
 
 /// What `$ViewFormat` has behind the texts of the columns.
 #[derive(Debug, PartialEq)]
-struct Rest {
+pub(super) struct Rest {
     view: Vec<u8>,
-    columns: Vec<MoreAboutColumn>,
+    pub columns: Vec<MoreAboutColumn>,
     more: Vec<u8>,
+    /// With the image in the background, if there is one.
     even_more: Vec<u8>,
     /// Zeros.
     end: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-struct MoreAboutColumn {
-    about: Vec<u8>,
+pub(super) struct MoreAboutColumn {
+    pub about: Vec<u8>,
     /// The formula that hides it, and the image for its categories.
     hides: Vec<u8>,
-    optional: [Vec<u8>; OPTIONAL.len()],
+    pub optional: [Vec<u8>; OPTIONAL.len()],
 }
 
 fn take<'a>(rest: &mut &'a [u8], size: usize) -> Option<&'a [u8]> {
@@ -126,7 +137,7 @@ fn take_sized<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
 
 impl Rest {
     /// `None` if there is something that is not understood.
-    fn read(mut data: &[u8], count: usize) -> Option<Self> {
+    pub(super) fn read(mut data: &[u8], count: usize) -> Option<Self> {
         let rest = &mut data;
         let view = take_sized(rest)?.to_vec();
         let mut columns = Vec::new();
@@ -140,15 +151,23 @@ impl Rest {
                 ..Default::default()
             });
         }
-        let more = take_sized(rest)?.to_vec();
+        // Views of old versions do not have it.
+        let more = match rest.is_empty() {
+            true => Vec::new(),
+            false => take_sized(rest)?.to_vec(),
+        };
         for column in &mut columns {
             let size = word(&column.about, HIDE_SIZE)? + word(&column.about, IMAGE_SIZE)?;
             column.hides = take(rest, size)?.to_vec();
         }
-        let even_more = match rest.is_empty() {
+        let mut even_more = match rest.is_empty() {
             true => Vec::new(),
             false => take_sized(rest)?.to_vec(),
         };
+        if rest.starts_with(&IMAGE_RECORD) {
+            let size = word(rest, 2)?.next_multiple_of(2);
+            even_more.extend(take(rest, size)?);
+        }
         for (i, part) in OPTIONAL.iter().enumerate() {
             for column in &mut columns {
                 if word(&column.about, FLAGS_3)? & part.flag != 0 {
@@ -166,7 +185,12 @@ impl Rest {
         })
     }
 
-    fn write(&self) -> Vec<u8> {
+    /// Can columns have the parts that are not in all of them?
+    pub(super) fn has_place_for_more(&self) -> bool {
+        !self.more.is_empty() && !self.even_more.is_empty()
+    }
+
+    pub(super) fn write(&self) -> Vec<u8> {
         let mut out = self.view.clone();
         out.extend(self.columns.iter().flat_map(|c| &c.about));
         out.extend(&self.more);
@@ -283,7 +307,21 @@ impl Format {
         if new.heading.contains('\u{FFFD}') {
             return Err("the line has a character that the text cannot show".into());
         }
-        for change in all_changes(heading) {
+        let mut changes = all_changes(heading);
+        changes.extend(new.font.clone().map(ColumnChange::Font));
+        changes.extend(new.title_font.clone().map(ColumnChange::TitleFont));
+        for (text, change) in [
+            (
+                &new.numbers,
+                ColumnChange::Numbers as fn(String) -> ColumnChange,
+            ),
+            (&new.dates, ColumnChange::Dates),
+        ] {
+            if !text.is_empty() {
+                changes.push(change(text.clone()));
+            }
+        }
+        for change in changes {
             self.change(at, &change)?;
         }
         let name = self.columns[at].name.clone();
@@ -386,11 +424,12 @@ struct Lines<'a> {
     heading: &'a str,
     part: &'a Part,
     hidden: Option<&'a Part>,
+    look: LookLines,
 }
 
 impl Lines<'_> {
     fn is_same(&self, other: &Lines<'_>) -> bool {
-        self.heading == other.heading && self.has_same_formulas(other)
+        self.heading == other.heading && self.look == other.look && self.has_same_formulas(other)
     }
 
     fn has_same_formulas(&self, other: &Lines<'_>) -> bool {
@@ -403,7 +442,7 @@ impl Lines<'_> {
 }
 
 /// Separates the columns from the other lines.
-fn columns_of(parts: &[Part]) -> (Vec<Lines<'_>>, Vec<&Part>) {
+fn columns_of(parts: &[Part]) -> Result<(Vec<Lines<'_>>, Vec<&Part>), String> {
     let mut columns: Vec<Lines<'_>> = Vec::new();
     let mut others = Vec::new();
     for part in parts {
@@ -412,14 +451,16 @@ fn columns_of(parts: &[Part]) -> (Vec<Lines<'_>>, Vec<&Part>) {
                 heading: part.line.split_once(':').map_or("", |l| l.1).trim(),
                 part,
                 hidden: None,
+                look: LookLines::default(),
             }),
+            (Some(Place::Look(_)), Some(column)) => column.look.add(part)?,
             (Some(Place::Hidden(_)), Some(column)) if column.hidden.is_none() => {
                 column.hidden = Some(part);
             }
             _ => others.push(part),
         }
     }
-    (columns, others)
+    Ok((columns, others))
 }
 
 /// Someone who changes nothing but the numbers wants to move columns.
@@ -447,8 +488,13 @@ pub(super) fn compare_columns<'a>(
     new: &'a [Part],
     changes: &mut ViewFormulas,
 ) -> Result<(Vec<&'a Part>, Vec<&'a Part>), String> {
-    let (old, old_others) = columns_of(old);
-    let (new, new_others) = columns_of(new);
+    let (old, mut old_others) = columns_of(old)?;
+    let (new, mut new_others) = columns_of(new)?;
+    let old_styles = Styles::take(&mut old_others)?;
+    let new_styles = Styles::take(&mut new_others)?;
+    if new_styles.is_missing(&old_styles) {
+        return Err(format!("the line '{}' is missing", super::looks::HEADING));
+    }
     let at_line = |lines: &Lines<'_>, detail: &str| format!("line {}: {detail}", lines.part.number);
 
     let mut found: Vec<Option<usize>> = vec![None; new.len()];
@@ -524,6 +570,7 @@ pub(super) fn compare_columns<'a>(
                     Heading::parse(column.heading),
                 );
                 let same = a.is_ok_and(|a| b.is_ok_and(|b| all_changes(&a) == all_changes(&b)));
+                let same = same && old[*i].look == column.look;
                 if same && old[*i].has_same_formulas(column) {
                     let detail = "the name of a column cannot be changed; to show another field, \
                                   write its name below this line, after 4 spaces";
@@ -541,6 +588,28 @@ pub(super) fn compare_columns<'a>(
                 .properties
                 .extend(new.collect::<Vec<(usize, ColumnChange)>>());
         }
+        let fonts = old_styles.fonts_of(before.part, &before.look)?;
+        let [font, title] = new_styles.fonts_of(column.part, &column.look)?;
+        let mut looks = Vec::new();
+        looks.extend(
+            font.filter(|f| fonts[0].as_ref() != Some(f))
+                .map(ColumnChange::Font),
+        );
+        looks.extend(
+            title
+                .filter(|f| fonts[1].as_ref() != Some(f))
+                .map(ColumnChange::TitleFont),
+        );
+        let (numbers, dates) = (column.look.numbers(), column.look.dates());
+        if numbers != before.look.numbers() {
+            looks.push(ColumnChange::Numbers(numbers.to_owned()));
+        }
+        if dates != before.look.dates() {
+            looks.push(ColumnChange::Dates(dates.to_owned()));
+        }
+        changes
+            .properties
+            .extend(looks.into_iter().map(|c| (old_at, c)));
         if let Some(text) = column.part.changed_text(before.part)? {
             changes.columns.push((old_at, text));
         }
@@ -559,11 +628,18 @@ pub(super) fn compare_columns<'a>(
         }
     }
 
-    if found
+    let names = |columns: &[Lines<'_>]| -> Vec<(String, String)> {
+        columns.iter().map(|c| c.look.fonts()).collect()
+    };
+    let stays = found
         .iter()
         .map(|f| f.unwrap_or(old.len()))
-        .eq(0..old.len())
-    {
+        .eq(0..old.len());
+    // The names are kept with the numbers of the columns.
+    if new_styles != old_styles || names(&old) != names(&new) || !stays && new_styles.has_names() {
+        changes.styles = Some(new_styles.stored(&names(&new)));
+    }
+    if stays {
         return Ok((old_others, new_others));
     }
     if new.is_empty() {
@@ -584,7 +660,12 @@ pub(super) fn compare_columns<'a>(
                         "the formula that hides the column is missing",
                     ));
                 }
+                let [font, title_font] = new_styles.fonts_of(column.part, &column.look)?;
                 ColumnPlace::New(NewColumn {
+                    font,
+                    title_font,
+                    numbers: column.look.numbers().to_owned(),
+                    dates: column.look.dates().to_owned(),
                     heading: column.heading.to_owned(),
                     formula: text(Some(column.part))?,
                     hidden_when: text(column.hidden)?,

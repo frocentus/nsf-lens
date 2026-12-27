@@ -50,6 +50,7 @@ pub use search::DocumentUpdate;
 mod superblock;
 mod time;
 mod view;
+mod view_columns;
 mod view_options;
 
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
@@ -107,12 +108,14 @@ pub use superblock::{
     TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
 };
 pub use text_styles::{
-    color_number, font_faces, is_style_name, read_marks, stored_styles, FontStyle, Margin,
-    ParagraphStyle, StyleLook, TextStyle, DEFAULT_STYLE, STYLE_NAMES,
+    color_number, font_faces, is_style_name, read_marks, stored_column_styles, stored_styles,
+    FontStyle, Margin, ParagraphStyle, StyleLook, TextStyle, DEFAULT_STYLE, STYLE_NAMES,
+    TITLE_STYLE,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
 pub use view::{
     ColumnAlignment, ColumnSort, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow, ViewTotal,
     ViewValue,
 };
+pub use view_columns::ColumnLook;
 pub use view_options::ViewOptions;

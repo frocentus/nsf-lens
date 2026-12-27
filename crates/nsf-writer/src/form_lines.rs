@@ -22,7 +22,7 @@ mod styles;
 
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
 use plan::Plan;
-pub(crate) use styles::{can_have_styles, take_styles};
+pub(crate) use styles::{can_have_styles, font_family, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
 
 /// What is changed in a form, as [`design_text_changes`](crate::design_text_changes)

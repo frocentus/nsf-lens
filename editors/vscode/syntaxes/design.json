@@ -87,6 +87,23 @@
           }
         },
         {
+          "match": "^  (font|title font)(:) (.*)$",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" },
+            "3": { "name": "entity.name.tag.nsf-design" }
+          }
+        },
+        {
+          "begin": "^  (numbers|dates)(:)",
+          "end": "$",
+          "beginCaptures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          },
+          "patterns": [{ "name": "string.quoted.double.nsf-design", "match": "\"[^\"]*\"" }]
+        },
+        {
           "match": "^(responses in a hierarchy|selection|  hidden when)(:)",
           "captures": {
             "1": { "name": "keyword.other.nsf-design" },

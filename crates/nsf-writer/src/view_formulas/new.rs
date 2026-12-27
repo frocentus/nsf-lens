@@ -1,11 +1,14 @@
 //! Views and folders that are made from their text.
 
-use nsf_core::{encode_lmbcs, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY};
+use nsf_core::{
+    encode_lmbcs, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY, STYLE_NAMES,
+};
 
 use super::layout::{ColumnPlace, NewColumn};
+use super::looks::{LookLines, Styles, HEADING};
 use super::{
-    options, parts, uses_time, Combined, Format, Part, Place, FORMULA, ITEM_SIGN, SORTING, TOTALS,
-    TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
+    options, parts, text_list, uses_time, Combined, Format, Part, Place, FONTS, FORMULA, ITEM_SIGN,
+    SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
 };
 use crate::design::OwnItem;
 use crate::edit::refuse;
@@ -66,6 +69,8 @@ pub(crate) struct NewView {
     options: Vec<(String, String)>,
     selection: Option<String>,
     columns: Vec<NewColumn>,
+    /// The names of the fonts, if the text has some.
+    styles: Vec<String>,
 }
 
 impl NewView {
@@ -78,6 +83,7 @@ impl NewView {
             options: Vec::new(),
             selection: None,
             columns: Vec::new(),
+            styles: Vec::new(),
         };
         let mut in_columns = false;
         let all = parts(text);
@@ -86,7 +92,11 @@ impl NewView {
         let options = options::parse(&given).map_err(|detail| refuse(name, detail))?;
         // What is not named is like in a new view of Designer.
         out.options = options;
-        for part in all {
+        let fail_all = |detail: String| refuse(name, detail);
+        let styles = Styles::take(&mut all.iter().collect()).map_err(fail_all)?;
+        // The lines of each column, and those about its look.
+        let mut looks: Vec<(&Part, LookLines)> = Vec::new();
+        for part in &all {
             let fail = |detail: &str| {
                 let detail = format!("line {}: {detail}", part.number);
                 Err(refuse(name, detail))
@@ -94,16 +104,17 @@ impl NewView {
             let line = part.line.trim_end();
             match part.place {
                 Some(Place::Selection) if out.selection.is_none() => {
-                    out.selection = Some(part.text);
+                    out.selection = Some(part.text.clone());
                     continue;
                 }
                 Some(Place::Column(n)) if n == out.columns.len() => {
                     let heading = line.split_once(':').map_or("", |l| l.1).trim();
                     out.columns.push(NewColumn {
                         heading: heading.to_owned(),
-                        formula: part.text,
-                        hidden_when: String::new(),
+                        formula: part.text.clone(),
+                        ..NewColumn::default()
                     });
+                    looks.push((part, LookLines::default()));
                     continue;
                 }
                 Some(Place::Column(_)) => {
@@ -112,13 +123,21 @@ impl NewView {
                 Some(Place::Hidden(n)) => {
                     let column = out.columns.get_mut(n);
                     match column.filter(|c| c.hidden_when.is_empty()) {
-                        Some(column) => column.hidden_when = part.text,
+                        Some(column) => column.hidden_when.clone_from(&part.text),
                         None => return fail("there is no column to hide"),
                     }
                     continue;
                 }
                 Some(Place::Selection) => return fail("there are two selections"),
-                Some(Place::Option) => continue,
+                Some(Place::Look(_)) => {
+                    let look = looks.last_mut().map(|l| l.1.add(part));
+                    match look {
+                        Some(result) => result.map_err(fail_all)?,
+                        None => return fail("there is no column with this look"),
+                    }
+                    continue;
+                }
+                Some(Place::Option | Place::Style) => continue,
                 None => {}
             }
             let value = |start: &str| line.strip_prefix(start).map(|v| v.trim().to_owned());
@@ -126,8 +145,10 @@ impl NewView {
                 continue;
             } else if line.starts_with("---- ") {
                 in_columns = line == "---- columns ----";
-                if !in_columns && line != options::HEADING {
-                    return fail("a new view can only have options and columns, no other sections");
+                if !in_columns && ![options::HEADING, HEADING].contains(&line) {
+                    return fail(
+                        "a new view can only have options, styles and columns, no other sections",
+                    );
                 }
             } else if let Some(hierarchy) = value(HIERARCHY).filter(|_| in_columns) {
                 // Its place before there were options.
@@ -149,6 +170,16 @@ impl NewView {
             } else {
                 return fail("this is not understood");
             }
+        }
+        for (column, (part, look)) in out.columns.iter_mut().zip(&looks) {
+            let fonts = styles.fonts_of(part, look).map_err(fail_all)?;
+            [column.font, column.title_font] = fonts;
+            column.numbers = look.numbers().to_owned();
+            column.dates = look.dates().to_owned();
+        }
+        if styles.has_names() {
+            let names: Vec<_> = looks.iter().map(|(_, look)| look.fonts()).collect();
+            out.styles = styles.stored(&names);
         }
         Ok(out)
     }
@@ -217,6 +248,14 @@ impl NewView {
                 b"8.5.3".to_vec(),
             ),
         ];
+        for (name, flags, list) in [
+            (FONTS, ITEM_SUMMARY, &format.faces),
+            (STYLE_NAMES, 0, &self.styles),
+        ] {
+            if !list.is_empty() {
+                items.push((name, TYPE_TEXT_LIST, flags, text_list(&self.title, list)?));
+            }
+        }
         if uses_time {
             items.push((USES_TIME, TYPE_TEXT, ITEM_SUMMARY, Vec::new()));
         }
@@ -251,6 +290,7 @@ impl NewView {
             head: HEAD_FLAT.to_vec(),
             columns: Vec::new(),
             rest: [&ABOUT_VIEW[..], &MORE_ABOUT_VIEW].concat(),
+            faces: Vec::new(),
         };
         let columns = self.columns.iter().cloned().map(ColumnPlace::New);
         let columns: Vec<_> = columns.collect();

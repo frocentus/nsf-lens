@@ -397,14 +397,21 @@ mod tests {
                     responses in a hierarchy: yes\nbackground: #fffff0\nalternate rows: light gray\n\
                     grid: solid, red\nheadings: simple\nlines per row: 3\nunread marks: standard\n\
                     margin: 1px 2px\npublic access: yes\nunique keys: yes\nindex refresh: manual\n\n\
+                    ---- styles ----\nfont default: sans-serif 10\nfont titles: Arial 9, bold, dark blue\n\
+                    font sum: Georgia 11, bold\n\n\
                     ---- columns ----\nselection:\n    SELECT Total > 5\n\
                     column 1: Area \"Area\" (width 12.5, ascending, category)\n\
                     column 2: $1 \"Name\" (width 20, click descending)\n    @UpperCase(Name)\n\
                     \x20 hidden when:\n    Area = \"a\"\n\
-                    column 3: Total \"Total\" (width 9, right, sum)\n";
+                    column 3: Total \"Total\" (width 9, right, sum, fixed width, title right)\n\
+                    \x20 font: sum\n  numbers: fixed, 2 decimals, thousands separators\n\
+                    column 4: Due \"Due\" (width 9, click ascending, then by Total descending, \
+                    accent sensitive, hidden title)\n\
+                    \x20 title font: sum\n  dates: day, format \"www DD.MM.YYYY hh:mm\"\n";
         let folder = "title: Marked\n\n---- view ----\nresponses in a hierarchy: yes\n\
                       background: white\nalternate rows: none\ngrid: none\nheadings: beveled\n\
-                      lines per row: 1\nunread marks: none\n\n---- columns ----\nselection:\n    SELECT @All\n\
+                      lines per row: 1\nunread marks: none\n\n---- styles ----\n\
+                      font default: sans-serif 10\nfont titles: sans-serif 10\n\n---- columns ----\nselection:\n    SELECT @All\n\
                       column 1: Name \"Name\" (width 10)\n";
         let elements = [
             new(NewKind::View, "a", view.as_bytes()),
@@ -476,9 +483,9 @@ mod tests {
             .replace("hierarchy: no", "hierarchy: yes")
             .replace("alternate rows: none", "alternate rows: #f0f4fa")
             .replace(
-                "\n\n---- columns",
+                "\n\n---- styles",
                 "\nshow in menu: yes\npublic access: yes\nempty categories: no\n\
-                 unique keys: yes\nlog updates: yes\n\n---- columns",
+                 unique keys: yes\nlog updates: yes\n\n---- styles",
             )
             .replace("width 10, ascending", "width 10, descending");
         let changed = change(&image, &new).unwrap();
@@ -544,6 +551,118 @@ mod tests {
             let error = change(&image, &old.replace(from, to))
                 .unwrap_err()
                 .to_string();
+            assert!(error.contains(reason), "{error}");
+        }
+    }
+
+    #[test]
+    fn columns_get_another_look() {
+        let view = "---- columns ----\nselection:\n    SELECT @All\n\
+                    column 1: A \"A\" (width 10, ascending)\n\
+                    column 2: B \"B\" (width 10)\n    B\n\
+                    column 3: C \"C\" (width 10)\n";
+        let (image, ids) = create(&[new(NewKind::View, "a", view.as_bytes())]).unwrap();
+        let change = |image: &[u8], edited: &str| {
+            let db = Database::open(image).unwrap();
+            let notes = db.enumerate_notes().unwrap().notes;
+            let note = notes.iter().find(|n| n.rrv_identifier == ids[0]).unwrap();
+            let view = db.view_design(note).unwrap();
+            let source = db.design_source(note).unwrap();
+            let changes = crate::design_text_changes(&source, view.as_ref(), edited)?;
+            crate::replace_view_formulas(&db, &[(ids[0], changes.view)], &Locale::us(), TIME)
+        };
+        let old = text_of(&image, ids[0]);
+        // Two names for the same look stay apart.
+        let new = old
+            .replace(
+                "font titles: sans-serif 10\n",
+                "font titles: Verdana 9, #1f3f5f\nfont one: Arial 12, italic\nfont two: Arial 12, italic\n",
+            )
+            .replace("10, ascending)\n", "10, ascending, icons, case sensitive)\n  font: two\n")
+            .replace("    B\n", "    B\n  font: one\n  title font: two\n  numbers: general, percent\n")
+            .replace("(width 10)\n  C", "")
+            .replace(
+                "\"C\" (width 10)",
+                "\"C\" (width 10, click descending, then by A ascending, sorting on demand, \
+                 separated by commas, hidden title, row 2)",
+            );
+        // Notes has only some colors for the texts of views.
+        let error = change(&image, &new).unwrap_err().to_string();
+        assert!(error.contains("the nearest is in 'Verdana 9, #"), "{error}");
+        let new = new.replace("#1f3f5f", "dark blue");
+        let changed = change(&image, &new).unwrap();
+        assert_eq!(text_of(&changed, ids[0]), new);
+
+        // The names go with their columns.
+        let first = "column 1: A \"A\" (width 10, ascending, icons, case sensitive)\n  font: two\n";
+        assert!(new.contains(first));
+        let moved = new.replace(first, "") + "\n" + &first.replace("column 1", "column 9");
+        let moved = change(&changed, &moved).unwrap();
+        let text = text_of(&moved, ids[0]);
+        assert!(
+            text.contains("(width 10, ascending, icons, case sensitive)\n  font: two"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n    B\n  font: one\n  title font: two\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("column 2: C \"C\" (width 10, click descending, then by A"),
+            "{text}"
+        );
+
+        // And back again.
+        let back = change(&changed, &old).unwrap();
+        assert_eq!(text_of(&back, ids[0]), old);
+
+        for (from, to, reason) in [
+            (
+                "column 2: B \"B\" (width 10)",
+                "column 2: B \"B\" (width 10, case sensitive)",
+                "only fits",
+            ),
+            (
+                "(width 10)",
+                "(width 10, then by A ascending)",
+                "'then by' needs",
+            ),
+            (
+                "(width 10)",
+                "(width 10, click ascending, then by X ascending)",
+                "no other column X",
+            ),
+            ("    B\n", "    B\n  font: x\n", "there is no font 'x'"),
+            ("    B\n", "    B\n  numbers: fixed\n", "how many decimals?"),
+            (
+                "    B\n",
+                "    B\n  dates: yesterday\n",
+                "'yesterday' is not known for dates",
+            ),
+            (
+                "    B\n",
+                "    B\n  dates: day, format \"DD.MM.\"\n",
+                "is no format of dates",
+            ),
+            (
+                "    B\n",
+                "    B\n  numbers: general, percent\n    B\n",
+                "the lines below",
+            ),
+            ("---- styles ----\n", "", "is missing"),
+            (
+                "font default: sans-serif 10\n",
+                "",
+                "there is no font 'default'",
+            ),
+            (
+                "font default:",
+                "paragraph p: centered\nfont default:",
+                "no paragraph styles",
+            ),
+        ] {
+            let error = change(&image, &old.replacen(from, to, 1));
+            let error = error.map(|_| from).unwrap_err().to_string();
             assert!(error.contains(reason), "{error}");
         }
     }

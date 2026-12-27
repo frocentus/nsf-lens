@@ -1003,7 +1003,7 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   Notes calculates them when it shows the view.
 - **Shared columns** have the flag `0x2000` there. The view has a copy of the column and its formula. The end of `$ViewFormat`
   names the element, by title or alias. It has these parts, each only for the columns with the flag:
-  1. `u16` size and the contents of a part for the whole view
+  1. `u16` size and the contents of a part for the whole view, then the image in the background, if there is one
   2. `0x0040`: format of times (`58 43`), 30 bytes and the separators, whose lengths are the bytes at +15 to +18
   3. `0x0080`: format of numbers (`59 43`), 52 bytes and the signs, with their lengths at +8, +12 and +33
   4. `0x0800`: names for awareness (`60 43`) with their size at +2
@@ -1019,6 +1019,27 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   or accents do not matter. More flags: bits 0 and 1 alignment (1 right, 2 center), bits 2 to 5 total (1 sum, 2 average per
   child, 3 percent of all, 4 percent of parent, 5 average per document), `0x0100` separate rows for several values. `0x0080` of the first flags: the user
   cannot change the width.
+- **How a column looks** is in the same 32 bytes, in the 46 bytes and in the parts behind them. A part is only there for columns with its flag:
+
+  | Place | Meaning |
+  |---|---|
+  | 32 bytes, +2, +3 | more flags: `20` no details, `40` icons; `04` twistie |
+  | 32 bytes, +14 | font: typeface, attributes, color number, size |
+  | 32 bytes, +18, +19 | `40` title right, `80` title centered; `20` links |
+  | 32 bytes, +20 to +22 | old format of numbers: decimals, format (0 general, 1 fixed, 2 scientific, 3 currency), flags (`01` thousands, `02` parentheses, `04` percent, `08` any decimals, `10` bytes) |
+  | 32 bytes, +24 to +28 | old format of dates: date (0 all, 2 month and day, 3 year and month, 4 four-digit year), time (0 with seconds, 1 without), zone, parts (0 date, 1 time, 2 both); kind (0 number, 1 date, 2 text) |
+  | 32 bytes, +31 | upper 4 bits, separator of several values: 1 space, 2 comma, 3 semicolon, 4 new line, 5 blank line |
+  | 46 bytes, +2 | font of the title |
+  | 46 bytes, +24, +25 | `02` case and `04` accents matter, `08` hide formula, `20` colors; `01` editable, `02` colors of the user, `04` hidden only in Notes 5, `08` names, `10` hidden title, `80` part `61 43` |
+  | `58 43` | +2 own format, +3 `04` time, `08` date, `40` 24 hours, `01` Hijri; +5 order (1 year month day weekday, 2 weekday month day year, 3 weekday day month year); +11 to +14 weekday, year, month, day; +15 sizes of the 4 separators; +19 parts of the date; +20 `01` today, `02` four-digit years, `04` if needed, `08` not this year; +21 parts of the time; +22 zone |
+  | `59 43` | +2 decimals, format and flags as above; +6 own signs, +8 and +12 sizes of the decimal and thousands sign; +31 own currency, +32 `01` behind, `02` with space, +33 its size with a zero at the end |
+  | `61 43` | +4 `01` second row below, `04` fills the window, `08` sorting on demand; +10 in narrow windows 1 wrap, 2 hide; +16 line of the row; +18 in tiles 1 bottom, 2 hide |
+
+  The title of a column with a hidden title is not in the texts, but in a part of its own (`u16` length, text) in front of the name of the shared column. A
+  sorting on demand has the flag 2 at +4 of its `$Collation`. Keys of old versions can have the flags 2 and 4 where the column does not.
+- In views, the item `$Fonts` is a list of texts: number, family and name of each typeface. It is not the record of rich text. With the family 0, the DXL
+  export has `sans-serif` in place of the name.
+- An image in the background of a view is a record `F6 FF` behind the 66 bytes, with a `u16` size of the record at +2.
 - A view needs these items: `$TITLE`, `$Flags` (`Y`, and `F3Y` for a folder), `$FormulaClass` (`1`), `$Formula`, `$ViewFormat`,
   `$Collation`, and the texts `$Index`, `$Comment` and `$DesignerVersion`. The index objects can be missing: Notes adds them.
 - The items `$Collation`, `$Collation1` and so on have the sortings: `u16` size, `u16` number of keys, `00 44`, then 7 bytes per

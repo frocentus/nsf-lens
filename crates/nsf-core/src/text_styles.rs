@@ -13,6 +13,8 @@ use crate::{color_by_number, decode_lmbcs, nearest_color};
 
 /// The name of the font and the paragraph style without a mark in the text.
 pub const DEFAULT_STYLE: &str = "default";
+/// The name of the font of the titles of columns, if they name no other.
+pub const TITLE_STYLE: &str = "titles";
 /// The field of an element with the names of its styles.
 pub const STYLE_NAMES: &str = "$NsfLensStyles";
 /// Where a paragraph starts that is not indented, in twips.
@@ -825,6 +827,113 @@ pub(crate) fn name_styles(
     let (part_styles, line_styles) = (moved(part_styles), moved(line_styles));
     let styles = sorted.iter().map(|i| styles[*i].clone()).collect();
     (styles, part_styles, line_styles)
+}
+
+/// In the numbers of a font: the titles of columns are behind their values.
+const TITLES: u16 = 1000;
+
+/// Gives names to the fonts of the values and the titles of the columns of a view.
+/// `stored` are the lines of the field with the names.
+///
+/// Returns the styles, and for each column which of them its values and its title
+/// have.
+pub(crate) fn name_column_fonts(
+    values: &[FontStyle],
+    titles: &[FontStyle],
+    stored: &[String],
+) -> (Vec<TextStyle>, Vec<(usize, usize)>) {
+    let mut styles = StoredNames::read(stored).styles;
+    styles.retain(TextStyle::is_font);
+    let given = styles.len();
+    let mut kinds: Vec<Vec<usize>> = Vec::new();
+    for (looks, first, own, other, letter) in [
+        (values, 1, DEFAULT_STYLE, TITLE_STYLE, "f"),
+        (titles, TITLES + 1, TITLE_STYLE, DEFAULT_STYLE, "t"),
+    ] {
+        // Titles do not get the names that were made for values.
+        let start = styles.len();
+        let has_look = |s: &TextStyle, look: &FontStyle| s.look == StyleLook::Font(look.clone());
+        let known = |styles: &[TextStyle], i: usize, look: &FontStyle| {
+            let number = u16::try_from(i).ok().and_then(|i| i.checked_add(first));
+            let find = |is: &dyn Fn(&TextStyle) -> bool| {
+                let mut all = styles.iter().enumerate();
+                let fits = |i: usize| i < given || i >= start;
+                all.position(|(i, s)| fits(i) && has_look(s, look) && is(s))
+            };
+            let has_number = |s: &TextStyle| number.is_some_and(|n| s.numbers.contains(&n));
+            let named = find(&has_number).or_else(|| find(&|s| s.name == own));
+            named.or_else(|| find(&|s| s.name != other))
+        };
+        // The most common look that has no name yet, unless the user has named it.
+        let mut counts: Vec<(&FontStyle, usize)> = Vec::new();
+        for (i, look) in looks.iter().enumerate() {
+            if known(&styles, i, look).is_some() {
+                continue;
+            }
+            match counts.iter_mut().find(|c| c.0 == look) {
+                Some(count) => count.1 += 1,
+                None => counts.push((look, 1)),
+            }
+        }
+        let most = counts.iter().map(|c| c.1).max();
+        let main = counts.iter().position(|c| Some(c.1) == most);
+        let is_taken = styles.iter().any(|s| s.name == own);
+        let mut last = 0;
+        for (i, (look, _)) in counts.iter().enumerate() {
+            let name = match Some(i) == main && !is_taken {
+                true => own.to_owned(),
+                false => loop {
+                    last += 1;
+                    let name = format!("{letter}{last}");
+                    if !styles.iter().any(|s| s.name == name) {
+                        break name;
+                    }
+                },
+            };
+            styles.push(TextStyle {
+                name,
+                look: StyleLook::Font((*look).clone()),
+                numbers: Vec::new(),
+            });
+        }
+        let found = looks.iter().enumerate();
+        // All of them have a name now.
+        kinds.push(
+            found
+                .map(|(i, l)| known(&styles, i, l).unwrap_or(0))
+                .collect(),
+        );
+    }
+    let new = |name: &str, styles: &[TextStyle]| styles.iter().position(|s| s.name == name);
+    let mut order: Vec<usize> = (0..styles.len()).collect();
+    if stored.is_empty() {
+        for name in [TITLE_STYLE, DEFAULT_STYLE] {
+            if let Some(at) = new(name, &styles).and_then(|i| order.iter().position(|o| *o == i)) {
+                order[..=at].rotate_right(1);
+            }
+        }
+    }
+    let place = |old: usize| order.iter().position(|o| *o == old).unwrap_or(0);
+    let pairs = kinds[0].iter().zip(&kinds[1]);
+    let fonts = pairs.map(|(v, t)| (place(*v), place(*t))).collect();
+    for style in &mut styles {
+        style.numbers.clear();
+    }
+    (order.iter().map(|i| styles[*i].clone()).collect(), fonts)
+}
+
+/// The lines for the field with the names of the fonts of columns. `columns` has the
+/// names for the values and the title of each.
+pub fn stored_column_styles(styles: &[TextStyle], columns: &[(String, String)]) -> Vec<String> {
+    let mut styles = styles.to_vec();
+    for style in &mut styles {
+        let numbers = (1..).zip(columns).flat_map(|(i, (value, title))| {
+            let value = (*value == style.name).then_some(i);
+            [value, (*title == style.name).then_some(TITLES + i)]
+        });
+        style.numbers = numbers.flatten().collect();
+    }
+    stored_styles(&styles)
 }
 
 /// The names that a user has given.

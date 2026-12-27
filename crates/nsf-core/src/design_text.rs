@@ -4,7 +4,9 @@ use crate::design::{CodeLanguage, DesignCode, DesignSource};
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
-use crate::{Formula, Locale, Result, ViewOptions};
+use crate::{
+    ColumnLook, Formula, Locale, Result, TextStyle, ViewOptions, DEFAULT_STYLE, TITLE_STYLE,
+};
 
 impl DesignSource {
     /// Everything in the element that is text, in sections. Views and folders
@@ -13,7 +15,14 @@ impl DesignSource {
     pub fn text(&self, view: Option<&ViewDesign>) -> String {
         let options = view.and_then(|v| v.options.as_ref());
         let options = options.map(ViewOptions::text);
-        text(self, options.as_deref(), view.map(view_text).as_deref())
+        let styles = view.map(|v| &v.styles).filter(|s| !s.is_empty());
+        let styles = styles.unwrap_or(&self.styles);
+        text(
+            self,
+            options.as_deref(),
+            styles,
+            view.map(view_text).as_deref(),
+        )
     }
 }
 
@@ -63,11 +72,32 @@ fn view_text(design: &ViewDesign) -> String {
         out += &format!("selection:\n{}\n", source_text(selection, true));
     }
     for (i, column) in design.columns.iter().enumerate() {
-        out += &format!("column {}: {}\n", i + 1, heading_of_column(column));
+        out += &format!(
+            "column {}: {}\n",
+            i + 1,
+            heading_of_column(column, &design.columns)
+        );
         if let Some(formula) = column.formula() {
             out += &format!("{}\n", source_text(&formula, false));
         } else if let Some(constant) = &column.constant {
             out += &format!("    constant: {}\n", printable(&constant.text()));
+        }
+        let font = |at: Option<usize>| Some(&design.styles.get(at?)?.name[..]);
+        let fonts = design.fonts.get(i);
+        let fonts = [
+            ("font", font(fonts.map(|f| f.0)), DEFAULT_STYLE),
+            ("title font", font(fonts.map(|f| f.1)), TITLE_STYLE),
+        ];
+        for (line, name, usual) in fonts {
+            if let Some(name) = name.filter(|name| *name != usual) {
+                out += &format!("  {line}: {name}\n");
+            }
+        }
+        if let Some(numbers) = column.look.numbers_text() {
+            out += &format!("  numbers: {}\n", printable(&numbers));
+        }
+        if let Some(dates) = column.look.dates_text() {
+            out += &format!("  dates: {}\n", printable(&dates));
         }
         if let Some(formula) = column.hide_formula() {
             out += &format!("  hidden when:\n{}\n", source_text(&formula, false));
@@ -77,7 +107,7 @@ fn view_text(design: &ViewDesign) -> String {
 }
 
 /// Name, title and properties of a column.
-fn heading_of_column(column: &ViewColumn) -> String {
+fn heading_of_column(column: &ViewColumn, all: &[ViewColumn]) -> String {
     let mut line = printable(&column.name);
     if !column.title.trim().is_empty() {
         line += &format!(" \"{}\"", printable(column.title.trim()));
@@ -93,6 +123,7 @@ fn heading_of_column(column: &ViewColumn) -> String {
             properties.push("category");
         }
     }
+    let sorts = column.sort.is_some() || column.click_ascending || column.click_descending;
     let mut add = |is_set: bool, name| {
         if is_set {
             properties.push(name);
@@ -100,12 +131,32 @@ fn heading_of_column(column: &ViewColumn) -> String {
     };
     add(column.click_ascending, "click ascending");
     add(column.click_descending, "click descending");
+    let second = column
+        .second
+        .filter(|_| column.click_ascending || column.click_descending);
+    let second = second.and_then(|(i, down)| Some((printable(&all.get(i)?.name), down)));
+    let second = second.filter(|(name, _)| !name.is_empty() && !name.contains(", "));
+    let second = second.map(|(name, down)| {
+        let order = if down { "descending" } else { "ascending" };
+        format!("then by {name} {order}")
+    });
+    properties.extend(second.as_deref());
+    let mut add = |is_set: bool, name| {
+        if is_set {
+            properties.push(name);
+        }
+    };
     add(column.hidden, "hidden");
     add(column.responses_only, "responses only");
     add(column.separate_values, "separate values");
     add(column.alignment == ColumnAlignment::Right, "right");
     add(column.alignment == ColumnAlignment::Center, "centered");
     properties.extend(column.total.map(total_label));
+    for word in column.look.words() {
+        if sorts || !ColumnLook::is_about_sorting(word) {
+            properties.push(word);
+        }
+    }
     let shared = column.shared.as_deref().map(printable);
     let shared = shared.map(|name| format!("shared column {name}"));
     properties.extend(shared.as_deref());
@@ -289,7 +340,12 @@ fn one_line(text: &str) -> String {
 }
 
 /// Everything that is text in an element, in sections.
-fn text(element: &DesignSource, options: Option<&str>, columns: Option<&str>) -> String {
+fn text(
+    element: &DesignSource,
+    options: Option<&str>,
+    styles: &[TextStyle],
+    columns: Option<&str>,
+) -> String {
     let mut out = format!("title: {}\n", one_line(&element.title));
     let aliases = element.aliases.iter().filter(|a| **a != element.title);
     for alias in aliases {
@@ -304,7 +360,12 @@ fn text(element: &DesignSource, options: Option<&str>, columns: Option<&str>) ->
     if let Some(options) = options {
         section("view", options);
     }
+    let styles = styles.iter().map(|s| s.to_string());
+    let styles = styles.collect::<Vec<_>>().join("\n");
     if let Some(columns) = columns {
+        if !styles.is_empty() {
+            section("styles", &styles);
+        }
         section("columns", columns);
     }
     if let Some(frames) = &element.frames {
@@ -315,9 +376,8 @@ fn text(element: &DesignSource, options: Option<&str>, columns: Option<&str>) ->
         let lines = lines.map(|(i, entry)| entry_text(i + 1, entry));
         section("entries", &lines.collect::<Vec<_>>().join("\n"));
     }
-    if !element.styles.is_empty() {
-        let styles = element.styles.iter().map(|s| s.to_string());
-        section("styles", &styles.collect::<Vec<_>>().join("\n"));
+    if !styles.is_empty() && columns.is_none() {
+        section("styles", &styles);
     }
     if !element.text.is_empty() {
         match element.styles.is_empty() {
