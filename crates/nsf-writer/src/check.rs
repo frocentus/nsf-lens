@@ -63,13 +63,14 @@ pub fn check_element_file(
         [code] if matches!(source.kind, DesignKind::Agent | DesignKind::ScriptLibrary) => {
             (code.source.clone(), true)
         }
-        _ if contents.lines().any(|l| heading(l) == Some("styles")) => {
-            (source.text(view.as_ref()), false)
-        }
         _ => {
-            // Texts can come without the styles.
+            // Texts can come without the styles and options.
+            let has = |wanted: &str| contents.lines().any(|l| heading(l) == Some(wanted));
             let mut source = source.clone();
-            source.styles.clear();
+            if !has("styles") {
+                source.styles.clear();
+            }
+            source.options = source.options.filter(|o| has(o.heading()));
             (source.text(view.as_ref()), false)
         }
     };
@@ -696,6 +697,12 @@ mod tests {
         ] {
             assert_eq!(one(&[(from, to)]).0, place, "{to}");
         }
+        let option = |line: &str| {
+            let section = format!("\n\n---- form ----\ntype: document\n{line}\n\n---- text");
+            one(&[("\n\n---- text", &section)]).0
+        };
+        assert_eq!(option("background: blu"), "background: <blu>");
+        assert_eq!(option("nothing"), "<nothing>");
         assert_eq!(placed("X: colour, editable"), "<X: colour, editable>");
         assert_eq!(placed("X: text"), "<X: text>");
         assert_eq!(placed("X: text, computed"), "<X: text, computed>");

@@ -34,10 +34,10 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_actions, change_forms, change_styles, create_design, delete_design, design_text_changes,
-    record_author, replace_code, replace_compiled_source, replace_design_codes,
-    replace_design_files, replace_view_formulas, views_with_shared_column, ColumnPlace,
-    CompiledSource, NewDesign, NewKind, TextChanges,
+    change_actions, change_form_options, change_forms, change_styles, create_design, delete_design,
+    design_text_changes, record_author, replace_code, replace_compiled_source,
+    replace_design_codes, replace_design_files, replace_view_formulas, views_with_shared_column,
+    ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -353,6 +353,10 @@ fn write(
     let styles: Vec<_> = styles.collect();
     if let Some(new) = change_styles(&Database::open(&image)?, &styles, now()?)? {
         image = new;
+    }
+    if texts.iter().any(|c| !c.changes.options.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.options.clone()))).collect();
+        image = change_form_options(&Database::open(&image)?, &new, now()?)?;
     }
     let actions = texts.iter();
     let actions = actions.filter_map(|c| Some((c, c.changes.actions.clone()?)));

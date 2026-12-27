@@ -194,6 +194,26 @@ const tests = {
     assert.deepStrictEqual(labels(view('unread rows: red, ▮'), 'views'), ['bold']);
     assert.deepStrictEqual(labels(view('constructor: ▮'), 'views'), []);
   },
+  'options of forms'() {
+    const form = (line, kind = 'form') =>
+      `---- ${kind} ----\nbackground: white\n${line}\n\n---- fields ----\nBody: rich text, editable\nA: text, editable\n`;
+    const all = labels(form('a▮'));
+    assert.ok(all.includes('type') && all.includes('versions'));
+    assert.ok(!all.includes('background') && !all.includes('insert dialog'));
+    const page = labels(form('a▮', 'page'), 'pages');
+    assert.ok(page.includes('treat as HTML') && !page.includes('type'));
+    assert.ok(labels(form('a▮', 'subform'), 'subforms').includes('insert dialog'));
+    assert.deepStrictEqual(labels(form('a▮', 'page')), []);
+    assert.ok(choose('response', form('type: ▮document')).includes('\ntype: response\n'));
+    assert.deepStrictEqual(labels(form('inherit document: ▮')), [
+      'no',
+      'link in Body',
+      'rich text in Body',
+      'collapsed in Body',
+    ]);
+    assert.deepStrictEqual(labels(form('hidden in: web, ▮')), ['Notes', 'mobile']);
+    assert.ok(labels(form('visited links: ▮')).includes('dark red'));
+  },
   columns() {
     const view = (line) => `---- columns ----\nselection:\n    SELECT @All\n${line}`;
     const properties = labels(view('column 1: A "B" (width 10, ▮)'), 'views');

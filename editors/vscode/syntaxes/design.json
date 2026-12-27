@@ -45,7 +45,7 @@
       "patterns": [{ "include": "source.js" }]
     },
     "view-section": {
-      "begin": "^---- (?:view|calendar) ----$",
+      "begin": "^---- (?:view|calendar|form|subform|page) ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [

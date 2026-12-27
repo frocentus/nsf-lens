@@ -21,6 +21,7 @@ pub mod edit;
 mod element;
 pub mod files;
 mod form_lines;
+mod form_options;
 pub mod icon;
 mod import;
 mod index;
@@ -61,6 +62,7 @@ pub use form_lines::{
     change_forms, change_styles, FieldChange, FieldEditing, FieldFormula, FieldType, FormChanges,
     LinePart, NewField, NewLine, StyleChanges, StyledLine,
 };
+pub use form_options::{change_form_options, NewOptions};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,

@@ -341,6 +341,89 @@ const CALENDAR = {
   'heading font': ['a font of the section styles', undefined, 'default'],
   'one week font': ['for the dates of one week; a font of the section styles', undefined, 'default'],
 };
+const BACK_COLORS = { ...COLORS, 'system color': '', none: '' };
+/** The properties of forms, subforms and pages; the last part says which ones have them. */
+const FORM_LINES = {
+  type: ['', { document: '', response: '', 'response to response': '' }, 'document', 'forms'],
+  background: ['the color of the window', BACK_COLORS, 'white', 'forms pages'],
+  'background repeat': [
+    'how the image is shown',
+    { tiled: '', once: '', vertically: '', horizontally: '', 'size to fit': '', centered: '' },
+    'tiled',
+    'forms pages',
+  ],
+  'background override': ['people can choose another background', YES_NO, 'yes', 'forms'],
+  'background in Designer': ['the image is also shown in Designer', YES_NO, 'yes', 'forms pages'],
+  'create menu': [
+    'where people find it',
+    { yes: 'in the menu Create', 'other dialog': 'below Create - Other', no: '' },
+    'yes',
+    'forms',
+  ],
+  'search builder': ['it can be used to search by form', YES_NO, 'yes', 'forms'],
+  'insert dialog': ['Designer offers it for forms', YES_NO, 'yes', 'subforms'],
+  'new form dialog': ['Designer offers it for each new form', YES_NO, 'no', 'subforms'],
+  'hidden in': [
+    'where it cannot be used',
+    { nothing: '', web: '', Notes: '', mobile: '' },
+    'nothing',
+    'forms subforms pages',
+  ],
+  'inherit values': ['formulas use the values of the selected document', YES_NO, 'no', 'forms'],
+  'inherit document': [
+    'a new document has the selected one in a rich text field',
+    { no: '' },
+    'no',
+    'forms',
+  ],
+  'open in edit mode': ['', YES_NO, 'no', 'forms'],
+  'context pane': [
+    'what is shown below the document',
+    { none: '', link: 'the document of the first link', parent: '' },
+    'none',
+    'forms',
+  ],
+  'focus on opening': ['the cursor is in the first field', YES_NO, 'yes', 'forms pages'],
+  'focus with F6': ['', YES_NO, 'yes', 'forms pages'],
+  'automatic refresh': ['fields are calculated while editing', YES_NO, 'no', 'forms'],
+  'mail dialog on closing': ['', YES_NO, 'no', 'forms'],
+  'automatic saving': ['drafts are saved from time to time', YES_NO, 'no', 'forms'],
+  'sign documents': ['', YES_NO, 'no', 'forms'],
+  'store form in documents': ['', YES_NO, 'no', 'forms'],
+  anonymous: ['documents do not have the names of their editors', YES_NO, 'no', 'forms'],
+  'field exchange': ['with OLE objects', YES_NO, 'yes', 'forms'],
+  'field index': ['its fields are offered for formulas and searches', YES_NO, 'yes', 'forms subforms'],
+  versions: [
+    'what happens to changed documents',
+    {
+      none: '',
+      'new become responses': '',
+      'prior become responses': '',
+      'new become siblings': '',
+    },
+    'none',
+    'forms',
+  ],
+  'automatic versions': ['each time a document is saved', YES_NO, 'yes', 'forms'],
+  conflicts: [
+    'when two people save the same document',
+    { create: '', merge: '', 'merge and do not create': '', 'do not create': '' },
+    'create',
+    'forms',
+  ],
+  'public access': [
+    'for people with access to public documents',
+    YES_NO,
+    'no',
+    'forms subforms pages',
+  ],
+  'render HTML in Notes': ['HTML in its text is shown as on the web', YES_NO, 'no', 'forms subforms pages'],
+  'treat as HTML': ['on the web, all of its text is HTML', YES_NO, 'no', 'forms pages'],
+  'HTML for all fields': ['on the web, also for hidden fields', YES_NO, 'no', 'forms'],
+  'unvisited links': ['the color', BACK_COLORS, 'blue', 'forms pages'],
+  'active links': ['the color', BACK_COLORS, 'red', 'forms pages'],
+  'visited links': ['the color', BACK_COLORS, 'purple', 'forms pages'],
+};
 const LOOK_OF_BORDERS = each(['solid', 'dotted', 'dashed', 'double', 'inset', 'outset', 'ridge', 'groove'], '');
 const HEIGHT = { default: '', '30px': 'or another number', '5ex': 'in heights of a letter' };
 /** The same for the bar with the actions. */
@@ -389,6 +472,7 @@ const BAR = {
 };
 /** Second values of options. */
 const SECOND = {
+  'hidden in': { web: '', Notes: '', mobile: '' },
   grid: COLORS,
   'unread rows': { bold: '' },
   'bar line': COLORS,
@@ -910,6 +994,10 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     }
     return inOptions({ lines, before, after, section, invoked, options });
   }
+  if (hasStyles && `${section.name}s` === kind) {
+    const options = formOptions(lines, kind);
+    return inOptions({ lines, before, after, section, invoked, options });
+  }
   if (section.name === 'calendar' && isView) {
     return inCalendar({ lines, before, after, section, invoked });
   }
@@ -1057,6 +1145,22 @@ function inStyles({ lines, before, after, section, invoked, isView }) {
     }));
 }
 
+/** The options that this kind of element has. */
+function formOptions(lines, kind) {
+  const own = Object.entries(FORM_LINES).filter(([, option]) => option[3].split(' ').includes(kind));
+  const options = Object.fromEntries(own);
+  if (kind === 'forms') {
+    const fields = fieldsOf(lines).filter((field) => field.kind.startsWith('rich text'));
+    const ways = { link: 'a link to it', 'rich text': 'its contents', collapsed: 'its contents, collapsed' };
+    const values = fields.flatMap(({ name }) =>
+      Object.entries(ways).map(([way, detail]) => [`${way} in ${name}`, detail]),
+    );
+    const [detail, none, usual] = options['inherit document'];
+    options['inherit document'] = [detail, { ...none, ...Object.fromEntries(values) }, usual];
+  }
+  return options;
+}
+
 /** In the options of a view or a bar: those that are missing, and their values. */
 function inOptions({ lines, before, after, section, invoked, options }) {
   const colon = before.indexOf(':');
@@ -1084,10 +1188,14 @@ function inOptions({ lines, before, after, section, invoked, options }) {
   const parts = before.slice(colon + 1).split(',');
   const typed = parts.pop().replace(/^ /, '');
   const second = Object.hasOwn(SECOND, name) && SECOND[name];
-  const values = parts.length === 0 ? option && option[1] : parts.length === 1 && second;
+  const isList = name === 'hidden in';
+  const hasSecond = parts.length === 1 || (isList && parts.length > 1);
+  const values = parts.length === 0 ? option && option[1] : hasSecond && second;
   const rest = /^[^,]*/.exec(after)[0];
   const isKept = after.length > rest.length;
-  return Object.entries(values || {}).map(([label, detail]) => ({
+  const used = isList ? [...parts, ...after.slice(rest.length).split(',')].map((p) => p.trim()) : [];
+  const free = Object.entries(values || {}).filter(([label]) => !used.includes(label));
+  return free.map(([label, detail]) => ({
     label: label.replace(/, $/, ''),
     detail,
     insert: isKept ? label.replace(/, $/, '') : label,

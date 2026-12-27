@@ -137,7 +137,9 @@ These functions are missing. What the existing ones refuse is listed under
 - Add JavaScript and images by a formula to actions; add, remove and move shared actions in their own element; replace the copies of a shared action after it
   was changed; show actions for swiping on mobile devices.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as tables,
-  pictures, schedules of agents and most properties of forms.
+  pictures and schedules of agents.
+- In the properties of forms: the image in the background, the default form of a database, launch settings, printing, headers, the data connection,
+  and who may create or read documents. How Notes and Designer show the changed properties was not checked in their windows yet.
 - Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
 - In forms, add lines in tables, sections and hotspots, cells, buttons and subforms, and shared fields; rename fields with LotusScript.

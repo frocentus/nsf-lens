@@ -532,8 +532,8 @@ The result is `source.nsf` with all files that were edited since the export. The
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
 - In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
-  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) can be changed as well,
-  and in most of them the [actions](#actions-of-forms-and-views).
+  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
+  the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
@@ -741,6 +741,65 @@ These changes are refused:
 - Adding `hidden by a formula`. A style that has it can be changed and used for more lines; its formula has its own section.
 
 The fonts of buttons, links and titles of sections, and effects such as shadow, are not in the text and stay as they are.
+
+#### Properties of forms
+
+The section `form` in the text files of forms has the properties of the form itself. In subforms it is `subform`, in pages `page`:
+
+```text
+---- form ----
+type: response
+background: #fff8dc
+create menu: other dialog
+hidden in: web, mobile
+inherit values: yes
+inherit document: collapsed in Body
+automatic refresh: yes
+versions: prior become responses
+conflicts: merge
+```
+
+Each line can be changed. Lines can be added in any order. **An option without a line has its usual value**, so removing a line
+sets it back. Without the whole section, all options stay as they are.
+
+| Option | Values, the usual one first | In |
+|---|---|---|
+| `type` | `document`, `response`, `response to response` | forms |
+| `background` | `white` or another color, `none`, `system color` | forms, pages |
+| `background repeat` | `tiled`, `once`, `vertically`, `horizontally`, `size to fit`, `centered`; only if there is an image | forms, pages |
+| `background override` | `yes`, `no`: people can choose another background | forms |
+| `background in Designer` | `yes`, `no`: Designer also shows the image | forms, pages |
+| `create menu` | `yes`, `other dialog`, `no` | forms |
+| `search builder` | `yes`, `no`: people can search by this form | forms |
+| `insert dialog` | `yes`, `no`: Designer offers it for inserting in forms | subforms |
+| `new form dialog` | `no`, `yes`: Designer offers it for each new form | subforms |
+| `hidden in` | `nothing`, or one or more of `web`, `Notes`, `mobile` | all |
+| `inherit values` | `no`, `yes`: formulas of new documents use the values of the selected one | forms |
+| `inherit document` | `no`, or `link in Body`, `rich text in Body`, `collapsed in Body` for a rich text field with this name | forms |
+| `open in edit mode` | `no`, `yes` | forms |
+| `context pane` | `none`, `link`, `parent`: the document that is shown below | forms |
+| `focus on opening`, `focus with F6` | `yes`, `no` | forms, pages |
+| `automatic refresh` | `no`, `yes`: fields are calculated while editing | forms |
+| `mail dialog on closing`, `automatic saving`, `sign documents`, `store form in documents` | `no`, `yes` | forms |
+| `anonymous` | `no`, `yes`: documents do not have the names of their editors | forms |
+| `field exchange` | `yes`, `no`: with OLE objects | forms |
+| `field index` | `yes`, `no`: Notes lists the fields, for instance for formulas | forms, subforms |
+| `versions` | `none`, `new become responses`, `prior become responses`, `new become siblings` | forms |
+| `automatic versions` | `yes`, `no`: at each saving, or only with a command of the menu | forms |
+| `conflicts` | `create`, `merge`, `merge and do not create`, `do not create` | forms |
+| `public access` | `no`, `yes`: for people who may only read public documents | all |
+| `render HTML in Notes` | `no`, `yes` | all |
+| `treat as HTML` | `no`, `yes`: for browsers, its text is HTML | forms, pages |
+| `HTML for all fields` | `no`, `yes`: for browsers, also for hidden fields | forms |
+| `unvisited links`, `active links`, `visited links` | `blue`, `red`, `purple` or another color | forms, pages |
+
+- Colors have the same names as [in the styles](design-text.md#the-section-styles), or are written as `#1f4e79`.
+- An image in the background can only be added or removed in Designer.
+- `unknown` stands for a value that the program does not know. It can stay, or be replaced.
+- The type and the conflict handling count for documents that are saved after that. Existing documents stay as they are.
+- Whether a field with the name after `in` exists is not checked, as it can be in a subform.
+
+In the library, the function is `change_form_options`.
 
 #### Options of views
 

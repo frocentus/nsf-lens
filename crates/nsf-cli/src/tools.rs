@@ -103,6 +103,8 @@ const WRITING_TOOLS: [Tool; 5] = [
                       [Total] that also have a line such as `Total: number, computed` in the \
                       section fields, and sections such as `---- field Total, default value \
                       (formula) ----`. Fields marked as shared are changed in their own file. \
+                      The sections view, form, subform and page have the properties of the \
+                      element; one that is missing has its usual value. \
                       The section styles names the fonts and paragraph styles, and marks \
                       such as {title} in the section text use them. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \

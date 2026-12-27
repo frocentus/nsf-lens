@@ -373,6 +373,7 @@ pub(crate) fn new_view_actions(text: &str) -> Outcome<EditedActions> {
         text: String::new(),
         places: Vec::new(),
         parts: Vec::new(),
+        options: None,
         styles: Vec::new(),
         actions: None,
         action_codes: Vec::new(),

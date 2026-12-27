@@ -50,6 +50,7 @@ mod row_codes;
 mod rrv;
 mod search;
 pub use search::DocumentUpdate;
+mod form_options;
 mod superblock;
 mod time;
 mod value_formats;
@@ -88,6 +89,7 @@ pub use design::{
 pub use eml::Mail;
 pub use error::{Error, Result};
 pub use field_looks::FieldLook;
+pub use form_options::FormOptions;
 pub use formula::{
     DateOrder, Evaluation, EvaluationError, Expr, Formula, FormulaDocument, FormulaError, Function,
     Keyword, Locale, NoteDocument, Operator, Settings, Statement, StatementKind, SummerTime,

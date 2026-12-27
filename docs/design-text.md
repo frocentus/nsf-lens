@@ -23,8 +23,8 @@ does not show stays as it is.
 
 | Element | File | Can be edited | Can be created |
 |---|---|---|---|
-| Form, subform | `.txt` | text, fields, actions, formulas, scripts | no |
-| Page | `.txt` | text, actions, formulas, scripts | no |
+| Form, subform | `.txt` | properties, text, fields, actions, formulas, scripts | no |
+| Page | `.txt` | properties, text, actions, formulas, scripts | no |
 | Shared field | `.txt` | formulas, scripts | no |
 | View, folder | `.txt` | options, calendar, columns, selection, actions, formulas, scripts | yes |
 | Shared column | `.txt` | the column | no |
@@ -47,6 +47,10 @@ title: Order
 alias: order
 comment: For the sales team
 
+---- form ----
+type: document
+background: white
+
 ---- text ----
 Subject: [Subject]
 Total: [Total]
@@ -65,7 +69,7 @@ End Sub
 ```
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
-- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `styles`, `columns`, `frames`,
+- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
   `entries`, `text`, `fields`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two buttons have the same label; the order tells them apart.
@@ -75,6 +79,22 @@ End Sub
 - `index.json` lists the elements with more information: IDs, flags, what starts an agent, and `problems` for what could not be read.
 
 ## Forms, subforms, pages and shared fields
+
+### The section `form`, `subform` or `page`
+
+What Designer has in the properties of the element, in front of all other sections:
+
+```text
+---- form ----
+type: response
+background: #fff8dc
+inherit values: yes
+inherit document: rich text in Body
+conflicts: merge
+```
+
+`type` and `background` are always there, and `insert dialog` in subforms. Another option that is not there has its usual value. The
+[usage page](usage.md#properties-of-forms) lists all of them.
 
 ### The section `styles`
 
@@ -199,6 +219,7 @@ known.
 
 ### What can be edited
 
+- [Properties of the form, subform or page](usage.md#properties-of-forms).
 - [Texts, fields and lines](usage.md#lines-and-fields-of-forms): change, add, remove, move.
 - [Properties of fields](usage.md#properties-of-fields): change, add, remove.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
@@ -340,7 +361,7 @@ names what Notes knows about an element and the text does not show.
 
 | Element | Not in the text |
 |---|---|
-| All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes, language, versions and authors. Partly in `index.json` as `flags` |
+| All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
 | Text of forms and pages | effects such as shadow, highlighted text; fonts of buttons and of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
 | Text of framesets, outlines and others | fonts and paragraph styles |
 | Tables | rows and columns that a cell covers, widths, borders, colors, tabs, HTML IDs |
@@ -349,7 +370,7 @@ names what Notes knows about an element and the text does not show.
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
 | Fields | what a field of the type rich text lite can contain, and its help text |
-| Forms | type (response), default form, menu, colors and background, launch settings, field inheritance, conflict handling, access rights for new documents |
+| Forms | default form, the image in the background, launch settings, printing, headers, the data connection, access rights and encryption keys for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |

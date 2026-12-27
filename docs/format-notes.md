@@ -467,6 +467,33 @@ the length of a segment does not count the byte that fills it up. `$ImagesWide` 
 picture has next to each other. With the flag `v`, `$ImageData0000`, `$ImageData0001` and so on have them one by one for
 browsers.
 
+### Forms, subforms and pages
+
+Their properties are in `$Info`, 24 bytes and the name of a field:
+
+| Offset | Contents |
+|---|---|
+| 0 | `86`, then the length of all as a byte |
+| 2 | `u16` number of the color of the background for old versions |
+| 4 | `0x01` inherits values, `0x02` mail dialog on closing, `0x04` response to response, `0x08` response, `0x10` automatic refresh, `0x20` is stored in documents; `0x80` was always set |
+| 5 | `0x40` new versions become responses, `0x80` prior versions become responses |
+| 8 | the lowest three bits: 1 link to the selected document, 3 its contents, 7 its contents collapsed; `0x08` opens in edit mode; `0x10` shows the document of a link below, `0x30` the parent; `0x40` versions only by the menu; `0x80` new versions become siblings |
+| 9 | `0x01` anonymous, `0x08` no field exchange, `0x80` Designer hides the image in the background |
+| 10 | `u16` length of the name of the field that gets the selected document; the name is at 24 |
+| 12 | `u16` number of the color of the background, `u16` flags (1 exact color, 4 none, 8 color of the system), red, green, blue |
+| 20 | `0x02` no focus on opening, `0x04` signs documents, `0x08` no focus with F6, `0x10` renders HTML in Notes, `0x20` fields are not in the index, `0x40` automatic saving |
+
+Others are in items of their own:
+
+- `$Flags`: `C` not in the menu, `H` only in the dialog "Other", `D` not in the search builder; `A` a subform for the dialog for inserting, `N` for the one
+  for new forms; hidden on the web `w`, in Notes `n`, on mobile devices `1`
+- `$WebFlags`: `H` treat as HTML, `F` HTML for all fields
+- `$ConflictAction`: `1` merge, `2` do not create conflicts, `3` both. Without it, conflicts are created.
+- `$PublicAccess`, `$NoBackgroundOverride`: `1`
+- `$BackgroundR5`: the image in the background; `$BackgroundRepeat`: `1` once, `2` vertically, `3` horizontally, `5` size to fit, `6` centered, none tiled
+- `$HTMLCode`: colors of links in the record `77 FF`, 38 bytes. From 4 on, `u16` flags, red, green, blue and an unused byte for unvisited, active
+  and visited links
+
 ### Fields of forms
 
 They are records `8A FF` in `$Body`:

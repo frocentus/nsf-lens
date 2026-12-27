@@ -1064,6 +1064,10 @@ pub(crate) mod tests {
         plan::FieldRecord::new(look, parts).enclosed("").unwrap()
     }
 
+    const INFO: [u8; 24] = [
+        0x86, 24, 1, 0, 0x80, 0, 0, 0, 0, 0x80, 0, 0, 1, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0,
+    ];
+
     /// A form with a title, a field in a table and two fields after it.
     pub(crate) fn form(kind: &[u8], list: &[&str]) -> (Vec<u8>, u32) {
         let raw = create_database("Test", TIME).unwrap();
@@ -1103,6 +1107,7 @@ pub(crate) mod tests {
             ("$Signature", 0x500, ITEM_SUMMARY, b"x".to_vec()),
             ("$Body", 1, 0, body.concat()),
             ("$Fields", 0x501, ITEM_SUMMARY, list.values[0].clone()),
+            ("$Info", 1, 0, INFO.to_vec()),
         ];
         let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
         (image.finish().unwrap(), id)
@@ -1114,10 +1119,11 @@ pub(crate) mod tests {
         db.design_source(&note).unwrap()
     }
 
-    /// The text without styles, as it was before there were some.
+    /// The text without styles and options, as it was before there were some.
     fn plain(source: &DesignSource) -> String {
         let source = DesignSource {
             styles: Vec::new(),
+            options: None,
             ..source.clone()
         };
         source.text(None)

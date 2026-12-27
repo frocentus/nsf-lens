@@ -174,11 +174,11 @@ pub struct ViewOptions {
     pub public_access: bool,
 }
 
-fn yes_or_no(value: bool) -> String {
+pub(crate) fn yes_or_no(value: bool) -> String {
     if value { "yes" } else { "no" }.to_owned()
 }
 
-fn is_yes(value: &str) -> Result<bool, String> {
+pub(crate) fn is_yes(value: &str) -> Result<bool, String> {
     match value {
         "yes" => Ok(true),
         "no" => Ok(false),
@@ -191,7 +191,7 @@ fn find(name: &str) -> Option<&'static (&'static str, &'static str, bool)> {
     OPTIONS.iter().find(|o| o.0 == name)
 }
 
-fn one_of<'a>(names: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn one_of<'a>(names: impl Iterator<Item = &'a str>) -> String {
     format!("this is one of: {}", names.collect::<Vec<_>>().join(", "))
 }
 
@@ -585,12 +585,12 @@ impl ViewOptions {
     }
 }
 
-fn value_name(values: &[(&str, u8)], stored: u8) -> String {
+pub(crate) fn value_name(values: &[(&str, u8)], stored: u8) -> String {
     let found = values.iter().find(|v| v.1 == stored);
     found.map_or(UNKNOWN, |v| v.0).to_owned()
 }
 
-fn value_of(values: &[(&str, u8)], name: &str) -> Result<u8, String> {
+pub(crate) fn value_of(values: &[(&str, u8)], name: &str) -> Result<u8, String> {
     let found = values.iter().find(|v| v.0 == name).map(|v| v.1);
     found.ok_or_else(|| one_of(values.iter().map(|v| v.0)))
 }

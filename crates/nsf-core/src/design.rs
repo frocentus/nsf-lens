@@ -4,6 +4,7 @@ use crate::actions::ActionBar;
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
 use crate::field_looks::FieldLook;
+use crate::form_options::FormOptions;
 use crate::formula::Formula;
 use crate::frames::{
     caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAMESET,
@@ -56,6 +57,8 @@ const CLIENT_EVENT: u16 = 0xFF66;
 const CLIENT_EVENT_DATA: u16 = 0xFF65;
 const FILE_HEADER: u16 = 0x61;
 const FILE_SEGMENT: u16 = 0x60;
+/// The colors of links in a form or page.
+const LINK_COLORS: u16 = 0xFF77;
 const IMAGE_HEADER: u16 = 0x7D;
 const IMAGE_SEGMENT: u16 = 0x7C;
 // Records of an agent. They have other meanings elsewhere.
@@ -243,6 +246,8 @@ pub struct DesignSource {
     pub places: Vec<TextPlace>,
     /// Where the pieces of its lines come from.
     pub parts: Vec<TextPart>,
+    /// The properties of a form, subform or page.
+    pub options: Option<FormOptions>,
     /// The fonts and paragraph styles of the text of a form or page.
     pub styles: Vec<TextStyle>,
     /// The actions of a form or view, or those that are shared, and their bar.
@@ -304,6 +309,7 @@ impl Database {
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),
+            options: items.form_options(kind),
             styles: Vec::new(),
             actions: None,
             action_codes: Vec::new(),
@@ -526,6 +532,26 @@ impl<'a> Items<'a> {
 
     fn text(&self, name: &str) -> String {
         self.texts(name).join("|")
+    }
+
+    /// The properties of a form, subform or page.
+    fn form_options(&self, kind: DesignKind) -> Option<FormOptions> {
+        let info = self.named("$Info").next()?;
+        let mut out = FormOptions::new(kind, info.2.data())?;
+        out.flags = self.text("$Flags");
+        out.web_flags = self.text("$WebFlags");
+        out.conflicts = self.text("$ConflictAction");
+        out.repeat = self.text("$BackgroundRepeat");
+        out.no_override = self.text("$NoBackgroundOverride") == "1";
+        out.public_access = self.text("$PublicAccess") == "1";
+        out.has_image = self.has("$BackgroundR5") || self.has("$Background");
+        let links = self.named("$HTMLCode").find_map(|item| {
+            let records = walk_cd(item.2.data()).records;
+            let links = records.iter().find(|r| r.signature == LINK_COLORS)?;
+            Some(links.body.to_vec())
+        });
+        out.links = links.unwrap_or_default();
+        Some(out)
     }
 
     /// The typefaces that the element lists.
@@ -1641,6 +1667,7 @@ mod tests {
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),
+            options: None,
             styles: Vec::new(),
             actions: None,
             action_codes: Vec::new(),

@@ -382,6 +382,9 @@ fn text(
     if let Some(calendar) = calendar {
         section("calendar", calendar);
     }
+    if let Some(options) = &element.options {
+        section(options.heading(), &options.text());
+    }
     let styles = styles.iter().map(|s| s.to_string());
     let styles = styles.collect::<Vec<_>>().join("\n");
     if let Some(columns) = columns {

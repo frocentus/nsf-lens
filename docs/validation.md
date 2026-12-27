@@ -463,6 +463,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes built the index of a view after its hierarchy was switched on, and again after it was switched off and unique keys were switched on. The
   rows are those that `nsf-lens view` calculates.
 
+### Properties of forms
+
+- **Places:** Notes made 122 forms, subforms and pages from DXL, each with another property or value. The bytes and items that differ from one without
+  it are in the [format notes](format-notes.md#forms-subforms-and-pages).
+- **Reading:** these and the 458 forms, subforms and pages of five templates have the same 11,600 properties as in the DXL export of Notes.
+- **Writing:** in three rounds, about 1,700 elements of the test database and six templates got random properties. Read again, all 38,000 properties are
+  as written, and the rest of the text is the same as before. The DXL exports of these files have the same 40,800 properties. `nfixup` reports nothing.
+- All values that the extension suggests, 260 with those for each kind of element, were written and read again, except for eight about images in pages without one.
+- How Notes and Designer show the changed forms was not checked in their windows yet.
+
 ### Properties of fields
 
 - **Places:** Notes made 230 fields from DXL, each with another property or value. The bytes that differ from a field without it are in the

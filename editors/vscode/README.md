@@ -20,6 +20,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
   names of views in `@DbLookup` and `@DbColumn`, of forms after `Form =`, and of fields, agents and pages in functions and
   commands that need one; the quotation marks are added.
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
+- **Properties of forms, subforms and pages:** in their first section, the options that are not there yet, with their usual values, and what each can be.
 - **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
 - **List of fields:** types, kinds such as `computed`, fields that are in the text only, and below a field its properties and options with their
   values, as far as they fit its type.
