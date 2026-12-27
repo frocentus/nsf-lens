@@ -206,9 +206,9 @@ fn exact_color(data: &[u8]) -> Option<[u8; 3]> {
 }
 
 fn color(text: &str) -> Result<[u8; 3], String> {
-    parse_color(text)
-        .flatten()
-        .ok_or_else(|| format!("'{text}' is no color; use a name such as 'silver', or '#f0f0f0'"))
+    parse_color(text).flatten().ok_or_else(|| {
+        format!("'{text}' is no color; use a name such as 'light gray', or '#f0f0f0'")
+    })
 }
 
 /// A column of a table.
@@ -1301,7 +1301,7 @@ impl CellStyle {
                 "plain"
             } else {
                 return Err(format!(
-                    "'{part}' is not known for a cell; an example is 'background silver, lines 0px, \
+                    "'{part}' is not known for a cell; an example is 'background light gray, lines 0px, \
                      centered vertically'"
                 ));
             };

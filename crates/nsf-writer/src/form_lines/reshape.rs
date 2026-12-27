@@ -341,7 +341,7 @@ impl Plan<'_, '_> {
             if !self.is_removed(i) && !is_known(i) {
                 return self.fail(format!(
                     "{place} cannot be removed or merged with the next one: it has something \
-                     that the text does not show, such as a picture or a hotspot"
+                     that the text does not show, such as a layer or a hotspot"
                 ));
             }
         }
@@ -797,7 +797,7 @@ mod tests {
     /// A cell with something that the text does not show stays.
     #[test]
     fn hidden_contents_are_not_lost() {
-        let (raw, id) = form_with(&short(0x99, &[0; 4]));
+        let (raw, id) = form_with(&short(0x52, &[0; 4]));
         let text = text_of(&raw, id);
         let error = |changes: &[(&str, &str)]| {
             let error = write(&raw, id, &with(&text, changes)).unwrap_err();

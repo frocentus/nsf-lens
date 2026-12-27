@@ -319,7 +319,7 @@ impl ButtonLook {
             (_, Some(Some([red, green, blue]))) => vec![1, 0, red, green, blue, 0],
             _ => {
                 return Err(format!(
-                    "'{text}' is no color; use a name such as 'silver', or '#f0f0f0'"
+                    "'{text}' is no color; use a name such as 'light gray', or '#f0f0f0'"
                 ))
             }
         };

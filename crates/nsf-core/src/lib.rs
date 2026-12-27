@@ -41,6 +41,7 @@ mod lz1;
 mod mime;
 mod note;
 mod outline;
+pub mod pictures;
 pub use outline::{OutlineContents, OutlineEntry};
 mod plain;
 pub use plain::PlainValue;
@@ -113,6 +114,10 @@ pub use mime::{
     MimeKind, MimeSource,
 };
 pub use note::{NoteClass, NoteHeader, NOTE_SIGNATURE};
+pub use pictures::{
+    resource_name, DesignImage, ImageKind, ImageLook, RuleLook, COMPUTED_IMAGE, EMBEDDED_IMAGE,
+    IMAGE, RULE_TEXT,
+};
 pub use row_codes::replace_row_codes;
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use superblock::{

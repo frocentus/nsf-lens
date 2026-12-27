@@ -507,6 +507,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - In two more rounds, rows, columns and tables with computed texts and subforms were added, moved and removed; all others stayed as they were.
 - How they look in the window of Notes was not checked yet.
 
+### Images and horizontal rules
+
+- **Records:** the records of 1,500 images in 26 templates were compared with those that Notes made from DXL. They are in the
+  [format notes](format-notes.md#sections-pop-ups-and-lines).
+- **Writing:** in two rounds, eight templates got random changes: 800 new images and rules, 550 images with other properties, and 450 moved or
+  removed. Read again, all texts, names, formulas and properties are as written.
+- **Notes:** the DXL export of the second round has the same images and rules with the same resources, formulas, sizes, places, texts and colors. What
+  differs is the same in the unchanged templates: three rows with merged cells in another order, empty captions, one image of another
+  database, and texts of old images without the records around them. `nfixup` reports nothing.
+- How they look in the window of Notes was not checked yet.
+
 ### Tables of forms
 
 - **Places:** Notes made 114 forms from DXL, each with another property of a table or cell. The bytes that differ are in the

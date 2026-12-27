@@ -151,13 +151,17 @@ paragraph middle: centered, space after 2
 | `[subform: Address]` | a subform, alone in its line or cell |
 | `[computed subform: s1]` | a subform whose name comes from the formula in the section `computed subform s1, value (formula)`. The names `s1`, `s2` are their numbers in the text |
 | `[computed: total]` | a computed text with the formula in the section `computed text total, value (formula)`. The name is its ID for HTML; without one it is `c1`, `c2` and so on, its number in the text |
+| `[image: logo.gif]` | the image resource `logo.gif`. If it is there again, a number follows, such as `[image: logo.gif (2)]` |
+| `[computed image: i1]` | an image whose name comes from the formula in the section `computed image i1, value (formula)` |
+| `[embedded image: e1]` | an image that is stored in the element itself, or one of another database |
+| `[horizontal rule: 50% wide, 0.1cm high, red to blue, flat]` | a horizontal rule. All properties can be missing: `[horizontal rule]` is as wide as the window. One or two colors are possible, and widths such as `5cm wide` |
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline |
 | `[pop-up: Help]` | the text that a pop-up shows |
 | `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
 | <code>&#124;&#124;</code>, <code>&#124;</code> in front of a text or alone | the first cell of a row, the next cell. More lines of a cell have no mark |
 | <code>&#124;&gt;</code>, <code>&#124;v</code> | a cell that is merged with the one at its right or below it. The last cell, at the bottom right, has the contents |
 
-Empty paragraphs are left out. Links and hotspots show their text only.
+Empty paragraphs are left out. Links and hotspots show their text and images only.
 
 ### The section `fields`
 
@@ -239,6 +243,36 @@ Close: as wide as its label, cancel
 
 The name is the label. If a field or another button has it already, a number follows, such as `Close (2)`; brackets become
 parentheses, and a button without a label is `unnamed`.
+
+### The section `images`
+
+Only images with something unusual have a line `<name>: <properties>`, in the order of the text. Like the sections `fields` and
+`buttons`, this one is in front of all formulas and scripts.
+
+```text
+---- text ----
+[image: logo.gif] Order [computed image: i1]
+
+---- images ----
+logo.gif: 5cm wide, 2cm high, middle
+    alternate text: Our logo
+    caption: Since 1950
+i1: right
+```
+
+| Property | Meaning |
+|---|---|
+| `5cm wide, 2cm high` | the size, if it is not that of the image |
+| `top`, `middle`, `bottom`, `baseline` | its place in the line; usually `baseline` |
+| `left`, `right`, `around` | the text flows around it: the image is at the left or right, or the text is at both sides. With `around`, the usual place is `top` |
+
+| Line below | Values |
+|---|---|
+| `resource` | the name of the image resource, if the name in the text cannot show it, as with brackets |
+| `alternate text`, `caption` | texts |
+| `caption place` | `below` (usual) or `center` |
+| `caption font` | as in [`styles`](#the-section-styles); usually `sans-serif 9` |
+| `HTML id`, `HTML class`, `HTML style`, `HTML title`, `HTML attributes`, `HTML name` | texts for browsers |
 
 ### The section `tables`
 
@@ -333,13 +367,13 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | `globals` | the LotusScript for the whole form |
 | `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
 | `button <name>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
-| `computed text <name>`, `computed subform <name>`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
+| `computed text <name>`, `computed subform <name>`, `computed image <name>`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
 | `computed text` | `value` of a pop-up whose text is computed |
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
 | `background` | the name of a picture |
 
-`name of a resource` and `kind of a resource` belong to images and other elements that a formula selects. JavaScript events with `(client)` are those
+`name of a resource` and `kind of a resource` belong to images in layout regions and other elements that a formula selects. JavaScript events with `(client)` are those
 for the Notes client, the others those for the browser. `form action <n>` and `event <n>` are events whose names are not
 known.
 
@@ -490,11 +524,11 @@ names what Notes knows about an element and the text does not show.
 | Element | Not in the text |
 |---|---|
 | All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
-| Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
+| Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
 | Text of framesets, outlines and others | fonts and paragraph styles |
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
 | Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
-| Pictures | that there is one, its size, its text and its links; an image from the database only if a formula selects it |
+| Images | the frame around them; areas that can be clicked on, except for their formulas and scripts; the database of an image from another one; images in layout regions |
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
 | Fields | what a field of the type rich text lite can contain, and its help text |

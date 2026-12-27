@@ -19,6 +19,8 @@ const ENDS: [u16; 8] = [0xA5, 0xD1, 0xAA, 0xAE, 0x7F, 0xFFCD, 0xFFE7, 0xB9];
 const HOTSPOTS: [u16; 3] = [0xFFA9, 0xFFAD, 0xFF7E];
 const HOTSPOT_ENDS: [u16; 3] = [0xAA, 0xAE, 0x7F];
 
+const NOT_IN_LINK: &str = "a field, button or image cannot be put into a link";
+
 /// What is written at a place in a text.
 enum Piece {
     Text(String),
@@ -44,7 +46,7 @@ pub(super) struct Plan<'b, 'a> {
     /// The names of the buttons, with the numbers of their records.
     buttons: BTreeMap<String, usize>,
     /// The same for computed texts, subforms and so on.
-    pieces: BTreeMap<String, usize>,
+    pub(super) pieces: BTreeMap<String, usize>,
     /// New definitions of styles, and those whose paragraph is removed.
     pub(super) definitions: Vec<u8>,
 }
@@ -111,6 +113,9 @@ impl<'b, 'a> Plan<'b, 'a> {
     /// The records of a computed text, a subform or something else in the text.
     fn piece(&self, name: &str, at: usize) -> Result<std::ops::Range<usize>> {
         let parts = &self.body.parts;
+        if let Some(image) = self.picture(at) {
+            return Ok(image);
+        }
         let is_begin = |i: &usize| is_hotspot(&parts[*i]);
         let is_end = |i: &usize| HOTSPOT_ENDS.contains(&parts[*i].signature);
         let begin = (0..=at).rev().find(is_begin);
@@ -373,7 +378,13 @@ impl<'b, 'a> Plan<'b, 'a> {
         let range = match self.buttons.get(name) {
             Some(at) => self.button(name, *at)?,
             None => match self.pieces.get(name) {
-                Some(at) => self.piece(name, *at)?,
+                Some(at) => {
+                    let range = self.piece(name, *at)?;
+                    if self.picture(*at).is_some() {
+                        self.check_link(name, &range)?;
+                    }
+                    range
+                }
                 None => self.field(name)?.0,
             },
         };
@@ -413,7 +424,7 @@ impl<'b, 'a> Plan<'b, 'a> {
     }
 
     /// The link or button, without paragraphs, that a record is in.
-    fn hotspot(&self, at: usize) -> Option<std::ops::Range<usize>> {
+    pub(super) fn hotspot(&self, at: usize) -> Option<std::ops::Range<usize>> {
         let parts = &self.body.parts;
         let mut depth = 0;
         let mut start = None;
@@ -440,6 +451,10 @@ impl<'b, 'a> Plan<'b, 'a> {
             }
         }
         None
+    }
+
+    fn is_same_link(&self, a: usize, b: usize) -> bool {
+        self.hotspot(a).is_some_and(|link| link.contains(&b))
     }
 
     /// The whole text of a record.
@@ -470,6 +485,7 @@ impl<'b, 'a> Plan<'b, 'a> {
                     let piece = pieces.find(|p| p.1 == at);
                     piece.map(|p| LinePart::Present(p.0.clone()))
                 }
+                TextPartKind::Rule => self.rule_text(*at).map(LinePart::Rule),
                 TextPartKind::Other => {
                     others += 1;
                     Some(LinePart::Other(others - 1))
@@ -566,6 +582,11 @@ impl<'b, 'a> Plan<'b, 'a> {
     ) -> Result<()> {
         let old = self.line_parts(source, line)?;
         let staying = self.staying(&old, new);
+        for (i, (part, at)) in old.iter().enumerate() {
+            if part.kind == TextPartKind::Rule && !staying.iter().any(|s| s.0 == i) {
+                self.remove_rule(*at);
+            }
+        }
         // From one piece that stays to the next one.
         let (mut old_start, mut new_start) = (0, 0);
         let ends = staying.iter().map(|s| Some(*s)).chain([None]);
@@ -578,7 +599,24 @@ impl<'b, 'a> Plan<'b, 'a> {
             if !texts.is_empty() {
                 self.edit_gap(&texts, gap, records)?;
             } else if !gap.is_empty() {
+                let last = old_start.checked_sub(1).map(|last| old[last].1);
+                let next = end.map(|_| old[old_end].1);
                 let at = match (end, old_start.checked_sub(1)) {
+                    // Between two images of the same link, it is also part of the link.
+                    _ if last.zip(next).is_some_and(|(a, b)| self.is_same_link(a, b)) => {
+                        let is_possible = |p: &LinePart| match p {
+                            LinePart::Text(_) | LinePart::Rule(_) => true,
+                            LinePart::Piece(piece) => piece.kind.is_image(),
+                            LinePart::Present(name) => pieces::image_of(name).is_some(),
+                            _ => false,
+                        };
+                        if !gap.iter().all(is_possible) {
+                            return self.fail(NOT_IN_LINK);
+                        }
+                        let next = next.unwrap_or_default();
+                        let own = self.picture(next).or_else(|| self.enclosure(next));
+                        own.map_or(next, |own| own.start)
+                    }
                     (Some(_), _) => self.whole(old[old_end].1).start,
                     (None, Some(last))
                         if CELLS.contains(&self.body.parts[old[last].1].signature) =>
@@ -631,6 +669,10 @@ impl<'b, 'a> Plan<'b, 'a> {
 
     /// All records that belong to a field, button or something else.
     fn whole(&self, at: usize) -> std::ops::Range<usize> {
+        if let Some(picture) = self.picture(at) {
+            let end = self.end_of_areas(picture.end).unwrap_or(picture.end);
+            return self.hotspot(at).unwrap_or(picture.start..end);
+        }
         let is_button = self.body.parts[at].signature == buttons::BUTTON;
         let button = is_button.then(|| {
             let button = self.button("", at).ok();
@@ -726,7 +768,7 @@ impl<'b, 'a> Plan<'b, 'a> {
                 let is_behind = start == end && start == starts[target] + old[target].0.len;
                 let is_text = |p: &Piece| matches!(p, Piece::Text(text) if !text.is_empty());
                 if !is_behind || new[first..].iter().any(is_text) {
-                    return self.fail("a field or button cannot be put into a link");
+                    return self.fail(NOT_IN_LINK);
                 }
                 let place = self.whole(old[target].1).end;
                 for piece in new.drain(first..) {
@@ -756,6 +798,9 @@ impl<'b, 'a> Plan<'b, 'a> {
     /// Remove the text of a line. Its fields are taken away already.
     pub(super) fn remove_line(&mut self, source: &DesignSource, line: usize) -> Result<()> {
         for (part, at) in self.line_parts(source, line)? {
+            if part.kind == TextPartKind::Rule {
+                self.remove_rule(at);
+            }
             if part.kind != TextPartKind::Text {
                 continue;
             }

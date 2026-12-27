@@ -17,6 +17,7 @@ const names = {
   views: [{ name: 'By "Date"\\All' }],
   agents: [{ name: '(Clean)' }],
   subforms: [{ name: 'Address' }],
+  images: [{ name: 'logo.gif' }, { name: 'back.png' }],
 };
 
 function at(text, kind = 'forms', more = {}) {
@@ -52,6 +53,7 @@ function choose(label, text, kind, more) {
   return lines.join('\n');
 }
 
+const PIECES = ['computed', 'image', 'computed image', 'horizontal rule'];
 const INVOKED = { invoked: true };
 
 const FORM = `title: Order
@@ -80,7 +82,7 @@ const tests = {
   'the text of a form'() {
     assert.deepStrictEqual(labels(FORM), []);
     const text = place('Total: [Total]', 'Total: [Total] [▮');
-    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Status', 'Customer', 'computed']);
+    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Status', 'Customer', ...PIECES]);
     assert.ok(choose('Old', text).includes('[Total] [Old]\n'));
     // A field that is new in this form also gets its line.
     const added = choose('Customer', text);
@@ -97,7 +99,7 @@ const tests = {
       first,
       'title: A\n\n---- text ----\nA: [New]\n\n---- fields ----\nNew: text, editable\n\n---- x ----\n',
     );
-    assert.deepStrictEqual(labels(text, 'pages'), ['computed']);
+    assert.deepStrictEqual(labels(text, 'pages'), PIECES);
   },
   styles() {
     const styles = 'font default: Arial 10\nfont title: Arial 16, bold\nparagraph middle: centered';
@@ -379,6 +381,39 @@ const tests = {
     assert.ok(!labels(form('[computed: x]', `\n---- ${heading} ----\n1\n\n-▮`)).includes(heading));
     const names = labels(form('[computed subform: s1]', '\n---- computed subform s1, value (formula) ----\n"▮'));
     assert.deepStrictEqual(names, ['Address']);
+  },
+  images() {
+    const form = (text, images, rest = '') =>
+      `title: F\n\n---- text ----\n${text}\n\n---- images ----\n${images}\n${rest}`;
+    // In the text, also in that of pages.
+    const page = (text) => `title: P\n\n---- text ----\n${text}\n`;
+    assert.strictEqual(choose('image', page('A [im▮'), 'pages'), page('A [image: '));
+    assert.strictEqual(choose('logo.gif', page('A [image: ▮'), 'pages'), page('A [image: logo.gif]'));
+    const two = '[image: logo.gif] [image: ';
+    assert.strictEqual(choose('logo.gif', page(`${two}▮]`), 'pages'), page(`${two}logo.gif (2)]`));
+    assert.strictEqual(choose('logo.gif', page('[image: logo▮.gif]')), page('[image: logo.gif]'));
+    const code = '\n---- computed image image1, value (formula) ----\n""\n';
+    assert.strictEqual(choose('computed image', page('[computed i▮')), page('[computed image: image1]') + code);
+    assert.deepStrictEqual(labels(page(`[computed image: image1]\n${code}`).replace('""', '"▮')), ['logo.gif', 'back.png']);
+    // Rules.
+    assert.strictEqual(choose('horizontal rule', page('[hor▮')), page('[horizontal rule]'));
+    assert.strictEqual(choose('flat', page('[horizontal rule: red, ▮]')), page('[horizontal rule: red, flat]'));
+    const rule = labels(page('[horizontal rule: 20% wide, ▮]'));
+    assert.ok(rule.includes('dark red') && !rule.some((l) => l.endsWith(' wide')));
+    // Properties.
+    const text = `${two}logo.gif (2)] [computed image: x]`;
+    assert.ok(labels(page(`${text}\n\n-▮`)).includes('images'));
+    assert.ok(!labels(page('A\n\n-▮')).includes('images'));
+    // Behind a formula, a list is not possible.
+    assert.ok(!labels(page(`${text}\n${code}\n-▮`)).includes('images'));
+    assert.deepStrictEqual(labels(form(text, 'logo.gif: left\nl▮')), ['logo.gif (2)', 'x']);
+    const words = labels(form(text, 'logo.gif: 3cm wide, 1cm high, left, ▮'));
+    assert.deepStrictEqual(words, ['top', 'middle', 'bottom', 'baseline']);
+    const below = labels(form(text, 'x:\n    HTML id: a\n    ▮'));
+    assert.ok(below.includes('caption') && !below.includes('HTML id') && !below.includes('caption font'));
+    assert.ok(labels(form(text, 'x:\n    caption: A\n    ▮')).includes('caption place'));
+    assert.deepStrictEqual(labels(form(text, 'x:\n    caption place: ▮')), ['below', 'center']);
+    assert.ok(labels(form(text, 'x:\n    caption font: Arial 9, ▮')).includes('bold'));
   },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));

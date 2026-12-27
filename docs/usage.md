@@ -709,6 +709,43 @@ Name: [Name]
 
 These changes are refused: a subform next to other text in its line, a name that is there twice, and subforms in pages.
 
+#### Images and horizontal rules
+
+Images and horizontal rules have a place in the text of forms, subforms and pages, too:
+
+```text
+---- text ----
+[image: logo.gif] {title}Order
+[horizontal rule: 100% wide, 0.05cm high, dark blue]
+Status: [computed image: status]
+
+---- images ----
+logo.gif: 3cm wide, 1cm high, middle
+    alternate text: Our logo
+
+---- computed image status, value (formula) ----
+@If(Status = "Done"; "ok.gif"; "open.gif")
+```
+
+| To | Do this |
+|---|---|
+| add an image | `[image: name]` with the name of an image resource |
+| show the same image again | a number behind the name: `[image: logo.gif (2)]` |
+| add an image by a formula | `[computed image: name]`, and its section with the formula |
+| take another image | another name in the brackets, and in the section `images` if it is there |
+| change its size, place, caption or texts for browsers | its lines in the section [`images`](design-text.md#the-section-images); without them it is as usual |
+| move or remove it | move or remove its brackets |
+| add a horizontal rule | `[horizontal rule]` in a line, with [properties](design-text.md#the-section-text) behind a colon |
+| change, move or remove one | change, move or remove its brackets |
+
+- **Whether an image with this name exists is not checked.** New images come from the folder `images`, see [new elements](#write-edited-design-files).
+- The names of computed and embedded images are their numbers in the text (`i1`, `e1`). They change if one is added in front of them.
+- An image needs both, a width and a height, or none of them.
+- Embedded images (`[embedded image: e1]`) can be changed, moved and removed, but not added.
+- Images can also be added between the images and texts of a link; they belong to the link then.
+
+These changes are refused: moving or removing the only image of a link, or one with areas to click on. Both can get another name in their place.
+
 #### Properties of fields
 
 Below the line of a field are its properties, each with four spaces in front. All of them can be added, changed and removed, also for new
@@ -847,7 +884,7 @@ For example, this adds a row with the sum and a table below:
 
 These changes are refused:
 
-- Removing or merging cells with something that the text does not show, such as a picture or a hotspot. The message names the cell.
+- Removing or merging cells with something that the text does not show, such as a layer or a hotspot. The message names the cell.
 - Rows with different numbers of cells, and merged cells that are no rectangle.
 - A text, a field or a look for a cell that is merged with another one (`|>`, `|v`): the last one has the contents.
 - Two looks of cells that are the same, as Notes cannot tell them apart.

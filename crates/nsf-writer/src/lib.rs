@@ -60,8 +60,9 @@ pub use element::{replace_element_file, ReplacedFile};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use form_lines::{
     change_forms, change_styles, change_tables, has_other_tables, ButtonChange, ButtonProperties,
-    FieldChange, FieldEditing, FieldFormula, FieldType, FormChanges, LinePart, NewButton, NewCell,
-    NewField, NewLine, NewPiece, NewTable, PieceKind, StyleChanges, StyledLine, TableChange,
+    FieldChange, FieldEditing, FieldFormula, FieldType, FormChanges, ImageChange, ImageProperties,
+    LinePart, NewButton, NewCell, NewField, NewLine, NewPiece, NewTable, PieceKind, StyleChanges,
+    StyledLine, TableChange,
 };
 pub use form_options::{change_form_options, NewOptions};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};

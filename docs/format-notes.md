@@ -1304,6 +1304,17 @@ time, and the second one the length in minutes.
 - Subform: an empty text, `DD` with `00 00 AD FF`, `71 FF` with the name (`u16` 3 at 4, `u16` `0x18` at 6, `u16` length at 8, name at 30), `AD FF`
   with type 14, the flags 8 and the name with a zero byte, `AE 02`, `DE` with `00 00 AE 00` and an empty text, all in a paragraph of
   its own. If a formula selects it, `71 FF` is missing and `AD FF` has the flags `0x18` and the formula. Older forms have `7E FF` and `7F 02`.
+- Image: `DD` with `01 00 99 00`, `99 00` as in [pictures](#pictures), `7D 00`, `CA FF` alternate text, `76 FF` caption, `DF`, `E0`, `F6 FF`
+  resource, `7A FF` attributes for HTML, and `DE` with `01 00 99 00`; all but the first two can be missing. Images with their own contents have
+  `7C 00` behind `7D 00` instead of `F6 FF`. Older ones lack `DD` and `DE`; Notes ignores the attributes for HTML then.
+  - `99 00`: the `u16` at 16 is 1 if the size counts, and the byte at 19 has `0x02` if text flows around the image.
+  - `DF`: `u16` 1 middle, 2 top, 5 bottom. `E0`: `u16` 1 at the left, 2 at the right; without it, the text is at both sides, with `DF` 2.
+  - `76 FF`: `u16` length, place at 2 (0 below, 1 center), font at 3, color at 7, text at 24.
+  - `F6 FF`: flags at 0 (1 formula), `u16` 3 at 4, `u16` `0x13` at 6, `u16` length at 8, name or formula at 30.
+  - Areas to click on: `DD` with `01 00 F4 FF` right behind the image, `F4 FF`, each area between `DD` and `DE` with `01 00 F5 FF`, and `DE`.
+- Horizontal rule: `C9 FF` with `u32` flags (1 color, 2 second color, 4 width in percent, 8 without 3D shading), `u16` width, `u16` height in
+  twips, and two `u16` color numbers. With a color, `DD` with `01 00 C9 FF` is in front of it, and `D2` with the exact colors and `DE` behind it. The usual
+  height is 105.
 - Button: `DD` with `00 00 AD FF`, `A9 FF` or `AD FF` with type 3 and the formula or LotusScript, `AB FF` with the button, records with its look,
   `AA 02` or `AE 02`, and `DE` with `00 00 AE 00`. Contents of `AB FF`:
 

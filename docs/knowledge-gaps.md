@@ -136,8 +136,10 @@ These functions are missing. What the existing ones refuse is listed under
 - Create forms without a source, and views with shared columns.
 - Add JavaScript and images by a formula to actions; add, remove and move shared actions in their own element; replace the copies of a shared action after it
   was changed; show actions for swiping on mobile devices.
+- In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
+  for browsers. How Notes and Designer show changed and new images and rules was not checked in their windows yet.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as
-  pictures and schedules of agents.
+  schedules of agents.
 - In the properties of forms: the image in the background, the default form of a database, launch settings, printing, headers, the data connection,
   and who may create or read documents. How Notes and Designer show the changed properties was not checked in their windows yet.
 - Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
@@ -147,7 +149,7 @@ These functions are missing. What the existing ones refuse is listed under
   buttons, computed texts and subforms was not checked in their windows yet.
 - In fields of forms: what a field of the type rich text lite can contain, the types `rich text lite` and `formula` for new fields, and the properties
   of shared fields in their own file. How Notes and Designer show the changed properties was not checked in their windows yet.
-- In tables of forms: remove cells with pictures or hotspots, as the text does not show them; change the image of a frame, and let a
+- In tables of forms: remove cells with hotspots, as the text does not show them; change the image of a frame, and let a
   text go on in the next cell. In 3 of 1,500 tables of the mail
   template, Notes exports another width of a column than the one stored in the first row; the reason is not known. How Notes and Designer show the changed tables
   was not checked in their windows yet.

@@ -120,6 +120,14 @@ pub fn design_text_changes(
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
+    if let Some(name) = late_section(&edited) {
+        if late_section(&source.text(view)).is_none() {
+            return fail(format!(
+                "the section '{name}' has to be in front of all sections with formulas and \
+                 scripts, such as right behind the section 'text'"
+            ));
+        }
+    }
     let actions = take_actions(source, &edited).map_err(error)?;
     let edited = actions.rest;
     let is_done = |i: usize| {
@@ -196,6 +204,17 @@ pub fn design_text_changes(
     }
     out.codes.extend(actions.codes);
     Ok(out)
+}
+
+/// A section with a list that is behind a formula or script, and would be a part of it.
+fn late_section(text: &str) -> Option<&str> {
+    let mut names = text.lines().filter_map(|line| {
+        let name = line.trim_end().strip_prefix("---- ")?;
+        name.strip_suffix(" ----")
+    });
+    names.find(|n| n.ends_with(" (formula)") || n.ends_with(" (LotusScript)"))?;
+    let lists = ["styles", "text", "fields", "buttons", "images", "tables"];
+    names.find(|n| lists.contains(n))
 }
 
 /// Some editors remove white space at the end of lines.

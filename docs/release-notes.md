@@ -22,6 +22,8 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
   tables, rows, columns and lines in cells, and merge cells. The text of forms with tables has new marks for tables and cells, so export them again
 - Computed texts and subforms, also those by a formula: add, move, rename and remove them in the text of forms. The headings of their
   formulas have a name now, so export these forms again
+- Images and horizontal rules in forms, subforms and pages: the text shows them; add, move and remove them, and change their size, place, caption and
+  colors, also images by a formula
 - Fixed: actions that were added with LotusScript lacked the hidden procedure that connects the click with the script
 - Visual Studio Code: suggestions for these styles, options and properties
 

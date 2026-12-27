@@ -508,6 +508,29 @@ const BUTTON_LINES = {
   ...each(['HTML id', 'HTML class', 'HTML style', 'HTML title', 'HTML name'], 'for browsers'),
   'HTML attributes': 'for browsers, such as tabindex="1"',
 };
+/** The look of images; only one of a group is possible. */
+const IMAGE = [
+  { '5cm wide': 'or another size, together with a height' },
+  { '2cm high': 'or another size, together with a width' },
+  { left: 'the text is at its right', right: 'the text is at its left', around: 'the text is at both sides' },
+  { top: 'in the line of text', middle: '', bottom: '', baseline: '' },
+];
+/** The lines below an image, with some values. */
+const IMAGE_LINES = {
+  resource: ['the name of the image resource, if it is not that of the image', {}],
+  'alternate text': ['for those who do not see the image', {}],
+  caption: ['a text at the image', {}],
+  'caption place': ['usually below', { below: '', center: 'on the image' }],
+  'caption font': ['usually sans-serif 9', {}],
+  ...each(['HTML id', 'HTML class', 'HTML style', 'HTML title', 'HTML attributes', 'HTML name'], ['for browsers', {}]),
+};
+/** The look of horizontal rules. */
+const RULE = [
+  { '50% wide': 'of the window', '5cm wide': 'or another size' },
+  { '0.1cm high': 'or another size' },
+  { ...COLORS, 'red to blue': 'from the left to the right' },
+  { flat: 'without a shadow' },
+];
 const LINE_WIDTHS = { 'no lines': '', 'lines 2px': 'or for each side: lines 1px 2px 1px 2px' };
 /** The look of the cells of tables; only one of a group is possible. */
 const CELL = [
@@ -1016,7 +1039,8 @@ function nameKind(before, call, place) {
       return NAMED[name][call.argument];
     }
   }
-  return /^computed subform .*, value/.test(place) ? 'subforms' : undefined;
+  const [, kind] = /^computed (subform|image) .*, value/.exec(place) || [];
+  return kind && `${kind}s`;
 }
 
 /** The formula that a line of a design text belongs to. */
@@ -1105,6 +1129,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'buttons') {
     return inButtons({ lines, line, before, after, sections, section, fields, invoked });
   }
+  if (hasStyles && section.name === 'images') {
+    return inImages({ lines, line, before, after, sections, section, invoked });
+  }
   if (hasStyles && section.name === 'tables') {
     return inTables({ lines, line, before, after, sections, section, invoked });
   }
@@ -1134,14 +1161,18 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   return [];
 }
 
-/** The computed texts and subforms in the text of a form or page: where their formulas belong. */
+const COMPUTED = {
+  text: 'the text that is shown',
+  subform: 'the name of the subform',
+  image: 'the name of the image',
+};
+
+/** The computed texts, subforms and images in the text of a form or page: where their formulas belong. */
 function piecesOf(lines) {
   const section = sectionsOf(lines).find((s) => s.name === 'text');
   const text = section ? lines.slice(section.first, section.end).join('\n') : '';
-  return [...text.matchAll(/\[computed( subform)?: ([^\][]+)\]/g)].map(([, subform, name]) =>
-    subform
-      ? [`computed subform ${name}`, 'the name of the subform']
-      : [`computed text ${name}`, 'the text that is shown'],
+  return [...text.matchAll(/\[computed(?: (subform|image))?: ([^\][]+)\]/g)].map(
+    ([, kind = 'text', name]) => [`computed ${kind} ${name}`, COMPUTED[kind]],
   );
 }
 
@@ -1158,9 +1189,17 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     kind: 'heading',
     ...range,
   });
-  const items = isForm && !names.has('fields') ? [item('fields', 'the types of the fields')] : [];
-  if (hasStyles && !names.has('buttons')) {
+  // Behind a formula or script, a list would be a part of it.
+  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript)\)$/.test(s.name));
+  const items = [];
+  if (isForm && !names.has('fields') && !isLate) {
+    items.push(item('fields', 'the types of the fields'));
+  }
+  if (hasStyles && !names.has('buttons') && !isLate) {
     items.push(item('buttons', 'the buttons in the text'));
+  }
+  if (hasStyles && !names.has('images') && !isLate && imagesIn(lines).length > 0) {
+    items.push(item('images', 'sizes and captions of the images in the text'));
   }
   for (const { name } of hasStyles ? buttonsOf(lines) : []) {
     const place = `button ${name}`;
@@ -1452,7 +1491,16 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
   ];
 }
 
-/** Computed texts and subforms to add. Those with a formula get a section at the end. */
+/** The images in the text of a form or page, as they are in brackets. */
+function imagesIn(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'text');
+  const text = section ? lines.slice(section.first, section.end).join('\n') : '';
+  return [...text.matchAll(/\[(image|computed image|embedded image): ([^\][]+)\]/g)].map(
+    ([, kind, name]) => ({ kind, name }),
+  );
+}
+
+/** Computed texts, subforms, images and rules to add. Those with a formula get a section at the end. */
 function newPieces({ lines, own, typed, isForm }) {
   const last = lines.length - 1;
   const taken = piecesOf(lines).map(([place]) => place);
@@ -1468,7 +1516,12 @@ function newPieces({ lines, own, typed, isForm }) {
     const also = own < last ? { line: last, character: lines[last].length, text } : undefined;
     return { label: kind, detail, insert: `${kind}: ${name}]`, kind: 'type', later: true, also };
   };
-  const items = [computed('computed', 'computed text', 'text', 'a text by a formula')];
+  const items = [
+    computed('computed', 'computed text', 'text', 'a text by a formula'),
+    { label: 'image', detail: 'an image of the database', insert: 'image: ', kind: 'type', later: true, again: true },
+    computed('computed image', 'computed image', 'image', 'an image whose name is computed'),
+    { label: 'horizontal rule', detail: 'a line', insert: 'horizontal rule]', kind: 'type', later: true },
+  ];
   if (isForm) {
     const detail = 'a subform whose name is computed';
     items.push(
@@ -1493,6 +1546,23 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
   const start = before.slice(0, before.length - typed.length);
   const isAlone = /^(\{[^}]*\})*\[$/.test(start);
   const isAloneInCell = /^(\|\|?(\{[^}]*\})? )?(\{[^}]*\})*\[$/.test(start) && /^[^\][]*\]?$/.test(after);
+  const rule = /^horizontal rule: ?(.*)$/.exec(typed);
+  if (rule) {
+    const look = (rest ? rest[0].slice(0, -1) : after).replace(/\s+$/, '');
+    return inList({ groups: RULE, value: rule[1], after: look });
+  }
+  if (typed.startsWith('image: ')) {
+    const place = { before: typed.length - 'image: '.length, after: range.after };
+    const taken = imagesIn(lines).map((image) => image.name.toLowerCase());
+    const old = (typed + (rest ? rest[0].slice(0, -1) : '')).slice('image: '.length).toLowerCase();
+    return unique((names.images || []).filter(({ name }) => !/[[\]]/.test(name)).map(({ name }) => {
+      let own = name;
+      for (let i = 2; own.toLowerCase() !== old && taken.includes(own.toLowerCase()); i += 1) {
+        own = `${name} (${i})`;
+      }
+      return { label: name, detail: 'image', insert: `${own}]`, kind: 'name', ...place };
+    }));
+  }
   if (/^\S+: /.test(typed)) {
     if (!isForm || !isAloneInCell || !typed.startsWith('subform: ')) {
       return [];
@@ -1655,6 +1725,70 @@ function inButtons({ lines, line, before, after, sections, section, fields, invo
       after: 0,
     })),
   );
+}
+
+/** In the list of images: names, sizes and places, and the lines below. */
+function inImages({ lines, line, before, after, sections, section, invoked }) {
+  const below = /^ +([^:]+): ?(.*)$/.exec(before);
+  if (below) {
+    const [, key, typed] = below;
+    if (key === 'caption font') {
+      const own = [`font own: ${typed}`];
+      return inStyles({ lines: own, before: own[0], after, section: { first: 0, end: 1 } });
+    }
+    const values = Object.hasOwn(IMAGE_LINES, key) ? IMAGE_LINES[key][1] : {};
+    return Object.entries(values).map(([label, detail]) => ({
+      label,
+      detail,
+      insert: label,
+      kind: 'type',
+      before: typed.length,
+      after: after.length,
+    }));
+  }
+  if (/^ +[\w ]*$/.test(before)) {
+    let first = line;
+    while (first > section.first && lines[first].startsWith(' ')) {
+      first -= 1;
+    }
+    let end = line + 1;
+    while (end < section.end && lines[end].startsWith(' ')) {
+      end += 1;
+    }
+    const own = lines.slice(first + 1, end).map((l) => l.trim());
+    const hasCaption = own.some((l) => l.startsWith('caption:'));
+    return Object.entries(IMAGE_LINES)
+      .filter(([label]) => !own.some((l) => l.startsWith(`${label}:`)))
+      .filter(([label]) => hasCaption || !label.startsWith('caption '))
+      .map(([label, [detail]]) => ({
+        label,
+        detail,
+        insert: `    ${label}: `,
+        filter: `    ${label}`,
+        again: label.startsWith('caption '),
+        kind: 'type',
+        before: before.length,
+        after: after.length,
+      }));
+  }
+  const look = /^\S.*: ?([^:]*)$/.exec(before);
+  if (look) {
+    return inList({ groups: IMAGE, value: look[1], after });
+  }
+  if (after !== '' || (before === '' && !invoked)) {
+    return [];
+  }
+  const listed = lines.slice(section.first, section.end).filter((_, i) => section.first + i !== line);
+  const missing = imagesIn(lines).filter(({ name }) => !listed.some((l) => l.startsWith(`${name}:`)));
+  return unique(missing.map(({ kind, name }) => ({
+    label: name,
+    detail: kind,
+    insert: `${name}: `,
+    again: true,
+    kind: 'name',
+    before: before.length,
+    after: 0,
+  })));
 }
 
 /** In the list of tables: how each is shown, and the lines below. */

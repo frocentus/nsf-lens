@@ -13,6 +13,10 @@ use crate::frames::{
 use crate::item::{FieldKind, NoteItem};
 use crate::lmbcs::decode_lmbcs;
 use crate::outline::{read_outline, OutlineEntry};
+use crate::pictures::{
+    self, image_name, DesignImage, ImageKind, ImageLook, RuleLook, COMPUTED_IMAGE, EMBEDDED_IMAGE,
+    IMAGE, RULE_TEXT,
+};
 use crate::reader::{u16_at, u32_at};
 use crate::table_looks::{self, html_lines, CellParts, DesignTable, RowText, TableLook};
 use crate::text_styles::{
@@ -73,6 +77,10 @@ const AGENT_HEADER: u16 = 0x81;
 const AGENT_FORMULA: u16 = 0xFF84;
 const AGENT_SCRIPT: u16 = 0xFF85;
 const AGENT_JAVA: u16 = 0xFF93;
+
+/// A layout region.
+const LAYOUT: u16 = 0xB7;
+const LAYOUT_END: u16 = 0xB9;
 
 const HOTSPOT_FORMULA: u32 = 0x10;
 const HOTSPOT_SCRIPT: u32 = 0x100;
@@ -194,6 +202,8 @@ pub enum TextPartKind {
     /// A computed text, a subform or another embedded element with its kind and name, such as
     /// `[computed: c1]`.
     Piece,
+    /// A horizontal rule, with all of its properties. It has no name.
+    Rule,
     /// The mark of a cell, the text of a pop-up and so on.
     Other,
 }
@@ -261,6 +271,8 @@ pub struct DesignSource {
     pub fields: Vec<DesignField>,
     /// Those in the text, in this order.
     pub buttons: Vec<DesignButton>,
+    /// Those in the text, in this order.
+    pub images: Vec<DesignImage>,
     pub tables: Vec<DesignTable>,
     /// The text of a form or page, with fields and buttons as `[name]`. A line with
     /// `[table name]` begins a table, and [`TABLE_END`] ends it. In it, `||` begins the
@@ -325,6 +337,7 @@ impl Database {
             codes: Vec::new(),
             fields: Vec::new(),
             buttons: Vec::new(),
+            images: Vec::new(),
             tables: Vec::new(),
             text: String::new(),
             places: Vec::new(),
@@ -1084,6 +1097,28 @@ struct Contents<'a, 'd> {
     /// The last record ended this computed text, or began an embedded element.
     ended: Option<Computed>,
     is_embedded: bool,
+    /// The image or rule whose records come now, and the contents of the record before this
+    /// one if it begins an enclosure.
+    picture: Option<Picture<'d>>,
+    begun: &'d [u8],
+    /// Whether it is in a layout region, whose images have a place of their own.
+    is_layout: bool,
+}
+
+/// An image or a horizontal rule.
+struct Picture<'d> {
+    /// The place of its first record in memory.
+    record: usize,
+    /// Whether the records around it say that it ends.
+    is_enclosed: bool,
+    kind: PictureKind<'d>,
+}
+
+enum PictureKind<'d> {
+    /// The look, and the record with the resource.
+    Image(ImageLook, &'d [u8]),
+    /// The rule and its color.
+    Rule(&'d [u8], &'d [u8]),
 }
 
 /// A table that has not ended.
@@ -1143,6 +1178,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             subforms: 0,
             ended: None,
             is_embedded: false,
+            picture: None,
+            begun: &[],
+            is_layout: false,
         }
     }
 
@@ -1165,10 +1203,15 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.out.problems.push(problem);
             }
             for record in &walk.records {
+                let is_own = name == "$Body" && self.picture_part(record);
                 if name == "$Body" && nesting.is_in_cell() {
                     self.place_in_cell(record);
                 }
                 nesting.read(record);
+                if is_own {
+                    last = Some(CodeLocation::in_memory(record.bytes));
+                    continue;
+                }
                 let is_paragraph = name == "$Body" && record.signature == PARAGRAPH;
                 if is_paragraph && nesting.is_outside() {
                     self.new_line();
@@ -1184,6 +1227,7 @@ impl<'a, 'd> Contents<'a, 'd> {
                 last = Some(CodeLocation::in_memory(record.bytes));
             }
         }
+        self.end_picture(None);
         if name == "$Body" && nesting.is_outside() {
             let end = last.map(|last| (self.text.len(), last, true));
             self.places.extend(end);
@@ -1193,6 +1237,133 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.end_hotspot();
         }
         self.ended = None;
+    }
+
+    /// Collect the records of an image or a horizontal rule. Returns whether this is one.
+    fn picture_part(&mut self, record: &CdRecord<'d>) -> bool {
+        let (signature, body) = (record.signature, record.body);
+        let is_part = match &mut self.picture {
+            Some(picture) => match &mut picture.kind {
+                PictureKind::Image(look, resource) => {
+                    let is_part = pictures::IMAGE_RECORDS.contains(&signature);
+                    if signature == pictures::RESOURCE {
+                        *resource = body;
+                    }
+                    if let Some(part) = look.part_mut(signature).filter(|_| is_part) {
+                        *part = body.to_vec();
+                    }
+                    is_part
+                }
+                PictureKind::Rule(_, color) => {
+                    let is_part = picture.is_enclosed && pictures::is_part_of_rule(signature, body);
+                    if is_part && signature == pictures::RULE_COLOR {
+                        *color = body;
+                    }
+                    is_part
+                }
+            },
+            None => false,
+        };
+        if is_part {
+            return true;
+        }
+        self.end_picture(Some(record));
+        let around = std::mem::take(&mut self.begun);
+        match signature {
+            BEGIN => self.begun = body,
+            LAYOUT => self.is_layout = true,
+            LAYOUT_END => self.is_layout = false,
+            _ => {}
+        }
+        let (kind, own) = match signature {
+            pictures::GRAPHIC if !self.is_layout => {
+                let look = ImageLook {
+                    graphic: body.to_vec(),
+                    ..ImageLook::default()
+                };
+                (PictureKind::Image(look, &[]), pictures::AROUND_IMAGE)
+            }
+            pictures::RULE => (PictureKind::Rule(body, &[]), pictures::AROUND_RULE),
+            _ => return false,
+        };
+        self.end_event();
+        self.picture = Some(Picture {
+            record: record.bytes.as_ptr() as usize,
+            is_enclosed: around == own,
+            kind,
+        });
+        true
+    }
+
+    /// Now all of an image or rule is known, as this record follows.
+    fn end_picture(&mut self, next: Option<&CdRecord<'_>>) {
+        let Some(picture) = self.picture.take() else {
+            return;
+        };
+        let start = self.text.len();
+        let next = next.map(|r| (r.signature, r.body));
+        // Others have something unknown in them, and stay as they are.
+        let is_whole = |around: [u8; 4]| match picture.is_enclosed {
+            true => next == Some((END, &around)),
+            false => next.map(|n| n.0) != Some(HTML),
+        };
+        let kind = match picture.kind {
+            PictureKind::Rule(rule, color) => {
+                let look = RuleLook::read(rule, color);
+                let look = look.filter(|_| is_whole(pictures::AROUND_RULE));
+                let text = look.as_ref().map(RuleLook::to_string);
+                self.text += &format!("[{}]", text.as_deref().unwrap_or(RULE_TEXT));
+                look.map_or(TextPartKind::Other, |_| TextPartKind::Rule)
+            }
+            PictureKind::Image(look, resource) => {
+                let is_whole = is_whole(pictures::AROUND_IMAGE);
+                self.image(look, resource, is_whole);
+                match is_whole {
+                    true => TextPartKind::Piece,
+                    false => TextPartKind::Other,
+                }
+            }
+        };
+        self.parts.push(Piece {
+            kind,
+            range: start..self.text.len(),
+            record: picture.record,
+            font: None,
+            style: Some(self.style),
+        });
+    }
+
+    fn image(&mut self, look: ImageLook, resource: &'d [u8], is_whole: bool) {
+        let kind = look.kind();
+        let images = &self.out.images;
+        let is_taken = |name: &str| images.iter().any(|i| i.name == name);
+        let number = |begin: char| {
+            let first = 1 + images.iter().filter(|i| i.kind == kind).count();
+            let mut names = (first..).map(|n| format!("{begin}{n}"));
+            names.find(|n| !is_taken(n)).unwrap_or_default()
+        };
+        let name = match kind {
+            ImageKind::Resource => image_name(&look.resource(), is_taken),
+            ImageKind::Computed => number('i'),
+            ImageKind::Embedded => number('e'),
+        };
+        self.text += &format!("[{}: {name}]", kind.text());
+        if let [Some(formula), kind] = link_formulas(resource) {
+            let place = std::mem::replace(&mut self.place, format!("{COMPUTED_IMAGE} {name}"));
+            self.formula("value", formula);
+            if let Some(kind) = kind {
+                self.formula("kind of the resource", kind);
+            }
+            self.place = place;
+        }
+        if is_whole {
+            self.out.images.push(DesignImage {
+                kind,
+                name,
+                caption_font: look.caption_font(&self.faces),
+                look,
+            });
+        }
     }
 
     /// Before a record in a cell, which can be the place for new paragraphs.
@@ -1788,6 +1959,25 @@ impl<'a, 'd> Contents<'a, 'd> {
         self.ended = Some(computed);
     }
 
+    /// The text from this place on. A link does not get its name from its images, as they
+    /// can have a number that changes with others.
+    fn text_without_pictures(&self, start: usize) -> String {
+        let images = [IMAGE, COMPUTED_IMAGE, EMBEDDED_IMAGE];
+        let is_picture = |p: &&Piece| {
+            let text = self.text[p.range.clone()].trim_start_matches('[');
+            let kind = text.split_once(": ").map_or("", |t| t.0);
+            p.kind == TextPartKind::Rule || images.contains(&kind) && p.kind != TextPartKind::Text
+        };
+        let mut out = String::new();
+        let mut at = start;
+        let parts = self.parts.iter().filter(|p| p.range.start >= start);
+        for part in parts.filter(is_picture) {
+            out += &self.text[at..part.range.start];
+            at = part.range.end;
+        }
+        out + self.text.get(at..).unwrap_or_default()
+    }
+
     /// Now the label is known.
     fn end_hotspot(&mut self) {
         self.has_button = false;
@@ -1798,7 +1988,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.end_computed(&hotspot, computed);
         }
         if matches!(hotspot.kind, 2 | 3) {
-            let text = self.text.get(hotspot.text..).unwrap_or_default();
+            let text = self.text_without_pictures(hotspot.text);
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             let label = hotspot.label.unwrap_or(text);
             for code in &mut self.out.codes[hotspot.code..] {
@@ -2039,6 +2229,7 @@ mod tests {
             codes: Vec::new(),
             fields: Vec::new(),
             buttons: Vec::new(),
+            images: Vec::new(),
             tables: Vec::new(),
             text: String::new(),
             places: Vec::new(),
@@ -2057,8 +2248,11 @@ mod tests {
         let records = records.concat();
         let mut reader = Contents::new(&mut out);
         for record in walk_cd(&records).records {
-            reader.record(&record);
+            if !reader.picture_part(&record) {
+                reader.record(&record);
+            }
         }
+        reader.end_picture(None);
         reader.end_event();
         reader.out.text = std::mem::take(&mut reader.text);
         out
@@ -2195,6 +2389,66 @@ mod tests {
     }
 
     #[test]
+    fn images_and_rules() {
+        use crate::pictures::{AROUND_IMAGE, AROUND_RULE, GRAPHIC, IMAGE_HEADER, RULE, RULE_COLOR};
+        let record = |signature: u16, body: &[u8]| match signature {
+            GRAPHIC | IMAGE_HEADER => {
+                let len = body.len() as u32 + 6;
+                [&[signature as u8, 0], &len.to_le_bytes()[..], body].concat()
+            }
+            0x100.. => word(signature, body),
+            _ => [&[signature as u8, body.len() as u8 + 2], body].concat(),
+        };
+        let image = |look: &ImageLook| -> Vec<u8> {
+            let parts = look.parts().into_iter().filter(|p| !p.1.is_empty());
+            let parts = parts.map(|(signature, body)| record(signature, body));
+            let around = |signature: u8| [&[signature, 6][..], &AROUND_IMAGE].concat();
+            [
+                around(0xDD),
+                parts.collect::<Vec<_>>().concat(),
+                around(0xDE),
+            ]
+            .concat()
+        };
+        let named = |name: &str| ImageLook::new(name).unwrap();
+        let mut computed = named("");
+        computed.set_formula(FORMULA).unwrap();
+        let mut embedded = named("");
+        embedded.resource.clear();
+        let rule = |text: &str| {
+            let (rule, color) = RuleLook::parse(text).unwrap().records();
+            let around = |signature: u8| [&[signature, 6][..], &AROUND_RULE].concat();
+            let own = [record(RULE, &rule), record(RULE_COLOR, &color)];
+            [around(0xDD), own.concat(), around(0xDE)].concat()
+        };
+        let mut wide = named("a.gif");
+        wide.set_words("5.08cm wide, 2.54cm high, right").unwrap();
+        let out = read(&[
+            word(TEXT, &[&[2, 1, 0, 9][..], b"A "].concat()),
+            image(&named("a.gif")),
+            image(&computed),
+            word(TEXT, &[&[2, 1, 0, 9][..], b" B"].concat()),
+            image(&wide),
+            image(&embedded),
+            vec![0x81, 2],
+            record(
+                RULE,
+                &RuleLook::parse("horizontal rule").unwrap().records().0,
+            ),
+            rule("horizontal rule: 5.08cm wide, 1.27cm high, #010203, flat"),
+        ]);
+        let text = "A [image: a.gif][computed image: i1] B[image: a.gif (2)][embedded image: e1]\n\
+                    [horizontal rule][horizontal rule: 5.08cm wide, 1.27cm high, #010203, flat]";
+        assert_eq!(out.text.trim_end(), text);
+        let found: Vec<_> = out.images.iter().collect();
+        let names: Vec<&str> = found.iter().map(|i| &*i.name).collect();
+        assert_eq!(names, ["a.gif", "i1", "a.gif (2)", "e1"]);
+        assert_eq!(found[2].look.words(), "5.08cm wide, 2.54cm high, right");
+        let codes: Vec<_> = out.codes.iter().map(|c| (&*c.place, &*c.source)).collect();
+        assert_eq!(codes, [("computed image i1", "\"From\"")]);
+    }
+
+    #[test]
     fn actions() {
         let action = |kind: usize, title: &[u8], data: &[u8], hide: &[u8]| {
             let mut body = with_words(18, &[(2, kind), (10, title.len()), (12, hide.len())]);
@@ -2316,6 +2570,15 @@ mod tests {
                 for fill in [0, 1, 0xFF] {
                     read(&[word(signature, &vec![fill; len])]);
                 }
+            }
+        }
+        for signature in [0x99, 0x7D, 0xDF, 0xE0, 0xD2, 0x7C] {
+            for len in 0..40 {
+                let size = [(len + 2) as u8, 0, 0, 0];
+                let long = [&[signature, 0][..], &size, &vec![0xFF; len]].concat();
+                let short = [&[signature, len as u8 + 2][..], &vec![0xFF; len]].concat();
+                read(&[vec![0x99, 0, 28, 0, 0, 0], vec![0; 22], long.clone(), short]);
+                read(&[long]);
             }
         }
         for kind in 0x80..0x98 {

@@ -20,6 +20,7 @@ const HEADING: &str = "---- styles ----";
 const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
 const BUTTONS_HEADING: &str = "---- buttons ----";
+const IMAGES_HEADING: &str = "---- images ----";
 pub(super) const FONTS: &str = "$Fonts";
 /// The names of styles that one field gets. Notes allows 32 KB.
 const MAX_NAME_LIST: usize = 30_000;
@@ -213,7 +214,11 @@ fn with_names<'c>(
         let first = source.parts.partition_point(|p| p.line < number);
         let parts = source.parts[first..].iter();
         let parts = parts.take_while(|p| p.line == number);
-        let named = [TextPartKind::Button, TextPartKind::Piece];
+        let named = [
+            TextPartKind::Button,
+            TextPartKind::Piece,
+            TextPartKind::Rule,
+        ];
         let buttons = parts.filter(|p| named.contains(&p.kind));
         let buttons: Vec<_> = buttons.map(|p| p.start..p.start + p.len).collect();
         let named = with_own_names(own, &buttons, line);
@@ -318,7 +323,8 @@ pub(crate) fn take_styles(
         let last = lines.iter().rposition(|l| *l == heading);
         last.filter(|l| first.map_or(true, |f| f < *l))
     };
-    let last = find(FIELDS_HEADING).or_else(|| find(BUTTONS_HEADING));
+    let last = [FIELDS_HEADING, BUTTONS_HEADING, IMAGES_HEADING].into_iter();
+    let last = { last }.find_map(find);
     let end = last.unwrap_or(lines.len());
     let begin = first.map_or(end, |f| f + 1);
     let head = first.unwrap_or(end);

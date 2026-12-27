@@ -28,6 +28,7 @@ const NAMED = {
   folders: 'views',
   forms: 'forms',
   framesets: 'framesets',
+  images: 'images',
   pages: 'pages',
   subforms: 'subforms',
   views: 'views',

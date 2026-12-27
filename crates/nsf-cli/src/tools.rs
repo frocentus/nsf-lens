@@ -112,6 +112,10 @@ const WRITING_TOOLS: [Tool; 5] = [
                       `---- computed text total, value (formula) ----`; `[subform: Address]` \
                       is a subform and has to be alone in its line, as `[computed subform: \
                       s1]` with `---- computed subform s1, value (formula) ----`. \
+                      `[image: logo.gif]` is an image resource, `[computed image: i1]` one \
+                      with `---- computed image i1, value (formula) ----`; the section images \
+                      has their sizes and captions, such as `logo.gif: 3cm wide, 1cm high`. \
+                      `[horizontal rule: 50% wide, 0.1cm high, red, flat]` is a line. \
                       The section styles names the fonts and paragraph styles, and marks \
                       such as {title} in the section text use them. \
                       A table is between `[table t1]` and `[end of table]`; `||` begins a row and \

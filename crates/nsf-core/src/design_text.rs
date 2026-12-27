@@ -3,6 +3,7 @@
 use crate::design::{CodeLanguage, DesignCode, DesignSource};
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
+use crate::pictures::DesignImage;
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{
     Calendar, ColumnLook, Formula, Locale, Result, TextStyle, ViewOptions, DEFAULT_STYLE,
@@ -349,6 +350,23 @@ fn heading(code: &DesignCode) -> String {
     }
 }
 
+/// The images that have other properties than the usual ones.
+fn image_lines(images: &[DesignImage]) -> String {
+    let mut out = String::new();
+    for image in images {
+        let (words, lines) = (image.look.words(), image.lines());
+        if words.is_empty() && lines.is_empty() {
+            continue;
+        }
+        let separator = if words.is_empty() { "" } else { " " };
+        out += &format!("{}:{separator}{words}\n", image.name);
+        for (key, value) in lines {
+            out += &format!("    {key}: {}\n", one_line(&value));
+        }
+    }
+    out
+}
+
 pub(crate) fn one_line(text: &str) -> String {
     let is_space = |c: char| c.is_whitespace() || c == '\0';
     text.split(is_space)
@@ -441,6 +459,10 @@ fn text(
             }
         }
         section("buttons", &buttons);
+    }
+    let images = image_lines(&element.images);
+    if !images.is_empty() {
+        section("images", &images);
     }
     if !element.tables.is_empty() {
         let mut tables = String::new();

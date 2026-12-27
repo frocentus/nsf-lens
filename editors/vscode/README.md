@@ -22,7 +22,9 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields. The same is true for a
   new button and the section `buttons`.
 - **Buttons:** in the section `buttons`, widths, options, fonts and colors.
-- **Computed texts and subforms:** after a `[` in the text; for a computed text, the section with its formula is added, too.
+- **Computed texts, subforms and images:** after a `[` in the text; for a computed one, the section with its formula is added, too. After
+  `[image: `, the images of the database.
+- **Properties of images and horizontal rules:** in the section `images`, sizes, places, captions and more; after `[horizontal rule: `, widths and colors.
 - **Tables:** in the section `tables`, widths, tabs, frames and colors; the looks of cells after `cell name:` in `styles`, and their names after
   `||{`. In the text, a new table after `[`, and with `Ctrl+Space` in an empty line or after `|`, a new row and the marks of merged cells.
 - **Properties of forms, subforms and pages:** in their first section, the options that are not there yet, with their usual values, and what each can be.

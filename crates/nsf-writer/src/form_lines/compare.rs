@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use nsf_core::{cell_mark, ButtonLook, DesignKind, DesignSource, TextPartKind};
+use nsf_core::{
+    cell_mark, ButtonLook, DesignKind, DesignSource, ImageLook, RuleLook, TextPartKind, RULE_TEXT,
+};
 
 use super::grid::{grids, is_structure, Grid};
 use super::pieces;
@@ -13,6 +15,7 @@ use crate::codes::same_text;
 const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
 const BUTTONS_HEADING: &str = "---- buttons ----";
+const IMAGES_HEADING: &str = "---- images ----";
 /// Designer does not allow longer names.
 const MAX_NAME: usize = 32;
 /// More lines than this are not compared with each other.
@@ -28,7 +31,8 @@ type Outcome<T> = std::result::Result<T, String>;
 enum Owner {
     Field,
     Button,
-    /// A computed text, a subform or something else with its kind and name in brackets.
+    /// A computed text, a subform, an image or something else with its kind and name in
+    /// brackets.
     Piece,
 }
 
@@ -100,7 +104,7 @@ pub(crate) fn take_new_sections(
 pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
     has_parts(source)
         && (new_section(source, heading).is_some()
-            || BUTTONS_HEADING == format!("---- {heading} ----"))
+            || [BUTTONS_HEADING, IMAGES_HEADING].contains(&&format!("---- {heading} ----")[..]))
 }
 
 /// Whether the text of the element has fields or buttons that can be changed.
@@ -169,6 +173,7 @@ struct Sections<'a> {
     text: Option<Vec<&'a str>>,
     fields: Option<Vec<&'a str>>,
     buttons: Vec<&'a str>,
+    images: Vec<&'a str>,
 }
 
 fn sections(text: &str) -> Sections<'_> {
@@ -178,13 +183,17 @@ fn sections(text: &str) -> Sections<'_> {
     let fields = fields.filter(|f| text.map_or(true, |t| t < *f));
     let buttons = lines.iter().rposition(|l| *l == BUTTONS_HEADING);
     let buttons = buttons.filter(|b| text.max(fields).map_or(true, |t| t < *b));
-    let end = buttons.unwrap_or(lines.len());
+    let images = lines.iter().rposition(|l| *l == IMAGES_HEADING);
+    let images = images.filter(|i| text.max(fields).max(buttons).map_or(true, |t| t < *i));
+    let last = images.unwrap_or(lines.len());
+    let end = buttons.unwrap_or(last);
     let head = text.or(fields).unwrap_or(end);
     Sections {
         head: lines[..head].join("\n"),
         text: text.map(|t| lines[t + 1..fields.unwrap_or(end)].to_vec()),
         fields: fields.map(|f| lines[f + 1..end].to_vec()),
-        buttons: buttons.map_or(Vec::new(), |b| lines[b + 1..].to_vec()),
+        buttons: buttons.map_or(Vec::new(), |b| lines[b + 1..last].to_vec()),
+        images: images.map_or(Vec::new(), |i| lines[i + 1..].to_vec()),
     }
 }
 
@@ -200,7 +209,16 @@ struct Entry<'a> {
 
 impl Entry<'_> {
     fn what(&self) -> &'static str {
-        self.of.what()
+        match pieces::image_of(self.name) {
+            Some(_) if self.of == Owner::Piece => "image",
+            _ => self.of.what(),
+        }
+    }
+
+    /// The name that the lists have.
+    fn listed_name(&self) -> &str {
+        let image = pieces::image_of(self.name).filter(|_| self.of == Owner::Piece);
+        image.unwrap_or(self.name)
     }
 
     /// The label of a button is its name if no line tells something else.
@@ -235,9 +253,10 @@ impl Entry<'_> {
             if key == "choice" && self.of == Owner::Field {
                 continue;
             }
-            let known: Vec<&str> = match self.of == Owner::Button {
-                true => ButtonLook::keys().collect(),
-                false => (["description", "choice"].into_iter())
+            let known: Vec<&str> = match self.of {
+                Owner::Button => ButtonLook::keys().collect(),
+                Owner::Piece => ImageLook::keys().collect(),
+                Owner::Field => (["description", "choice"].into_iter())
                     .chain(FieldLook::keys())
                     .collect(),
             };
@@ -245,7 +264,7 @@ impl Entry<'_> {
                 return Err(format!(
                     "'{detail}' cannot be added to the {} {}: possible are lines with {}",
                     self.what(),
-                    self.name,
+                    self.listed_name(),
                     known.join(", ")
                 ));
             }
@@ -254,7 +273,10 @@ impl Entry<'_> {
                     "description" => format!("the field {} has two descriptions", self.name),
                     key => {
                         let what = self.what();
-                        format!("the {what} {} has two lines with '{key}'", self.name)
+                        format!(
+                            "the {what} {} has two lines with '{key}'",
+                            self.listed_name()
+                        )
                     }
                 });
             }
@@ -264,24 +286,35 @@ impl Entry<'_> {
     }
 }
 
-fn entries<'a>(lines: &[&'a str], is_button: bool) -> Outcome<Vec<Entry<'a>>> {
+fn entries<'a>(lines: &[&'a str], of: Owner) -> Outcome<Vec<Entry<'a>>> {
+    let is_button = of == Owner::Button;
     let mut out: Vec<Entry<'a>> = Vec::new();
     for line in lines.iter().filter(|l| !l.is_empty()) {
         if line.starts_with([' ', '\t']) {
             let last = out.last_mut();
             let last = last.ok_or_else(|| {
-                let what = if is_button { "button" } else { "field" };
+                let what = if of == Owner::Piece {
+                    "image"
+                } else {
+                    of.what()
+                };
                 format!("'{}' belongs to no {what}", line.trim())
             })?;
             last.details.push(line.trim());
             continue;
         }
-        let (name, kind) = match is_button {
+        let (name, kind) = match of != Owner::Field {
             // Only the name can have a colon.
             true => (line.strip_suffix(':').map(|name| (name, "")))
                 .or_else(|| line.rsplit_once(": "))
-                .ok_or_else(|| {
-                    format!("'{line}' is no button; a line such as 'Send: 3cm wide' is expected")
+                .ok_or_else(|| match is_button {
+                    true => format!(
+                        "'{line}' is no button; a line such as 'Send: 3cm wide' is expected"
+                    ),
+                    false => format!(
+                        "'{line}' is no image; a line such as 'logo.gif: 5cm wide, 2cm high' is \
+                         expected"
+                    ),
                 })?,
             false => line.split_once(": ").ok_or_else(|| {
                 format!(
@@ -290,10 +323,7 @@ fn entries<'a>(lines: &[&'a str], is_button: bool) -> Outcome<Vec<Entry<'a>>> {
             })?,
         };
         out.push(Entry {
-            of: match is_button {
-                true => Owner::Button,
-                false => Owner::Field,
-            },
+            of,
             name,
             kind: kind.trim(),
             details: Vec::new(),
@@ -320,6 +350,38 @@ fn piece_entries<'a>(
         details: Vec::new(),
     };
     pieces.map(entry).collect()
+}
+
+/// Give the images in the text the properties of the section `images`. `known` are the lines
+/// that can stay there without their image.
+fn add_images<'a>(
+    pieces: &mut [Entry<'a>],
+    images: Vec<Entry<'a>>,
+    known: &[Entry<'_>],
+) -> Outcome<()> {
+    for (i, image) in images.iter().enumerate() {
+        let name = image.name;
+        if images[..i].iter().any(|other| other.name == name) {
+            return Err(format!(
+                "the image {name} is there twice in the section 'images'"
+            ));
+        }
+        let mut found = pieces.iter_mut();
+        match found.find(|p| pieces::image_of(p.name) == Some(name)) {
+            Some(piece) => {
+                piece.kind = image.kind;
+                piece.details.clone_from(&image.details);
+            }
+            None if known.contains(image) => {}
+            None => {
+                return Err(format!(
+                    "the image {name} has no place: add a line with [image: {name}] in the \
+                     section 'text', or remove it from the section 'images'"
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The pieces of the form with their brackets.
@@ -584,11 +646,17 @@ fn read_line(
             // Another bracket inside is the one of the name, as in `[at [A]]`.
             let name = rest[1..].split_once(']').map(|(name, _)| name);
             let name = name.filter(|n| !n.contains('['));
-            if let Some(name) = name.filter(|n| is_field(n)) {
+            let is_rule = |n: &str| {
+                let rest = n.strip_prefix(RULE_TEXT);
+                rest.is_some_and(|r| r.is_empty() || r.starts_with(':'))
+            };
+            let is_text = |n: &str| old_text.contains(&rest[..n.len() + 2]);
+            if let Some(name) = name.filter(|n| is_rule(n) && !is_text(n)) {
+                let look = RuleLook::parse(name).map_err(|e| format!("[{name}]: {e}"))?;
+                part = Some((LinePart::Rule(look.to_string()), name.len() + 2));
+            } else if let Some(name) = name.filter(|n| is_field(n)) {
                 part = Some((LinePart::Present(name.to_owned()), name.len() + 2));
-            } else if let Some(name) =
-                name.filter(|n| !old_text.contains(&rest[..n.len() + 2]) && !n.is_empty())
-            {
+            } else if let Some(name) = name.filter(|n| !is_text(n) && !n.is_empty()) {
                 // Something else that has a colon was changed.
                 if let Some(other) = other_left(others, found).filter(|_| name.contains(": ")) {
                     return Err(other);
@@ -697,17 +765,25 @@ pub(crate) fn compare(
         old.fields.unwrap_or_default(),
         new.fields.unwrap_or_default(),
     );
-    let (mut old_fields, mut new_fields) =
-        (entries(&old_fields, false)?, entries(&new_fields, false)?);
+    let (mut old_fields, mut new_fields) = (
+        entries(&old_fields, Owner::Field)?,
+        entries(&new_fields, Owner::Field)?,
+    );
     if !has_fields && !new_fields.is_empty() {
         return Err("a page cannot have fields".into());
     }
     // The buttons are placed in the same way.
-    old_fields.extend(entries(&old.buttons, true)?);
-    new_fields.extend(entries(&new.buttons, true)?);
+    old_fields.extend(entries(&old.buttons, Owner::Button)?);
+    new_fields.extend(entries(&new.buttons, Owner::Button)?);
     let (old_text, new_text) = (old.text.unwrap_or_default(), new.text.unwrap_or_default());
-    old_fields.extend(piece_entries(source, old_text.iter().copied()));
-    new_fields.extend(piece_entries(source, new_text.iter().copied()));
+    let mut old_pieces = piece_entries(source, old_text.iter().copied());
+    let mut new_pieces = piece_entries(source, new_text.iter().copied());
+    let old_images = entries(&old.images, Owner::Piece)?;
+    let new_images = entries(&new.images, Owner::Piece)?;
+    add_images(&mut new_pieces, new_images, &old_images)?;
+    add_images(&mut old_pieces, old_images, &[])?;
+    old_fields.extend(old_pieces);
+    new_fields.extend(new_pieces);
     let count = |list: &[Entry], name: &str| list.iter().filter(|f| f.name == name).count();
     let mut kept = Vec::new();
     let mut added = Vec::new();
@@ -738,6 +814,10 @@ pub(crate) fn compare(
                     "{} is a field and also a button: name the button differently, and give it a \
                      line 'label: {}'",
                     field.name, field.name
+                ),
+                false if field.what() == "image" => format!(
+                    "[{0}] is there twice: the second one is [{0} (2)], and so on",
+                    field.name
                 ),
                 false if field.of == Owner::Piece => format!("[{}] is there twice", field.name),
                 false => format!("the {} {} is there twice", field.what(), field.name),
@@ -774,7 +854,8 @@ pub(crate) fn compare(
     };
     let name_of_field = |t: &Token| {
         let name = t.text.strip_prefix('[')?.strip_suffix(']')?;
-        let is_named = ![TextPartKind::Text, TextPartKind::Other].contains(&t.kind);
+        let is_named =
+            ![TextPartKind::Text, TextPartKind::Rule, TextPartKind::Other].contains(&t.kind);
         is_named.then(|| name.to_owned())
     };
     let mut out = FormChanges::default();
@@ -858,6 +939,7 @@ pub(crate) fn compare(
                     let kinds = parts.iter().map(|p| match p {
                         LinePart::Text(_) => TextPartKind::Text,
                         LinePart::Other(_) => TextPartKind::Other,
+                        LinePart::Rule(_) => TextPartKind::Rule,
                         _ => TextPartKind::Field,
                     });
                     kinds.collect()
@@ -945,6 +1027,7 @@ pub(crate) fn compare(
                 match old.of {
                     Owner::Field => out.renamed.push((a.clone(), b.clone())),
                     Owner::Button => {}
+                    Owner::Piece if old.what() == "image" => {}
                     Owner::Piece => out.renamed_pieces.push((a.clone(), b.clone())),
                 }
                 new_names.push((old.of, a, b));
@@ -1055,8 +1138,12 @@ pub(crate) fn compare(
             Owner::Button => buttons.push(new_button(field)?),
             Owner::Field => fields.push(new_field(field)?),
             Owner::Piece => {
-                let piece = pieces::new_piece(field.name)?;
-                if piece.kind != PieceKind::ComputedText && source.kind == DesignKind::Page {
+                let mut piece = pieces::new_piece(field.name)?;
+                if field.what() == "image" {
+                    piece.image = new_image(field)?;
+                }
+                let is_subform = [PieceKind::Subform, PieceKind::ComputedSubform];
+                if is_subform.contains(&piece.kind) && source.kind == DesignKind::Page {
                     return Err("a page cannot have subforms".into());
                 }
                 pieces.push((field.name.to_owned(), piece));
@@ -1065,19 +1152,21 @@ pub(crate) fn compare(
     }
     let renamed = new_names
         .iter()
-        .filter(|r| r.0 == Owner::Button)
-        .filter_map(|(_, old, new)| {
-            let old = removed
-                .iter()
-                .find(|f| f.of == Owner::Button && f.name == old)?;
-            let new = added
-                .iter()
-                .find(|f| f.of == Owner::Button && f.name == new)?;
+        .filter(|r| r.0 != Owner::Field)
+        .filter_map(|(of, old, new)| {
+            let old = removed.iter().find(|f| f.of == *of && f.name == old)?;
+            let new = added.iter().find(|f| f.of == *of && f.name == new)?;
             Some((*old, *new))
         });
     let both = kept.iter().map(|(old, new)| (*old, *new));
-    for (old, new) in both.chain(renamed).filter(|e| e.0.of == Owner::Button) {
-        out.buttons.extend(button_change(source, old, new)?);
+    for (old, new) in both.chain(renamed) {
+        match old.of {
+            Owner::Button => out.buttons.extend(button_change(source, old, new)?),
+            Owner::Piece if old.what() == "image" => {
+                out.images.extend(image_change(source, old, new)?);
+            }
+            _ => {}
+        }
     }
     for (old, new) in kept.iter().filter(|e| e.0.of == Owner::Field) {
         out.fields.extend(field_change(source, old, new)?);
@@ -1279,6 +1368,68 @@ fn new_button(entry: &Entry) -> Outcome<NewButton> {
     })
 }
 
+/// The other properties of an image, except its resource.
+fn image_keys() -> impl Iterator<Item = &'static str> {
+    ImageLook::keys().filter(|k| *k != "resource")
+}
+
+/// The name of the resource of an image that has a fixed one.
+fn resource<'e>(entry: &'e Entry) -> Option<&'e str> {
+    let usual = pieces::resource_of(entry.name)?;
+    Some(match entry.property("resource") {
+        "" => usual,
+        own => own,
+    })
+}
+
+/// Try the properties, to find mistakes.
+fn check_image(entry: &Entry, mut look: ImageLook, new: &ImageProperties) -> Outcome<()> {
+    if resource(entry).is_none() && !entry.property("resource").is_empty() {
+        return Err(format!(
+            "the image {} has no resource with a fixed name",
+            entry.listed_name()
+        ));
+    }
+    let applied = new.apply(&mut look, &mut |_| Ok(5));
+    applied.map_err(|e| format!("image {}: {e}", entry.listed_name()))
+}
+
+fn new_image(entry: &Entry) -> Outcome<ImageProperties> {
+    entry.check_details()?;
+    let others = image_keys().map(|key| (key, entry.property(key)));
+    let resource = Some(("resource", entry.property("resource")));
+    let others = resource.into_iter().chain(others);
+    let others = others.filter(|p| !p.1.is_empty());
+    let properties = ImageProperties {
+        words: (!entry.kind.is_empty()).then(|| entry.kind.to_owned()),
+        others: others
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect(),
+    };
+    check_image(entry, ImageLook::new("")?, &properties)?;
+    Ok(properties)
+}
+
+/// What is different in the lines of an image that stays.
+fn image_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Option<ImageChange>> {
+    new.check_details()?;
+    let others = image_keys().filter(|key| old.property(key) != new.property(key));
+    let others = others.map(|key| (key.to_owned(), new.property(key).to_owned()));
+    let resource = resource(new).filter(|new| resource(old) != Some(new));
+    let resource = resource.map(|name| ("resource".to_owned(), name.to_owned()));
+    let properties = ImageProperties {
+        words: (old.kind != new.kind).then(|| new.kind.to_owned()),
+        others: resource.into_iter().chain(others).collect(),
+    };
+    let look = source.images.iter().find(|i| i.name == old.listed_name());
+    let look = look.map_or_else(|| ImageLook::new(""), |i| Ok(i.look.clone()));
+    check_image(new, look?, &properties)?;
+    Ok((!properties.is_empty()).then(|| ImageChange {
+        name: old.name.to_owned(),
+        properties,
+    }))
+}
+
 /// What is different in the lines of a button that stays.
 fn button_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Option<ButtonChange>> {
     new.check_details()?;
@@ -1334,16 +1485,18 @@ fn replaced(
                 LinePart::Present(name) if list.iter().any(|f| f.name == name) => {
                     found.push((stay, name.clone()));
                 }
-                LinePart::Text(_) => {}
+                LinePart::Text(_) | LinePart::Rule(_) => {}
                 _ => stay += 1,
             }
         }
         found
     };
-    let (old, new) = (find(old, removed), find(new, added));
-    let same_place = old.into_iter().zip(new);
-    let same_place = same_place.filter(|(a, b)| a.0 == b.0);
-    same_place.map(|(a, b)| (a.1, b.1)).collect()
+    let (mut old, new) = (find(old, removed), find(new, added));
+    let same_place = new.into_iter().filter_map(|(place, new)| {
+        let at = old.iter().position(|o| o.0 == place)?;
+        Some((old.remove(at).1, new))
+    });
+    same_place.collect()
 }
 
 fn check_name(name: &str) -> Outcome<()> {

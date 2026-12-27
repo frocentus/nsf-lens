@@ -20,6 +20,7 @@ use crate::record::Record;
 mod buttons;
 mod compare;
 mod grid;
+mod images;
 mod pieces;
 mod plan;
 mod reshape;
@@ -29,6 +30,7 @@ mod tables;
 pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
 pub use grid::has_other_tables;
+pub use images::{ImageChange, ImageProperties};
 pub(crate) use pieces::is_code_of_piece;
 pub use pieces::{NewPiece, PieceKind};
 use plan::Plan;
@@ -60,6 +62,7 @@ pub struct FormChanges {
     pub renamed: Vec<(String, String)>,
     pub fields: Vec<FieldChange>,
     pub buttons: Vec<ButtonChange>,
+    pub images: Vec<ImageChange>,
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
     pub removed_formulas: Vec<(String, FieldFormula)>,
@@ -96,14 +99,17 @@ impl FormChanges {
         buttons.any(|c| c.0 == CodeLanguage::LotusScript)
     }
 
-    /// The fonts of new and changed buttons.
+    /// The fonts of new and changed buttons, and of the captions of images.
     fn fonts(&self) -> Vec<FontStyle> {
         let new = self.parts().into_iter().filter_map(|p| match p {
-            LinePart::Button(button) => Some(&button.properties),
+            LinePart::Button(button) => Some(&button.properties.others),
+            LinePart::Piece(piece) => Some(&piece.image.others),
             _ => None,
         });
-        let all = new.chain(self.buttons.iter().map(|b| &b.properties));
-        let fonts = all.flat_map(|p| &p.others).filter(|p| p.0 == "font");
+        let buttons = self.buttons.iter().map(|b| &b.properties.others);
+        let images = self.images.iter().map(|i| &i.properties.others);
+        let all = new.chain(buttons).chain(images).flatten();
+        let fonts = all.filter(|p| ["font", "caption font"].contains(&&p.0[..]));
         fonts.filter_map(|p| FontStyle::parse(&p.1).ok()).collect()
     }
 
@@ -144,8 +150,10 @@ pub enum LinePart {
     Text(String),
     Field(NewField),
     Button(NewButton),
-    /// A computed text or subform.
+    /// A computed text, a subform or an image.
     Piece(NewPiece),
+    /// A horizontal rule, as it is in the brackets.
+    Rule(String),
     /// It is alone in its line.
     Table(NewTable),
     /// A field, button or piece that the form has, here or at another place.
@@ -342,6 +350,9 @@ pub fn change_forms(
         change_fields(&mut plan, title, changes, locale, changed)?;
         for change in &changes.buttons {
             plan.change_button(change, &new_parts)?;
+        }
+        for change in &changes.images {
+            plan.change_image(change, &mut |f| faces.face(f))?;
         }
         for (old, new) in &changes.renamed_pieces {
             plan.rename_piece(old, new)?;
@@ -1132,7 +1143,10 @@ impl NewParts<'_> {
             LinePart::Button(new) => {
                 new.records(title, &mut |f| self.faces.face(f), locale, changed)?
             }
-            LinePart::Piece(new) => new.records(title, label, locale, changed)?,
+            LinePart::Piece(new) => {
+                new.records(title, label, &mut |f| self.faces.face(f), locale, changed)?
+            }
+            LinePart::Rule(text) => images::rule(title, text)?,
             LinePart::Present(name) => self.moved.get(name).ok_or_else(unknown)?.clone(),
             LinePart::Table(_) | LinePart::Other(_) => return Err(unknown()),
         })
