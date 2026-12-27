@@ -86,8 +86,9 @@ pub use database::{
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
 pub use design::{
-    is_table_line, AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource,
-    TextPart, TextPartKind, TextPlace, TABLE_END,
+    is_computed_name, is_table_line, AgentSettings, CodeLanguage, DesignCode, DesignField,
+    DesignKind, DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM,
+    COMPUTED_TEXT, TABLE_END,
 };
 pub use eml::Mail;
 pub use error::{Error, Result};

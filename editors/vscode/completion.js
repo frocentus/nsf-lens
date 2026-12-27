@@ -1016,7 +1016,7 @@ function nameKind(before, call, place) {
       return NAMED[name][call.argument];
     }
   }
-  return /^subform, value/.test(place) ? 'subforms' : undefined;
+  return /^computed subform .*, value/.test(place) ? 'subforms' : undefined;
 }
 
 /** The formula that a line of a design text belongs to. */
@@ -1134,6 +1134,17 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   return [];
 }
 
+/** The computed texts and subforms in the text of a form or page: where their formulas belong. */
+function piecesOf(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'text');
+  const text = section ? lines.slice(section.first, section.end).join('\n') : '';
+  return [...text.matchAll(/\[computed( subform)?: ([^\][]+)\]/g)].map(([, subform, name]) =>
+    subform
+      ? [`computed subform ${name}`, 'the name of the subform']
+      : [`computed text ${name}`, 'the text that is shown'],
+  );
+}
+
 /** Formulas that a field can get, and the list of fields. */
 function headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind }) {
   const range = { before: before.length, after: after.length };
@@ -1156,6 +1167,12 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     if (![...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `))) {
       items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
       items.push(item(`${place} (LotusScript)`, 'a script for the click'));
+    }
+  }
+  for (const [place, detail] of hasStyles ? piecesOf(lines) : []) {
+    const heading = `${place}, value (formula)`;
+    if (!names.has(heading.toLowerCase())) {
+      items.push(item(heading, detail));
     }
   }
   if (!names.has('actions') && kind !== 'shared-actions') {
@@ -1435,16 +1452,60 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
   ];
 }
 
+/** Computed texts and subforms to add. Those with a formula get a section at the end. */
+function newPieces({ lines, own, typed, isForm }) {
+  const last = lines.length - 1;
+  const taken = piecesOf(lines).map(([place]) => place);
+  const computed = (kind, place, begin, detail) => {
+    let number = 1;
+    while (taken.includes(`${place} ${begin}${number}`)) {
+      number += 1;
+    }
+    const name = `${begin}${number}`;
+    const gap = lines[last] === '' ? '\n' : '\n\n';
+    const text = `${gap}---- ${place} ${name}, value (formula) ----\n""\n`;
+    // An edit cannot be at the place where the suggestion is.
+    const also = own < last ? { line: last, character: lines[last].length, text } : undefined;
+    return { label: kind, detail, insert: `${kind}: ${name}]`, kind: 'type', later: true, also };
+  };
+  const items = [computed('computed', 'computed text', 'text', 'a text by a formula')];
+  if (isForm) {
+    const detail = 'a subform whose name is computed';
+    items.push(
+      { label: 'subform', detail: 'a subform', insert: 'subform: ', kind: 'type', later: true, again: true },
+      computed('computed subform', 'computed subform', 's', detail),
+    );
+  }
+  return items.filter((item) => item.label.startsWith(typed));
+}
+
 /** After a `[` in the text of a form or page: fields and buttons that are not in it yet. */
 function inText({ lines, line: own, before, after, sections, section, fields, names, isForm }) {
   const open = /\[([^\][]*)$/.exec(before);
-  if (!open || /^\S+: /.test(open[1])) {
+  if (!open) {
     return [];
   }
   const typed = open[1];
   const rest = /^[^\][]*\]/.exec(after);
   const range = { before: typed.length, after: rest ? rest[0].length : 0 };
   const text = lines.slice(section.first, section.end).join('\n');
+  // Tables and subforms are alone in their line, subforms also in a cell.
+  const start = before.slice(0, before.length - typed.length);
+  const isAlone = /^(\{[^}]*\})*\[$/.test(start);
+  const isAloneInCell = /^(\|\|?(\{[^}]*\})? )?(\{[^}]*\})*\[$/.test(start) && /^[^\][]*\]?$/.test(after);
+  if (/^\S+: /.test(typed)) {
+    if (!isForm || !isAloneInCell || !typed.startsWith('subform: ')) {
+      return [];
+    }
+    const place = { before: typed.length - 'subform: '.length, after: range.after };
+    return unique((names.subforms || []).map(({ name, kind }) => ({
+      label: name,
+      detail: kind || 'subform',
+      insert: `${name}]`,
+      kind: 'name',
+      ...place,
+    })));
+  }
   const whole = typed + (rest ? rest[0].slice(0, -1) : '');
   const present = [...text.matchAll(/\[([^\][]*)\]/g)].map((m) => m[1]);
   const isPresent = (name) => !same(name, whole) && present.some((p) => same(p, name));
@@ -1501,8 +1562,7 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
     const detail = 'a new field: text, editable';
     items.push({ label: typed, detail, kind: 'field', also: line(typed, 'text, editable') });
   }
-  // A table is alone in its line.
-  const isAlone = /^(\{[^}]*\})*\[$/.test(before.slice(0, before.length - typed.length));
+  items.push(...newPieces({ lines, own, typed, isForm: isForm && isAloneInCell }));
   if (isAlone && 'table'.startsWith(typed) && /^\]?$/.test(after)) {
     const known = tableNames(lines.slice(section.first, section.end));
     let number = 1;

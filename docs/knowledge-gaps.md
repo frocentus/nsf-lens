@@ -142,17 +142,18 @@ These functions are missing. What the existing ones refuse is listed under
   and who may create or read documents. How Notes and Designer show the changed properties was not checked in their windows yet.
 - Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in sections and hotspots, subforms and shared fields; rename fields with LotusScript; add buttons with
-  JavaScript. How Notes and Designer show changed and new buttons was not checked in their windows yet.
+- In forms, add lines in sections and hotspots, embedded views, outlines and shared fields; rename fields with LotusScript; add buttons with
+  JavaScript. How Notes and Designer show changed and new
+  buttons, computed texts and subforms was not checked in their windows yet.
 - In fields of forms: what a field of the type rich text lite can contain, the types `rich text lite` and `formula` for new fields, and the properties
   of shared fields in their own file. How Notes and Designer show the changed properties was not checked in their windows yet.
-- In tables of forms: remove cells with computed text, pictures or hotspots, as the text does not show them; change the image of a frame, and let a
+- In tables of forms: remove cells with pictures or hotspots, as the text does not show them; change the image of a frame, and let a
   text go on in the next cell. In 3 of 1,500 tables of the mail
   template, Notes exports another width of a column than the one stored in the first row; the reason is not known. How Notes and Designer show the changed tables
   was not checked in their windows yet.
 - In the styles of forms: add a formula that hides paragraphs; show text effects and highlighted text. In
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
-- Whether Designer keeps the names of styles (the item `$NsfLensStyles`) when it saves a form.
+- Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile LotusScript without Notes; create new XPages, custom controls and Java files.
 - In columns of views: that a click opens another view, own images for twisties and icons, the format of names, the profile document with the colors of
   users, and colors of texts outside of the 240 of Notes. New shared columns cannot be added to a view. Whether Designer keeps the names of the fonts was not

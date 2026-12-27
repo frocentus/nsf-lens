@@ -148,7 +148,9 @@ paragraph middle: centered, space after 2
 | a line | a paragraph, or a line break in one |
 | `[Subject]` | the field `Subject` |
 | `[Send]` | the button `Send`, if the section [`buttons`](#the-section-buttons) has this name, and a field if it is in the section `fields` |
-| `[subform: Address]` | an embedded subform; one from a formula has only the section `subform, value (formula)` |
+| `[subform: Address]` | a subform, alone in its line or cell |
+| `[computed subform: s1]` | a subform whose name comes from the formula in the section `computed subform s1, value (formula)`. The names `s1`, `s2` are their numbers in the text |
+| `[computed: total]` | a computed text with the formula in the section `computed text total, value (formula)`. The name is its ID for HTML; without one it is `c1`, `c2` and so on, its number in the text |
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline |
 | `[pop-up: Help]` | the text that a pop-up shows |
 | `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
@@ -331,7 +333,8 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | `globals` | the LotusScript for the whole form |
 | `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
 | `button <name>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
-| `computed text`, `subform`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
+| `computed text <name>`, `computed subform <name>`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
+| `computed text` | `value` of a pop-up whose text is computed |
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
 | `background` | the name of a picture |
@@ -508,7 +511,7 @@ names what Notes knows about an element and the text does not show.
 
 - title, alias, comment; the lines of framesets and outlines; the fields of shared fields apart from their formulas
 - simple actions, and the formulas inside of them
-- subforms and embedded elements in the text: they cannot be moved, renamed or removed
+- embedded views and outlines: they can be moved and removed, but not added
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
 - the help documents and the database script
 

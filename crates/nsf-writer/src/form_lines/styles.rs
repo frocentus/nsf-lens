@@ -5,21 +5,24 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use nsf_core::{
-    cell_mark, color_by_number, color_number, font_faces, is_table_line, read_marks, stored_styles,
-    CellStyle, DesignKind, FontStyle, ParagraphStyle, StyleKind, StyleLook, TextPartKind,
-    TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
+    cell_mark, color_by_number, color_number, encode_lmbcs, font_faces, is_table_line, read_marks,
+    stored_styles, CellStyle, DesignKind, FontStyle, ParagraphStyle, StyleKind, StyleLook,
+    TextPartKind, TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
 };
 
 use super::buttons::BUTTON;
 use super::plan::{Plan, CELLS};
 use super::tables::{begun, TABLE_ENDS};
 use super::*;
+use crate::edit::Encoded;
 
 const HEADING: &str = "---- styles ----";
 const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
 const BUTTONS_HEADING: &str = "---- buttons ----";
 pub(super) const FONTS: &str = "$Fonts";
+/// The names of styles that one field gets. Notes allows 32 KB.
+const MAX_NAME_LIST: usize = 30_000;
 const FONT_TABLE: u16 = 0xFF8B;
 /// The size of a typeface in the list of the element, and that of its name.
 const FACE: usize = 34;
@@ -210,7 +213,8 @@ fn with_names<'c>(
         let first = source.parts.partition_point(|p| p.line < number);
         let parts = source.parts[first..].iter();
         let parts = parts.take_while(|p| p.line == number);
-        let buttons = parts.filter(|p| p.kind == TextPartKind::Button);
+        let named = [TextPartKind::Button, TextPartKind::Piece];
+        let buttons = parts.filter(|p| named.contains(&p.kind));
         let buttons: Vec<_> = buttons.map(|p| p.start..p.start + p.len).collect();
         let named = with_own_names(own, &buttons, line);
         let named = named.filter(|_| !buttons.is_empty());
@@ -358,7 +362,10 @@ pub(crate) fn take_styles(
             }
         }
     }
-    let is_same = out.fits(source);
+    // Without any text left, the styles that it had are gone too.
+    let is_known = |s: &TextStyle| source.styles.iter().any(|o| o.to_string() == s.to_string());
+    let is_gone = out.lines.is_empty() && out.styles.iter().all(is_known);
+    let is_same = is_gone || out.fits(source);
     Ok((plain.join("\n"), (!is_same).then_some(out)))
 }
 
@@ -787,7 +794,7 @@ fn store_names(
     record.count_version(changed);
     record.take_items(&["$Signature", STYLE_NAMES]);
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let mut new = encode_value(STYLE_NAMES, FieldValue::TextList(&lines))?;
+    let mut new = name_lists(&lines)?;
     // It can be long, and no view shows it.
     new.summary = Some(false);
     let number = image.all_name_numbers(&[(STYLE_NAMES, new.kind)])?;
@@ -795,6 +802,28 @@ fn store_names(
     store_in(&mut image, &note, record)?;
     design_changed(&mut image, changed)?;
     image.finish()
+}
+
+/// The names of styles as a list, or as several ones if they are too long for one.
+fn name_lists(lines: &[&str]) -> Result<Encoded> {
+    let mut lists: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut size = 0;
+    for line in lines {
+        // Each line has its length in the list.
+        let len = encode_lmbcs(line).len() + 2;
+        if size + len > MAX_NAME_LIST {
+            lists.push(Vec::new());
+            size = 0;
+        }
+        size += len;
+        lists.last_mut().expect("there is one").push(line);
+    }
+    let encoded = |list: &Vec<&str>| encode_value(STYLE_NAMES, FieldValue::TextList(list));
+    let mut out = encoded(&lists[0])?;
+    for list in &lists[1..] {
+        out.values.extend(encoded(list)?.values);
+    }
+    Ok(out)
 }
 
 /// Where the font is in the contents of a text or field.
@@ -1261,6 +1290,27 @@ mod tests {
         let new = write(&raw, id, &with(plain, &[("Title", "New")])).unwrap();
         let new = text_of(&new.unwrap(), id);
         assert_eq!(new, with(&expected, &[("Title", "New")]));
+    }
+
+    #[test]
+    fn long_lists_of_names() {
+        let lines: Vec<String> = (0..1500)
+            .map(|i| format!("paragraph p{i}: left {i}cm, right 2cm, hidden in web browsers = {i}"))
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert_eq!(name_lists(&lines[..100]).unwrap().values.len(), 1);
+        assert_eq!(name_lists(&lines).unwrap().values.len(), 4);
+        assert_eq!(name_lists(&[]).unwrap().values.len(), 1);
+        // The reader gets all of them.
+        let (raw, id) = form();
+        let mut own: Vec<String> = vec!["font big: Arial 16, bold, dark blue".into()];
+        own.extend(
+            (0..1500).map(|i| format!("font x{i}: Arial {}, italic, #0{:05x}", 9 + i % 20, i)),
+        );
+        let db = Database::open(&raw).unwrap();
+        own.rotate_left(1);
+        let new = store_names(&db, id, "Form", &own, TIME).unwrap();
+        assert!(text_of(&new, id).contains("{big}Title"));
     }
 
     #[test]

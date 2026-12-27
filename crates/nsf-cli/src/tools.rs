@@ -108,6 +108,10 @@ const WRITING_TOOLS: [Tool; 5] = [
                       The section buttons has the look of the buttons, such as `Send: 3cm \
                       wide, rounded`; `[Send]` in the section text is its place, and `---- \
                       button Send, click (formula) ----` its code. \
+                      `[computed: total]` is a computed text with its formula in the section \
+                      `---- computed text total, value (formula) ----`; `[subform: Address]` \
+                      is a subform and has to be alone in its line, as `[computed subform: \
+                      s1]` with `---- computed subform s1, value (formula) ----`. \
                       The section styles names the fonts and paragraph styles, and marks \
                       such as {title} in the section text use them. \
                       A table is between `[table t1]` and `[end of table]`; `||` begins a row and \

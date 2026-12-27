@@ -664,8 +664,7 @@ Days: number, computed
 
 These changes are refused:
 
-- New lines in a section or a hotspot (`the place is in a section …`), and new subforms and other elements. Those in the text cannot be moved,
-  renamed or removed.
+- New lines in a section or a hotspot (`the place is in a section …`), and new embedded views, outlines and other elements.
 - Removing the whole text of a link or hotspot, or putting a field or button into one.
 - Changing a [shared field](design-text.md#the-section-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
 - Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
@@ -673,6 +672,42 @@ These changes are refused:
 
 An empty line is not written. Whether a subform has a field with the same name is only checked with the list of fields that Designer
 stores in the form.
+
+#### Computed texts and subforms
+
+Both have a place in the text of forms, computed texts also in the text of pages:
+
+```text
+---- text ----
+{title}[computed: greeting]
+Name: [Name]
+[subform: Address]
+[computed subform: s1]
+
+---- computed text greeting, value (formula) ----
+"Hello " + Name
+
+---- computed subform s1, value (formula) ----
+@If(Kind = "Company"; "Company"; "Person")
+```
+
+| To | Do this |
+|---|---|
+| add a computed text | `[computed: name]` in a line, and its section with the formula |
+| add a subform | `[subform: Name]` in a line or cell of its own |
+| add a subform by a formula | `[computed subform: s1]` in a line or cell of its own, and its section |
+| move one | move its brackets; its formula, font and HTML attributes go with it |
+| remove one | remove its brackets; its section can stay, it is gone after saving |
+| change its font | the name of a style in front of it, as for other texts |
+| rename a computed text | another name in the text and in the heading of its section |
+| use another subform | another name in the brackets |
+
+- **The name of a computed text is its ID for HTML.** Names such as `c1` are not stored: they are the number of a text without an ID, so
+  they change if one is added in front of it. The same is true for the names of computed subforms.
+- **Whether a subform with this name exists is not checked.** Its name or its alias has to be the one that the form uses.
+- `[view: …]` and `[outline: …]` can be moved and removed.
+
+These changes are refused: a subform next to other text in its line, a name that is there twice, and subforms in pages.
 
 #### Properties of fields
 
@@ -812,8 +847,7 @@ For example, this adds a row with the sum and a table below:
 
 These changes are refused:
 
-- Removing or merging cells with something that the text does not show, such as computed text, a picture or a hotspot. The message names the
-  cell. Subforms and other elements in brackets cannot be removed with a cell either.
+- Removing or merging cells with something that the text does not show, such as a picture or a hotspot. The message names the cell.
 - Rows with different numbers of cells, and merged cells that are no rectangle.
 - A text, a field or a look for a cell that is merged with another one (`|>`, `|v`): the last one has the contents.
 - Two looks of cells that are the same, as Notes cannot tell them apart.

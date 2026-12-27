@@ -76,6 +76,12 @@ const AGENT_JAVA: u16 = 0xFF93;
 
 const HOTSPOT_FORMULA: u32 = 0x10;
 const HOTSPOT_SCRIPT: u32 = 0x100;
+/// The kind of a hotspot that is a subform.
+const SUBFORM: u16 = 14;
+/// How the text begins those of a computed text and a computed subform, and their codes.
+pub const COMPUTED: &str = "computed";
+pub const COMPUTED_TEXT: &str = "computed text";
+pub const COMPUTED_SUBFORM: &str = "computed subform";
 /// The formula calculates the text.
 const HOTSPOT_COMPUTED: u32 = 0x4_0000;
 
@@ -185,7 +191,10 @@ pub enum TextPartKind {
     Text,
     Field,
     Button,
-    /// The name of a subform, the mark of a cell and so on.
+    /// A computed text, a subform or another embedded element with its kind and name, such as
+    /// `[computed: c1]`.
+    Piece,
+    /// The mark of a cell, the text of a pop-up and so on.
     Other,
 }
 
@@ -386,7 +395,7 @@ impl Database {
         let has_styles = [DesignKind::Form, DesignKind::Subform, DesignKind::Page].contains(&kind);
         let looks = match has_styles {
             true if !text.trim().is_empty() => {
-                let looks = reader.name_styles(&pieces, &text, &items.texts(STYLE_NAMES));
+                let looks = reader.name_styles(&pieces, &text, &items.style_names());
                 reader.out.styles = looks.0;
                 looks.1
             }
@@ -550,6 +559,15 @@ impl<'a> Items<'a> {
 
     fn text(&self, name: &str) -> String {
         self.texts(name).join("|")
+    }
+
+    /// The names of styles. A long list is in several items.
+    fn style_names(&self) -> Vec<String> {
+        let lists = self.named(STYLE_NAMES);
+        let lists = lists.filter(|i| i.1 == FieldKind::TextList);
+        lists
+            .flat_map(|i| i.2.as_text_list().unwrap_or_default())
+            .collect()
     }
 
     /// The properties of a form, subform or page.
@@ -995,6 +1013,23 @@ struct Hotspot {
     text: usize,
     kind: u16,
     label: Option<String>,
+    computed: Option<Computed>,
+}
+
+/// What a computed text has inside: an empty text with its font, and attributes for HTML.
+struct Computed {
+    /// The place of the record in memory.
+    record: usize,
+    font: Option<FontStyle>,
+    style: u16,
+    id: String,
+}
+
+/// Whether a computed text can have this name. Those of a `c` with a number are for texts
+/// without a name of their own.
+pub fn is_computed_name(name: &str) -> bool {
+    let number = name.strip_prefix('c').unwrap_or_default();
+    is_style_name(name) && (number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether a line of a form begins or ends a table.
@@ -1043,6 +1078,12 @@ struct Contents<'a, 'd> {
     cell_start: Option<usize>,
     /// Whether the contents of the cell are over.
     is_cell_complete: bool,
+    /// How many computed texts and subforms there were, and the names of the texts.
+    computed: Vec<String>,
+    subforms: usize,
+    /// The last record ended this computed text, or began an embedded element.
+    ended: Option<Computed>,
+    is_embedded: bool,
 }
 
 /// A table that has not ended.
@@ -1098,6 +1139,10 @@ impl<'a, 'd> Contents<'a, 'd> {
             cells: Vec::new(),
             cell_start: None,
             is_cell_complete: false,
+            computed: Vec::new(),
+            subforms: 0,
+            ended: None,
+            is_embedded: false,
         }
     }
 
@@ -1147,6 +1192,7 @@ impl<'a, 'd> Contents<'a, 'd> {
         while !self.hotspots.is_empty() {
             self.end_hotspot();
         }
+        self.ended = None;
     }
 
     /// Before a record in a cell, which can be the place for new paragraphs.
@@ -1177,15 +1223,27 @@ impl<'a, 'd> Contents<'a, 'd> {
             TEXT => TextPartKind::Text,
             FIELD => TextPartKind::Field,
             BUTTON if self.has_button => TextPartKind::Button,
+            _ if self.is_embedded => TextPartKind::Piece,
             _ => TextPartKind::Other,
         };
+        self.is_embedded = false;
+        if let Some(computed) = self.ended.take() {
+            self.parts.push(Piece {
+                kind: TextPartKind::Piece,
+                range: start..self.text.len(),
+                record: computed.record,
+                font: computed.font,
+                style: Some(computed.style),
+            });
+            return;
+        }
         if !self.text[start..].trim_matches('\n').is_empty() {
             let place = record.bytes.as_ptr() as usize;
             let body = record.body;
             let font = match kind {
                 TextPartKind::Text => body.get(..4),
                 TextPartKind::Field => body.get(14..18),
-                TextPartKind::Button | TextPartKind::Other => None,
+                _ => None,
             };
             let font: Option<[u8; 4]> = font.and_then(|f| f.try_into().ok());
             // The paragraph in front of these is not theirs.
@@ -1388,6 +1446,7 @@ impl<'a, 'd> Contents<'a, 'd> {
         if [BEGIN, END, PARAGRAPH].contains(&record.signature) {
             self.has_button = false;
         }
+        self.computed_part(record);
         match record.signature {
             TEXT if body.len() >= 4 => {
                 let text = decode_lmbcs(&body[4..]);
@@ -1423,12 +1482,12 @@ impl<'a, 'd> Contents<'a, 'd> {
                     text: self.text.len(),
                     kind: 0,
                     label: None,
+                    computed: None,
                 });
-                if u16_at(body, 0) == 14 && body.len() > 8 {
-                    self.place = "subform".to_owned();
+                if u16_at(body, 0) == SUBFORM && body.len() > 8 {
                     match u32_at(body, 2) & HOTSPOT_FORMULA {
-                        0 => self.embedded(14, &body[8..]),
-                        _ => self.formula("value", &body[8..]),
+                        0 => self.embedded(SUBFORM, &body[8..]),
+                        _ => self.computed_subform(&body[8..]),
                     }
                 }
             }
@@ -1629,6 +1688,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             text: self.text.len(),
             kind,
             label: None,
+            computed: None,
         });
         let len = usize::from(u16_at(body, 6));
         let data = &body[8..body.len().min(8 + len)];
@@ -1639,6 +1699,8 @@ impl<'a, 'd> Contents<'a, 'd> {
             let place = self.place.clone();
             self.out
                 .stored(&place, "", CodeLanguage::LotusScript, text, data);
+        } else if is_formula && !data.is_empty() && kind == SUBFORM {
+            self.computed_subform(data);
         } else if is_formula && !data.is_empty() {
             let event = match kind {
                 2 | 3 => "click",
@@ -1654,7 +1716,7 @@ impl<'a, 'd> Contents<'a, 'd> {
     fn embedded(&mut self, kind: u16, data: &[u8]) {
         let what = match kind {
             1 | 22 => "pop-up",
-            14 => "subform",
+            SUBFORM => "subform",
             19 => "view",
             27 => "outline",
             _ => return,
@@ -1662,15 +1724,79 @@ impl<'a, 'd> Contents<'a, 'd> {
         let name = until_nul(data).replace("\r\n", "\n");
         if !name.is_empty() {
             self.text += &format!("[{what}: {name}]");
+            self.is_embedded = what != "pop-up" && !name.contains(['[', ']', '\n']);
         }
+    }
+
+    /// A subform whose name is computed. It has no name of its own.
+    fn computed_subform(&mut self, formula: &[u8]) {
+        self.subforms += 1;
+        let name = format!("s{}", self.subforms);
+        self.text += &format!("[{COMPUTED_SUBFORM}: {name}]");
+        self.is_embedded = true;
+        self.place = format!("{COMPUTED_SUBFORM} {name}");
+        self.formula("value", formula);
+    }
+
+    /// Collect the records inside of a computed text.
+    fn computed_part(&mut self, record: &CdRecord<'d>) {
+        let is_computed = self.place == COMPUTED_TEXT;
+        let Some(hotspot) = self.hotspots.last_mut().filter(|_| is_computed) else {
+            return;
+        };
+        let body = record.body;
+        match (record.signature, &mut hotspot.computed) {
+            (TEXT, None) => {
+                let font = body.get(..4).and_then(|f| <[u8; 4]>::try_from(f).ok());
+                hotspot.computed = Some(Computed {
+                    record: record.bytes.as_ptr() as usize,
+                    font: font.map(|f| FontStyle::read(f, &self.faces)),
+                    style: self.style,
+                    id: String::new(),
+                });
+            }
+            (COLOR, Some(computed)) => {
+                if let Some(font) = &mut computed.font {
+                    font.read_color(body);
+                }
+            }
+            (HTML, Some(computed)) => {
+                let id = html_lines(body).into_iter().find(|l| l.0 == "HTML id");
+                computed.id = id.map(|l| l.1).unwrap_or_default();
+            }
+            _ => {}
+        }
+    }
+
+    /// Now all of a computed text is known. Without an ID for HTML, its name is a number.
+    fn end_computed(&mut self, hotspot: &Hotspot, computed: Computed) {
+        let is_shown = self.text.len() > hotspot.text;
+        let place = COMPUTED_TEXT;
+        let codes = &mut self.out.codes[hotspot.code..];
+        let Some(code) = codes.iter_mut().find(|c| c.place == place && !is_shown) else {
+            return;
+        };
+        let id = &computed.id;
+        let has_name = is_computed_name(id) && !self.computed.contains(id);
+        let name = match has_name {
+            true => id.clone(),
+            false => format!("c{}", self.computed.len() + 1),
+        };
+        code.place = format!("{place} {name}");
+        self.text += &format!("[{COMPUTED}: {name}]");
+        self.computed.push(name);
+        self.ended = Some(computed);
     }
 
     /// Now the label is known.
     fn end_hotspot(&mut self) {
         self.has_button = false;
-        let Some(hotspot) = self.hotspots.pop() else {
+        let Some(mut hotspot) = self.hotspots.pop() else {
             return;
         };
+        if let Some(computed) = hotspot.computed.take() {
+            self.end_computed(&hotspot, computed);
+        }
         if matches!(hotspot.kind, 2 | 3) {
             let text = self.text.get(hotspot.text..).unwrap_or_default();
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1831,11 +1957,11 @@ fn text_list(data: &[u8]) -> Option<Vec<String>> {
 
 fn hotspot_name(kind: u16, flags: u32) -> &'static str {
     match kind {
-        1 | 22 if flags & HOTSPOT_COMPUTED != 0 => "computed text",
+        1 | 22 if flags & HOTSPOT_COMPUTED != 0 => COMPUTED_TEXT,
         1 | 22 => "pop-up",
         2 => "hotspot",
         3 => "button",
-        14 => "subform",
+        SUBFORM => "subform",
         19 => "embedded view",
         _ => "embedded element",
     }
@@ -2019,6 +2145,53 @@ mod tests {
             ("button Send", "onClick", "go(1);"),
         ];
         assert_eq!(codes(&out), expected);
+    }
+
+    #[test]
+    fn computed_texts_and_subforms() {
+        let hotspot = |signature: u16, kind: usize, flags: usize, data: &[u8]| {
+            let mut body = with_words(8, &[(0, kind), (2, flags & 0xFFFF), (4, flags >> 16)]);
+            body[6..8].copy_from_slice(&(data.len() as u16).to_le_bytes());
+            body.extend(data);
+            word(signature, &body)
+        };
+        let begin = hotspot(0xFFA9, 1, 0x4_0018, FORMULA);
+        let font = |text: &[u8]| word(TEXT, &[&[2, 1, 0, 9], text].concat());
+        let html = |id: &[u8]| {
+            let mut body = with_words(22, &[(0, id.len())]);
+            body.extend(id);
+            word(HTML, &body)
+        };
+        let end = vec![0xAA, 2];
+        let out = read(&[
+            font(b"A "),
+            [&begin[..], &font(b""), &end].concat(),
+            [&begin[..], &font(b""), &html(b"total"), &end].concat(),
+            // The same ID again, and one like the names of others.
+            [&begin[..], &font(b""), &html(b"total"), &end].concat(),
+            [&begin[..], &font(b""), &html(b"c1"), &end].concat(),
+            // This is a pop-up.
+            [&begin[..], &font(b" shown "), &end].concat(),
+            hotspot(0xFFAD, 14, 8, b"Address\0"),
+            hotspot(0xFFAD, 14, 0x18, FORMULA),
+            vec![0xAE, 2],
+            hotspot(0xFF7E, 14, 0x18, FORMULA),
+        ]);
+        let text = "A [computed: c1][computed: total][computed: c3][computed: c4] shown \
+                    [subform: Address][computed subform: s1][computed subform: s2]";
+        assert_eq!(out.text, text);
+        let places: Vec<&str> = out.codes.iter().map(|c| &c.place[..]).collect();
+        let expected = [
+            "computed text c1",
+            "computed text total",
+            "computed text c3",
+            "computed text c4",
+            "computed text",
+            "computed subform s1",
+            "computed subform s2",
+        ];
+        assert_eq!(places, expected);
+        assert!(out.codes.iter().all(|c| c.event == "value"));
     }
 
     #[test]

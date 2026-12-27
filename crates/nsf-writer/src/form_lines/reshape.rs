@@ -341,7 +341,7 @@ impl Plan<'_, '_> {
             if !self.is_removed(i) && !is_known(i) {
                 return self.fail(format!(
                     "{place} cannot be removed or merged with the next one: it has something \
-                     that the text does not show, such as computed text, a picture or a hotspot"
+                     that the text does not show, such as a picture or a hotspot"
                 ));
             }
         }
@@ -820,6 +820,37 @@ mod tests {
             );
         }
         changed(&raw, id, &[("|| a\n", "|| 1\n| 2\n|| a\n")]);
+    }
+
+    #[test]
+    fn computed_texts_go_with_their_cells() {
+        let (raw, id) = form();
+        let text = text_of(&raw, id);
+        let code = "\n---- computed text x, value (formula) ----\n1\n";
+        let new = with(&text, &[("|| a\n", "|| a [computed: x]\n[subform: S]\n")]) + code;
+        let raw = write(&raw, id, &new).unwrap().unwrap();
+        let text = text_of(&raw, id);
+        assert!(
+            text.contains("|| a [computed: x]\n[subform: S]\n"),
+            "{text}"
+        );
+        let start = text.find("|| a").unwrap();
+        let end = start + text[start..].find("|| c").unwrap();
+        // The code goes with the row, also if its section is still there.
+        let gone = [&text[..start], &text[end..]].concat();
+        for new in [gone.clone(), with(&gone, &[(code, "")])] {
+            let own = text_of(&write(&raw, id, &new).unwrap().unwrap(), id);
+            assert!(
+                !own.contains("computed") && !own.contains("[subform"),
+                "{own}"
+            );
+            assert!(own.contains("|| c\n"), "{own}");
+        }
+        // They can also move to another cell.
+        let moved = with(&gone, &[("|| c\n", "|| c [computed: x]\n[subform: S]\n")]);
+        let own = text_of(&write(&raw, id, &moved).unwrap().unwrap(), id);
+        assert!(own.contains("|| c [computed: x]\n[subform: S]\n"), "{own}");
+        assert!(own.contains(code), "{own}");
     }
 
     /// Without a line in the section `tables`, a table with another name is a new one.

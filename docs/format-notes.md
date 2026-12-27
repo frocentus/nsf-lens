@@ -570,7 +570,7 @@ has a formula with HTML attributes at 20.
 |---|---|
 | `BB FF` | hides paragraphs: `u16` number of the style, formula at 10 |
 | `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
-| `7E FF` | computed subform: the same |
+| `7E FF` | computed subform of older versions: the same |
 | `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple action, 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
 | `5E FF` | more about an action: `u16` 1 = checkbox, 2 = separator at 4, `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
 | `F6 FF`, `71 FF`, `78 FF` | resource: `u16` 1 = formula, `u16` kind at 4, `u16` length at 8; formula at 22 for an address, else at 30 |
@@ -1299,6 +1299,11 @@ time, and the second one the length in minutes.
   `0x00040000` it is a formula.
 - Computed text: `A9 FF` with type 1, the flag `0x00040000` and the compiled formula, an empty text whose font and color
   apply to the result, `AA 02`. Elements of a list are separated by a comma and a space.
+  In forms, `DD` with `00 00 AD FF` is in front of it and `DE` with `00 00 AE 00` behind it. `7A FF` behind the empty text has the attributes
+  for HTML as for buttons.
+- Subform: an empty text, `DD` with `00 00 AD FF`, `71 FF` with the name (`u16` 3 at 4, `u16` `0x18` at 6, `u16` length at 8, name at 30), `AD FF`
+  with type 14, the flags 8 and the name with a zero byte, `AE 02`, `DE` with `00 00 AE 00` and an empty text, all in a paragraph of
+  its own. If a formula selects it, `71 FF` is missing and `AD FF` has the flags `0x18` and the formula. Older forms have `7E FF` and `7F 02`.
 - Button: `DD` with `00 00 AD FF`, `A9 FF` or `AD FF` with type 3 and the formula or LotusScript, `AB FF` with the button, records with its look,
   `AA 02` or `AE 02`, and `DE` with `00 00 AE 00`. Contents of `AB FF`:
 
@@ -1314,7 +1319,7 @@ time, and the second one the length in minutes.
   Behind it are, if they are needed, `D2` with the exact color of the font, `72` with the background (`01 00`, red, green, blue, 0; `09` = color
   of the system, `05 00 FF FF FF 00` = none), `62` (at 8: 1 OK, 2 cancel, 4 help; at 9: bit 0 = default button) and `7A FF` with the HTML
   attributes: six `u16` lengths for ID, class, style, title, other attributes and name, the texts from 22.
-  `B1 FF` has the compiled LotusScript. Scripts of events in JavaScript follow in their own records.
+  In some old forms, buttons have no `AA 02`, `AE 02` and `DE`. `B1 FF` has the compiled LotusScript. Scripts of events in JavaScript follow in their own records.
 - Anchor: `CB FF`, `u16` length, `u32` 0, name. A link to it has the address `#name`.
 - Line: `C9 FF`, `u32` flags (1 = has a color, 2 = gradient, 4 = width in percent, 8 = no shadow), `u16` width and height in
   twips. The exact color follows in `D2 08`.

@@ -20,6 +20,7 @@ use crate::record::Record;
 mod buttons;
 mod compare;
 mod grid;
+mod pieces;
 mod plan;
 mod reshape;
 mod styles;
@@ -28,6 +29,8 @@ mod tables;
 pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
 pub use grid::has_other_tables;
+pub(crate) use pieces::is_code_of_piece;
+pub use pieces::{NewPiece, PieceKind};
 use plan::Plan;
 pub(crate) use reshape::change_with_tables;
 use reshape::{flat, flat_mut, TablePlace};
@@ -49,6 +52,10 @@ pub struct FormChanges {
     pub removed_lines: Vec<usize>,
     pub removed_fields: Vec<String>,
     pub removed_buttons: Vec<String>,
+    /// Computed texts, subforms and so on, such as `computed: c1`.
+    pub removed_pieces: Vec<String>,
+    /// Computed texts with another name.
+    pub renamed_pieces: Vec<(String, String)>,
     /// The old and the new name. All others in here are the old ones.
     pub renamed: Vec<(String, String)>,
     pub fields: Vec<FieldChange>,
@@ -137,9 +144,11 @@ pub enum LinePart {
     Text(String),
     Field(NewField),
     Button(NewButton),
+    /// A computed text or subform.
+    Piece(NewPiece),
     /// It is alone in its line.
     Table(NewTable),
-    /// A field or button that the form has, here or at another place.
+    /// A field, button or piece that the form has, here or at another place.
     Present(String),
     /// Something else that the line has, such as a subform or a link, with its
     /// number among them.
@@ -329,10 +338,13 @@ pub fn change_forms(
             moved: BTreeMap::new(),
         };
         let mut plan = Plan::new(title, &body);
-        plan.find_buttons(&source);
+        plan.find_pieces(&source);
         change_fields(&mut plan, title, changes, locale, changed)?;
         for change in &changes.buttons {
             plan.change_button(change, &new_parts)?;
+        }
+        for (old, new) in &changes.renamed_pieces {
+            plan.rename_piece(old, new)?;
         }
         body.change_lines(&mut plan, &source, changes, new_parts)?;
         let new_bodies = plan.finish(&bodies);
@@ -626,6 +638,8 @@ struct Body<'a> {
     parts: Vec<Part<'a>>,
 }
 
+const NO_PLACE: &str = "everything is in a table, a section or a hotspot";
+
 /// A record with a length of 8 bits.
 fn short(signature: u16, body: &[u8]) -> Vec<u8> {
     [&[signature as u8, body.len() as u8 + 2], body].concat()
@@ -689,6 +703,7 @@ impl<'a> Body<'a> {
             .removed_fields
             .iter()
             .chain(&changes.removed_buttons)
+            .chain(&changes.removed_pieces)
         {
             plan.take(name)?;
         }
@@ -772,6 +787,7 @@ impl<'a> Body<'a> {
                         (LinePart::Table(table), Some(place)) => {
                             table.records(title, place, &mut records)?
                         }
+                        (LinePart::Table(_), None) => return Err(fail(NO_PLACE)),
                         (part, _) => records(part)?,
                     });
                 }
@@ -794,8 +810,7 @@ impl<'a> Body<'a> {
                 None => {
                     // The first paragraph has the definitions of the styles in front of its own.
                     let number = behind.iter().position(|p| is_style(&p));
-                    let number = number
-                        .ok_or_else(|| fail("everything is in a table, a section or a hotspot"))?;
+                    let number = number.ok_or_else(|| fail(NO_PLACE))?;
                     let style = behind[number].bytes;
                     for content in &contents {
                         plan.insert(
@@ -1117,6 +1132,7 @@ impl NewParts<'_> {
             LinePart::Button(new) => {
                 new.records(title, &mut |f| self.faces.face(f), locale, changed)?
             }
+            LinePart::Piece(new) => new.records(title, label, locale, changed)?,
             LinePart::Present(name) => self.moved.get(name).ok_or_else(unknown)?.clone(),
             LinePart::Table(_) | LinePart::Other(_) => return Err(unknown()),
         })
@@ -1733,11 +1749,11 @@ pub(crate) mod tests {
             ),
             (
                 one("[subform: S]\n", ""),
-                "'[subform: S]' cannot be removed",
+                "[subform: S] is stored in an unknown way",
             ),
             (
                 one("[subform: S]", "[subform: T]"),
-                "'[subform: S]' cannot be removed",
+                "[subform: S] is stored in an unknown way",
             ),
             (one("Cell [A]", "Cell"), "the field A has no place"),
             (

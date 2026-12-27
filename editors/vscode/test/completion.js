@@ -80,7 +80,7 @@ const tests = {
   'the text of a form'() {
     assert.deepStrictEqual(labels(FORM), []);
     const text = place('Total: [Total]', 'Total: [Total] [▮');
-    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Status', 'Customer']);
+    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Status', 'Customer', 'computed']);
     assert.ok(choose('Old', text).includes('[Total] [Old]\n'));
     // A field that is new in this form also gets its line.
     const added = choose('Customer', text);
@@ -90,14 +90,14 @@ const tests = {
     const typed = choose('New', place('Total: [Total]', 'Total: [Total] [New▮]'));
     assert.ok(typed.includes('[Total] [New]\n') && typed.includes('\nNew: text, editable\n\n'));
     assert.ok(labels(place('[Total]', '[To▮tal]')).includes('Total'));
-    assert.deepStrictEqual(labels(place('Total: [Total]', '[subform: ▮')), []);
+    assert.deepStrictEqual(labels(place('Total: [Total]', '[subform: ▮')), ['Address']);
     // Without a list of fields.
     const first = choose('New', 'title: A\n\n---- text ----\nA: [New▮\n\n---- x ----\n');
     assert.strictEqual(
       first,
       'title: A\n\n---- text ----\nA: [New]\n\n---- fields ----\nNew: text, editable\n\n---- x ----\n',
     );
-    assert.deepStrictEqual(labels(text, 'pages'), []);
+    assert.deepStrictEqual(labels(text, 'pages'), ['computed']);
   },
   styles() {
     const styles = 'font default: Arial 10\nfont title: Arial 16, bold\nparagraph middle: centered';
@@ -358,6 +358,28 @@ const tests = {
     const done = '\n---- button Save, click (formula) ----\n1\n\n-▮';
     assert.ok(!labels(form('[Save]', save, done)).some((l) => l.startsWith('button Save')));
   },
+  pieces() {
+    const form = (text, rest = '') => `title: F\n\n---- text ----\n${text}\n\n---- fields ----\nA: text, editable\n${rest}`;
+    const code = '\n---- computed text text1, value (formula) ----\n""\n';
+    assert.strictEqual(choose('computed', form('Sum: [comp▮')), form('Sum: [computed: text1]', code));
+    const second = choose('computed', form('[computed: text1] [▮]', code));
+    assert.ok(second.includes('[computed: text1] [computed: text2]\n') && second.includes('text text2, value'));
+    assert.ok(choose('computed subform', form('||{c1} {red}[▮')).includes('\n---- computed subform s1, value (formula) ----'));
+    // A subform is alone in its line or cell.
+    assert.ok(!labels(form('Sum: [▮')).some((l) => l.includes('subform')));
+    assert.ok(!labels(form('[▮] Sum')).some((l) => l.includes('subform')));
+    assert.ok(!labels(form('[▮'), 'pages').some((l) => l.includes('subform')));
+    assert.strictEqual(choose('subform', form('[sub▮]')), form('[subform: '));
+    assert.strictEqual(choose('Address', form('[subform: ▮')), form('[subform: Address]'));
+    assert.strictEqual(choose('Address', form('| [subform: O▮ld]')), form('| [subform: Address]'));
+    assert.deepStrictEqual(labels(form('Sum: [subform: ▮')), []);
+    // Formulas.
+    const heading = 'computed text x, value (formula)';
+    assert.ok(labels(form('[computed: x]', '\n-▮')).includes(heading));
+    assert.ok(!labels(form('[computed: x]', `\n---- ${heading} ----\n1\n\n-▮`)).includes(heading));
+    const names = labels(form('[computed subform: s1]', '\n---- computed subform s1, value (formula) ----\n"▮'));
+    assert.deepStrictEqual(names, ['Address']);
+  },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));
     assert.strictEqual(choose('@Left', 'A := @Le▮', 'formula'), 'A := @Left(');
@@ -399,7 +421,7 @@ const tests = {
     assert.deepStrictEqual(labels('SELECT Form = "a" : "▮', 'formula'), ['Order']);
     assert.deepStrictEqual(labels('XForm = "▮', 'formula'), []);
     assert.deepStrictEqual(labels('@Command([RunAgent]; "▮', 'formula'), ['(Clean)']);
-    const subform = '---- text ----\n\n---- subform, value (formula) ----\n"▮';
+    const subform = '---- text ----\n\n---- computed subform s1, value (formula) ----\n"▮';
     assert.deepStrictEqual(labels(subform), ['Address']);
     assert.ok(labels(place('1 + 1', '@GetField("S▮')).includes('Subject'));
     const words = labels(place('1 + 1', 'Sum := 1; S▮'));

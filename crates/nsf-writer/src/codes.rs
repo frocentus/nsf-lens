@@ -12,7 +12,8 @@ use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
 use crate::form_lines::{
-    compare, take_new_sections, take_styles, take_tables, FormChanges, StyleChanges, TableChange,
+    compare, is_code_of_piece, take_new_sections, take_styles, take_tables, FormChanges,
+    StyleChanges, TableChange,
 };
 use crate::form_options::{take_options, NewOptions};
 use crate::lotusscript::{designer_source, with_click};
@@ -139,10 +140,10 @@ pub fn design_text_changes(
             (line.trim_end() == heading).then_some((at - line.len(), at))
         });
         let Some((start, end)) = found else {
-            // That of a field can be removed.
-            let can_be_removed = ["field ", "button "]
-                .iter()
-                .any(|p| code.place.starts_with(p));
+            // That of a field, button or computed text can be removed.
+            let is_piece = is_code_of_piece(&code.place);
+            let mut kinds = ["field ", "button "].iter();
+            let can_be_removed = is_piece || kinds.any(|p| code.place.starts_with(p));
             if view.is_some() || !can_be_removed {
                 return fail(format!("the line '{heading}' is missing"));
             }

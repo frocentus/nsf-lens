@@ -557,10 +557,9 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     if line.is_some() {
         return line;
     }
-    if let Some(name) = detail.strip_prefix('[').and_then(|d| d.split_once(']')) {
-        if let Some(line) = bracket(name.0) {
-            return Some(line);
-        }
+    let name = detail.split_once('[').and_then(|d| d.1.split_once(']'));
+    if let Some(line) = name.and_then(|name| bracket(name.0)) {
+        return Some(line);
     }
     if let Some((name, rest)) = table_in(detail) {
         let first = section("tables").unwrap_or(lines.len());
@@ -784,6 +783,26 @@ mod tests {
             let (found, message) = one(&[(from, to)]);
             assert_eq!(found, place, "{to}: {message}");
         }
+        // Computed texts and subforms.
+        let code = "\n---- computed text x, value (formula) ----\n";
+        let end = "    columns: 0cm\n";
+        let with_code = |text: &str, formula: &str| {
+            let new = format!("{end}{code}{formula}\n");
+            one(&[("Title\n", text), (end, &new)]).0
+        };
+        assert_eq!(
+            one(&[("Title\n", "Title [computed: x]\n")]).0,
+            "Title <[computed: x]>"
+        );
+        assert_eq!(
+            one(&[("Title\n", "Title [subform: X]\n")]).0,
+            "Title <[subform: X]>"
+        );
+        assert_eq!(one(&[("Title\n", "[view: X]\n")]).0, "<[view: X]>");
+        let twice = "[computed: x] [computed: x]\n";
+        assert_eq!(with_code(twice, "1"), "[computed: x] <[computed: x]>");
+        assert_eq!(with_code("Title\n", "1"), format!("<{}>", code.trim()));
+        assert_eq!(with_code("[computed: x]\n", "1 + * 2"), "1 + <*> 2");
         let option = |line: &str| {
             let section = format!("\n\n---- form ----\ntype: document\n{line}\n\n---- text");
             one(&[("\n\n---- text", &section)]).0

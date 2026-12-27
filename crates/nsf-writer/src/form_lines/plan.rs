@@ -9,6 +9,8 @@ use super::*;
 pub(super) const STYLE_DEFINITION: u16 = 0xFF82;
 pub(super) const STYLE_FORMULA: u16 = 0xFFBB;
 const CLIENT_EVENT: u16 = 0xFF5F;
+/// The compiled script of a button.
+const BUTTON_SCRIPT: u16 = 0xFFB1;
 const FLAGS: u16 = 0x62;
 /// Records that begin a cell.
 pub(super) const CELLS: [u16; 2] = [0xA4, 0xD0];
@@ -41,6 +43,8 @@ pub(super) struct Plan<'b, 'a> {
     texts: BTreeMap<usize, Vec<TextEdit>>,
     /// The names of the buttons, with the numbers of their records.
     buttons: BTreeMap<String, usize>,
+    /// The same for computed texts, subforms and so on.
+    pieces: BTreeMap<String, usize>,
     /// New definitions of styles, and those whose paragraph is removed.
     pub(super) definitions: Vec<u8>,
 }
@@ -55,6 +59,7 @@ impl<'b, 'a> Plan<'b, 'a> {
             before: vec![Vec::new(); count + 1],
             texts: BTreeMap::new(),
             buttons: BTreeMap::new(),
+            pieces: BTreeMap::new(),
             definitions: Vec::new(),
         }
     }
@@ -86,15 +91,73 @@ impl<'b, 'a> Plan<'b, 'a> {
         Ok((range, at))
     }
 
-    pub(super) fn find_buttons(&mut self, source: &DesignSource) {
+    /// Find the buttons, computed texts, subforms and so on.
+    pub(super) fn find_pieces(&mut self, source: &DesignSource) {
         let lines: Vec<&str> = source.text.lines().collect();
-        let parts = source.parts.iter();
-        for part in parts.filter(|p| p.kind == TextPartKind::Button) {
+        for part in &source.parts {
             let name = lines[part.line].get(part.start + 1..(part.start + part.len).max(1) - 1);
-            if let (Some(name), Some(at)) = (name, self.number(part)) {
-                self.buttons.insert(name.to_owned(), at);
-            }
+            let (Some(name), Some(at)) = (name, self.number(part)) else {
+                continue;
+            };
+            let list = match part.kind {
+                TextPartKind::Button => &mut self.buttons,
+                TextPartKind::Piece => &mut self.pieces,
+                _ => continue,
+            };
+            list.insert(name.to_owned(), at);
         }
+    }
+
+    /// The records of a computed text, a subform or something else in the text.
+    fn piece(&self, name: &str, at: usize) -> Result<std::ops::Range<usize>> {
+        let parts = &self.body.parts;
+        let is_begin = |i: &usize| is_hotspot(&parts[*i]);
+        let is_end = |i: &usize| HOTSPOT_ENDS.contains(&parts[*i].signature);
+        let begin = (0..=at).rev().find(is_begin);
+        let end = (at..parts.len()).find(is_end);
+        let is_limit = |i: &usize| [BEGIN, END, PARAGRAPH, TEXT].contains(&parts[*i].signature);
+        let start = begin.and_then(|begin| (0..begin).rev().find(is_limit));
+        let last = end.and_then(|end| (end + 1..parts.len()).find(is_limit));
+        let range = start.zip(last).filter(|(start, last)| {
+            let around = (parts[*start].body, parts[*last].body);
+            let hotspots = (*start..*last).filter(is_begin).count();
+            let has_paragraph = parts[*start..*last]
+                .iter()
+                .any(|p| p.signature == PARAGRAPH);
+            around == buttons::AROUND && hotspots == 1 && !has_paragraph
+        });
+        match range {
+            Some((start, last)) => Ok(start..last + 1),
+            None => self.fail(format!(
+                "[{name}] is stored in an unknown way and cannot be moved, renamed or removed"
+            )),
+        }
+    }
+
+    /// Give a computed text another name, which is its ID for HTML.
+    pub(super) fn rename_piece(&mut self, old: &str, new: &str) -> Result<()> {
+        let id = pieces::id_of(new);
+        let Some(at) = self.pieces.get(old).copied() else {
+            return self.fail(format!("has no [{old}]"));
+        };
+        let range = self.piece(old, at)?;
+        let parts = &self.body.parts;
+        let present = range.clone().find(|i| parts[*i].signature == HTML);
+        let mut html = present.map_or(Vec::new(), |i| parts[i].body.to_vec());
+        if html.is_empty() && id.is_empty() {
+            return Ok(());
+        }
+        let set = nsf_core::set_html(&mut html, "HTML id", id);
+        set.map_err(|e| refuse(self.title, format!("[{old}]: {e}")))?;
+        let record = buttons::record(self.title, HTML, &html)?;
+        let end = range
+            .clone()
+            .rfind(|i| HOTSPOT_ENDS.contains(&parts[*i].signature));
+        match present {
+            Some(i) => self.replaced[i] = Some(record),
+            None => self.insert(end.unwrap_or(range.end), &record),
+        }
+        Ok(())
     }
 
     /// The records of a button.
@@ -113,6 +176,26 @@ impl<'b, 'a> Plan<'b, 'a> {
                 "the button {name} is stored in an unknown way and cannot be changed or moved"
             )),
         }
+    }
+
+    /// The records of a button without an end. Some old forms have those.
+    fn open_button(&self, at: usize) -> std::ops::Range<usize> {
+        let parts = &self.body.parts;
+        let own = [
+            COLOR,
+            buttons::BACKGROUND,
+            buttons::PURPOSE,
+            HTML,
+            BUTTON_SCRIPT,
+            CLIENT_EVENT,
+        ];
+        let inside = parts[at + 1..].iter();
+        let inside = inside.take_while(|p| own.contains(&p.signature));
+        let end = at + 1 + inside.count();
+        let has_code = at > 0 && is_hotspot(&parts[at - 1]);
+        let begin = at - usize::from(has_code);
+        let has_begin = has_code && begin > 0 && parts[begin - 1].signature == BEGIN;
+        begin - usize::from(has_begin)..end
     }
 
     /// Give a button other properties or a formula.
@@ -289,7 +372,10 @@ impl<'b, 'a> Plan<'b, 'a> {
     pub(super) fn take(&mut self, name: &str) -> Result<Vec<u8>> {
         let range = match self.buttons.get(name) {
             Some(at) => self.button(name, *at)?,
-            None => self.field(name)?.0,
+            None => match self.pieces.get(name) {
+                Some(at) => self.piece(name, *at)?,
+                None => self.field(name)?.0,
+            },
         };
         let mut out = Vec::new();
         for i in range.clone() {
@@ -378,6 +464,11 @@ impl<'b, 'a> Plan<'b, 'a> {
                     let mut buttons = self.buttons.iter();
                     let button = buttons.find(|b| b.1 == at);
                     button.map(|b| LinePart::Present(b.0.clone()))
+                }
+                TextPartKind::Piece => {
+                    let mut pieces = self.pieces.iter();
+                    let piece = pieces.find(|p| p.1 == at);
+                    piece.map(|p| LinePart::Present(p.0.clone()))
                 }
                 TextPartKind::Other => {
                     others += 1;
@@ -541,8 +632,13 @@ impl<'b, 'a> Plan<'b, 'a> {
     /// All records that belong to a field, button or something else.
     fn whole(&self, at: usize) -> std::ops::Range<usize> {
         let is_button = self.body.parts[at].signature == buttons::BUTTON;
-        let button = is_button.then(|| self.button("", at).ok()).flatten();
-        let whole = button.or_else(|| self.hotspot(at));
+        let button = is_button.then(|| {
+            let button = self.button("", at).ok();
+            button.unwrap_or_else(|| self.open_button(at))
+        });
+        let is_piece = self.pieces.values().any(|p| *p == at);
+        let piece = is_piece.then(|| self.piece("", at).ok()).flatten();
+        let whole = button.or(piece).or_else(|| self.hotspot(at));
         let whole = whole.or_else(|| self.enclosure(at));
         whole.unwrap_or(at..at + 1)
     }

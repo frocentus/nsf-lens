@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use nsf_core::{cell_mark, ButtonLook, DesignKind, DesignSource, TextPartKind};
 
 use super::grid::{grids, is_structure, Grid};
+use super::pieces;
 use super::tables::begun;
 use super::*;
 use crate::codes::same_text;
@@ -22,10 +23,29 @@ const CLICK: &str = "click";
 
 type Outcome<T> = std::result::Result<T, String>;
 
+/// What codes and lines in the lists are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Field,
+    Button,
+    /// A computed text, a subform or something else with its kind and name in brackets.
+    Piece,
+}
+
+impl Owner {
+    fn what(self) -> &'static str {
+        match self {
+            Owner::Field => "field",
+            Owner::Button => "button",
+            Owner::Piece => "piece",
+        }
+    }
+}
+
 /// A section with a code of a field or button that the element does not have.
 #[derive(Debug, Clone)]
 pub(crate) struct NewSection {
-    is_button: bool,
+    of: Owner,
     name: String,
     event: String,
     language: CodeLanguage,
@@ -90,6 +110,18 @@ fn has_parts(source: &DesignSource) -> bool {
 }
 
 fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
+    let end = format!(", {} (formula)", pieces::VALUE);
+    if let Some(name) = heading.strip_suffix(&end).and_then(pieces::piece_of) {
+        let is_present = source.codes.iter().any(|c| c.heading() == heading);
+        return (!is_present).then(|| NewSection {
+            of: Owner::Piece,
+            name,
+            event: pieces::VALUE.to_owned(),
+            language: CodeLanguage::Formula,
+            heading: heading.to_owned(),
+            text: String::new(),
+        });
+    }
     let of_field = heading.strip_prefix("field ");
     let place = of_field.or_else(|| heading.strip_prefix("button "))?;
     let is_button = of_field.is_none();
@@ -119,7 +151,10 @@ fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
         return None;
     }
     Some(NewSection {
-        is_button,
+        of: match is_button {
+            true => Owner::Button,
+            false => Owner::Field,
+        },
         name: name.to_owned(),
         event: event.to_owned(),
         language,
@@ -157,7 +192,7 @@ fn sections(text: &str) -> Sections<'_> {
 /// lines below it, or a button in the list of buttons.
 #[derive(Debug, Clone, PartialEq)]
 struct Entry<'a> {
-    is_button: bool,
+    of: Owner,
     name: &'a str,
     kind: &'a str,
     details: Vec<&'a str>,
@@ -165,10 +200,7 @@ struct Entry<'a> {
 
 impl Entry<'_> {
     fn what(&self) -> &'static str {
-        match self.is_button {
-            true => "button",
-            false => "field",
-        }
+        self.of.what()
     }
 
     /// The label of a button is its name if no line tells something else.
@@ -200,10 +232,10 @@ impl Entry<'_> {
         for detail in &self.details {
             let (key, _) = detail.split_once(':').unwrap_or((detail, ""));
             let key = key.trim_end();
-            if key == "choice" && !self.is_button {
+            if key == "choice" && self.of == Owner::Field {
                 continue;
             }
-            let known: Vec<&str> = match self.is_button {
+            let known: Vec<&str> = match self.of == Owner::Button {
                 true => ButtonLook::keys().collect(),
                 false => (["description", "choice"].into_iter())
                     .chain(FieldLook::keys())
@@ -258,13 +290,44 @@ fn entries<'a>(lines: &[&'a str], is_button: bool) -> Outcome<Vec<Entry<'a>>> {
             })?,
         };
         out.push(Entry {
-            is_button,
+            of: match is_button {
+                true => Owner::Button,
+                false => Owner::Field,
+            },
             name,
             kind: kind.trim(),
             details: Vec::new(),
         });
     }
     Ok(out)
+}
+
+/// The computed texts, subforms and so on in the lines of a text. Those that are only a text
+/// of the form are none.
+fn piece_entries<'a>(
+    source: &DesignSource,
+    lines: impl Iterator<Item = &'a str>,
+) -> Vec<Entry<'a>> {
+    let pieces = lines.flat_map(pieces::pieces_in);
+    let pieces = pieces.filter(|name| {
+        let own = format!("[{name}]");
+        !source.text.contains(&own) || owned_pieces(source).any(|p| p == own)
+    });
+    let entry = |name| Entry {
+        of: Owner::Piece,
+        name,
+        kind: "",
+        details: Vec::new(),
+    };
+    pieces.map(entry).collect()
+}
+
+/// The pieces of the form with their brackets.
+fn owned_pieces(source: &DesignSource) -> impl Iterator<Item = &str> {
+    let lines: Vec<&str> = source.text.lines().collect();
+    let parts = source.parts.iter();
+    let parts = parts.filter(|p| p.kind == TextPartKind::Piece);
+    parts.filter_map(move |p| lines.get(p.line)?.get(p.start..p.start + p.len))
 }
 
 /// A piece of a line as it was.
@@ -518,7 +581,9 @@ fn read_line(
             part = Some((LinePart::Other(found), len));
             found += 1;
         } else if c == '[' {
+            // Another bracket inside is the one of the name, as in `[at [A]]`.
             let name = rest[1..].split_once(']').map(|(name, _)| name);
+            let name = name.filter(|n| !n.contains('['));
             if let Some(name) = name.filter(|n| is_field(n)) {
                 part = Some((LinePart::Present(name.to_owned()), name.len() + 2));
             } else if let Some(name) =
@@ -569,12 +634,14 @@ fn field_of(code: &DesignCode) -> Option<&str> {
     code.place.strip_prefix("field ")
 }
 
-/// The name of the field or button that a code belongs to, and whether it is a button.
-fn owner<'a>(source: &DesignSource, code: &'a DesignCode) -> Option<(bool, &'a str)> {
+/// The field, button or piece that a code belongs to.
+fn owner(source: &DesignSource, code: &DesignCode) -> Option<(Owner, String)> {
     let button = code.place.strip_prefix("button ");
     let button = button.filter(|name| source.buttons.iter().any(|b| b.name == *name));
-    let field = field_of(code).map(|name| (false, name));
-    field.or(button.map(|name| (true, name)))
+    let field = field_of(code).map(|name| (Owner::Field, name.to_owned()));
+    let button = button.map(|name| (Owner::Button, name.to_owned()));
+    let piece = || Some((Owner::Piece, pieces::piece_of(&code.place)?));
+    field.or(button).or_else(piece)
 }
 
 /// Compares the texts of a form without its formulas and scripts, and finds what
@@ -638,12 +705,15 @@ pub(crate) fn compare(
     // The buttons are placed in the same way.
     old_fields.extend(entries(&old.buttons, true)?);
     new_fields.extend(entries(&new.buttons, true)?);
+    let (old_text, new_text) = (old.text.unwrap_or_default(), new.text.unwrap_or_default());
+    old_fields.extend(piece_entries(source, old_text.iter().copied()));
+    new_fields.extend(piece_entries(source, new_text.iter().copied()));
     let count = |list: &[Entry], name: &str| list.iter().filter(|f| f.name == name).count();
     let mut kept = Vec::new();
     let mut added = Vec::new();
     let mut taken = vec![false; old_fields.len()];
     for field in &new_fields {
-        let is_same = |old: &Entry| old.name == field.name && old.is_button == field.is_button;
+        let is_same = |old: &Entry| old.name == field.name && old.of == field.of;
         let at = (0..old_fields.len()).find(|i| !taken[*i] && is_same(&old_fields[*i]));
         match at {
             Some(at) => {
@@ -656,12 +726,12 @@ pub(crate) fn compare(
     let removed = old_fields.iter().zip(&taken).filter(|(_, taken)| !**taken);
     let removed: Vec<&Entry> = removed.map(|(field, _)| field).collect();
     for field in &added {
-        let is_same = |other: &&Entry| match other.is_button || field.is_button {
-            true => other.name == field.name,
-            false => same_field(other.name, field.name),
+        let is_same = |other: &&Entry| match (other.of, field.of) {
+            (Owner::Field, Owner::Field) => same_field(other.name, field.name),
+            _ => other.name == field.name,
         };
         let mut names = new_fields.iter().filter(is_same);
-        let first = names.next().is_some_and(|f| f.is_button != field.is_button);
+        let first = names.next().is_some_and(|f| f.of != field.of);
         if names.next().is_some() {
             return Err(match first {
                 true => format!(
@@ -669,6 +739,7 @@ pub(crate) fn compare(
                      line 'label: {}'",
                     field.name, field.name
                 ),
+                false if field.of == Owner::Piece => format!("[{}] is there twice", field.name),
                 false => format!("the {} {} is there twice", field.what(), field.name),
             });
         }
@@ -682,7 +753,7 @@ pub(crate) fn compare(
 
     // The lines of the text.
     let old_lines: Vec<&str> = source.text.lines().collect();
-    let new_lines = new.text.unwrap_or_default();
+    let new_lines = new_text;
     let trimmed: Vec<&str> = old_lines.iter().map(|l| l.trim_end()).collect();
     let pieces: Vec<_> = (old_lines.iter().enumerate())
         .map(|(i, line)| tokens(source, i, line))
@@ -703,7 +774,7 @@ pub(crate) fn compare(
     };
     let name_of_field = |t: &Token| {
         let name = t.text.strip_prefix('[')?.strip_suffix(']')?;
-        let is_named = [TextPartKind::Field, TextPartKind::Button].contains(&t.kind);
+        let is_named = ![TextPartKind::Text, TextPartKind::Other].contains(&t.kind);
         is_named.then(|| name.to_owned())
     };
     let mut out = FormChanges::default();
@@ -792,7 +863,7 @@ pub(crate) fn compare(
                     kinds.collect()
                 };
                 let present = tokens.iter().map(|t| match t.kind {
-                    TextPartKind::Button => TextPartKind::Field,
+                    TextPartKind::Button | TextPartKind::Piece => TextPartKind::Field,
                     kind => kind,
                 });
                 if kinds(&read) != present.collect::<Vec<_>>() {
@@ -806,6 +877,7 @@ pub(crate) fn compare(
                 parts
             }
         };
+        check_alone(&parts, matches!(step, Step::Keep(_)))?;
         for part in flat(parts.iter()) {
             if let LinePart::Present(name) = part {
                 *used.entry(name.clone()).or_default() += 1;
@@ -846,77 +918,83 @@ pub(crate) fn compare(
 
     // A new name for a field is a new one at the same place that is the same else.
     // A button can change at the same time, as its name is only its label.
-    let is_same = |old: &&Entry, new: &&&Entry| {
-        old.is_button || old.kind == new.kind && old.details == new.details
+    let is_same = |old: &&Entry, new: &&&Entry| match old.of {
+        Owner::Field => old.kind == new.kind && old.details == new.details,
+        Owner::Button => true,
+        Owner::Piece => pieces::can_be_renamed(old.name, new.name),
     };
     // It is another button if its code is another one.
-    let has_same_codes = |old: &str, new: &str| {
+    let has_same_codes = |of: Owner, old: &str, new: &str| {
         let codes = source.codes.iter().enumerate();
-        let codes = codes.filter(|(_, c)| owner(source, c) == Some((true, old)));
+        let codes = codes.filter(|(_, c)| owner(source, c) == Some((of, old.to_owned())));
         let gone: Vec<_> = (codes.filter(|(i, _)| missing.contains(i)))
             .map(|(_, c)| (&c.event, c.language))
             .collect();
-        let sections = added_codes.iter().filter(|s| s.is_button && s.name == new);
+        let sections = added_codes.iter().filter(|s| s.of == of && s.name == new);
         gone == sections.map(|s| (&s.event, s.language)).collect::<Vec<_>>()
     };
-    let mut new_names: Vec<(bool, String, String)> = Vec::new();
+    let mut new_names: Vec<(Owner, String, String)> = Vec::new();
     for (a, b) in instead {
         let old = removed.iter().find(|f| f.name == a);
         let new = added.iter().find(|f| f.name == b);
         if let (Some(old), Some(new)) = (old, new) {
-            let is_same = is_same(old, &new) && (!old.is_button || has_same_codes(&a, &b));
-            if old.is_button == new.is_button && is_same {
+            let is_same =
+                is_same(old, &new) && (old.of == Owner::Field || has_same_codes(old.of, &a, &b));
+            if old.of == new.of && is_same {
                 check_new_name(new)?;
-                if !old.is_button {
-                    out.renamed.push((a.clone(), b.clone()));
+                match old.of {
+                    Owner::Field => out.renamed.push((a.clone(), b.clone())),
+                    Owner::Button => {}
+                    Owner::Piece => out.renamed_pieces.push((a.clone(), b.clone())),
                 }
-                new_names.push((old.is_button, a, b));
+                new_names.push((old.of, a, b));
             }
         }
     }
     if let Some((name, _)) = out.renamed.iter().find(|r| is_shared(&r.0)) {
         return Err(shared(name));
     }
-    let new_name = |is_button: bool, name: &str| {
-        let renamed = new_names
-            .iter()
-            .find(|r| (r.0, &r.1[..]) == (is_button, name));
+    let new_name = |of: Owner, name: &str| {
+        let renamed = new_names.iter().find(|r| (r.0, &r.1[..]) == (of, name));
         renamed.map(|r| r.2.clone())
     };
-    let is_new_name = |f: &Entry| {
-        new_names
-            .iter()
-            .any(|r| (r.0, &r.2[..]) == (f.is_button, f.name))
-    };
+    let is_new_name = |f: &Entry| new_names.iter().any(|r| (r.0, &r.2[..]) == (f.of, f.name));
     let scripts = source.codes.iter();
     let mut scripts = scripts.filter(|c| c.language == CodeLanguage::LotusScript);
-    if let Some(name) = scripts.find_map(|c| field_of(c).filter(|n| new_name(false, n).is_some())) {
+    if let Some(name) =
+        scripts.find_map(|c| field_of(c).filter(|n| new_name(Owner::Field, n).is_some()))
+    {
         return Err(format!(
             "the field {name} cannot get another name, as it has LotusScript"
         ));
     }
     for field in &removed {
-        if new_name(field.is_button, field.name).is_none() {
-            match field.is_button {
-                true => out.removed_buttons.push(field.name.to_owned()),
-                false => out.removed_fields.push(field.name.to_owned()),
-            }
+        if new_name(field.of, field.name).is_none() {
+            let list = match field.of {
+                Owner::Field => &mut out.removed_fields,
+                Owner::Button => &mut out.removed_buttons,
+                Owner::Piece => &mut out.removed_pieces,
+            };
+            list.push(field.name.to_owned());
         }
     }
 
     let mut new_codes = Vec::new();
     let mut without = Vec::new();
     for (i, code) in source.codes.iter().enumerate() {
-        let Some((is_button, name)) = owner(source, code) else {
+        let Some((of, name)) = owner(source, code) else {
             if missing.contains(&i) {
                 return not_there(code);
             }
             continue;
         };
         let is_missing = missing.contains(&i);
-        let (what, gone) = match is_button {
-            true => ("button", &out.removed_buttons),
-            false => ("field", &out.removed_fields),
+        let name = &name[..];
+        let what = of.what();
+        let gone = match of {
+            Owner::Field => &out.removed_fields,
+            Owner::Button => &out.removed_buttons,
+            Owner::Piece => &out.removed_pieces,
         };
         if gone.iter().any(|f| f == name) {
             if !is_missing && (changed.contains(&i) || new_names.len() < added.len()) {
@@ -928,10 +1006,10 @@ pub(crate) fn compare(
             }
             continue;
         }
-        let renamed = new_name(is_button, name);
+        let renamed = new_name(of, name);
         let section = renamed.as_ref().and_then(|new| {
             let is_code = |s: &NewSection| {
-                (s.is_button, &s.name) == (is_button, new)
+                (s.of, &s.name) == (of, new)
                     && (&s.event, s.language) == (&code.event, code.language)
             };
             let at = added_codes.iter().position(is_code)?;
@@ -950,7 +1028,7 @@ pub(crate) fn compare(
                     new_codes.push((i, section.text));
                 }
             }
-            (None, true) if is_button => return not_there(code),
+            (None, true) if of != Owner::Field => return not_there(code),
             (None, true) => {
                 let event = known(&FORMULAS, &code.event);
                 let event = event.filter(|_| code.language == CodeLanguage::Formula);
@@ -971,31 +1049,64 @@ pub(crate) fn compare(
     let is_really_new = |f: &&&Entry| !is_new_name(f);
     let mut fields = Vec::new();
     let mut buttons = Vec::new();
+    let mut pieces: Vec<(String, NewPiece)> = Vec::new();
     for field in added.iter().filter(is_really_new) {
-        match field.is_button {
-            true => buttons.push(new_button(field)?),
-            false => fields.push(new_field(field)?),
+        match field.of {
+            Owner::Button => buttons.push(new_button(field)?),
+            Owner::Field => fields.push(new_field(field)?),
+            Owner::Piece => {
+                let piece = pieces::new_piece(field.name)?;
+                if piece.kind != PieceKind::ComputedText && source.kind == DesignKind::Page {
+                    return Err("a page cannot have subforms".into());
+                }
+                pieces.push((field.name.to_owned(), piece));
+            }
         }
     }
     let renamed = new_names
         .iter()
-        .filter(|r| r.0)
+        .filter(|r| r.0 == Owner::Button)
         .filter_map(|(_, old, new)| {
-            let old = removed.iter().find(|f| f.is_button && f.name == old)?;
-            let new = added.iter().find(|f| f.is_button && f.name == new)?;
+            let old = removed
+                .iter()
+                .find(|f| f.of == Owner::Button && f.name == old)?;
+            let new = added
+                .iter()
+                .find(|f| f.of == Owner::Button && f.name == new)?;
             Some((*old, *new))
         });
     let both = kept.iter().map(|(old, new)| (*old, *new));
-    for (old, new) in both.chain(renamed).filter(|e| e.0.is_button) {
+    for (old, new) in both.chain(renamed).filter(|e| e.0.of == Owner::Button) {
         out.buttons.extend(button_change(source, old, new)?);
     }
-    for (old, new) in kept.iter().filter(|e| !e.0.is_button) {
+    for (old, new) in kept.iter().filter(|e| e.0.of == Owner::Field) {
         out.fields.extend(field_change(source, old, new)?);
     }
+    let (of_pieces, others): (Vec<_>, Vec<_>) =
+        added_codes.into_iter().partition(|s| s.of == Owner::Piece);
+    for section in of_pieces {
+        let piece = pieces.iter_mut().find(|p| p.0 == section.name);
+        let Some((_, piece)) = piece else {
+            return Err(format!(
+                "{}: the section 'text' has no [{}]",
+                section.heading, section.name
+            ));
+        };
+        piece.formula = section.text;
+    }
+    let mut formulas = pieces.iter().filter(|p| p.1.formula.is_empty());
+    if let Some((name, place)) = formulas.find_map(|p| Some((&p.0, pieces::place_of(&p.0)?))) {
+        return Err(format!(
+            "[{name}] needs a section '---- {place}, {} (formula) ----' with its formula",
+            pieces::VALUE
+        ));
+    }
     let (of_buttons, of_fields): (Vec<_>, Vec<_>) =
-        added_codes.into_iter().partition(|s| s.is_button);
+        others.into_iter().partition(|s| s.of == Owner::Button);
     for section in of_buttons {
-        let old = new_names.iter().find(|r| r.0 && r.2 == section.name);
+        let old = new_names
+            .iter()
+            .find(|r| r.0 == Owner::Button && r.2 == section.name);
         let old = old.map_or(&section.name, |r| &r.1).clone();
         add_click(source, &mut out, &mut buttons, &old, section)?;
     }
@@ -1012,7 +1123,10 @@ pub(crate) fn compare(
         let renamed = out.renamed.iter().find(|r| r.1 == *name).map(|r| &r.0);
         if let Some(field) = fields.iter_mut().find(|f| f.name == *name) {
             field.formulas.push((event, section.text));
-        } else if new_fields.iter().any(|f| f.name == *name && !f.is_button) {
+        } else if new_fields
+            .iter()
+            .any(|f| f.name == *name && f.of == Owner::Field)
+        {
             if count(&new_fields, name) > 1 {
                 return Err(several(name));
             }
@@ -1043,11 +1157,28 @@ pub(crate) fn compare(
             *part = LinePart::Field(fields.remove(at));
         } else if let Some(at) = buttons.iter().position(|b| b.name == *name) {
             *part = LinePart::Button(buttons.remove(at));
+        } else if let Some(at) = pieces.iter().position(|p| p.0 == *name) {
+            *part = LinePart::Piece(pieces.remove(at).1);
         } else if let Some((_, old, _)) = new_names.iter().find(|r| r.2 == *name) {
             name.clone_from(old);
         }
     }
     Ok((out, new_codes))
+}
+
+/// A subform needs a line or cell of its own.
+fn check_alone(parts: &[LinePart], is_kept: bool) -> Outcome<()> {
+    let alone = parts.iter().find_map(|p| match p {
+        LinePart::Present(name) if pieces::is_alone(name) => Some(name),
+        _ => None,
+    });
+    let count = parts.iter().filter(|p| !matches!(p, LinePart::Other(_)));
+    match alone {
+        Some(name) if !is_kept && count.count() > 1 => Err(format!(
+            "'[{name}]' has to be alone in its line: in Notes, it has a paragraph of its own"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The code of a new button, or a formula for one that has none.
@@ -1087,7 +1218,7 @@ fn add_click(
     let has_code = source
         .codes
         .iter()
-        .any(|c| owner(source, c) == Some((true, old)));
+        .any(|c| owner(source, c) == Some((Owner::Button, old.to_owned())));
     if has_code || !is_possible || section.language != CodeLanguage::Formula {
         return Err(format!(
             "'{heading}' cannot be added: only a button without code can get a formula"
@@ -1106,10 +1237,12 @@ fn add_click(
 }
 
 fn check_new_name(entry: &Entry) -> Outcome<()> {
-    if !entry.is_button {
-        return check_name(entry.name);
-    }
     let name = entry.name;
+    match entry.of {
+        Owner::Field => return check_name(name),
+        Owner::Piece => return pieces::new_piece(name).map(|_| ()),
+        Owner::Button => {}
+    }
     if name.is_empty() || name.contains(['[', ']']) || name != name.trim() {
         return Err(format!(
             "'{name}' cannot be the name of a button: use another one, and a line 'label:'"
