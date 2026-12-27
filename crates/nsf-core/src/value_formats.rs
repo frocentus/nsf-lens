@@ -191,7 +191,9 @@ pub(crate) fn parse_numbers(text: &str) -> Result<([u8; 4], Vec<u8>), String> {
     if matches!(decimals, Some(None)) || format == 0 {
         flags |= ANY_DECIMALS;
     }
-    let is_own = decimal.is_some() || thousands.is_some();
+    // Notes only uses the currency and its place if the format is an own one. Signs that
+    // are missing there are those of the user.
+    let is_own = [decimal, thousands, currency].iter().any(Option::is_some) || position != 0;
     let sign = |sign: Option<&str>| encode_lmbcs(sign.unwrap_or_default());
     let (decimal, thousands) = (sign(decimal), sign(thousands));
     // This one ends with a zero.

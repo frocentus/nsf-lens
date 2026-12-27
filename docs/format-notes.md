@@ -542,6 +542,11 @@ order and only if needed:
 | 8 | `u16` where values are chosen from: 1 address book, 2 access control list, 3 a view |
 | 10, 12, 14 | `u16` lengths of the names of database and view, and the number of the column |
 
+A combo box or list box with choices needs a control. Without `F7 FF` and the flag `80`, Notes shows it as check boxes, those of a combo box without the chosen
+value. Designer always stores both, at first with 1440 × 360; all 309 in `mail145.ntf` and `doclbm7.ntf` have them. A color field and a
+time zone field need them as well, otherwise Notes shows plain text without a choice. All 306 color fields in `mail145.ntf`, `mailbox.ntf` and
+`notebook145.ntf` and all 24 time zone fields in `mail145.ntf` have them, most color fields with 1440 × 288 and style 1.
+
 With a control, border 0 is a single line, 1 is inset and 2 is none. Choices without one have an inset border for 0 and a single line for 1. A combo box
 always has an inset border, unless `40'0000` (single line) or `20'0000` (none) is there at +4.
 
@@ -1096,7 +1101,7 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   | 46 bytes, +2 | font of the title |
   | 46 bytes, +24, +25 | `02` case and `04` accents matter, `08` hide formula, `20` colors; `01` editable, `02` colors of the user, `04` hidden only in Notes 5, `08` names, `10` hidden title, `80` part `61 43` |
   | `58 43` | +2 own format, +3 `04` time, `08` date, `40` 24 hours, `01` Hijri; +5 order (1 year month day weekday, 2 weekday month day year, 3 weekday day month year); +11 to +14 weekday, year, month, day; +15 sizes of the 4 separators; +19 parts of the date; +20 `01` today, `02` four-digit years, `04` if needed, `08` not this year; +21 parts of the time; +22 zone |
-  | `59 43` | +2 decimals, format and flags as above; +6 own signs, +8 and +12 sizes of the decimal and thousands sign; +31 own currency, +32 `01` behind, `02` with space, +33 its size with a zero at the end |
+  | `59 43` | +2 decimals, format and flags as above; +6 own signs, +8 and +12 sizes of the decimal and thousands sign; +31 own currency, +32 `01` behind, `02` with space, +33 its size with a zero at the end. Notes ignores +31 and +32 if +6 is 0; with +6, it takes missing signs from the user |
   | `61 43` | +4 `01` second row below, `04` fills the window, `08` sorting on demand; +10 in narrow windows 1 wrap, 2 hide; +16 line of the row; +18 in tiles 1 bottom, 2 hide |
 
   The title of a column with a hidden title is not in the texts, but in a part of its own (`u16` length, text) in front of the name of the shared column. A

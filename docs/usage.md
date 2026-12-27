@@ -1193,7 +1193,8 @@ column 3: Due "Due" (width 18)
   database, in an item that Notes does not use. Views only have the 240 colors of Notes; for another one, the message names the nearest.
 - **`numbers:`** starts with `general`, `fixed`, `scientific` or `currency`. All but `general` need `2 decimals` (0 to 15) or `any decimals`. Then in any order:
   `thousands separators`, `negative in parentheses`, `percent`, `bytes`, and instead of the settings of the computer
-  `decimal sign ","`, `thousands sign "."`, `currency "EUR"`, `currency behind`, `currency with space`.
+  `decimal sign ","`, `thousands sign "."`, `currency "EUR"`, `currency behind`, `currency with space`. With one of these, Notes no longer takes the
+  currency and its place from the computer, so say all that you need; signs for decimals and thousands that are missing still come from there.
 - **`dates:`** has the parts of the date (`date`, `year month day`, `weekday month day year`, `weekday month day`, `month day`, `year month`, `weekday`, `month`, `day`,
   `year`), of the time (`time`, `hours`, `hours minutes`, `hours minutes seconds`, `hours minutes seconds hundredths`), or both. Then in any order:
   `time zone`, `time zone if needed`, `today as a word`, `four-digit years`, `four-digit years if needed`, `other years only`, `24 hours`, `Hijri calendar`.

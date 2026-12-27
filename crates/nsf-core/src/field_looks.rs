@@ -133,6 +133,10 @@ const CONTROL_SIZE: usize = 30;
 const PERCENT_WIDE: u16 = 0x20;
 const ALIGNED: u16 = 0x100;
 const INCH: u16 = 1440;
+/// What Designer gives to a new combo box or list box.
+const USUAL_CONTROL: &str = "2.54cm wide, 0.635cm high";
+/// What most color fields and many time zone fields of the templates have.
+const PICKER_CONTROL: &str = "2.54cm wide, 0.508cm high, several lines";
 const HINT_SIZE: usize = 10;
 const HTML_SIZE: usize = 22;
 /// In the order in which their texts are stored.
@@ -569,7 +573,8 @@ impl FieldLook {
         }
     }
 
-    /// Change several properties, given with their new values.
+    /// Change several properties, given with their new values. A combo box, list box,
+    /// color field or time zone field gets a control of the usual size if it has none.
     pub fn set_all(&mut self, changes: &[(String, String)]) -> Result<(), String> {
         let find = |key: &str| changes.iter().find(|c| c.0 == key);
         let is_new = |c: &&(String, String)| !split(&c.1).contains(&NEW);
@@ -584,6 +589,11 @@ impl FieldLook {
         let others = changes.iter().filter(|c| !first.contains(&&c.0[..]));
         for (key, value) in ordered.chain(others) {
             self.set(key, value)?;
+        }
+        // Without a control, Notes shows a combo box or list box as check boxes, and a
+        // color or time zone field as text without a choice.
+        if let Some(control) = self.usual_control().filter(|_| !self.has_control()) {
+            self.set_control(control)?;
         }
         Ok(())
     }
@@ -603,6 +613,16 @@ impl FieldLook {
             _ if first & LIST_BOX != 0 => 4,
             _ => 0,
         }
+    }
+
+    /// The control of a combo box, list box, color field or time zone field, which
+    /// Designer never stores without one.
+    fn usual_control(&self) -> Option<&'static str> {
+        if ["color", "time zone"].contains(&self.data_type()) {
+            return Some(PICKER_CONTROL);
+        }
+        let is_box = self.has_choices() && [3, 4].contains(&self.choices_look());
+        is_box.then_some(USUAL_CONTROL)
     }
 
     /// The number of the border in [`BORDERS`], if it is not the usual one.
@@ -1232,6 +1252,87 @@ mod tests {
         let changes = changes.map(|(a, b)| (a.to_owned(), b.to_owned()));
         list.set_all(&changes).unwrap();
         assert_eq!(list.get("options").as_deref(), Some(NEW));
+    }
+
+    #[test]
+    fn combo_boxes_and_list_boxes_get_a_control() {
+        let set = |look: &mut FieldLook, changes: &[(&str, &str)]| {
+            let changes = changes.iter().map(|c| (c.0.to_owned(), c.1.to_owned()));
+            look.set_all(&changes.collect::<Vec<_>>()).unwrap();
+        };
+        for shown in ["combo box", "list box", "combo box, no border"] {
+            let mut list = look(TEXT, HAS_CHOICES as u16);
+            set(&mut list, &[("shown as", shown)]);
+            assert_eq!(list.get("shown as").as_deref(), Some(shown));
+            assert_eq!(list.get("control").as_deref(), Some(USUAL_CONTROL));
+            assert_eq!(word(&list.control, 6), INCH);
+            assert_eq!(word(&list.control, 8), INCH / 4);
+            // Its own size stays, and without one it is the usual one again.
+            set(&mut list, &[("control", "5cm wide")]);
+            assert_eq!(list.get("control").as_deref(), Some("5cm wide"));
+            set(&mut list, &[("hint", "Please choose")]);
+            assert_eq!(list.get("control").as_deref(), Some("5cm wide"));
+            set(&mut list, &[("control", "")]);
+            assert_eq!(list.get("control").as_deref(), Some(USUAL_CONTROL));
+            assert_eq!(list.get("shown as").as_deref(), Some(shown));
+        }
+        // One without a control, from an older version, gets it with the next change.
+        let mut old = look(TEXT, HAS_CHOICES as u16);
+        old.set("shown as", "combo box").unwrap();
+        assert_eq!(old.get("control"), None);
+        set(&mut old, &[("tab order", "2")]);
+        assert_eq!(old.get("control").as_deref(), Some(USUAL_CONTROL));
+
+        for shown in ["dialog list", "check boxes", "radio buttons"] {
+            let mut list = look(TEXT, HAS_CHOICES as u16);
+            set(&mut list, &[("shown as", shown)]);
+            assert_eq!(list.get("control"), None, "{shown}");
+        }
+        let mut text = look(TEXT, 0);
+        set(&mut text, &[("tab order", "2")]);
+        assert_eq!(text.get("control"), None);
+    }
+
+    #[test]
+    fn color_and_time_zone_fields_get_a_control() {
+        let set = |look: &mut FieldLook, key: &str, value: &str| {
+            look.set_all(&[(key.to_owned(), value.to_owned())]).unwrap();
+        };
+        for name in ["color", "time zone"] {
+            let mut field = look(TEXT, 0);
+            field.set_special_type(name);
+            assert_eq!(field.data_type(), name);
+            field.set_all(&[]).unwrap();
+            assert_eq!(field.get("control").as_deref(), Some(PICKER_CONTROL));
+            // Byte by byte as in the templates.
+            assert_eq!(field.control[..10], [1, 0, 0, 0x80, 0, 0, 0xA0, 5, 0x20, 1]);
+            // Its own size stays, and without one it is the usual one again.
+            set(&mut field, "control", "5cm wide");
+            set(&mut field, "hint", "Please choose");
+            assert_eq!(field.get("control").as_deref(), Some("5cm wide"));
+            set(&mut field, "control", "");
+            assert_eq!(field.get("control").as_deref(), Some(PICKER_CONTROL));
+        }
+        let mut password = look(TEXT, 0);
+        password.set_special_type("password");
+        password.set_all(&[]).unwrap();
+        assert_eq!(password.get("control"), None);
+    }
+
+    #[test]
+    fn a_currency_of_its_own_is_used() {
+        let mut number = look(NUMBER, 0);
+        let text = "currency, 2 decimals, thousands separators, currency \"EUR\", \
+                    currency behind, currency with space";
+        number.set("numbers", text).unwrap();
+        // Notes only uses the currency if the format is an own one.
+        assert_eq!(number.format[0], 1);
+        assert_eq!(number.format[24..28], [1, 1, 3, 3]);
+        assert_eq!(number.format[FORMAT_SIZE..], *b"EUR");
+        assert_eq!(number.get("numbers").as_deref(), Some(text));
+        number.set("numbers", "currency, 2 decimals").unwrap();
+        assert_eq!(number.format[0], 0);
+        assert_eq!(number.format[24..28], [0; 4]);
     }
 
     #[test]

@@ -181,7 +181,7 @@ Below it are its other properties, each in a line with four spaces in front. Tho
 | `hint` | the text in the empty field |
 | `options` | see below, separated by commas |
 | `shown as` | `dialog list`, `check boxes`, `radio buttons`, `combo box` or `list box`; then `3 columns`, and `inset border`, `single border` or `no border` |
-| `control` | a control of the operating system: `5cm wide`, `50% wide` or `20 characters wide`; `1cm high`; `grows` or `as high as the font`; `several lines`; `aligned with the text`; a border, except for choices; `background white` or another color |
+| `control` | a control of the operating system: `5cm wide`, `50% wide` or `20 characters wide`; `1cm high`; `grows` or `as high as the font`; `several lines`; `aligned with the text`; a border, except for choices; `background white` or another color. Combo boxes, list boxes, color fields and time zone fields always have one: without this line they get `2.54cm wide, 0.635cm high`, and the last two `2.54cm wide, 0.508cm high, several lines`, as in Designer, when their properties are written |
 | `typed separators` | between several values, when they are entered: `space`, `comma`, `semicolon`, `new line`, `blank line` |
 | `shown separator` | one of them, or `none` |
 | `numbers`, `dates` | the same formats as in [columns](usage.md#fonts-numbers-and-dates-of-columns) |

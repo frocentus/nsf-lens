@@ -1607,20 +1607,31 @@ pub(crate) mod tests {
         let list =
             "\nA: choices, editable\n    options: new values, refresh on change\n    shown as: \
                     combo box\n    choice: Open\n    choice: Done | 2\n";
+        // Without a control, Notes would show check boxes.
+        let combo = "    shown as: combo box\n";
+        let control = "    control: 2.54cm wide, 0.635cm high\n";
+        let with_control = list.replace(combo, &format!("{combo}{control}"));
+        let with_control = with_control.as_str();
         let (raw, found) = changed(&raw, id, &[(old, list)]);
-        assert!(found.contains(list), "{found}");
+        assert!(found.contains(with_control), "{found}");
+        let expected = "dd fff7 fffe ffb0 ff8a d2 d2 de";
+        assert_eq!(field_records(&raw, id, "A"), expected);
+        // The usual one comes back if its line is removed.
+        let (same, found) = changed(&raw, id, &[(control, "")]);
+        assert!(found.contains(with_control), "{found}");
+        assert_eq!(field_records(&same, id, "A"), expected);
         let boxes = "\nA: choices, editable\n    shown as: check boxes, 3 columns, no border\n";
         let end = "C: text, computed for display\n";
         let formula = "\n---- field A, choices (formula) ----\n\"a\" : \"b\"\n";
         let with_formula = format!("{end}{formula}");
-        let (raw, found) = changed(&raw, id, &[(list, boxes), (end, &with_formula)]);
+        let (raw, found) = changed(&raw, id, &[(with_control, boxes), (end, &with_formula)]);
         assert!(found.contains(boxes) && found.contains(formula), "{found}");
         let (new, found) = changed(&raw, id, &[(boxes, list), (formula, "")]);
         assert!(
-            found.contains(list) && !found.contains("formula"),
+            found.contains(with_control) && !found.contains("formula"),
             "{found}"
         );
-        let (new, found) = changed(&new, id, &[(list, old)]);
+        let (new, found) = changed(&new, id, &[(with_control, old)]);
         assert!(found.contains(old), "{found}");
         assert_eq!(field_records(&new, id, "A"), "dd fffe ffb0 ff8a de");
 
@@ -1633,6 +1644,42 @@ pub(crate) mod tests {
         ];
         let (_, found) = changed(&raw, id, &changes);
         assert!(found.contains(&added), "{found}");
+        let new = "\nX: choices, editable\n    shown as: list box\n";
+        let changes = [
+            ("Title\n", "Title [X]\n"),
+            (boxes, &format!("{new}    choice: One\n{}", &boxes[1..])),
+        ];
+        let (new_list, found) = changed(&raw, id, &changes);
+        assert!(found.contains(&format!("{new}{control}")), "{found}");
+        assert_eq!(field_records(&new_list, id, "X"), expected);
+    }
+
+    #[test]
+    fn color_and_time_zone_fields_get_a_control() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let text = "\nA: text, editable\n";
+        let control = "    control: 2.54cm wide, 0.508cm high, several lines\n";
+        let expected = "dd fff7 fffe ffb0 ff8a d2 d2 de";
+        for kind in ["color", "time zone"] {
+            // A field that becomes one, and a new one.
+            let field = format!("\nA: {kind}, editable\n");
+            let field = field.as_str();
+            let (all, found) = changed(&raw, id, &[(text, field)]);
+            assert!(found.contains(&format!("{field}{control}")), "{found}");
+            assert_eq!(field_records(&all, id, "A"), expected);
+            let changes = [
+                ("Title\n", "Title [X]\n"),
+                (text, &format!("\nX: {kind}, editable{text}")),
+            ];
+            let (new, found) = changed(&raw, id, &changes);
+            let added = format!("\nX: {kind}, editable\n{control}");
+            assert!(found.contains(&added), "{found}");
+            assert_eq!(field_records(&new, id, "X"), expected);
+            // Its own size stays.
+            let wide = "    control: 5cm wide\n";
+            let (_, found) = changed(&all, id, &[(control, wide)]);
+            assert!(found.contains(&format!("{field}{wide}")), "{found}");
+        }
     }
 
     /// The records of a field.

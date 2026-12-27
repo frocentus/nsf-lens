@@ -357,6 +357,16 @@ mod tests {
             look.set_numbers(text).unwrap();
             assert_eq!(look.numbers_text().unwrap(), text);
         }
+        // Notes only uses the currency if the format is an own one, also without signs.
+        for (text, is_own) in [
+            ("currency, 2 decimals, currency \"EUR\"", 1),
+            ("currency, 2 decimals, currency behind", 1),
+            ("currency, 2 decimals, thousands sign \".\"", 1),
+            ("currency, 2 decimals, thousands separators", 0),
+        ] {
+            let (_, own) = parse_numbers(text).unwrap();
+            assert_eq!([own[6], own[30], own[41]], [is_own; 3], "{text}");
+        }
         for (text, reason) in [
             ("round", "no format of numbers"),
             ("fixed", "how many decimals"),
