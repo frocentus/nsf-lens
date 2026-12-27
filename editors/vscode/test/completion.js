@@ -33,8 +33,8 @@ const items = (...args) => suggest(at(...args));
 const labels = (...args) => items(...args).map((i) => i.label);
 
 /** The text after the choice of a suggestion. */
-function choose(label, text, kind) {
-  const place = at(text, kind);
+function choose(label, text, kind, more) {
+  const place = at(text, kind, more);
   const item = suggest(place).find((i) => i.label === label);
   assert.ok(item, `${label} in ${text}`);
   const { lines, line, character } = place;
@@ -51,6 +51,8 @@ function choose(label, text, kind) {
   }
   return lines.join('\n');
 }
+
+const INVOKED = { invoked: true };
 
 const FORM = `title: Order
 
@@ -427,6 +429,20 @@ const tests = {
     assert.ok(table('t1: tabs\n    frame: ▮').includes('dashed 1px'));
     assert.ok(table('t1: tabs\n    tab font: Arial 9, ▮').includes('bold'));
     assert.deepStrictEqual(table('t1: tabs\n    row 1 label: ▮'), []);
+    // New rows, merged cells and tables.
+    assert.deepStrictEqual(labels(form('|| A\n| B\n|▮')), ['|| new row', '|>', '|v']);
+    assert.ok(choose('|| new row', form('|| A\n| B\n▮'), 'forms', INVOKED).includes('\n| B\n|| \n| \n[end of table]'));
+    assert.ok(choose('||v', form('||▮')).includes('\n||v\n'));
+    assert.deepStrictEqual(labels(form('|| A\n[table t2]\n|| B\n| C\n| D\n||▮')).length, 3);
+    assert.ok(choose('|| new row', form('|| A\n[table t2]\n|| B\n| C\n[end of table]\n▮'), 'forms', INVOKED).includes('\n|| \n[end'));
+    const outside = form('|| A').replace('---- text ----\n', '---- text ----\n|▮\n');
+    assert.deepStrictEqual(labels(outside), []);
+    const added = choose('table', form('|| A\n[▮'));
+    assert.ok(added.includes('\n[table table1]\n|| \n| \n|| \n| \n[end of table]\n[end of table]'), added);
+    assert.ok(!labels(form('|| A [▮')).includes('table'));
+    const two = form('|| A\n[table new]\n|| B\n[end of table]', 't1: tabs\n    columns: 1cm\n▮');
+    assert.deepStrictEqual(labels(two, 'forms', INVOKED), ['new']);
+    assert.ok(choose('new', two, 'forms', INVOKED).includes('\nnew: '));
   },
   'arguments of a function'() {
     const help = (text) => signature(at(text, 'formula')) || {};

@@ -640,7 +640,7 @@ Days: number, computed
 | change, add, move or remove a button | the section `buttons` and its name in the text, see [below](#buttons-in-forms) |
 | change fonts, colors, margins and so on | the section `styles`, see [below](#fonts-and-paragraph-styles-of-forms) |
 | change a table or its cells | the sections `tables` and `styles`, see [below](#tables-in-forms) |
-| add a line | a new line at any place outside of tables, sections and hotspots |
+| add a line | a new line at any place, also in a cell of a table, but not in sections and hotspots |
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
 | move a field | its brackets; it keeps all its properties |
 | rename a field | the name in the brackets and in `fields`, at the same place; headings with the old name can stay |
@@ -664,8 +664,8 @@ Days: number, computed
 
 These changes are refused:
 
-- New lines in a table, a section or a hotspot (`the place is in a table …`), new cells and tables, and new subforms and other elements. Those in the
-  text cannot be moved, renamed or removed.
+- New lines in a section or a hotspot (`the place is in a section …`), and new subforms and other elements. Those in the text cannot be moved,
+  renamed or removed.
 - Removing the whole text of a link or hotspot, or putting a field or button into one.
 - Changing a [shared field](design-text.md#the-section-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
 - Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
@@ -777,6 +777,34 @@ prices: fixed width
 | change one cell | a new line in `styles`, and its name behind the mark: `\|{head}` |
 | put a text or field into an empty cell | behind the blank after its mark: `\| Price` |
 | name a table | `[table prices]` in the text and its line in `tables`; this is its HTML ID, too |
+| add a line to a cell | a line without a mark below the first line of the cell |
+| add or remove a row | a line with `\|\|` and one with `\|` for each further cell; all rows have the same number of cells |
+| add or remove a column | the same cell in each row, and its width in `columns` |
+| merge cells | the marks `\|>` or `\|v` of all cells but the last one, which has the contents; without these marks they are single again |
+| add a table | `[table name]`, its cells and `[end of table]` in a line of their own, also inside of a cell |
+| remove a table | all its lines, and those in `tables` |
+
+For example, this adds a row with the sum and a table below:
+
+```text
+|| [Article]
+| [Price]
+||>
+| Total: [Total]
+[end of table]
+[table notes]
+|| Notes
+| [Notes]
+[end of table]
+```
+
+- **A new cell looks like the one next to it** if the file has no section `styles`; else it has the look of its mark, or `default`.
+- **A new table** without lines in `tables` is as wide as the window, with columns of the same width.
+- **A new column** without a width is as wide as the one next to it. If the columns are in percent, all of them share the width again.
+- Labels, names and HTML attributes of rows and cells go with them: if a row is added in front, `row 2 label` becomes `row 3 label`. If these lines
+  are edited too, they are taken as they are.
+- Which rows are new or gone is found out by their contents. Fields and texts can move to another cell at the same time.
+- Tables without a name have their number in the text (`t1`, `t2`). It changes if a table is added in front of them.
 
 - **Texts from older versions have to be exported again** if the form has tables: their cells and tables had no marks of this kind.
 - Columns in percent need a table that is `between the margins` or `as wide as the window`, and are 100% together.
@@ -784,7 +812,9 @@ prices: fixed width
 
 These changes are refused:
 
-- New tables, rows and cells, more lines in a cell, and removing any of them.
+- Removing or merging cells with something that the text does not show, such as computed text, a picture or a hotspot. The message names the
+  cell. Subforms and other elements in brackets cannot be removed with a cell either.
+- Rows with different numbers of cells, and merged cells that are no rectangle.
 - A text, a field or a look for a cell that is merged with another one (`|>`, `|v`): the last one has the contents.
 - Two looks of cells that are the same, as Notes cannot tell them apart.
 - Frames that are an image, and `text goes on in the next cell` for tables without it.

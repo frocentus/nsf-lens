@@ -113,7 +113,9 @@ const WRITING_TOOLS: [Tool; 5] = [
                       A table is between `[table t1]` and `[end of table]`; `||` begins a row and \
                       `|` the next cell, `|{red}` gives it the look `cell red: background red` \
                       of the section styles, and the section tables has the widths, frame and \
-                      so on. Tables, rows and cells cannot be added yet. \
+                      so on. Tables, rows and cells can be added and removed; all rows have the \
+                      same number of cells, and `|>` or `|v` merges a cell with the one at its \
+                      right or below it, which has the contents. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, agent or script library is \
                       created instead. Formulas are compiled, so mistakes are reported.",

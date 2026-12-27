@@ -7,7 +7,7 @@ use crate::action_lines::change_actions;
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
-use crate::form_lines::{change_forms, change_styles, change_tables};
+use crate::form_lines::{change_forms, change_styles, change_tables, change_with_tables};
 use crate::form_options::change_form_options;
 use crate::new_design::NewKind;
 use crate::scripts::replace_code;
@@ -130,6 +130,36 @@ pub fn replace_element_file(
 
 /// The formulas and scripts in the text of an element.
 fn replace_text(
+    db: &Database,
+    note_id: u32,
+    source: &DesignSource,
+    text: &str,
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<ReplacedFile> {
+    // Tables with other rows and columns are changed in several steps.
+    let write = &mut |db: &Database, source: &DesignSource, text: &str| {
+        let new = replace_same_tables(db, note_id, source, text, locale, changed)?;
+        Ok((new.bytes, new.notes))
+    };
+    let new = change_with_tables(db, note_id, source, text, changed, write)?;
+    if let Some((bytes, found)) = new {
+        let mut notes: Vec<String> = Vec::new();
+        for note in found.into_iter().flatten() {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        return Ok(ReplacedFile {
+            bytes: Some(bytes),
+            notes,
+        });
+    }
+    replace_same_tables(db, note_id, source, text, locale, changed)
+}
+
+/// The same for a text with the same tables, or with new ones that have names of their own.
+fn replace_same_tables(
     db: &Database,
     note_id: u32,
     source: &DesignSource,

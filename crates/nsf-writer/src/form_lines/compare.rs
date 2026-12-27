@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use nsf_core::{cell_mark, is_table_line, ButtonLook, DesignKind, DesignSource, TextPartKind};
+use nsf_core::{cell_mark, ButtonLook, DesignKind, DesignSource, TextPartKind};
 
+use super::grid::{grids, is_structure, Grid};
+use super::tables::begun;
 use super::*;
 use crate::codes::same_text;
 
@@ -313,7 +315,14 @@ enum Step {
 
 /// Bring the lines together so that little changes. `is_fixed` tells which of the
 /// old ones have to stay.
-fn align(old: &[&str], new: &[&str], is_fixed: &[bool]) -> Outcome<Vec<Step>> {
+///
+/// Lines that begin a cell or begin or end a table are never brought together with others.
+fn align(
+    old: &[&str],
+    new: &[&str],
+    is_fixed: &[bool],
+    is_table: &dyn Fn(usize) -> bool,
+) -> Outcome<Vec<Step>> {
     let first = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let same_end = old[first..].iter().rev().zip(new[first..].iter().rev());
     let end = same_end.take_while(|(a, b)| a == b).count();
@@ -321,22 +330,28 @@ fn align(old: &[&str], new: &[&str], is_fixed: &[bool]) -> Outcome<Vec<Step>> {
     if rows.saturating_mul(columns) > MAX_COMPARED {
         return Err("too many lines were changed at once".into());
     }
+    const NEVER: u64 = 5_000_000;
     let one_side = |line: &str| if line.is_empty() { 1 } else { 1000 };
     let remove = |i: usize| match is_fixed[first + i] {
         true => 1_000_000,
         false => one_side(old[first + i]),
     };
-    let add = |j: usize| one_side(new[first + j]);
+    let add = |j: usize| match is_table(first + j) || kind(new[first + j]).is_empty() {
+        true => one_side(new[first + j]),
+        false => NEVER,
+    };
     let edit = |i: usize, j: usize| {
         let (a, b) = (old[first + i], new[first + j]);
         match (a == b, a.is_empty() || b.is_empty()) {
+            _ if is_table(first + j) => NEVER,
             (true, _) => 0,
             (_, true) => 3_000_000,
-            _ => 1900 - (900.0 * similarity(a, b)) as u32,
+            _ if kind(a) != kind(b) => NEVER,
+            _ => 1900 - (900.0 * similarity(a, b)) as u64,
         }
     };
     let width = columns + 1;
-    let mut costs = vec![0u32; (rows + 1) * width];
+    let mut costs = vec![0u64; (rows + 1) * width];
     for i in 0..=rows {
         for j in 0..=columns {
             let from = [
@@ -370,6 +385,16 @@ fn align(old: &[&str], new: &[&str], is_fixed: &[bool]) -> Outcome<Vec<Step>> {
     Ok(steps)
 }
 
+/// The mark of the cell that a line begins, or whether it begins or ends a table.
+fn kind(line: &str) -> &str {
+    match cell_mark(line) {
+        Some(length) => &line[..length],
+        None if begun(line).is_some() => "begin",
+        None if is_structure(line) => "end",
+        None => "",
+    }
+}
+
 /// Between 0 and 1.
 fn similarity(a: &str, b: &str) -> f64 {
     let fields = |line: &str| -> Vec<String> {
@@ -387,6 +412,84 @@ fn similarity(a: &str, b: &str) -> f64 {
     let shorter = a.chars().count().min(b.chars().count());
     let longer = a.chars().count().max(b.chars().count());
     0.9 * (start + end).min(shorter) as f64 / longer.max(1) as f64
+}
+
+/// The lines of a new table.
+struct Block<'a> {
+    lines: Vec<&'a str>,
+    /// The table, and those in it.
+    grids: Vec<Grid>,
+}
+
+impl Block<'_> {
+    fn table(&self, number: usize, is_field: &dyn Fn(&str) -> bool) -> Outcome<NewTable> {
+        let grid = &self.grids[number];
+        // The merged cells have to be rectangles.
+        grid.merged()?;
+        let mut rows = Vec::new();
+        for row in &grid.rows {
+            let mut cells = Vec::new();
+            for cell in row {
+                let line = self.lines[cell.lines.start];
+                let text = &line[cell_mark(line).unwrap_or(0)..];
+                let text = text.strip_prefix(' ').unwrap_or(text);
+                let mut lines = vec![read_line(text, &[], "", is_field)?];
+                let mut at = cell.lines.start + 1;
+                while at < cell.lines.end {
+                    if let Some(inner) = self.grids.iter().position(|g| g.lines.start == at) {
+                        lines.push(vec![LinePart::Table(self.table(inner, is_field)?)]);
+                        at = self.grids[inner].lines.end;
+                        continue;
+                    }
+                    if !self.lines[at].is_empty() {
+                        lines.push(read_line(self.lines[at], &[], "", is_field)?);
+                    }
+                    at += 1;
+                }
+                cells.push(NewCell {
+                    covered: cell.covered,
+                    lines,
+                });
+            }
+            rows.push(cells);
+        }
+        Ok(NewTable { rows })
+    }
+}
+
+/// The lines of a text in which each new table is only one, and these tables by the numbers
+/// of their lines.
+fn with_blocks<'a>(
+    source: &DesignSource,
+    lines: Vec<&'a str>,
+) -> Outcome<(Vec<&'a str>, BTreeMap<usize, Block<'a>>)> {
+    let is_new = |line: &str| {
+        begun(line).is_some_and(|name| {
+            let is_text = source.tables.is_empty() && source.text.contains(line);
+            !is_text && !source.tables.iter().any(|t| t.name == line[name.clone()])
+        })
+    };
+    let mut blocks = BTreeMap::new();
+    if !lines.iter().any(|l| is_new(l)) {
+        return Ok((lines, blocks));
+    }
+    let all = grids(&lines, 0..lines.len())?;
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let grid = all.iter().find(|g| g.lines.start == at);
+        if let Some(grid) = grid.filter(|_| is_new(lines[at])) {
+            let own = lines[grid.lines.clone()].to_vec();
+            let grids = grids(&own, 0..own.len())?;
+            blocks.insert(out.len(), Block { lines: own, grids });
+            out.push(lines[at]);
+            at = grid.lines.end;
+            continue;
+        }
+        out.push(lines[at]);
+        at += 1;
+    }
+    Ok((out, blocks))
 }
 
 /// Which pieces a new line has. `others` are those of the old line that are
@@ -588,7 +691,11 @@ pub(crate) fn compare(
         Some(tokens) => tokens.iter().any(|t| t.kind == TextPartKind::Other),
         None => true,
     });
-    let steps = align(&trimmed, &new_lines, &is_fixed.collect::<Vec<_>>())?;
+    let (new_lines, blocks) = with_blocks(source, new_lines)?;
+    let is_fixed: Vec<bool> = is_fixed.collect();
+    let steps = align(&trimmed, &new_lines, &is_fixed, &|j| {
+        blocks.contains_key(&j)
+    })?;
     let is_field = |name: &str| new_fields.iter().any(|f| f.name == name);
     let pieces_of = |i: usize| {
         let tokens = pieces[i].as_ref();
@@ -622,13 +729,13 @@ pub(crate) fn compare(
             Step::Add(_, j) if new_lines[j].is_empty() => Vec::new(),
             Step::Add(after, j) => {
                 let line = new_lines[j];
-                if cell_mark(line).is_some() || is_table_line(line) {
-                    return Err(format!(
-                        "'{line}': tables cannot get new cells here, and new tables cannot be \
-                         added yet"
-                    ));
-                }
-                let parts = read_line(line, &[], "", &is_field)?;
+                let parts = match blocks.get(&j) {
+                    Some(block) => vec![LinePart::Table(block.table(0, &is_field)?)],
+                    None if is_structure(line) => {
+                        return Err(format!("'{line}': this line belongs to no table"));
+                    }
+                    None => read_line(line, &[], "", &is_field)?,
+                };
                 out.lines.push(NewLine {
                     after,
                     parts: parts.clone(),
@@ -699,7 +806,7 @@ pub(crate) fn compare(
                 parts
             }
         };
-        for part in &parts {
+        for part in flat(parts.iter()) {
             if let LinePart::Present(name) = part {
                 *used.entry(name.clone()).or_default() += 1;
             }
@@ -928,7 +1035,7 @@ pub(crate) fn compare(
     // In the lines, fields have the names that the form knows.
     let edited = out.edited_lines.iter_mut().map(|l| &mut l.1);
     let lines = out.lines.iter_mut().map(|l| &mut l.parts).chain(edited);
-    for part in lines.flatten() {
+    for part in flat_mut(lines.flatten()) {
         let LinePart::Present(name) = part else {
             continue;
         };

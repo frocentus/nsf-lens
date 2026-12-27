@@ -153,7 +153,7 @@ paragraph middle: centered, space after 2
 | `[pop-up: Help]` | the text that a pop-up shows |
 | `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
 | <code>&#124;&#124;</code>, <code>&#124;</code> in front of a text or alone | the first cell of a row, the next cell. More lines of a cell have no mark |
-| <code>&#124;&gt;</code>, <code>&#124;v</code> | a cell that is merged with the one at its right or below it, which has the contents |
+| <code>&#124;&gt;</code>, <code>&#124;v</code> | a cell that is merged with the one at its right or below it. The last cell, at the bottom right, has the contents |
 
 Empty paragraphs are left out. Links and hotspots show their text only.
 
@@ -267,7 +267,18 @@ prices: fixed width
     cell 1,2 HTML class: price
 ```
 
-The name is the HTML ID of the table. A table without one is called `t1`, `t2` and so on, with its number in the text.
+The name is the HTML ID of the table. A table without one is called `t1`, `t2` and so on, with its number in the text. Each row has the same number
+of cells, and `columns` has a width for each. Merged cells are a rectangle: in its last row, all cells but
+the last one have `|>`, and in the rows above it, all have `|v`:
+
+```text
+||v
+|v
+| A
+||>
+| Two columns and two rows
+| B
+```
 
 | Width | |
 |---|---|
@@ -336,7 +347,7 @@ known.
 - [Properties of fields](usage.md#properties-of-fields): change, add, remove.
 - [Buttons](usage.md#buttons-in-forms): change, add, remove, move.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
-- [Tables](usage.md#tables-in-forms): change their look and that of their cells, and the contents of cells.
+- [Tables](usage.md#tables-in-forms): change their look and that of their cells; add and remove tables, rows, columns and lines in cells; merge cells.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
 - [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
 

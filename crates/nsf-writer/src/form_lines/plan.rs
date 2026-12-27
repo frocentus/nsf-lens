@@ -6,8 +6,8 @@ use nsf_core::{decode_lmbcs, ButtonLook, DesignSource, TextPart, TextPartKind};
 
 use super::*;
 
-const STYLE_DEFINITION: u16 = 0xFF82;
-const STYLE_FORMULA: u16 = 0xFFBB;
+pub(super) const STYLE_DEFINITION: u16 = 0xFF82;
+pub(super) const STYLE_FORMULA: u16 = 0xFFBB;
 const CLIENT_EVENT: u16 = 0xFF5F;
 const FLAGS: u16 = 0x62;
 /// Records that begin a cell.
@@ -37,7 +37,7 @@ pub(super) struct Plan<'b, 'a> {
     /// New contents of records; nothing for those that are removed.
     pub(super) replaced: Vec<Option<Vec<u8>>>,
     /// New records in front of each record, and after the last one.
-    before: Vec<Vec<u8>>,
+    pub(super) before: Vec<Vec<u8>>,
     texts: BTreeMap<usize, Vec<TextEdit>>,
     /// The names of the buttons, with the numbers of their records.
     buttons: BTreeMap<String, usize>,
@@ -446,7 +446,7 @@ impl<'b, 'a> Plan<'b, 'a> {
     ) -> Result<BTreeSet<String>> {
         let mut out = BTreeSet::new();
         let mut add = |parts: &mut dyn Iterator<Item = &LinePart>| {
-            out.extend(parts.filter_map(|p| match p {
+            out.extend(flat(parts).into_iter().filter_map(|p| match p {
                 LinePart::Present(name) => Some(name.clone()),
                 _ => None,
             }));

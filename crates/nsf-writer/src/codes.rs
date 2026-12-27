@@ -99,7 +99,8 @@ impl TextChanges {
 /// Compares the text of a design element, as [`DesignSource::text`] returns it,
 /// with an edited one.
 ///
-/// Returns an error if something else was edited.
+/// Returns an error if something else was edited, and for tables with other rows or columns
+/// (see [`has_other_tables`](crate::has_other_tables)).
 pub fn design_text_changes(
     source: &DesignSource,
     view: Option<&ViewDesign>,

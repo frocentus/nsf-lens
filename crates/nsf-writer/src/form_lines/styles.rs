@@ -12,7 +12,7 @@ use nsf_core::{
 
 use super::buttons::BUTTON;
 use super::plan::{Plan, CELLS};
-use super::tables::TABLE_ENDS;
+use super::tables::{begun, TABLE_ENDS};
 use super::*;
 
 const HEADING: &str = "---- styles ----";
@@ -129,6 +129,13 @@ impl StyleChanges {
 fn matched_line<'c>(own: &str, line: &'c StyledLine) -> Option<Cow<'c, StyledLine>> {
     if own == line.text {
         return Some(Cow::Borrowed(line));
+    }
+    // A new table can have another name, and so can those behind it.
+    if begun(own).is_some() && begun(&line.text).is_some() {
+        return Some(Cow::Owned(StyledLine {
+            text: own.to_owned(),
+            ..line.clone()
+        }));
     }
     let text = line.text.trim_start();
     if own.trim_start() != text {
@@ -522,11 +529,13 @@ fn change_form(
         return Ok(None);
     }
     let mut changes = changes.clone();
-    let is_font = |s: &&TextStyle| matches!(s.look, StyleLook::Font(_));
-    if !changes.styles.iter().any(|s| is_font(&s)) {
-        // The first text of all brings the first font.
-        let fonts = source.styles.iter().filter(is_font);
-        changes.styles.extend(fonts.cloned());
+    // The first text of all brings the first styles, and the first table a look of cells.
+    for kind in [StyleKind::Font, StyleKind::Paragraph, StyleKind::Cell] {
+        if changes.styles.iter().any(|s| s.kind() == kind) {
+            continue;
+        }
+        let styles = source.styles.iter().filter(|s| s.kind() == kind);
+        changes.styles.extend(styles.cloned());
         if changes.fits(&source) {
             return Ok(None);
         }

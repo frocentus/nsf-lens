@@ -29,6 +29,18 @@ pub const CELL_HEADER: u16 = 0x57;
 pub const TRANSITION: u16 = 0xFFE8;
 pub const CELL_HTML: u16 = 0xFF7B;
 
+/// All that come behind the contents of a cell.
+pub const CELL_LOOKS: [u16; 8] = [
+    HEIGHT,
+    ROW_TEXTS,
+    TRANSITION,
+    CELL_COLOR,
+    CELL_IMAGE,
+    IMAGE_REPEAT,
+    CELL_HEADER,
+    CELL_HTML,
+];
+
 // In the record `PREFIX`.
 const FLAGS: usize = 0;
 const FIXED_COLUMNS: usize = 6;

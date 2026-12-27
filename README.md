@@ -197,8 +197,8 @@ started as a port of the Java engine in [domcouch](https://github.com/frocentus/
   signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
-- Forms can only be taken from another database. Their properties, text, actions, formulas, fonts, paragraph styles and
-  fields can be changed, but not their tables.
+- Forms can only be taken from another database. Their properties, text, actions, formulas, fonts, paragraph styles,
+  fields and tables can be changed.
 
 The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and
 [writing](docs/usage.md#limits-when-writing).

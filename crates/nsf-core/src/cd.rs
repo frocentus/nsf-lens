@@ -67,7 +67,11 @@ const CONTAINERS: [(u16, u16); 8] = [
 #[derive(Debug, Clone, Default)]
 pub struct CdNesting {
     open: [u32; CONTAINERS.len()],
+    /// The records that began them, the innermost one last.
+    begun: Vec<u16>,
     has_problem: bool,
+    /// Whether one ended in another one that is still open.
+    is_mixed: bool,
 }
 
 impl CdNesting {
@@ -76,9 +80,13 @@ impl CdNesting {
         for (open, (begin, end)) in self.open.iter_mut().zip(CONTAINERS) {
             if record.signature == begin {
                 *open += 1;
+                self.begun.push(begin);
             } else if record.signature == end {
                 match open.checked_sub(1) {
-                    Some(left) => *open = left,
+                    Some(left) => {
+                        *open = left;
+                        self.is_mixed |= self.begun.pop() != Some(begin);
+                    }
                     None => self.has_problem = true,
                 }
             }
@@ -89,6 +97,12 @@ impl CdNesting {
     /// said if something ended that had not begun.
     pub fn is_outside(&self) -> bool {
         !self.has_problem && self.open.iter().all(|open| *open == 0)
+    }
+
+    /// Whether this place is in a cell of a table, and in nothing else that is in the cell.
+    pub fn is_in_cell(&self) -> bool {
+        let is_table = |begin: &u16| *begin == 0xA3 || *begin == 0xCF;
+        !self.has_problem && !self.is_mixed && self.begun.last().is_some_and(is_table)
     }
 }
 

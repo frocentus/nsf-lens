@@ -5,9 +5,8 @@ use std::ops::Range;
 
 use nsf_core::{
     is_style_name, is_table_line, read_marks, set_html, CellParts, CellStyle, DesignSource,
-    DesignTable, RowText, TableColumn, TableLook, CELL_COLOR, CELL_HEADER, CELL_HTML, CELL_IMAGE,
-    FRAME, FRAME_IMAGE, HEIGHT, HTML_ID, IMAGE_REPEAT, MORE, PREFIX, ROW_TEXTS, TABLE_HTML, TIMER,
-    TRANSITION, WHOLE,
+    DesignTable, RowText, TableColumn, TableLook, CELL_HTML, CELL_LOOKS, FRAME, FRAME_IMAGE,
+    HEIGHT, HTML_ID, MORE, PREFIX, ROW_TEXTS, TABLE_HTML, TIMER, WHOLE,
 };
 
 use super::buttons::record;
@@ -15,29 +14,18 @@ use super::plan::{Plan, CELLS};
 use super::styles::Faces;
 use super::*;
 
-const HEADING: &str = "---- tables ----";
-const TEXT_HEADING: &str = "---- text ----";
+pub(super) const HEADING: &str = "---- tables ----";
+pub(super) const TEXT_HEADING: &str = "---- text ----";
 /// Those that can also come after it.
-const OTHERS: [&str; 2] = ["---- fields ----", "---- buttons ----"];
-const BEGUN: &str = "[table ";
-const END_LINE: &str = "[end of table]";
+pub(super) const OTHERS: [&str; 2] = ["---- fields ----", "---- buttons ----"];
+pub(super) const BEGUN: &str = "[table ";
+pub(super) const END_LINE: &str = "[end of table]";
 pub(super) const TABLES: [u16; 2] = [0xA3, 0xCF];
 pub(super) const TABLE_ENDS: [u16; 2] = [0xA5, 0xD1];
 /// The records around the first ones of a table.
-const AROUND: [u8; 4] = [1, 0, 0xFB, 0xFF];
+pub(super) const AROUND: [u8; 4] = [1, 0, 0xFB, 0xFF];
 /// The first ones, in this order.
-const FIRST: [u16; 5] = [PREFIX, MORE, FRAME, FRAME_IMAGE, TABLE_HTML];
-/// Those behind the contents of a cell, in this order.
-const LAST: [u16; 8] = [
-    HEIGHT,
-    ROW_TEXTS,
-    TRANSITION,
-    CELL_COLOR,
-    CELL_IMAGE,
-    IMAGE_REPEAT,
-    CELL_HEADER,
-    CELL_HTML,
-];
+pub(super) const FIRST: [u16; 5] = [PREFIX, MORE, FRAME, FRAME_IMAGE, TABLE_HTML];
 /// Of columns in percent together, if the others need all of the table.
 const LEAST: u32 = 1440;
 /// How many columns a cell covers.
@@ -152,7 +140,7 @@ fn entries(text: &str) -> Outcome<Vec<Entry<'_>>> {
 }
 
 /// Where the name is in a line that begins a table, which can have a paragraph style.
-fn begun(line: &str) -> Option<Range<usize>> {
+pub(super) fn begun(line: &str) -> Option<Range<usize>> {
     let (text, marks) = read_marks(line);
     if !is_table_line(text.trim()) || marks.iter().any(|m| m.0 > 0) {
         return None;
@@ -161,8 +149,12 @@ fn begun(line: &str) -> Option<Range<usize>> {
     Some(start..line.trim_end().len() - 1)
 }
 
+pub(crate) fn begins_table(line: &str) -> bool {
+    begun(line).is_some()
+}
+
 /// Whether a line that begins or ends a table got something else.
-fn is_mixed(source: &DesignSource, line: &str) -> bool {
+pub(super) fn is_mixed(source: &DesignSource, line: &str) -> bool {
     let (text, _) = read_marks(line);
     let text = text.trim();
     if begun(line).is_some() || is_table_line(text) || source.text.contains(text) {
@@ -172,6 +164,10 @@ fn is_mixed(source: &DesignSource, line: &str) -> bool {
     names
         .chain([END_LINE.to_owned()])
         .any(|l| text.contains(&l))
+}
+
+pub(super) fn mixed(line: &str) -> String {
+    format!("'{line}': the lines '[table …]' and '[end of table]' can have nothing else")
 }
 
 /// Whether tables without an ID get this name.
@@ -193,10 +189,9 @@ pub(crate) fn take_tables(
     let all = lines[..end.unwrap_or(lines.len())].iter();
     let names: Vec<&str> = all.filter_map(|l| Some(&l[begun(l)?])).collect();
     if source.tables.is_empty() {
-        return match (names.first(), end) {
-            // Without tables, such a line can be a text.
-            (Some(name), Some(_)) => Err(not_new(name)),
-            (None, Some(_)) => Err(format!("'{HEADING}': the text has no tables")),
+        // Without tables, such a line can be a text.
+        return match (names.is_empty(), end) {
+            (true, Some(_)) => Err(format!("'{HEADING}': the text has no tables")),
             _ => Ok((text.to_owned(), Vec::new())),
         };
     }
@@ -209,22 +204,20 @@ pub(crate) fn take_tables(
         });
     };
     if let Some(line) = lines[..end].iter().find(|l| is_mixed(source, l)) {
-        return Err(format!(
-            "'{line}': the lines '[table …]' and '[end of table]' can have nothing else"
-        ));
+        return Err(mixed(line));
     }
     let after = lines[end + 1..].iter().position(|l| OTHERS.contains(l));
     let after = after.map_or(lines.len(), |n| end + 1 + n);
     let section = lines[end + 1..after].join("\n");
     let entries = entries(&section)?;
-    let is_new = |name: &&&str| !source.tables.iter().any(|t| t.name == **name);
-    if names.len() > source.tables.len() {
-        return Err(not_new(names.iter().find(is_new).unwrap_or(&names[0])));
-    }
+    // New ones are only there together with all that are present, by their own names.
+    let has_new = names.len() > source.tables.len();
+    let is_own = |name: &str| !has_new || source.tables.iter().any(|t| t.name == name);
+    let names: Vec<&str> = names.into_iter().filter(|n| is_own(n)).collect();
     if names.len() < source.tables.len() {
         let gone = source.tables.iter().find(|t| !names.contains(&&t.name[..]));
         let gone = gone.map_or("", |t| &t.name);
-        return Err(format!("the table {gone} cannot be removed yet"));
+        return Err(format!("the table {gone} is missing in the text"));
     }
     if let Some(entry) = entries.iter().find(|e| !names.contains(&e.name)) {
         let name = entry.name;
@@ -242,20 +235,16 @@ pub(crate) fn take_tables(
     }
     let mut own = source.tables.iter();
     let rest = lines[..end].iter().map(|line| match begun(line) {
-        Some(place) => {
+        Some(place) if is_own(&line[place.clone()]) => {
             let own = own.next().map_or("", |t| &t.name);
             [&line[..place.start], own, &line[place.end..]].concat()
         }
-        None => (*line).to_owned(),
+        _ => (*line).to_owned(),
     });
     let others = lines[after..].iter().map(|l| (*l).to_owned());
     let mut rest = rest.chain(others).collect::<Vec<_>>().join("\n");
     rest.truncate(rest.trim_end().len());
     Ok((rest, out))
-}
-
-fn not_new(name: &str) -> String {
-    format!("[table {name}]: new tables cannot be added yet")
 }
 
 fn change(number: usize, table: &DesignTable, entry: &Entry<'_>) -> Outcome<Option<TableChange>> {
@@ -302,14 +291,42 @@ fn change(number: usize, table: &DesignTable, entry: &Entry<'_>) -> Outcome<Opti
 }
 
 /// Where the records of a table are.
-struct Places {
-    begin: usize,
+pub(super) struct Places {
+    pub begin: usize,
     /// For each cell, the number of its record and the end of those that belong to it.
-    cells: Vec<Range<usize>>,
+    pub cells: Vec<Range<usize>>,
+}
+
+/// Where the first records of a table are.
+pub(super) struct Before {
+    pub start: usize,
+    pub more: Option<usize>,
+}
+
+/// The edges and the share of each column. `total` is the width of all of them.
+pub(super) fn edges(look: &TableLook, columns: &[TableColumn], total: u32) -> Vec<Vec<u8>> {
+    let fixed = columns.iter().filter(|c| c.share.is_none());
+    let fixed: u32 = fixed.map(|c| u32::from(c.width)).sum();
+    // Notes calculates it again when it shows the table.
+    let rest = total.saturating_sub(fixed).max(LEAST);
+    let mut left = u32::from(look.left());
+    let mut out = Vec::new();
+    for column in columns {
+        let right = left
+            + match column.share {
+                Some(share) => rest * u32::from(share) / WHOLE,
+                None => u32::from(column.width),
+            };
+        let edge = |at: u32| u16::try_from(at).unwrap_or(u16::MAX).to_le_bytes();
+        let share = column.share.unwrap_or(0).to_le_bytes();
+        out.push([edge(left), edge(right), share].concat());
+        left = right;
+    }
+    out
 }
 
 /// The record of a cell with the edges and share of its column.
-fn with_edges(cell: &[u8], columns: &[Vec<u8>], is_fixed: bool) -> Option<Vec<u8>> {
+pub(super) fn with_edges(cell: &[u8], columns: &[Vec<u8>], is_fixed: bool) -> Option<Vec<u8>> {
     let mut body = cell.to_vec();
     let column = usize::from(*body.get(1)?);
     body.get_mut(2..8)?.copy_from_slice(columns.get(column)?);
@@ -324,7 +341,7 @@ fn with_edges(cell: &[u8], columns: &[Vec<u8>], is_fixed: bool) -> Option<Vec<u8
 
 impl Plan<'_, '_> {
     /// The tables in the order of their beginnings.
-    fn tables(&self) -> Vec<Places> {
+    pub(super) fn tables(&self) -> Vec<Places> {
         let mut out: Vec<Places> = Vec::new();
         let mut open: Vec<usize> = Vec::new();
         for (i, part) in self.body.parts.iter().enumerate() {
@@ -357,7 +374,7 @@ impl Plan<'_, '_> {
     }
 
     /// The records of a cell itself, without those of tables in it.
-    fn own_records(&self, cell: &Range<usize>) -> Vec<usize> {
+    pub(super) fn own_records(&self, cell: &Range<usize>) -> Vec<usize> {
         let mut depth = 0;
         let mut out = Vec::new();
         for i in cell.clone().skip(1) {
@@ -381,7 +398,7 @@ impl Plan<'_, '_> {
         match present {
             Some(at) => self.replaced[at] = Some(new),
             None => {
-                let mut later = LAST.iter().skip_while(|s| **s != signature);
+                let mut later = CELL_LOOKS.iter().skip_while(|s| **s != signature);
                 later.next();
                 let later: Vec<u16> = later.copied().collect();
                 let next = own.iter().find(|i| later.contains(&of(i)));
@@ -415,7 +432,7 @@ impl Plan<'_, '_> {
             if new.cell != old.cell {
                 self.replaced[cell.start] = Some(short(part.signature, &new.cell));
             }
-            for signature in LAST {
+            for signature in CELL_LOOKS {
                 let old = old.part(signature).map(std::mem::take);
                 let new = new.part(signature).map(std::mem::take);
                 if let Some(new) = new.filter(|new| old.as_ref() != Some(new)) {
@@ -424,6 +441,32 @@ impl Plan<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The look of a table, and where its first records are.
+    pub(super) fn look_of_table(&self, places: &Places) -> Option<(Before, TableLook)> {
+        let begin = places.begin;
+        let first_cell = places.cells.first()?.start;
+        let parts = &self.body.parts;
+        let find = |mut range: Range<usize>, signature: u16| {
+            range.find(|i| parts[*i].signature == signature)
+        };
+        let before = parts[..begin].iter();
+        let paragraph = before.clone().rposition(|p| p.signature == PARAGRAPH);
+        let start = { before }.rposition(|p| p.signature == PREFIX);
+        let start = start.filter(|p| paragraph.map_or(true, |start| start < *p))?;
+        let body = |at: Option<usize>| at.map_or(Vec::new(), |i| parts[i].body.to_vec());
+        let more = find(start..begin, MORE);
+        let look = TableLook {
+            prefix: parts[start].body.to_vec(),
+            more: body(more),
+            frame: body(find(start..begin, FRAME)),
+            has_frame_image: find(start..begin, FRAME_IMAGE).is_some(),
+            html: body(find(start..begin, TABLE_HTML)),
+            begin: parts[begin].body.to_vec(),
+            timer: body(find(begin..first_cell, TIMER)),
+        };
+        look.is_complete().then_some((Before { start, more }, look))
     }
 
     /// Give a table other properties.
@@ -438,28 +481,11 @@ impl Plan<'_, '_> {
         let first_cell = places.cells.first().map(|c| c.start);
         let first_cell = first_cell.ok_or_else(unknown)?;
         let parts = &self.body.parts;
-        let paragraph = parts[..begin]
-            .iter()
-            .rposition(|p| p.signature == PARAGRAPH);
-        let prefix = parts[..begin].iter().rposition(|p| p.signature == PREFIX);
-        let prefix = prefix.filter(|p| paragraph.map_or(true, |start| start < *p));
-        let prefix = prefix.ok_or_else(unknown)?;
+        let (Before { start: prefix, .. }, old) = self.look_of_table(places).ok_or_else(unknown)?;
         let find = |mut range: Range<usize>, signature: u16| {
             range.find(|i| parts[*i].signature == signature)
         };
         let body = |at: Option<usize>| at.map_or(Vec::new(), |i| parts[i].body.to_vec());
-        let old = TableLook {
-            prefix: parts[prefix].body.to_vec(),
-            more: body(find(prefix..begin, MORE)),
-            frame: body(find(prefix..begin, FRAME)),
-            has_frame_image: find(prefix..begin, FRAME_IMAGE).is_some(),
-            html: body(find(prefix..begin, TABLE_HTML)),
-            begin: parts[begin].body.to_vec(),
-            timer: body(find(begin..first_cell, TIMER)),
-        };
-        if !old.is_complete() {
-            return Err(unknown());
-        }
         let mut new = old.clone();
         let columns = self.new_look(change, places, &mut new, faces);
         let columns = columns.map_err(fail)?;
@@ -581,7 +607,7 @@ impl Plan<'_, '_> {
         };
         if new.len() != old.len() {
             return Err(format!(
-                "{COLUMNS}: it has {} columns, but the line has {}: columns cannot be added or removed yet",
+                "{COLUMNS}: the table has {} columns, but the line {} widths",
                 old.len(),
                 new.len()
             ));
@@ -615,7 +641,7 @@ impl Plan<'_, '_> {
     }
 
     /// The contents of the records of the cells in the first row.
-    fn first_row(&self, places: &Places) -> Vec<Vec<u8>> {
+    pub(super) fn first_row(&self, places: &Places) -> Vec<Vec<u8>> {
         let parts = &self.body.parts;
         let cells = places.cells.iter().map(|c| parts[c.start].body);
         let cells = cells.filter(|body| body.first() == Some(&0));
@@ -627,23 +653,7 @@ impl Plan<'_, '_> {
         let parts = &self.body.parts;
         let old = look.columns(&self.first_row(places));
         let total: u32 = old.iter().map(|c| u32::from(c.width)).sum();
-        let fixed = columns.iter().filter(|c| c.share.is_none());
-        let fixed: u32 = fixed.map(|c| u32::from(c.width)).sum();
-        // Notes calculates it again when it shows the table.
-        let rest = total.saturating_sub(fixed).max(LEAST);
-        let mut left = u32::from(look.left());
-        let mut new = Vec::new();
-        for column in columns {
-            let right = left
-                + match column.share {
-                    Some(share) => rest * u32::from(share) / WHOLE,
-                    None => u32::from(column.width),
-                };
-            let edge = |at: u32| u16::try_from(at).unwrap_or(u16::MAX).to_le_bytes();
-            let share = column.share.unwrap_or(0).to_le_bytes();
-            new.push([edge(left), edge(right), share].concat());
-            left = right;
-        }
+        let new = edges(look, columns, total);
         for cell in &places.cells {
             let part = &parts[cell.start];
             if let Some(body) = with_edges(part.body, &new, look.is_fixed()) {
@@ -675,8 +685,8 @@ impl Plan<'_, '_> {
         }
         // The name comes in front of the label.
         let later = match kind {
-            RowText::Name => &LAST[1..],
-            RowText::Label => &LAST[2..],
+            RowText::Name => &CELL_LOOKS[1..],
+            RowText::Label => &CELL_LOOKS[2..],
         };
         let own = self.own_records(first).into_iter();
         let next = { own }.find(|i| later.contains(&parts[*i].signature));
@@ -716,14 +726,14 @@ pub fn change_tables(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::create_database;
     use crate::design::insert_own_note;
     use crate::element::replace_element_file;
     use nsf_core::{NoteClass, ParagraphStyle};
 
-    const TIME: Timedate = Timedate {
+    pub(crate) const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
         inner_1: 2_470_000,
     };
@@ -742,7 +752,12 @@ mod tests {
     }
 
     /// A form with a table of two rows and columns, whose last cell has another table.
-    fn form() -> (Vec<u8>, u32) {
+    pub(crate) fn form() -> (Vec<u8>, u32) {
+        form_with(&[])
+    }
+
+    /// The same with other records in the second cell.
+    pub(crate) fn form_with(records: &[u8]) -> (Vec<u8>, u32) {
         let raw = create_database("Test", TIME).unwrap();
         let db = Database::open(&raw).unwrap();
         let mut image = Image::new(&db, Some(TIME)).unwrap();
@@ -764,7 +779,7 @@ mod tests {
             cell(0, 0),
             text("a"),
             cell(0, 1),
-            paragraph.clone(),
+            [&paragraph[..], records].concat(),
             cell(1, 0),
             text("c"),
             cell(1, 1),
@@ -786,19 +801,19 @@ mod tests {
         (image.finish().unwrap(), id)
     }
 
-    fn text_of(raw: &[u8], id: u32) -> String {
+    pub(crate) fn text_of(raw: &[u8], id: u32) -> String {
         let db = Database::open(raw).unwrap();
         let note = find_note(&db, id, "").unwrap();
         db.design_source(&note).unwrap().text(None)
     }
 
-    fn write(raw: &[u8], id: u32, text: &str) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn write(raw: &[u8], id: u32, text: &str) -> Result<Option<Vec<u8>>> {
         let db = Database::open(raw).unwrap();
         let new = replace_element_file(&db, id, 0, text.as_bytes(), &Locale::us(), TIME)?;
         Ok(new.bytes)
     }
 
-    fn with(text: &str, changes: &[(&str, &str)]) -> String {
+    pub(crate) fn with(text: &str, changes: &[(&str, &str)]) -> String {
         changes.iter().fold(text.to_owned(), |text, (old, new)| {
             assert!(text.contains(old), "{old}");
             text.replacen(old, new, 1)
@@ -806,14 +821,14 @@ mod tests {
     }
 
     /// Changes the text, which has to be the same afterwards.
-    fn changed(raw: &[u8], id: u32, changes: &[(&str, &str)]) -> Vec<u8> {
+    pub(crate) fn changed(raw: &[u8], id: u32, changes: &[(&str, &str)]) -> Vec<u8> {
         let edited = with(&text_of(raw, id), changes);
         let new = write(raw, id, &edited).unwrap().unwrap();
         assert_eq!(text_of(&new, id), edited);
         new
     }
 
-    fn records(raw: &[u8], id: u32) -> Vec<String> {
+    pub(crate) fn records(raw: &[u8], id: u32) -> Vec<String> {
         let db = Database::open(raw).unwrap();
         let names = db.bucket_descriptor_block().unwrap().unwrap();
         let items = db.note_items(&find_note(&db, id, "").unwrap());
@@ -929,11 +944,17 @@ mod tests {
                 &[("[table t2]", "[table t9]"), ("t2: ", "t9: ")],
                 "'t9' cannot be the name",
             ),
-            (&[("After", "[table x]\nAfter")], "new tables"),
+            (
+                &[("After", "[table x]\nAfter")],
+                "table x: the line '[end of table]' is missing",
+            ),
             (&[("t2: ", "t1: ")], "t1 is there twice"),
             (&[("[table t2]", "[table t2] x")], "can have nothing else"),
             (&[("[end of table]", "[end of table] x")], "nothing else"),
-            (&[("1cm, 1cm", "2cm")], "it has 2 columns"),
+            (
+                &[("1cm, 1cm", "2cm")],
+                "the table has 2 columns, but the line 1",
+            ),
             (&[("columns", "colums")], "possible are lines with"),
             (
                 &[("t1: fixed width", "t1: narrow")],
@@ -945,10 +966,24 @@ mod tests {
                 "there is no cell 1,7",
             ),
             (&[("---- tables ----\n", "")], "tables ----' is missing"),
-            (&[("|| c", "| c")], "has to begin with '||'"),
-            (&[("|| c", "|| c\n| x")], "cannot get new cells"),
-            (&[("|| c\n", "")], "cannot be removed"),
-            (&[("e\n[end of table]", "e")], "cannot be removed"),
+            (
+                &[("|| c", "|| c\n| x")],
+                "table t1: row 2 has 3 cells, but the first row 2",
+            ),
+            (
+                &[("|| a", "| a")],
+                "the first cell of a row has to begin with '||'",
+            ),
+            (
+                &[("e\n[end of table]", "e")],
+                "table t1: the line '[end of table]' is missing",
+            ),
+            (&[("|| a\n|\n|| c\n| d\n", "")], "has to be in a cell"),
+            (&[("|| a", "||> a")], "this cell belongs to a merged one"),
+            (
+                &[("|| a\n|", "|| a\n|>")],
+                "the merged cells around cell 1,2 are no rectangle",
+            ),
         ];
         for (changes, expected) in cases {
             let error = write(&raw, id, &with(&text, changes)).unwrap_err();

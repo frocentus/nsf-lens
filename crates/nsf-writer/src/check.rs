@@ -8,14 +8,15 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use nsf_core::{
-    read_marks, CodeLanguage, Database, DesignKind, Error, Formula, Locale, Result, Timedate,
+    cell_mark, read_marks, CodeLanguage, Database, DesignKind, Error, Formula, Locale, Result,
+    Timedate,
 };
 
 use crate::action_lines::is_of_actions;
 use crate::codes::design_text_changes;
 use crate::edit::find_note;
 use crate::element::replace_element_file;
-use crate::form_lines::{can_be_new, can_have_styles};
+use crate::form_lines::{begins_table, can_be_new, can_have_styles, has_other_tables};
 use crate::view_formulas::ROW_FUNCTIONS;
 use crate::{create_design, NewDesign, NewKind, NAME_INDEX};
 
@@ -98,7 +99,12 @@ pub fn check_element_file(
             replace_element_file(db, note_id, number, contents.as_bytes(), locale, now).map(|_| ())
         }
         false if is_code => Ok(()),
-        false => design_text_changes(&source, view.as_ref(), contents).map(|_| ()),
+        // Other tables are only compared when all formulas are right.
+        false => match has_other_tables(&source, contents) {
+            Ok(false) => design_text_changes(&source, view.as_ref(), contents).map(|_| ()),
+            Ok(true) => Ok(()),
+            Err(error) => Err(error),
+        },
     };
     // A mistake in a heading makes everything around it wrong.
     let is_known = |line: &str| {
@@ -544,6 +550,9 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
         find(&|l| is_quoted(l.trim()) || is_quoted(read_marks(l).0.trim()))
     };
     let bracket = |name: &str| find(&|l| l.contains(&format!("[{name}]")));
+    if let Some(line) = in_text_of_table(lines, detail) {
+        return Some(line);
+    }
     let line = by_heading.or_else(quoted);
     if line.is_some() {
         return line;
@@ -583,6 +592,51 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
         false => list.find(|(_, l)| l.starts_with(&start)),
     };
     line.map(|l| l.0).or_else(|| bracket(name))
+}
+
+/// The line in the section `text` for messages about the rows and cells of a table.
+fn in_text_of_table(lines: &[&str], detail: &str) -> Option<usize> {
+    let (name, rest) = detail.strip_prefix("table ")?.split_once(": ")?;
+    let begin = format!("[table {name}]");
+    let start = lines.iter().position(|l| l.trim_end().ends_with(&begin))?;
+    // The rows and cells with the lines that begin them.
+    let mut depth = 0;
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for (at, line) in lines.iter().enumerate().skip(start) {
+        if begins_table(line) {
+            depth += 1;
+        } else if line.trim_end() == "[end of table]" {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else if depth == 1 && cell_mark(line).is_some() {
+            if line.starts_with("||") || rows.is_empty() {
+                rows.push(Vec::new());
+            }
+            rows.last_mut()?.push(at);
+        }
+    }
+    let number = |text: &str| text.parse::<usize>().ok()?.checked_sub(1);
+    if let Some((_, place)) = rest.split_once("around cell ") {
+        let (row, column) = place.split_once(' ')?.0.split_once(',')?;
+        return rows.get(number(row)?)?.get(number(column)?).copied();
+    }
+    if let Some((row, _)) = rest
+        .strip_prefix("row ")
+        .and_then(|r| r.split_once(" has "))
+    {
+        return rows.get(number(row)?)?.first().copied();
+    }
+    if let Some((line, _)) = rest.split_once("' has to be in a cell") {
+        let is_it = |l: &&str| line.strip_prefix('\'') == Some(l.trim_end());
+        return Some(start + lines[start..].iter().position(is_it)?);
+    }
+    if rest.starts_with("the first cell of a row") {
+        return Some(start + 1);
+    }
+    let of_all = rest.starts_with("a table ") || rest.starts_with("the line '[end of table]'");
+    (of_all || rest.contains("cannot be removed or merged")).then_some(start)
 }
 
 /// The name in messages such as `table t1: …` and `the table t1 has …`, and what follows.
@@ -759,6 +813,37 @@ mod tests {
             ("the table t2 is there twice", 6),
         ] {
             assert_eq!(named(&lines, detail), Some(line), "{detail}");
+        }
+    }
+
+    #[test]
+    fn messages_about_cells_have_a_line() {
+        let text = "||\n{p1}[table a]\n||\n[table b]\n|| 1\n| 2\n|| 3\n[end of table]\n\
+                    |> x\nmore\n||{c1}\n| y\n[end of table]\nend";
+        let lines: Vec<&str> = text.lines().collect();
+        for (detail, line) in [
+            (
+                "table a: the merged cells around cell 1,2 are no rectangle: '||'",
+                Some(8),
+            ),
+            ("table a: row 2 has 3 cells, but the first row 2", Some(10)),
+            ("table b: row 2 has 1 cells, but the first row 2", Some(6)),
+            (
+                "table a: the first cell of a row has to begin with '||'",
+                Some(2),
+            ),
+            ("table a: the line '[end of table]' is missing", Some(1)),
+            (
+                "table a: 'more' has to be in a cell: '||' begins a row",
+                Some(9),
+            ),
+            (
+                "table b: cell 9,9 cannot be removed or merged with the next one",
+                Some(3),
+            ),
+            ("table gone: cell 1,1 cannot be removed or merged", None),
+        ] {
+            assert_eq!(named(&lines, detail), line, "{detail}");
         }
     }
 

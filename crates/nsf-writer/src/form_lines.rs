@@ -19,16 +19,23 @@ use crate::record::Record;
 
 mod buttons;
 mod compare;
+mod grid;
 mod plan;
+mod reshape;
 mod styles;
 mod tables;
 
 pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
+pub use grid::has_other_tables;
 use plan::Plan;
+pub(crate) use reshape::change_with_tables;
+use reshape::{flat, flat_mut, TablePlace};
+pub use reshape::{NewCell, NewTable};
 pub(crate) use styles::{can_have_styles, font_family, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
 use styles::{Faces, FONTS};
+pub(crate) use tables::begins_table;
 pub(crate) use tables::take_tables;
 pub use tables::{change_tables, TableChange};
 
@@ -67,11 +74,15 @@ impl FormChanges {
         })
     }
 
+    /// The pieces of all new and changed lines.
+    fn parts(&self) -> Vec<&LinePart> {
+        let edited = self.edited_lines.iter().map(|l| &l.1);
+        flat(self.lines.iter().map(|l| &l.parts).chain(edited).flatten())
+    }
+
     /// Whether a new button has LotusScript, which Notes has to compile.
     pub fn adds_script(&self) -> bool {
-        let edited = self.edited_lines.iter().map(|l| &l.1);
-        let parts = self.lines.iter().map(|l| &l.parts).chain(edited).flatten();
-        let mut buttons = parts.filter_map(|p| match p {
+        let mut buttons = self.parts().into_iter().filter_map(|p| match p {
             LinePart::Button(button) => button.click.as_ref(),
             _ => None,
         });
@@ -80,9 +91,7 @@ impl FormChanges {
 
     /// The fonts of new and changed buttons.
     fn fonts(&self) -> Vec<FontStyle> {
-        let edited = self.edited_lines.iter().map(|l| &l.1);
-        let parts = self.lines.iter().map(|l| &l.parts).chain(edited).flatten();
-        let new = parts.filter_map(|p| match p {
+        let new = self.parts().into_iter().filter_map(|p| match p {
             LinePart::Button(button) => Some(&button.properties),
             _ => None,
         });
@@ -128,6 +137,8 @@ pub enum LinePart {
     Text(String),
     Field(NewField),
     Button(NewButton),
+    /// It is alone in its line.
+    Table(NewTable),
     /// A field or button that the form has, here or at another place.
     Present(String),
     /// Something else that the line has, such as a subform or a link, with its
@@ -580,6 +591,9 @@ fn list_of(data: &[u8]) -> Vec<String> {
     texts.collect()
 }
 
+/// The flags of a cell that belongs to a merged one, whose contents are in another cell.
+const COVERED: u8 = 4 | 8;
+
 struct Part<'a> {
     item: usize,
     start: usize,
@@ -717,25 +731,61 @@ impl<'a> Body<'a> {
             // Lines that only have spaces can follow the last one.
             let fits = |lines: usize| lines == after || after == total && lines > total;
             let place = source.places.iter().find(|p| fits(p.lines));
-            let place = place.ok_or_else(|| {
-                fail("the place is in a table, a section, a hotspot or a paragraph")
-            })?;
+            let place =
+                place.ok_or_else(|| fail("the place is in a section, a hotspot or a paragraph"))?;
             let is_before = |p: &Part<'_>| (p.item, p.start) < (place.item, place.start);
             let at = self.parts.partition_point(is_before);
             let (before, behind) = self.parts.split_at(at);
             let is_style = |p: &&Part<'_>| p.is_outside && p.signature == STYLE;
-            let (label, field) = self.looks(at);
+            let cell = self.cell_of(at);
+            let flags = cell.and_then(|c| self.parts[c].body.get(9));
+            if flags.is_some_and(|f| f & COVERED != 0) {
+                return Err(fail(
+                    "this cell belongs to a merged one, whose contents are in its last cell",
+                ));
+            }
+            let (label, field) = match cell {
+                Some(cell) => self.looks_in_cell(cell, at),
+                None => self.looks(at),
+            };
+            // The style that a new paragraph gets.
+            let style = match cell {
+                Some(cell) => {
+                    let own = self.in_cell(cell, at).into_iter();
+                    let style = { own }.rfind(|i| self.parts[*i].signature == STYLE);
+                    let style = style.ok_or_else(|| fail("the cell has no paragraph"))?;
+                    Some(&self.parts[style])
+                }
+                None => before.iter().rfind(is_style),
+            };
 
+            let first = behind.iter().find(is_style);
+            let table_place = style
+                .or(first)
+                .map(|s| TablePlace::new(self, s.bytes, cell));
             let mut contents = Vec::new();
             for line in lines.iter().filter(|l| l.after == after) {
                 let mut content = Vec::new();
                 for part in &line.parts {
-                    content.extend(new_parts.records(part, &label, &field)?);
+                    let mut records = |part: &LinePart| new_parts.records(part, &label, &field);
+                    content.extend(match (part, &table_place) {
+                        (LinePart::Table(table), Some(place)) => {
+                            table.records(title, place, &mut records)?
+                        }
+                        (part, _) => records(part)?,
+                    });
                 }
                 contents.push(content);
             }
             let paragraph = short(PARAGRAPH, &[]);
-            match before.iter().rfind(is_style) {
+            // Something has to follow a table.
+            let is_table = |l: &NewLine| matches!(l.parts[..], [LinePart::Table(_)]);
+            let mut own = lines.iter().filter(|l| l.after == after);
+            let next = behind.first().map(|p| p.signature);
+            if own.next_back().is_some_and(is_table) && next != Some(PARAGRAPH) {
+                contents.push(Vec::new());
+            }
+            match style {
                 Some(style) => {
                     for content in &contents {
                         plan.insert(at, &[&paragraph[..], style.bytes, content].concat());
@@ -760,6 +810,55 @@ impl<'a> Body<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The record of the cell that a place is in.
+    fn cell_of(&self, at: usize) -> Option<usize> {
+        let mut depth = 0;
+        for (i, part) in self.parts[..at].iter().enumerate().rev() {
+            match part.signature {
+                s if tables::TABLE_ENDS.contains(&s) => depth += 1,
+                s if tables::TABLES.contains(&s) => depth = usize::checked_sub(depth, 1)?,
+                s if plan::CELLS.contains(&s) && depth == 0 => return Some(i),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The records of a cell up to a place, without those of tables in it.
+    fn in_cell(&self, cell: usize, end: usize) -> Vec<usize> {
+        let mut depth = 0;
+        let mut out = Vec::new();
+        for (i, part) in self.parts[..end].iter().enumerate().skip(cell + 1) {
+            match part.signature {
+                s if tables::TABLES.contains(&s) => depth += 1,
+                s if tables::TABLE_ENDS.contains(&s) => depth -= 1,
+                _ if depth == 0 => out.push(i),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The same as `looks` for a place in a cell.
+    fn looks_in_cell(&self, cell: usize, at: usize) -> (Look, Look) {
+        let own = self.in_cell(cell, at);
+        let find = |signature: u16| {
+            let has =
+                |i: &&usize| self.parts[**i].signature == signature && has_font(&self.parts[**i]);
+            let last = own.iter().rposition(|i| has(&i))?;
+            // The first one of its paragraph.
+            let is_paragraph = |i: &usize| self.parts[*i].signature == PARAGRAPH;
+            let start = own[..last].iter().rposition(is_paragraph).unwrap_or(0);
+            self.look_of(*own[start..].iter().find(has)?)
+        };
+        let (label, field) = (find(TEXT), find(FIELD));
+        let other = self.looks(at);
+        (
+            label.clone().or(field.clone()).unwrap_or(other.0),
+            field.or(label).unwrap_or(other.1),
+        )
     }
 
     /// How new texts and fields look at a place.
@@ -853,8 +952,6 @@ impl<'a> Body<'a> {
             let new = changes.renamed.iter().find(|r| r.0 == name);
             new.map_or(name, |r| &r.1).to_owned()
         };
-        let edited = changes.edited_lines.iter().map(|l| &l.1);
-        let parts = changes.lines.iter().map(|l| &l.parts).chain(edited);
         let mut new: Vec<String> = Vec::new();
         // Those that move are listed again, at their new place.
         let mut again: Vec<String> = Vec::new();
@@ -864,7 +961,7 @@ impl<'a> Body<'a> {
             let new = renamed(name);
             listed.contains(name) && fields.iter().any(|f| f.0 == new)
         };
-        for part in parts.flatten() {
+        for part in changes.parts() {
             match part {
                 LinePart::Field(field) => new.push(field.name.clone()),
                 LinePart::Present(name) if is_field(name) => again.push(renamed(name)),
@@ -1021,7 +1118,7 @@ impl NewParts<'_> {
                 new.records(title, &mut |f| self.faces.face(f), locale, changed)?
             }
             LinePart::Present(name) => self.moved.get(name).ok_or_else(unknown)?.clone(),
-            LinePart::Other(_) => return Err(unknown()),
+            LinePart::Table(_) | LinePart::Other(_) => return Err(unknown()),
         })
     }
 }
@@ -1632,7 +1729,7 @@ pub(crate) mod tests {
             (one("Title\n", "Title\n[B]\n"), "[B] is there twice"),
             (
                 one("Title\n", "Title\n| x\n"),
-                "tables cannot get new cells",
+                "this line belongs to no table",
             ),
             (
                 one("[subform: S]\n", ""),
@@ -1724,31 +1821,36 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn places_in_tables_are_refused() {
+    fn lines_are_added_to_cells() {
         let (raw, id) = form(b"C", &["A", "B", "C"]);
-        let mut db_source = source(&raw, id);
-        let lines: Vec<usize> = db_source.places.iter().map(|p| p.lines).collect();
-        assert_eq!(lines, [0, 1, 5, 6]);
-        db_source.places.remove(2);
-        let edited = FORM.replace("Cell [A]\n", "Cell [A]\nx\n");
-        let changes = design_text_changes(&db_source, None, &edited).unwrap();
-        let db = Database::open(&raw).unwrap();
+        let places: Vec<usize> = source(&raw, id).places.iter().map(|p| p.lines).collect();
+        assert_eq!(places, [0, 1, 4, 5, 6]);
+        let edited = FORM.replace("Cell [A]\n", "Cell [A]\nMore [D]\nand more\n");
+        let edited = edited.replace("\nB: text", "\nD: number, editable\nB: text");
+        let new = change(&raw, id, &edited).unwrap();
+        assert_eq!(plain(&source(&new, id)), edited);
+        // They look like the line before them, and not like those outside.
+        let db = Database::open(&new).unwrap();
         let note = find_note(&db, id, "").unwrap();
         let bodies = db.note_items(&note);
-        let body = Body::read("", &[(3, bodies[3].data())]).unwrap();
-        let mut plan = Plan::new("", &body);
-        let new_parts = NewParts {
-            title: "Form",
-            locale: &Locale::us(),
-            changed: TIME,
-            faces: &Faces::read(&body, None),
-            moved: BTreeMap::new(),
-        };
-        let edits = body.change_lines(&mut plan, &db_source, &changes.form, new_parts);
-        let message = edits.unwrap_err().to_string();
-        assert!(
-            message.contains("after the line '|| Cell [A]'"),
-            "{message}"
-        );
+        let body = bodies
+            .iter()
+            .map(|i| i.data())
+            .find(|d| d.starts_with(&[0x81, 2]));
+        let walk = walk_cd(body.unwrap());
+        let mut styles = Vec::new();
+        let mut fonts = Vec::new();
+        for record in &walk.records {
+            match record.signature {
+                STYLE => styles.push(record.body[0]),
+                TEXT => fonts.push(record.body[0]),
+                _ => {}
+            }
+        }
+        assert_eq!(styles, [1, 2, 3, 3, 3, 2]);
+        assert_eq!(fonts, [3, 4, 4, 4, 5, 6]);
+
+        let removed = change(&new, id, FORM).unwrap();
+        assert_eq!(plain(&source(&removed, id)), FORM);
     }
 }

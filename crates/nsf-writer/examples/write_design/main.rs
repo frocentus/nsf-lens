@@ -35,9 +35,10 @@ use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Resolve
 use nsf_writer::edit::now;
 use nsf_writer::{
     change_actions, change_form_options, change_forms, change_styles, change_tables, create_design,
-    delete_design, design_text_changes, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_view_formulas, views_with_shared_column,
-    ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
+    delete_design, design_text_changes, has_other_tables, record_author, replace_code,
+    replace_compiled_source, replace_design_codes, replace_design_files, replace_element_file,
+    replace_view_formulas, views_with_shared_column, ColumnPlace, CompiledSource, NewDesign,
+    NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -111,7 +112,7 @@ struct Added {
 struct Change {
     id: u32,
     source: DesignSource,
-    /// Empty for those that are a text.
+    /// Empty for those that are a text, except when its tables get other rows or columns.
     files: Vec<Vec<u8>>,
     /// For a text.
     changes: TextChanges,
@@ -248,6 +249,8 @@ fn write(
     let mut sources: Vec<Change> = Vec::new();
     let mut simple: Vec<Change> = Vec::new();
     let (texts, changes): (Vec<_>, Vec<_>) = changes.into_iter().partition(|c| c.files.is_empty());
+    let is_text = |c: &Change| TEXTS.contains(&folder_of(c.source.kind));
+    let (reshaped, changes): (Vec<_>, Vec<_>) = changes.into_iter().partition(is_text);
     for change in changes {
         if CODES.contains(&folder_of(change.source.kind)) {
             codes.push(change);
@@ -377,13 +380,23 @@ fn write(
         let new: Vec<_> = actions.into_iter().map(|(c, a)| (c.id, a)).collect();
         image = change_actions(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
+    // Other rows and columns take several steps.
+    for change in &reshaped {
+        let db = Database::open(&image)?;
+        let new = replace_element_file(&db, change.id, 0, &change.files[0], &Locale::us(), now()?)?;
+        for note in new.notes {
+            println!("{}: {note}", change.source.title);
+        }
+        image = new.bytes.unwrap_or(image);
+    }
     if let Some(user) = &options.user {
-        let all = sources.iter().chain(&simple).chain(&codes).chain(&texts);
+        let all = sources.iter().chain(&simple).chain(&codes);
+        let all = all.chain(&texts).chain(&reshaped);
         for change in all {
             image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
         }
     }
-    let count = sources.len() + simple.len() + codes.len() + texts.len();
+    let count = sources.len() + simple.len() + codes.len() + texts.len() + reshaped.len();
     println!("{count} element(s) changed");
     if !deleted.is_empty() {
         image = delete_design(&Database::open(&image)?, deleted, now()?)?;
@@ -678,6 +691,16 @@ fn edited(
             return fail("is not in UTF-8");
         };
         let new = new.trim_start_matches('\u{FEFF}');
+        let has_tables = has_other_tables(&source, new).map_err(|e| format!("{file}: {e}"))?;
+        if has_tables {
+            println!("{:X} {file}", note.rrv_identifier);
+            return Ok(Some(Change {
+                id: note.rrv_identifier,
+                source,
+                files: vec![new.as_bytes().to_vec()],
+                changes: TextChanges::default(),
+            }));
+        }
         let changes = design_text_changes(&source, design.as_ref(), new)
             .map_err(|e| format!("{file}: {e}"))?;
         if changes.is_empty() {

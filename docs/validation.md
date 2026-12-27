@@ -428,7 +428,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - 1,312 of 1,336 forms, subforms and pages in 26 templates got 4,391 lines, most with a field of one of six types, and a formula.
   The text read from them was the expected one, all old records were still there, in the same order, and no new line was in a table.
   The others were refused, as everything in them is enclosed, in mails for example by records `E6 FF` and `E7 FF`, whose purpose is
-  not known. In these forms, 80 % of the paragraphs are in tables, where no line can be added.
+  not known. Lines in tables were not possible at that time; see [tables of forms](#tables-of-forms).
 - The DXL export of Notes had all 3,992 lines in 25 of these templates. In the other one, it cannot export 6 elements in the
   original either.
 - Notes calculated a document with a form that got five formulas for two new and two present fields: default values, translation and
@@ -440,7 +440,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   names of fields, two fields that change their places, some lines removed, and all of them. These were about 45,000 lines in tables and outside
   of them. The text read afterwards was the expected one each time. If no field was removed, all other records had the same
   bytes; the definitions of styles were always complete.
-- Changes were refused if they would have removed all text of a link or button, or if a line had to be added in a table.
+- Changes were refused if they would have removed all text of a link or button.
 - Notes exported the changed forms of 4 templates to DXL. No field and no paragraph was missing that was not removed, and nothing
   that it could read before had become raw data. `nfixup` reported nothing that it does not report for the originals.
 - 1,202 changes from one type and kind of a field to another gave the same flags, types and separators that Notes writes for such a
@@ -509,6 +509,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   merged cell is in a column with a fixed width and the table is as wide as the window, the export has the width of the whole cell for this
   column. It is the same with tables that Notes made itself. If a column is made narrower than a table inside of it, the export has a larger
   width; the stored one is as written.
+- **Other rows, columns and tables:** in several rounds, the same form and six templates got random changes: rows and columns added, removed and moved,
+  cells merged and separated, lines added and removed in cells, tables added and removed, also in cells. More than 5,000 tables were
+  read again; all had the wanted rows, cells, texts and formulas. The DXL exports of one of these rounds have the same properties, fields and words
+  in all 14,000 cells, except for the peculiarities above and parts of pop-ups, and `nfixup` reports nothing. Elements were refused if a cell to be removed
+  has something that the text does not show.
 - All 145 properties and words that the extension suggests for tables and cells were written into a form and read again.
 - How the tables look in the window of Notes was not checked yet.
 

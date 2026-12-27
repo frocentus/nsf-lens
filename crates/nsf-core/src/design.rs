@@ -168,8 +168,8 @@ impl CodeLocation {
     }
 }
 
-/// A place where paragraphs can be added to a form or page: before a paragraph or
-/// at the end, and in no table, section or hotspot.
+/// A place where paragraphs can be added to a form or page: before a paragraph or at the end
+/// of the text or a cell. It is in no section or hotspot, but can be in a cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextPlace {
     /// How many lines of [`DesignSource::text`] come before it.
@@ -1041,6 +1041,8 @@ struct Contents<'a, 'd> {
     cells: Vec<(usize, CellParts)>,
     /// Where the text of a cell begins that is empty until now.
     cell_start: Option<usize>,
+    /// Whether the contents of the cell are over.
+    is_cell_complete: bool,
 }
 
 /// A table that has not ended.
@@ -1095,6 +1097,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             open_tables: Vec::new(),
             cells: Vec::new(),
             cell_start: None,
+            is_cell_complete: false,
         }
     }
 
@@ -1117,6 +1120,9 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.out.problems.push(problem);
             }
             for record in &walk.records {
+                if name == "$Body" && nesting.is_in_cell() {
+                    self.place_in_cell(record);
+                }
                 nesting.read(record);
                 let is_paragraph = name == "$Body" && record.signature == PARAGRAPH;
                 if is_paragraph && nesting.is_outside() {
@@ -1140,6 +1146,28 @@ impl<'a, 'd> Contents<'a, 'd> {
         self.end_event();
         while !self.hotspots.is_empty() {
             self.end_hotspot();
+        }
+    }
+
+    /// Before a record in a cell, which can be the place for new paragraphs.
+    fn place_in_cell(&mut self, record: &CdRecord<'_>) {
+        let Some(Some(_)) = self.open_tables.last().map(|t| t.cell) else {
+            return;
+        };
+        let place = CodeLocation::in_memory(record.bytes);
+        if record.signature == PARAGRAPH {
+            self.is_cell_complete = false;
+            // The first text of a cell belongs to the line with its mark.
+            if self.cell_start != Some(self.text.len()) {
+                self.new_line();
+                self.places.push((self.text.len(), place, false));
+            }
+            return;
+        }
+        let ends = [&CELLS[..], &TABLE_ENDS, &table_looks::CELL_LOOKS].concat();
+        if ends.contains(&record.signature) && !self.is_cell_complete {
+            self.places.push((self.text.len(), place, false));
+            self.is_cell_complete = true;
         }
     }
 
@@ -1315,6 +1343,7 @@ impl<'a, 'd> Contents<'a, 'd> {
 
     fn end_table(&mut self) {
         self.cell_start = None;
+        self.is_cell_complete = false;
         self.new_line();
         if let Some(open) = self.open_tables.pop() {
             let table = &mut self.out.tables[open.table];
@@ -1326,6 +1355,7 @@ impl<'a, 'd> Contents<'a, 'd> {
 
     fn begin_cell(&mut self, body: &[u8]) {
         self.cell_start = None;
+        self.is_cell_complete = false;
         self.new_line();
         let first = if body[1] == 0 { "||" } else { "|" };
         let parts = CellParts {

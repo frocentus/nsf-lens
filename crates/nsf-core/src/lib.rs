@@ -121,8 +121,9 @@ pub use superblock::{
 };
 pub use table_looks::{
     html_lines, set_html, CellColor, CellImage, CellParts, CellStyle, DesignTable, Fill, RowText,
-    TableColumn, TableLook, CELL_COLOR, CELL_HEADER, CELL_HTML, CELL_IMAGE, FRAME, FRAME_IMAGE,
-    HEIGHT, HTML_ID, IMAGE_REPEAT, MORE, PREFIX, ROW_TEXTS, TABLE_HTML, TIMER, TRANSITION, WHOLE,
+    TableColumn, TableLook, CELL_COLOR, CELL_HEADER, CELL_HTML, CELL_IMAGE, CELL_LOOKS, FRAME,
+    FRAME_IMAGE, HEIGHT, HTML_ID, IMAGE_REPEAT, MORE, PREFIX, ROW_TEXTS, TABLE_HTML, TIMER,
+    TRANSITION, WHOLE,
 };
 pub use text_styles::{
     cell_mark, color_number, font_faces, is_style_name, read_marks, stored_column_styles,

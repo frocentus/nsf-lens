@@ -1096,6 +1096,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'text' && /\{[^{}[\]]*$/.test(before)) {
     return inBraces({ before, after, styles: stylesOf(lines) });
   }
+  if (hasStyles && section.name === 'text' && /^\|{0,2}$/.test(before) && after === '') {
+    return inCells({ lines, line, before, section, invoked });
+  }
   if (hasStyles && section.name === 'text') {
     return inText({ lines, line, before, after, sections, section, fields, names, isForm });
   }
@@ -1103,7 +1106,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inButtons({ lines, line, before, after, sections, section, fields, invoked });
   }
   if (hasStyles && section.name === 'tables') {
-    return inTables({ lines, line, before, after, section });
+    return inTables({ lines, line, before, after, sections, section, invoked });
   }
   if (isForm && section.name === 'fields') {
     return inFields({ lines, line, before, after, sections, fields, invoked, names });
@@ -1498,6 +1501,21 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
     const detail = 'a new field: text, editable';
     items.push({ label: typed, detail, kind: 'field', also: line(typed, 'text, editable') });
   }
+  // A table is alone in its line.
+  const isAlone = /^(\{[^}]*\})*\[$/.test(before.slice(0, before.length - typed.length));
+  if (isAlone && 'table'.startsWith(typed) && /^\]?$/.test(after)) {
+    const known = tableNames(lines.slice(section.first, section.end));
+    let number = 1;
+    while (known.includes(`table${number}`)) {
+      number += 1;
+    }
+    items.push({
+      label: 'table',
+      detail: 'a new table with two rows and columns',
+      insert: `table table${number}]\n|| \n| \n|| \n| \n[end of table]`,
+      kind: 'type',
+    });
+  }
   return unique(items).map((item) => ({ insert: `${item.label}]`, ...item, ...range }));
 }
 
@@ -1580,7 +1598,7 @@ function inButtons({ lines, line, before, after, sections, section, fields, invo
 }
 
 /** In the list of tables: how each is shown, and the lines below. */
-function inTables({ lines, line, before, after, section }) {
+function inTables({ lines, line, before, after, sections, section, invoked }) {
   const below = /^ +([^:]+): ?(.*)$/.exec(before);
   if (below) {
     const [, key, typed] = below;
@@ -1623,7 +1641,71 @@ function inTables({ lines, line, before, after, section }) {
       }));
   }
   const look = /^\S+: ?(.*)$/.exec(before);
-  return look ? inList({ groups: TABLE, value: look[1], after }) : [];
+  if (look) {
+    return inList({ groups: TABLE, value: look[1], after });
+  }
+  if (after !== '' || !/^[\w-]*$/.test(before) || (before === '' && !invoked)) {
+    return [];
+  }
+  const text = sections.find((s) => s.name === 'text');
+  const names = tableNames(text ? lines.slice(text.first, text.end) : []);
+  const own = lines.slice(section.first, section.end);
+  return names
+    .filter((name) => !own.some((l) => l.startsWith(`${name}:`)))
+    .map((label) => ({
+      label,
+      detail: 'a new table in the text; without this line, it is as wide as the window',
+      insert: `${label}: `,
+      again: true,
+      kind: 'type',
+      before: before.length,
+      after: 0,
+    }));
+}
+
+const BEGUN = /^(?:\{[^}]*\})*\[table ([\w-]+)\]\s*$/;
+
+/** The names of the tables in the text. */
+function tableNames(lines) {
+  return lines.map((l) => BEGUN.exec(l)).filter(Boolean).map((m) => m[1]);
+}
+
+/** The number of cells in the first row of the table around a line, or 0. */
+function cellsAround(lines, first, line) {
+  const open = [];
+  for (const text of lines.slice(first, line)) {
+    const table = open[open.length - 1];
+    if (BEGUN.test(text)) {
+      open.push({ rows: 0, cells: 0 });
+    } else if (/^\[end of table\]\s*$/.test(text)) {
+      open.pop();
+    } else if (table && /^\|\|?[>v]?(\{[^}]*\})?(\s|$)/.test(text)) {
+      table.rows += text.startsWith('||') ? 1 : 0;
+      table.cells += table.rows === 1 ? 1 : 0;
+    }
+  }
+  const table = open.pop();
+  return table ? Math.max(table.cells, 1) : 0;
+}
+
+/** At the beginning of a line in a table: a row, or the mark of a merged cell. */
+function inCells({ lines, line, before, section, invoked }) {
+  const count = cellsAround(lines, section.first, line);
+  if (count === 0 || (before === '' && !invoked)) {
+    return [];
+  }
+  const range = { before: before.length, after: 0 };
+  const row = ['|| ', ...Array(count - 1).fill('| ')].join('\n');
+  const items = [
+    { label: '|| new row', detail: `${count} ${count === 1 ? 'cell' : 'cells'}`, insert: row },
+  ];
+  if (before !== '') {
+    const merged = { '>': 'merged with the cell at the right', v: 'merged with the cell below' };
+    for (const [mark, detail] of Object.entries(merged)) {
+      items.push({ label: `${before}${mark}`, detail, insert: `${before}${mark}` });
+    }
+  }
+  return items.map((item) => ({ ...item, kind: 'type', ...range }));
 }
 
 /** In the list of fields: names, types and kinds. */
