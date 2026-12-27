@@ -10,6 +10,7 @@
 //! borrows the bytes supplied by the caller.
 
 mod acl;
+mod actions;
 mod address_book;
 mod attachment;
 mod bdb;
@@ -54,6 +55,7 @@ mod view_columns;
 mod view_options;
 
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
+pub use actions::{Action, ActionBar, ActionClick};
 pub use address_book::AddressBook;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};

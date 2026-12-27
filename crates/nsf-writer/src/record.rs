@@ -1084,6 +1084,20 @@ impl Record {
         Ok(())
     }
 
+    /// The numbers of all items with this name.
+    pub(crate) fn positions(&self, name: &str) -> Vec<usize> {
+        let is_named = |i: &Item| self.names.as_ref().and_then(|n| n.name(i.name)) == Some(name);
+        let items = self.items.iter().enumerate();
+        items.filter(|i| is_named(i.1)).map(|i| i.0).collect()
+    }
+
+    /// Design is signed, but not encrypted.
+    pub(crate) fn unseal(&mut self, name: &str) {
+        for at in self.positions(name) {
+            self.items[at].flags &= !ITEM_SEAL;
+        }
+    }
+
     /// The number of the first item with this name.
     pub(crate) fn position(&self, name: &str) -> Option<usize> {
         let names = self.names.as_ref()?;

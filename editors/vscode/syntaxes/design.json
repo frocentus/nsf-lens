@@ -9,6 +9,7 @@
     { "include": "#columns-section" },
     { "include": "#fields-section" },
     { "include": "#styles-section" },
+    { "include": "#actions-section" },
     { "include": "#form-section" },
     { "include": "#lines-section" },
     { "include": "#text-section" },
@@ -148,6 +149,22 @@
           }
         },
         { "name": "constant.numeric.nsf-design", "match": "#[0-9A-Fa-f]{6}\\b|\\b\\d+(?:\\.\\d+)?(?:cm\\b|%)?" }
+      ]
+    },
+    "actions-section": {
+      "begin": "^---- actions ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^(action \\d+|[a-z -]+)(:)",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        },
+        { "name": "string.quoted.double.nsf-design", "match": "\"[^\"]*\"" },
+        { "name": "constant.numeric.nsf-design", "match": "#[0-9A-Fa-f]{6}\\b|\\b\\d+(?:\\.\\d+)?(?:px\\b|ex\\b)?" }
       ]
     },
     "form-section": {

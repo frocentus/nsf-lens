@@ -1,7 +1,7 @@
 //! Views and folders that are made from their text.
 
 use nsf_core::{
-    encode_lmbcs, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY, STYLE_NAMES,
+    encode_lmbcs, Action, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY, STYLE_NAMES,
 };
 
 use super::layout::{ColumnPlace, NewColumn};
@@ -10,6 +10,7 @@ use super::{
     options, parts, text_list, uses_time, Combined, Format, Part, Place, FONTS, FORMULA, ITEM_SIGN,
     SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
 };
+use crate::action_lines::{new_actions, new_view_actions, ActionChanges};
 use crate::design::OwnItem;
 use crate::edit::refuse;
 
@@ -71,6 +72,8 @@ pub(crate) struct NewView {
     columns: Vec<NewColumn>,
     /// The names of the fonts, if the text has some.
     styles: Vec<String>,
+    /// The usual ones, if the text has no section for them.
+    actions: Option<ActionChanges>,
 }
 
 impl NewView {
@@ -84,7 +87,11 @@ impl NewView {
             selection: None,
             columns: Vec::new(),
             styles: Vec::new(),
+            actions: None,
         };
+        let taken = new_view_actions(text).map_err(|detail| refuse(name, detail))?;
+        out.actions = taken.changes;
+        let text = &taken.rest[..];
         let mut in_columns = false;
         let all = parts(text);
         let is_option = |part: &&Part| part.place == Some(Place::Option);
@@ -147,7 +154,8 @@ impl NewView {
                 in_columns = line == "---- columns ----";
                 if !in_columns && ![options::HEADING, HEADING].contains(&line) {
                     return fail(
-                        "a new view can only have options, styles and columns, no other sections",
+                        "a new view can only have options, styles, columns and actions, no other \
+                         sections",
                     );
                 }
             } else if let Some(hierarchy) = value(HIERARCHY).filter(|_| in_columns) {
@@ -188,6 +196,7 @@ impl NewView {
     pub(crate) fn items(
         &self,
         is_folder: bool,
+        shared: &[Action],
         locale: &Locale,
         created: Timedate,
     ) -> Result<Vec<OwnItem<'static>>> {
@@ -225,11 +234,15 @@ impl NewView {
         let formula = empty.write(&format, &selection[2..], &added)?;
         let uses_time = uses_time(&formula, &format)?;
 
+        let actions = match &self.actions {
+            Some(actions) => new_actions(&self.title, actions, shared, locale, created)?,
+            None => system_actions(),
+        };
         let signed = ITEM_SUMMARY | ITEM_SIGN;
         let text = |name, value: &str| (name, TYPE_TEXT, signed, encode_lmbcs(value));
         let mut items = vec![
             text("$FormulaClass", "1"),
-            ("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, system_actions()),
+            ("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, actions),
             text("$Index", &options.index),
             (
                 "$Flags",
@@ -408,7 +421,7 @@ mod tests {
             inner_1: 2_470_000,
         };
         let view = NewView::parse("a", text).unwrap();
-        let items = view.items(true, &Locale::us(), time).unwrap();
+        let items = view.items(true, &[], &Locale::us(), time).unwrap();
         let actions = items.iter().find(|i| i.0 == "$V5ACTIONS").unwrap();
         assert_eq!((actions.1, actions.2), (TYPE_RICH_TEXT, ITEM_SIGN));
 

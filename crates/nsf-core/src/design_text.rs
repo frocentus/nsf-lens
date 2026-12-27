@@ -328,15 +328,20 @@ fn heading(code: &DesignCode) -> String {
         CodeLanguage::SimpleAction => "simple action",
     };
     let place = [code.place.as_str(), code.event.as_str()];
-    let place: Vec<&str> = place.into_iter().filter(|p| !p.is_empty()).collect();
+    let place = place.into_iter().map(one_line);
+    let place: Vec<String> = place.filter(|p| !p.is_empty()).collect();
     match place.as_slice() {
         [] => language.to_owned(),
-        place => format!("{} ({language})", one_line(&place.join(", "))),
+        place => format!("{} ({language})", place.join(", ")),
     }
 }
 
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let is_space = |c: char| c.is_whitespace() || c == '\0';
+    text.split(is_space)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Everything that is text in an element, in sections.
@@ -403,6 +408,9 @@ fn text(
             }
         }
         section("fields", &fields);
+    }
+    if let Some(actions) = &element.actions {
+        section("actions", &actions.text());
     }
     for code in &element.codes {
         section(&heading(code), &code.source);

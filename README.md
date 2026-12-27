@@ -32,7 +32,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Create empty databases, set or change access control list and icon
 - Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
 - Bring the whole design to the state of a template
-- Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, options,
+- Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, actions, options,
   columns, fonts and formats of views, and the lines, fields, fonts and paragraph styles of forms
 - Create files, script libraries, agents, views and folders from new text files, and delete elements
 - Create documents and response documents
@@ -197,7 +197,7 @@ started as a port of the Java engine in [domcouch](https://github.com/frocentus/
   signatures are not evaluated.
 - Only ODS 55 is written. Older databases have to be converted by Notes first.
 - Signed fields cannot be changed.
-- Forms can only be taken from another database. Their text, fields, formulas, fonts and paragraph styles can be
+- Forms can only be taken from another database. Their text, fields, actions, formulas, fonts and paragraph styles can be
   changed, but not their tables and other properties.
 
 The usage page lists all limitations and size limits for [reading](docs/usage.md#limits-when-reading) and

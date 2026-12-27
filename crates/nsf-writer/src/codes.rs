@@ -8,6 +8,7 @@ use nsf_core::{
     DesignSource, FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate, ViewDesign,
 };
 
+use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
 use crate::form_lines::{compare, take_new_sections, take_styles, FormChanges, StyleChanges};
@@ -71,6 +72,8 @@ pub struct TextChanges {
     pub form: FormChanges,
     /// How the text of a form should look after that, if it is different.
     pub styles: Option<StyleChanges>,
+    /// The actions that the element should have after that, if they are different.
+    pub actions: Option<ActionChanges>,
 }
 
 impl TextChanges {
@@ -79,6 +82,7 @@ impl TextChanges {
             && self.codes.is_empty()
             && self.form.is_empty()
             && self.styles.is_none()
+            && self.actions.is_none()
     }
 }
 
@@ -96,15 +100,25 @@ pub fn design_text_changes(
     let without_codes = DesignSource {
         codes: Vec::new(),
         styles: Vec::new(),
+        actions: None,
         ..source.clone()
     };
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
+    let actions = take_actions(source, &edited).map_err(error)?;
+    let edited = actions.rest;
+    let is_done = |i: usize| {
+        can_have_actions(source) && source.action_codes.iter().any(|codes| codes.contains(&i))
+    };
     let mut rest = &edited[..];
     let mut head_end = None;
     let mut parts: Vec<Option<&str>> = Vec::new();
-    for code in &source.codes {
+    for (i, code) in source.codes.iter().enumerate() {
+        if is_done(i) {
+            parts.push(None);
+            continue;
+        }
         let heading = format!("---- {} ----", code.heading());
         let mut at = 0;
         let found = rest.split_inclusive('\n').find_map(|line| {
@@ -132,13 +146,16 @@ pub fn design_text_changes(
 
     let mut out = TextChanges {
         styles,
+        actions: actions.changes,
         ..TextChanges::default()
     };
     if view.is_some() {
         out.view = ViewFormulas::from_text(&head, new_head)?;
     } else {
         let codes = source.codes.iter().zip(&parts).enumerate();
-        let missing = codes.clone().filter(|(_, (_, text))| text.is_none());
+        let missing = codes
+            .clone()
+            .filter(|(i, (_, text))| text.is_none() && !is_done(*i));
         let missing: Vec<usize> = missing.map(|(i, _)| i).collect();
         let changed = codes
             .filter(|(_, (code, text))| text.is_some_and(|text| !same_text(&code.source, text)));
@@ -156,6 +173,7 @@ pub fn design_text_changes(
         }
         out.codes.push((i, text.trim_end().to_owned()));
     }
+    out.codes.extend(actions.codes);
     Ok(out)
 }
 

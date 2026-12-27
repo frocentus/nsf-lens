@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use nsf_core::{Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ITEM_SUMMARY};
 
+use crate::action_lines::shared_actions;
 use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
 use crate::design::{design_changed, insert_own_note, OwnItem};
 use crate::edit::{check_version, next_time, refuse, Image};
@@ -131,6 +132,7 @@ pub fn create_design(
             names.extend(all.map(|name| (source.kind, name.to_lowercase())));
         }
     }
+    let shared = shared_actions(db)?;
     let mut views = Vec::new();
     for element in elements {
         let kind = element.kind.design_kind();
@@ -181,7 +183,7 @@ pub fn create_design(
                 let is_folder = element.kind == NewKind::Folder;
                 let names = [&view.title].into_iter().chain(&view.aliases);
                 let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
-                let mut items = view.items(is_folder, locale, created)?;
+                let mut items = view.items(is_folder, &shared, locale, created)?;
                 items.push(text("$TITLE", &title));
                 items
             }
@@ -413,6 +415,8 @@ mod tests {
                       lines per row: 1\nunread marks: none\n\n---- styles ----\n\
                       font default: sans-serif 10\nfont titles: sans-serif 10\n\n---- columns ----\nselection:\n    SELECT @All\n\
                       column 1: Name \"Name\" (width 10)\n";
+        // These actions are in every new view.
+        let [view, folder] = [view, folder].map(|text| format!("{text}\n{USUAL_ACTIONS}"));
         let elements = [
             new(NewKind::View, "a", view.as_bytes()),
             new(NewKind::Folder, "Marked", folder.as_bytes()),
@@ -420,7 +424,7 @@ mod tests {
         let (image, ids) = create(&elements).unwrap();
         let db = Database::open(&image).unwrap();
         let notes = db.enumerate_notes().unwrap().notes;
-        for (text, id) in [view, folder].into_iter().zip(ids) {
+        for (text, id) in [&view[..], &folder].into_iter().zip(ids) {
             let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
             let source = db.design_source(note).unwrap();
             let columns = db.view_design(note).unwrap();
@@ -445,6 +449,15 @@ mod tests {
         });
         assert!(texts.into_iter().any(|t| t.trim_end() == view.trim_end()));
     }
+
+    const USUAL_ACTIONS: &str = "---- actions ----\nbar background: white\n\
+        bar line: single, black\n\
+        action 1: \"Categori_ze\" (categorize, not in the bar)\n\
+        action 2: \"_Edit Document\" (edit, not in the bar)\n\
+        action 3: \"Send Docu_ment\" (send, not in the bar)\n\
+        action 4: \"_Forward\" (forward, not in the bar)\n\
+        action 5: \"_Move to Folder...\" (move to a folder, not in the bar)\n\
+        action 6: \"_Remove from Folder...\" (remove from a folder, not in the bar)\n";
 
     fn text_of(image: &[u8], id: u32) -> String {
         let db = Database::open(image).unwrap();
@@ -596,7 +609,8 @@ mod tests {
         // The names go with their columns.
         let first = "column 1: A \"A\" (width 10, ascending, icons, case sensitive)\n  font: two\n";
         assert!(new.contains(first));
-        let moved = new.replace(first, "") + "\n" + &first.replace("column 1", "column 9");
+        let last = format!("{}\n---- actions", first.replace("column 1", "column 9"));
+        let moved = new.replace(first, "").replace("\n---- actions", &last);
         let moved = change(&changed, &moved).unwrap();
         let text = text_of(&moved, ids[0]);
         assert!(
@@ -677,7 +691,14 @@ mod tests {
         refused("selection:\n    SELECT @All\n", "belongs below");
         refused("title: a|b\n", "no name");
         refused("title: a\nalias: A\n", "already");
-        refused("title: a\n\n---- actions ----\n", "no other sections");
+        refused("title: a\n\n---- fields ----\n", "no other sections");
+        let actions = |line: &str| format!("title: a\n\n---- actions ----\n{line}\n");
+        refused(
+            &actions("action 1: \"A\" (shared action 3)"),
+            "no shared action 3",
+        );
+        refused(&actions("action 1: \"A\""), "needs a command of Notes");
+        refused(&actions("column 1: A \"A\" (width 10)"), "above the line");
         let column = |line: &str| format!("---- columns ----\n{line}\n");
         refused(
             &column("column 2: A \"a\" (width 10)"),

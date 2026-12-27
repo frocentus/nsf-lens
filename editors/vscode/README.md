@@ -22,7 +22,8 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
 - **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
 - **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
-- **Sections:** after `--`, the headings for formulas that a field can still get.
+- **Actions:** in the section `actions`, new actions, their properties such as `hidden when editing`, and the options of the bar with their values.
+- **Sections:** after `--`, the headings for formulas that a field or an action can still get.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
 - **Columns of views:** a new column, properties such as `ascending` that fit the others, and below a column its fonts and formats of numbers and dates.
 
@@ -51,6 +52,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   the text uses the style `title`.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
+- Actions of forms, pages and views can be added, removed, moved and changed in the section `actions`.
 - Fonts of columns have names in the section `styles`, too; `default` and `titles` are for the whole view.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views and folders (`.txt`),
   images, style sheets, themes and files. The name of the file is the name of the element.

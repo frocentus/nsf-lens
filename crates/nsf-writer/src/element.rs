@@ -3,6 +3,7 @@
 
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Result, Timedate};
 
+use crate::action_lines::change_actions;
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
@@ -186,6 +187,17 @@ fn replace_text(
             None => change_styles(db, &form, changed)?,
         };
         bytes = new.or(bytes);
+    }
+    if let Some(actions) = changes.actions {
+        if !notes.iter().any(|n| n == COMPILE) && actions.needs_compiler(db, source)? {
+            notes.push(COMPILE.to_owned());
+        }
+        let actions = [(note_id, actions)];
+        let new = match &bytes {
+            Some(bytes) => change_actions(&Database::open(bytes)?, &actions, locale, changed)?,
+            None => change_actions(db, &actions, locale, changed)?,
+        };
+        bytes = Some(new);
     }
     Ok(ReplacedFile { bytes, notes })
 }

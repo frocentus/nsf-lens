@@ -8,6 +8,7 @@ the [usage page](usage.md#write-edited-design-files).
 - [Structure of a file](#structure-of-a-file)
 - [Forms, subforms, pages and shared fields](#forms-subforms-pages-and-shared-fields)
 - [Views, folders and shared columns](#views-folders-and-shared-columns)
+- [Actions](#actions)
 - [Framesets](#framesets)
 - [Outlines](#outlines)
 - [Agents](#agents)
@@ -22,12 +23,12 @@ does not show stays as it is.
 
 | Element | File | Can be edited | Can be created |
 |---|---|---|---|
-| Form, subform | `.txt` | text, fields, formulas, scripts | no |
-| Page | `.txt` | text, formulas, scripts | no |
+| Form, subform | `.txt` | text, fields, actions, formulas, scripts | no |
+| Page | `.txt` | text, actions, formulas, scripts | no |
 | Shared field | `.txt` | formulas, scripts | no |
-| View, folder | `.txt` | options, columns, selection, formulas, scripts | yes |
+| View, folder | `.txt` | options, columns, selection, actions, formulas, scripts | yes |
 | Shared column | `.txt` | the column | no |
-| Shared actions | `.txt` | formulas, scripts | no |
+| Shared actions | `.txt` | their properties, formulas, scripts | no |
 | Frameset | `.txt` | formulas | no |
 | Outline | `.txt` | formulas | no |
 | Help documents "About" and "Using" | `.txt` | nothing | no |
@@ -65,7 +66,7 @@ End Sub
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `columns`, `frames`,
-  `entries`, `styles`, `text`, `fields`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `styles`, `text`, `fields`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two buttons have the same label; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
@@ -154,7 +155,7 @@ Each field has a line `<name>: <type>, <kind>`, in the order of the form:
 | `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
 | `button <label>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
 | `computed text`, `subform`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
-| `action <title>` | `click`, `hide when`, `label`, `onClick` |
+| `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
 | `background` | the name of a picture |
 
@@ -166,6 +167,7 @@ known.
 
 - [Texts, fields and lines](usage.md#lines-and-fields-of-forms): change, add, remove, move.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
+- [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
 - [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
 
 ## Views, folders and shared columns
@@ -209,7 +211,38 @@ column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
 - Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
   `globals` and `LotusScript` are their scripts.
 
-What can be edited: [options](usage.md#options-of-views), [formulas and columns](usage.md#formulas-and-columns-of-views) and [how to create views](usage.md#new-views-and-folders).
+What can be edited: [options](usage.md#options-of-views), [formulas and columns](usage.md#formulas-and-columns-of-views), [actions](usage.md#actions-of-forms-and-views) and [how to create views](usage.md#new-views-and-folders).
+
+## Actions
+
+Forms, subforms, pages, views, folders and the shared actions have their buttons and menu entries in the section `actions`:
+
+```text
+---- actions ----
+bar background: white
+bar line: single, light gray
+button font: Segoe UI 9, dark blue
+action 1: "Edit" (edit, icon 5, hidden when editing)
+action 2: "Status\Done" (image "ok.gif")
+action 3: "Status\-" (separator)
+action 4: "Close" (shared action 2)
+
+---- action Status\Done, click (formula) ----
+FIELD Status := "done"; ""
+
+---- action Status\Done, hide when (formula) ----
+Status = "done"
+```
+
+- First come the options of the bar. `bar background` is always there, another one only if it does not have its usual value.
+- Then each action has a line with its title in quotation marks and its properties in parentheses. A backslash in the title stands for a
+  menu: `Status\Done` is the entry `Done` in the menu `Status`.
+- What an action does, and its other formulas, are in sections below. A command of Notes such as `edit` has none.
+- `shared action 2` is a copy of the shared action with this number; the other properties in its line are those of the copy.
+- An element without this section has no bar with actions.
+- Some elements still have commands of old versions that Notes 6 and later ignore. They are not shown, and stay as they are.
+
+The [usage page](usage.md#actions-of-forms-and-views) lists all options and properties.
 
 ## Framesets
 
@@ -258,7 +291,8 @@ An agent with a formula or LotusScript is a file that only has the code. `index.
 
 ## Shared actions, help documents and the database script
 
-- The shared actions of a database are one element with a section for each formula and script.
+- The shared actions of a database are one element with the section [`actions`](#actions), and a section for each formula and script. A database
+  can have several of them.
 - The help documents "About" and "Using" have their text, and the formulas and scripts of their buttons.
 - The database script has the LotusScript of the events of the database.
 
@@ -278,8 +312,8 @@ names what Notes knows about an element and the text does not show.
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
 | Fields | several values and their separators, formats of numbers and dates, size and border, hint and HTML ID, tab order, signing and encryption, lookup of names, and how a list looks (check boxes, radio buttons) |
-| Forms | type (response), default form, menu, colors and background, action bar, launch settings, field inheritance, conflict handling, access rights for new documents |
-| Actions | actions without a formula or script of their own, such as those of Notes; icon, position, where they are shown; that an action of a form or view comes from the shared ones |
+| Forms | type (response), default form, menu, colors and background, launch settings, field inheritance, conflict handling, access rights for new documents |
+| Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | calendar format, form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | fonts and colors of the captions, HTML names |
@@ -295,5 +329,6 @@ names what Notes knows about an element and the text does not show.
 - the parameters of a field that the section `fields` does not show; [more limits for forms](usage.md#lines-and-fields-of-forms)
 - the help documents and the database script
 
-**Not examined:** whether Notes uses the copy of a shared action that a form has, or the shared action itself. The three templates have no
+**Not examined:** whether Notes uses the copy of a shared action that a form has, or the shared action itself. In 26 templates, two of three copies
+differ from the shared action. The three templates have no
 layout regions and no forms with Java applets; what the text shows of them was not compared.

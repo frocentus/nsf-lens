@@ -34,10 +34,10 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_forms, change_styles, create_design, delete_design, design_text_changes, record_author,
-    replace_code, replace_compiled_source, replace_design_codes, replace_design_files,
-    replace_view_formulas, views_with_shared_column, ColumnPlace, CompiledSource, NewDesign,
-    NewKind, TextChanges,
+    change_actions, change_forms, change_styles, create_design, delete_design, design_text_changes,
+    record_author, replace_code, replace_compiled_source, replace_design_codes,
+    replace_design_files, replace_view_formulas, views_with_shared_column, ColumnPlace,
+    CompiledSource, NewDesign, NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -353,6 +353,19 @@ fn write(
     let styles: Vec<_> = styles.collect();
     if let Some(new) = change_styles(&Database::open(&image)?, &styles, now()?)? {
         image = new;
+    }
+    let actions = texts.iter();
+    let actions = actions.filter_map(|c| Some((c, c.changes.actions.clone()?)));
+    let actions: Vec<_> = actions.collect();
+    for (change, actions) in &actions {
+        if !is_script(change) && actions.needs_compiler(db, &change.source)? {
+            let title = &change.source.title;
+            println!("{title}: the LotusScript of its actions has to be compiled");
+        }
+    }
+    if !actions.is_empty() {
+        let new: Vec<_> = actions.into_iter().map(|(c, a)| (c.id, a)).collect();
+        image = change_actions(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
     if let Some(user) = &options.user {
         let all = sources.iter().chain(&simple).chain(&codes).chain(&texts);

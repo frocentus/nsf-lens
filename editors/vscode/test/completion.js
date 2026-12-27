@@ -135,15 +135,17 @@ const tests = {
   headings() {
     const all = labels(place('---- field Total', '--▮\n---- field Total'));
     assert.deepStrictEqual(all, [
+      'actions',
       'field Subject, default value (formula)',
       'field Subject, input translation (formula)',
       'field Subject, input validation (formula)',
       'field Old, default value (formula)',
     ]);
     const text = place('1 + 1\n', '1 + 1\n----▮');
-    assert.ok(choose(all[2], text).endsWith(`1 + 1\n\n---- ${all[2]} ----\n`));
+    assert.ok(choose(all[3], text).endsWith(`1 + 1\n\n---- ${all[3]} ----\n`));
     assert.deepStrictEqual(labels(place('1 + 1', '-▮')), []);
-    assert.deepStrictEqual(labels(text, 'views'), []);
+    assert.deepStrictEqual(labels(text, 'views'), ['actions']);
+    assert.deepStrictEqual(labels(text, 'outlines'), []);
   },
   'options of views'() {
     const view = (line) => `---- view ----\nbackground: white\n${line}\n\n---- columns ----\n`;
@@ -209,6 +211,46 @@ const tests = {
     const styles = (line) => `---- styles ----\n${line}\n\n---- columns ----\n`;
     assert.deepStrictEqual(labels(styles('f▮'), 'views'), ['font']);
     assert.ok(!labels(styles('font a: Arial 9, ▮'), 'views').includes('system color'));
+  },
+  actions() {
+    const bar = (line, codes = '') =>
+      `---- columns ----\ncolumn 1: A (width 5)\n\n---- actions ----\nbar background: white\n${line}\n\n${codes}`;
+    const words = labels(bar('action 1: "A, (b)" (icon 5, right aligned, ▮)'), 'views');
+    assert.ok(words.includes('edit') && words.includes('hidden on the web'));
+    assert.ok(!words.includes('icon') && !words.includes('image "name.gif"'));
+    assert.ok(!words.includes('right aligned'));
+    const changed = choose('forward', bar('action 1: "A" (ed▮it, image "a, b.gif")'), 'pages');
+    assert.ok(changed.includes('"A" (forward, image "a, b.gif")'), changed);
+    assert.deepStrictEqual(labels(bar('action 1: "A" (shared action 3, ▮)'), 'views'), []);
+    assert.deepStrictEqual(labels(bar('action 1: "A" (opens in "▮")'), 'views'), []);
+
+    const lines = labels(bar('b▮'), 'forms');
+    assert.ok(lines.includes('action') && lines.includes('bar height'));
+    assert.ok(!lines.includes('bar background'));
+    assert.ok(!labels(bar('b▮'), 'shared-actions').includes('action'));
+    assert.ok(labels(bar('bar line: ▮'), 'views').includes('double'));
+    assert.ok(labels(bar('bar line: double, ▮'), 'views').includes('dark blue'));
+    assert.ok(labels(bar('bar image: "a.gif", ▮'), 'views').includes('tiled'));
+    assert.ok(labels(bar('button font: ▮'), 'views').includes('Verdana'));
+    assert.ok(labels(bar('button font: Arial 9, ▮'), 'views').includes('bold'));
+
+    const two = 'action 1: "Menu\\New"\naction 2: "Edit" (edit)\naction 3: "S" (shared action 2)';
+    const first = labels(bar(two, '-▮'), 'views');
+    assert.deepStrictEqual(first, [
+      'action Menu\\New, click (formula)',
+      'action Menu\\New, hide when (formula)',
+      'action Menu\\New, label (formula)',
+      'action Menu\\New, parent label (formula)',
+      'action Menu\\New, value (formula)',
+      'action Menu\\New (LotusScript)',
+      'action Edit, hide when (formula)',
+      'action Edit, label (formula)',
+      'action Edit, value (formula)',
+    ]);
+    const click = '---- action Menu\\New, click (formula) ----\n@True\n\n--▮';
+    const rest = labels(bar(two, click), 'views');
+    assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 7);
+    assert.deepStrictEqual(labels('title: A\n\n-▮', 'agents'), []);
   },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));

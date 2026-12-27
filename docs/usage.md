@@ -532,7 +532,8 @@ The result is `source.nsf` with all files that were edited since the export. The
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
 - In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
-  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) can be changed as well.
+  [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) can be changed as well,
+  and in most of them the [actions](#actions-of-forms-and-views).
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
@@ -583,10 +584,10 @@ column 3: Total "Total" (width 12, right, sum)
 - `title:`, `alias:`, `comment:` and `selection:` are optional. Without a title, the name of the file is used; without a selection, the
   view shows all documents. A folder has no selection.
 - The section `view` with [the options](#options-of-views) is optional, too. Without it, the view has black text on white. The same is
-  true for [the fonts](#fonts-numbers-and-dates-of-columns) in the section `styles`. Actions can be added in Designer.
-- It has the actions of Notes for its menu, as the views of the Notes templates: categorize, edit, send and forward a document, move it to a
-  folder, and remove it from a folder.
-- An existing view cannot be copied together with its actions or shared columns this way: these are refused.
+  true for [the fonts](#fonts-numbers-and-dates-of-columns) in the section `styles`.
+- With a section `actions`, it has [these actions](#actions-of-forms-and-views). Without it, it has those of Notes for its menu, as the views of the
+  Notes templates: categorize, edit, send and forward a document, move it to a folder, and remove it from a folder.
+- An existing view cannot be copied together with its shared columns or scripts for the whole view this way: these are refused.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
 #### Formulas and scripts of forms
@@ -602,7 +603,7 @@ window.close();
 ```
 
 - The headings and all other lines have to stay as they are, and no section can be removed. In forms,
-  [more can be changed](#lines-and-fields-of-forms).
+  [more can be changed](#lines-and-fields-of-forms), and [actions](#actions-of-forms-and-views) are different, too.
 - LotusScript has to be [compiled by Notes](#compile-lotusscript) before it runs. All LotusScript of the element loses its
   compiled code, except for shared actions, where only that of the changed action does.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
@@ -610,7 +611,8 @@ window.close();
   LotusScript cannot get some.
 - Simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
 - A button can have a signature of its own. It is removed if its formula changes.
-- If an element has a copy of its actions for older clients, the copy gets the same formula.
+- If an element has a copy of its actions for older clients, the copy gets the same formula. If more than a formula of the actions changes,
+  the copy is removed.
 
 #### Lines and fields of forms
 
@@ -775,8 +777,8 @@ column 2: Status "Status" (width 12.5, ascending, category)
     @If(Status = ""; "(open)"; Status)
 ```
 
-- Each line of a formula starts with 4 spaces. Apart from the lines of the columns, [their looks](#fonts-numbers-and-dates-of-columns) and
-  [the options](#options-of-views), all others have to stay as they are; nothing is written if one was changed.
+- Each line of a formula starts with 4 spaces. Apart from the lines of the columns, [their looks](#fonts-numbers-and-dates-of-columns),
+  [the options](#options-of-views) and [the actions](#actions-of-forms-and-views), all others have to stay as they are; nothing is written if one was changed.
 - **Columns can be added, removed and moved:** insert, delete or move their lines. The order of the lines counts, the numbers do not
   have to fit. A new column looks as in a [new view](#new-views-and-folders), with the fonts of the column in front of it:
 
@@ -867,6 +869,77 @@ column 3: Due "Due" (width 18)
 - Without the lines `numbers:` and `dates:`, the values look as the settings of the computer say. Removing a line sets this back.
 - `nsf-lens view` shows the plain values, without these formats.
 - Views that were last saved by a very old version of Notes have no place for these properties. This is refused with a message.
+
+#### Actions of forms and views
+
+Forms, subforms, pages, views and folders have a section [`actions`](design-text.md#actions). All lines can be changed:
+
+```text
+---- actions ----
+bar background: #f0f4fa
+bar height: 30px
+bar border: solid 0px 0px 1px 0px, gray
+button font: Segoe UI 9, dark blue
+action 1: "Edit" (edit, icon 5, hidden when editing)
+action 2: "Status\Done" (not in the menu)
+
+---- action Status\Done, click (formula) ----
+FIELD Status := "done"; ""
+```
+
+| To | Edit |
+|---|---|
+| change what is shown | the title and the properties in the line |
+| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)` or `action <title> (LotusScript)` |
+| add a command of Notes or a shared action | only the line, with `edit` or `shared action 2` in parentheses |
+| move an action | its line; its sections can stay where they are |
+| rename an action | the title in the line. The headings can have the old or the new title |
+| remove an action | the line and all its sections |
+| add or remove the formula for `hide when`, `label`, `parent label` or `value` | its section |
+| give an element without actions a bar | the whole section `actions`, in front of the formulas and scripts |
+
+| Property of an action | Meaning |
+|---|---|
+| `categorize`, `edit`, `send`, `forward`, `move to a folder`, `remove from a folder`, `open`, `open in a new window`, `print`, `delete`, `cut`, `copy`, `copy as a link`, `copy as a table`, `paste`, `mark as read`, `mark as unread`, `show properties`, `add a bookmark` | a command of Notes instead of a formula or script |
+| `icon 5`, `image "ok.gif"` | an icon of Notes, or an image of the database |
+| `only the icon`, `icon at the right`, `right aligned` | how the button looks |
+| `not in the bar`, `not in the menu`, `in the right-click menu` | where the action is. The usual places are the bar and the menu Actions |
+| `split button` | the first entry of a menu is a button of its own |
+| `separator`, `checkbox` | a line in a menu, which needs no code; an entry with a mark if the formula `value` says so |
+| `hidden when reading`, `hidden when editing`, `hidden in the preview`, `hidden when editing in the preview`, `hidden in Notes`, `hidden on the web`, `hidden on mobile devices` | when it is not shown |
+| `hide formula switched off` | the formula `hide when` stays, but does not count |
+| `opens in "Main"` | the frame for the result |
+| `attributes "…"` | HTML attributes of the button |
+
+| Option of the bar | Values, the usual one first |
+|---|---|
+| `bar background` | `white`, another color or `system`; always there |
+| `bar image` | `none`, or `"back.gif"`; `, tiled` can follow, or `once`, `tiled horizontally`, `tiled vertically`, `tiled from the center`, `centered`, `resized` |
+| `bar height` | `default`, `30px`, or `5ex` in heights of a letter |
+| `bar line` | `none`, or `single`, `double` or `triple` with a color or `system` |
+| `bar border` | `none`, or a style, the widths and a color, as in `solid 1px, gray`. With four widths, they are top, right, bottom, left. Styles: `solid`, `double`, `dotted`, `dashed`, `inset`, `outset`, `ridge`, `groove` |
+| `bar alignment` | `left`, `right` |
+| `button font` | `sans-serif 9`, or another one [as in forms](design-text.md#the-section-styles) |
+| `button background` | `none`, `system` or a color |
+| `button image` | `none` or `"back.gif"` |
+| `button borders` | `on hover`, `always`, `never`, `Notes style` |
+| `button height` | `default`, `minimum`, `25px`, `as the image` |
+| `button width` | `default`, `as the image` |
+| `button margin`, `button inner margin` | `default` and `0px`, or another size |
+| `button text` | `left`, `center`, `right` |
+| `button arrows` | `no`, `yes`: menus always show their arrow |
+| `usual right-click commands` | `yes`, `no`: those of Notes are in the menu, too |
+| `applet in browsers` | `no`, `yes` |
+
+- **An option without a line has its usual value.** If the whole section is missing in the text of an element with actions, nothing changes.
+- An action is known by its title. If several have the same one, they keep their order. Another one with this title can only be added if it has no
+  sections, such as a separator.
+- A **shared action** can be added, moved and removed, but not changed: this is done in the file in `shared-actions`, where in turn no action can be
+  added, removed or moved. If the number is wrong or belongs to another title, the message says so.
+- Compiled LotusScript belongs to the place of an action. After moving, adding or removing, Notes has to
+  [compile it](#compile-lotusscript) again; the program tells this.
+- A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
+- JavaScript, simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
 
 #### XPages, custom controls and Java
 

@@ -478,6 +478,19 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - In a view with a second column for a click, Notes names the same columns and orders, and shows the same rows and totals as `nsf-lens view`. The order after
   the click itself was not compared.
 
+### Actions
+
+- **Reading:** 406 forms, views and other elements of six templates were compared with the DXL export of Notes: all 8,483 actions with their properties, and all 7,108
+  options of their bars are the same. Of 13,929 formulas and scripts of actions, 13,912 are the same. In 144 test elements that Notes made from DXL, one for each option and value,
+  all actions and 2,592 options are the same.
+- **Not in the text:** 144 commands of old versions in 29 of the 406 elements. Notes ignores them, and does not export them either.
+- **Writing:** in 26 templates, 1,103 forms, views and other elements with 11,699 actions got random changes: other titles, properties, options and formulas, actions added, removed and
+  moved. Read again, all are as wanted. Two were refused, as several of their actions have the same title. The DXL export of Notes has the same 11,706 actions and
+  19,393 options in these templates. `nfixup` reports nothing.
+- **New views:** 312 of 408 views were made again from their columns and actions, with 2,358 actions. The texts and the export of Notes are the same. The others have actions with
+  the same title or images by a formula, or use shared actions that do not exist.
+- In the template for monitoring (`events4.ntf`), Notes cannot export six elements, neither before nor after a change. These were left out.
+
 ### New views and folders
 
 - 33 views and folders that Notes imported from DXL were created again from their text. All items have the same bytes, except

@@ -133,7 +133,9 @@ These functions are missing. What the existing ones refuse is listed under
 - Write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- Create forms without a source, and views with actions or shared columns.
+- Create forms without a source, and views with shared columns.
+- Add JavaScript and images by a formula to actions; add, remove and move shared actions in their own element; replace the copies of a shared action after it
+  was changed; show actions for swiping on mobile devices.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as tables,
   pictures, schedules of agents and most properties of forms.
 - Choose the default view of a database, change the format of calendars, and calculate the 16 old color numbers of views exactly as

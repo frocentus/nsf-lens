@@ -11,6 +11,7 @@ use nsf_core::{
     read_marks, CodeLanguage, Database, DesignKind, Error, Formula, Locale, Result, Timedate,
 };
 
+use crate::action_lines::is_of_actions;
 use crate::codes::design_text_changes;
 use crate::edit::find_note;
 use crate::element::replace_element_file;
@@ -103,6 +104,7 @@ pub fn check_element_file(
         old_lines.contains(&line.trim_end())
             || heading(line).is_some_and(|h| can_be_new(&source, h))
             || heading(line) == Some("styles") && can_have_styles(&source)
+            || heading(line).is_some_and(|h| is_of_actions(&source, contents, h))
     };
     let sections: Vec<usize> = (0..lines.len())
         .filter(|l| !is_code && lines[*l].starts_with("----"))
@@ -513,10 +515,27 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     let by_heading = find(&|l| {
         heading(l).is_some_and(|h| {
             detail.starts_with(&format!("{h}: "))
-                || detail.contains(&format!("section '{h}'")) && !["text", "fields"].contains(&h)
+                || detail.contains(&format!("section '{h}'"))
+                    && !["text", "fields", "actions"].contains(&h)
                 || detail.starts_with(&h.replace(" (formula)", ":"))
         })
     });
+    // Such as `action "A": …` and `several actions have the title 'A'`.
+    let title = detail
+        .strip_prefix("action \"")
+        .and_then(|d| d.split_once("\": "));
+    let title = title.map(|t| t.0).or_else(|| {
+        let (_, after) = detail.split_once("actions have the title '")?;
+        Some(after.split_once('\'')?.0)
+    });
+    if let Some(title) = title.filter(|_| by_heading.is_none()) {
+        let start = format!("\"{title}\"");
+        let is_it = |l: &str| {
+            let line = l.strip_prefix("action ").and_then(|l| l.split_once(": "));
+            line.is_some_and(|l| l.1.starts_with(&start))
+        };
+        return find(&is_it);
+    }
     let quoted = || {
         // Messages have the lines without the names of their styles.
         let is_quoted = |line: &str| !line.is_empty() && detail.contains(&format!("'{line}'"));
@@ -589,6 +608,42 @@ mod tests {
         let new = replace_element_file(&db, id, 0, text.as_bytes(), &Locale::us(), TIME);
         assert_eq!(problems.is_empty(), new.is_ok(), "{problems:?}\n{text}");
         shown(text, &problems)
+    }
+
+    #[test]
+    fn mistakes_in_actions_have_a_place() {
+        let (raw, id) = form(b"C", &["A", "B", "C"]);
+        let actions = "\n---- actions ----\nbar height: 5ex\naction 1: \"Save\" (icon 3)\n\
+                       action 2: \"Edit\" (edit)\n\n\
+                       ---- action Save, click (formula) ----\n@Command([FileSave])\n";
+        let all = format!("{FORM}{actions}");
+        assert_eq!(check(&raw, id, &all), []);
+        for (from, to, place) in [
+            ("5ex", "5", "<bar height: 5>"),
+            ("icon 3", "icons 3", "action 1: \"Save\" (<icons 3>)"),
+            (
+                "(edit)",
+                "(shared action 5)",
+                "<action 2: \"Edit\" (shared action 5)>",
+            ),
+            ("\"Edit\"", "\"Save\"", "action 2: \"<Save>\" (edit)"),
+            (
+                "action Save, click",
+                "action Safe, click",
+                "<---- action Safe, click (formula) ---->",
+            ),
+            (
+                "click (formula)",
+                "klick (formula)",
+                "<action 1: \"Save\" (icon 3)>",
+            ),
+            ("([FileSave])", "([FileSave]", "@Command([FileSave<]>"),
+        ] {
+            assert!(all.contains(from), "{from}");
+            let found = check(&raw, id, &all.replacen(from, to, 1));
+            assert_eq!(found.len(), 1, "{to}: {found:?}");
+            assert_eq!(found[0].0, place, "{to}: {}", found[0].1);
+        }
     }
 
     #[test]

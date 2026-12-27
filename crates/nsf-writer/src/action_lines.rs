@@ -1,0 +1,1246 @@
+//! Change the actions of forms and views as their text shows them.
+
+use std::collections::{BTreeMap, HashSet};
+
+use nsf_core::{
+    encode_lmbcs, Action, ActionBar, ActionClick, CodeLanguage, Database, DesignKind, DesignSource,
+    FieldKind, Formula, Locale, NoteClass, Result, Timedate,
+};
+
+use crate::design::design_changed;
+use crate::edit::{check_version, find_note, next_time, refuse, store_in, Encoded, Image};
+use crate::form_lines::font_family;
+use crate::lotusscript::designer_source;
+use crate::record::Record;
+
+const ACTIONS: &str = "$V5ACTIONS";
+/// The same for older clients. Designer no longer writes it.
+const OLD_ACTIONS: &str = "$ACTIONS";
+const HEADING: &str = "---- actions ----";
+/// Notes has at most 64 KB in an item.
+const MAX_VALUE: usize = 64_000;
+
+type Outcome<T> = std::result::Result<T, String>;
+
+/// The actions that an element should have.
+#[derive(Debug, Clone, Default)]
+pub struct ActionChanges {
+    /// All options of the bar with their values.
+    options: Vec<(String, String)>,
+    lines: Vec<ActionLine>,
+    /// How many actions the element had.
+    count: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ActionLine {
+    /// The number of the action that it was, from 0.
+    old: Option<usize>,
+    title: String,
+    properties: String,
+    /// Formulas that are added or removed.
+    formulas: Vec<(String, Option<String>)>,
+    /// What a new action does.
+    code: Option<(CodeLanguage, String)>,
+    /// The number of a shared action that is added.
+    shared: Option<u16>,
+}
+
+impl ActionChanges {
+    /// Are there other actions, or are they in another order?
+    fn is_moved(&self) -> bool {
+        let old = self.lines.iter().map(|l| l.old);
+        !old.eq((0..self.count).map(Some))
+    }
+
+    /// The bar with the changes. `compile` makes the formulas.
+    fn apply(
+        &self,
+        old: &ActionBar,
+        shared: &[Action],
+        compile: &dyn Fn(&str) -> Outcome<Vec<u8>>,
+    ) -> Outcome<ActionBar> {
+        let mut out = old.clone();
+        for (name, value) in &self.options {
+            out.set_option(name, value, font_family)?;
+        }
+        out.actions.clear();
+        for line in &self.lines {
+            let action = line.action(old, shared, compile);
+            let fail = |e| format!("action \"{}\": {e}", line.title);
+            out.actions.push(action.map_err(fail)?);
+        }
+        Ok(out)
+    }
+}
+
+impl ActionLine {
+    fn action(
+        &self,
+        old: &ActionBar,
+        shared: &[Action],
+        compile: &dyn Fn(&str) -> Outcome<Vec<u8>>,
+    ) -> Outcome<Action> {
+        if let Some(number) = self.shared {
+            // A database can have several elements with shared actions.
+            let all = shared.iter().filter(|a| a.number() == Some(number));
+            let first = all.clone().next();
+            let first = first.ok_or_else(|| format!("there is no shared action {number}"))?;
+            // In a menu, it has the title of the menu in front of its own.
+            let title = one_line(&self.title);
+            let is_same = |a: &&Action| {
+                let own = one_line(&a.title());
+                title
+                    .strip_suffix(&own)
+                    .is_some_and(|menu| menu.is_empty() || menu.ends_with('\\'))
+            };
+            let found = all.clone().find(is_same).ok_or_else(|| {
+                let title = one_line(&first.title());
+                format!("the title of shared action {number} is \"{title}\"")
+            })?;
+            if ![format!("shared action {number}"), found.properties()].contains(&self.properties) {
+                return Err(format!(
+                    "a shared action has its own properties; '(shared action {number})' is enough"
+                ));
+            }
+            let mut copy = found.clone();
+            if one_line(&copy.title()) != title {
+                copy.set_title(&self.title)?;
+            }
+            return Ok(copy);
+        }
+        let mut formulas = Vec::new();
+        for (event, text) in &self.formulas {
+            let formula = text
+                .as_ref()
+                .map(|text| compile(text).map_err(|e| format!("{event}: {e}")));
+            formulas.push((event, formula.transpose()?));
+        }
+        let mut action = match (self.old.and_then(|n| old.actions.get(n)), &self.code) {
+            (Some(action), _) => action.clone(),
+            (None, code) => {
+                let click = match code {
+                    None => ActionClick::Command,
+                    Some((CodeLanguage::Formula, text)) if text.is_empty() => {
+                        ActionClick::Formula(Vec::new())
+                    }
+                    Some((CodeLanguage::Formula, text)) => ActionClick::Formula(compile(text)?),
+                    Some((_, text)) => {
+                        let text = designer_source(&text.replace("\r\n", "\n"))?;
+                        let mut text = [&encode_lmbcs(&text)[..], &[0]].concat();
+                        text.resize(text.len().next_multiple_of(2), 0);
+                        ActionClick::LotusScript(text)
+                    }
+                };
+                // The formula to hide it is not there yet.
+                let mut properties = Action::new(&self.title, "", click.clone());
+                if formulas.is_empty() || properties.is_err() {
+                    properties = Action::new(&self.title, &self.properties, click);
+                }
+                properties?
+            }
+        };
+        if one_line(&action.title()) != one_line(&self.title) {
+            action.set_title(&self.title)?;
+        }
+        for (event, formula) in &formulas {
+            action.set_formula(event, formula.as_deref())?;
+        }
+        action.set_properties(&self.properties)?;
+        Ok(action)
+    }
+}
+
+/// What was edited in the actions of an element.
+pub(crate) struct EditedActions {
+    /// The text without the actions and their codes.
+    pub rest: String,
+    pub changes: Option<ActionChanges>,
+    /// The numbers of codes in [`DesignSource::codes`] with their new text.
+    pub codes: Vec<(usize, String)>,
+}
+
+/// Can the actions of this element be changed as text?
+pub(crate) fn can_have_actions(source: &DesignSource) -> bool {
+    use DesignKind::*;
+    let is_old = |c: &nsf_core::DesignCode| c.place.starts_with("action ");
+    match source.kind {
+        SharedActions => source.actions.is_some(),
+        Form | Subform | Page | View | Folder => {
+            source.actions.is_some() || !source.codes.iter().any(is_old)
+        }
+        _ => false,
+    }
+}
+
+/// A section with a code of an action.
+struct CodeSection {
+    /// The title of the action, on one line.
+    title: String,
+    event: String,
+    language: CodeLanguage,
+    heading: String,
+    text: String,
+}
+
+/// A line such as `action 2: "Send" (icon 5)`.
+struct EditedLine<'a> {
+    /// The line of the text.
+    at: usize,
+    number: Option<usize>,
+    title: &'a str,
+    properties: &'a str,
+}
+
+/// Take the actions out of an edited text.
+pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<EditedActions> {
+    let lines: Vec<&str> = edited.split_inclusive('\n').collect();
+    let heading = lines.iter().position(|l| l.trim_end() == HEADING);
+    let mut out = EditedActions {
+        rest: String::new(),
+        changes: None,
+        codes: Vec::new(),
+    };
+    if !can_have_actions(source) {
+        if heading.is_some() {
+            return Err("the actions of this element cannot be changed as text".into());
+        }
+        edited.clone_into(&mut out.rest);
+        return Ok(out);
+    }
+    let is_new = source.actions.is_none() && heading.is_some();
+    let is_heading = |l: &&str| l.starts_with("---- ") && l.trim_end().ends_with(" ----");
+    let end = heading.map(|h| {
+        let after = lines[h + 1..].iter().position(is_heading);
+        after.map_or(lines.len(), |a| h + 1 + a)
+    });
+    let present = source
+        .actions
+        .as_ref()
+        .map_or_else(String::new, ActionBar::text);
+    let section: Vec<(usize, &str)> = match (heading, end) {
+        (Some(start), Some(end)) => {
+            let lines = lines[start + 1..end].iter();
+            let lines = lines
+                .enumerate()
+                .map(|(i, l)| (start + 2 + i, l.trim_end()));
+            lines.collect()
+        }
+        // Texts from before had no such section.
+        _ => present.lines().enumerate().collect(),
+    };
+    let (options, new) = read_lines(&section)?;
+
+    // The sections with the codes of actions, which can be old or new ones.
+    let old: Vec<Action> = source
+        .actions
+        .iter()
+        .flat_map(|a| a.actions.clone())
+        .collect();
+    let mut titles: Vec<String> = old.iter().map(|a| one_line(&a.title())).collect();
+    titles.extend(new.iter().map(|l| one_line(l.title)));
+    let others: HashSet<String> = {
+        let is_action = |i: &usize| source.action_codes.iter().any(|r| r.contains(i));
+        let others = source.codes.iter().enumerate();
+        let others = others.filter(|(i, _)| !is_action(i));
+        others.map(|(_, code)| code.heading()).collect()
+    };
+    let mut sections: Vec<CodeSection> = Vec::new();
+    let mut in_action = false;
+    let taken = heading.unwrap_or(0)..end.unwrap_or(0);
+    for (i, line) in lines.iter().enumerate() {
+        if taken.contains(&i) {
+            continue;
+        }
+        let name = line.trim_end().strip_prefix("---- ");
+        if let Some(name) = name.and_then(|n| n.strip_suffix(" ----")) {
+            if others.contains(name) {
+                in_action = false;
+            } else if name == "actions" {
+                return Err(format!("line {}: the actions are there twice", i + 1));
+            } else if let Some(section) = code_section(source, &titles, name)? {
+                in_action = true;
+                sections.push(section);
+                continue;
+            }
+        }
+        match sections.last_mut().filter(|_| in_action) {
+            Some(section) => section.text += line,
+            None => out.rest += line,
+        }
+    }
+
+    let matched = match_lines(&old, &new, &sections, source)?;
+    let mut changes = ActionChanges {
+        options,
+        count: old.len(),
+        ..ActionChanges::default()
+    };
+    let mut sections: Vec<Option<CodeSection>> = sections.into_iter().map(Some).collect();
+    let done = repeated_codes(
+        source,
+        &old,
+        (&new, &matched),
+        &mut sections,
+        &mut out.codes,
+    )?;
+    for (line, found) in new.iter().zip(&matched) {
+        let title = one_line(line.title);
+        let fail = |e: String| format!("line {}: {e}", line.at);
+        let is_done = found.is_some_and(|n| done.contains(&n));
+        let before = found.map(|n| one_line(&old[n].title()));
+        let is_own = |s: &CodeSection| s.title == title || Some(&s.title) == before.as_ref();
+        let own = sections.iter_mut();
+        let own = own.filter(|s| !is_done && s.as_ref().is_some_and(is_own));
+        let own: Vec<CodeSection> = own.filter_map(Option::take).collect();
+        let mut changed = ActionLine {
+            old: *found,
+            title: line.title.to_owned(),
+            properties: line.properties.to_owned(),
+            ..ActionLine::default()
+        };
+        let is_copy = |a: &&Action| a.is_shared() && source.kind != DesignKind::SharedActions;
+        let copy = found.map(|n| &old[n]).filter(is_copy);
+        match found {
+            Some(_) if is_done => {}
+            // One that was added has no sections until the text is read again.
+            Some(_) if copy.is_some() && own.is_empty() => {}
+            Some(n) => own_codes(source, *n, own, &mut changed, &mut out.codes)?,
+            None => new_codes(own, &mut changed).map_err(fail)?,
+        }
+        if let Some(action) = copy {
+            let number = line.properties.split(", ").next();
+            let all = action.properties();
+            let is_short = number == Some(line.properties) && all.split(", ").next() == number;
+            changed.properties = all;
+            let is_same = one_line(&action.title()) == title
+                && (is_short || changed.properties == line.properties)
+                && changed.formulas.is_empty();
+            if !is_same {
+                return Err(fail(
+                    "this is the copy of a shared action; change it in the shared actions, or \
+                     remove it here"
+                        .into(),
+                ));
+            }
+        }
+        changes.lines.push(changed);
+    }
+    if let Some(section) = sections.iter().flatten().next() {
+        return Err(format!(
+            "the action '{}' is not in the section 'actions', but the section '{}' is still there",
+            section.title, section.heading
+        ));
+    }
+    if source.kind == DesignKind::SharedActions && changes.is_moved() {
+        return Err(
+            "shared actions can only be added, removed and moved in Designer, as forms and views \
+             refer to their numbers"
+                .into(),
+        );
+    }
+    check(source, &section, &new, &changes)?;
+    if is_new || changes.is_different(source, &present)? {
+        out.changes = Some(changes);
+    }
+    Ok(out)
+}
+
+impl ActionChanges {
+    /// Has the element other actions after the changes? `present` is their text.
+    fn is_different(&self, source: &DesignSource, present: &str) -> Outcome<bool> {
+        let has_formulas = |l: &ActionLine| !l.formulas.is_empty();
+        if self.is_moved() || self.lines.iter().any(has_formulas) {
+            return Ok(true);
+        }
+        let Some(old) = &source.actions else {
+            return Ok(false);
+        };
+        Ok(self.apply(old, &[], &|_| Ok(vec![0; 2]))?.text() != present)
+    }
+}
+
+/// The actions in the text of a view that does not exist yet.
+pub(crate) fn new_view_actions(text: &str) -> Outcome<EditedActions> {
+    let nothing = DesignSource {
+        kind: DesignKind::View,
+        title: String::new(),
+        aliases: Vec::new(),
+        comment: String::new(),
+        flags: String::new(),
+        codes: Vec::new(),
+        fields: Vec::new(),
+        text: String::new(),
+        places: Vec::new(),
+        parts: Vec::new(),
+        styles: Vec::new(),
+        actions: None,
+        action_codes: Vec::new(),
+        agent: None,
+        frames: None,
+        entries: Vec::new(),
+        files: Vec::new(),
+        classes: Vec::new(),
+        problems: Vec::new(),
+    };
+    take_actions(&nothing, &text.replace("\r\n", "\n"))
+}
+
+/// The options of the bar and the lines of the actions.
+#[allow(clippy::type_complexity)]
+fn read_lines<'a>(
+    section: &[(usize, &'a str)],
+) -> Outcome<(Vec<(String, String)>, Vec<EditedLine<'a>>)> {
+    let usual = ActionBar::options().map(|(name, usual)| (name.to_owned(), usual.to_owned()));
+    let mut options: Vec<(String, String)> = usual.collect();
+    let mut given = HashSet::new();
+    let mut lines = Vec::new();
+    for (at, line) in section {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let fail = |detail: String| Err(format!("line {at}: {detail}"));
+        let Some((name, value)) = line.split_once(':') else {
+            return fail(
+                "a line with an option of the bar or an action is expected, such as 'action 1: \
+                 \"New\"'"
+                    .into(),
+            );
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if let Some(number) = name.strip_prefix("action") {
+            let Some((title, properties)) = Action::split_line(value) else {
+                return fail(
+                    "the title of an action is in quotation marks and its properties are in \
+                     parentheses, as in 'action 1: \"New\" (icon 5)'"
+                        .into(),
+                );
+            };
+            let number = number.trim().parse::<usize>().ok();
+            lines.push(EditedLine {
+                at: *at,
+                number: number.and_then(|n| n.checked_sub(1)),
+                title,
+                properties,
+            });
+            continue;
+        }
+        if name.starts_with("column ") {
+            return fail(format!("columns belong above the line '{HEADING}'"));
+        }
+        let Some(option) = options.iter_mut().find(|o| o.0 == name) else {
+            let names: Vec<String> = ActionBar::options().map(|o| format!("'{}'", o.0)).collect();
+            let names = names.join(", ");
+            return fail(format!(
+                "'{name}' is no option of the bar; possible are {names}"
+            ));
+        };
+        if !given.insert(name) {
+            return fail(format!("'{name}' is there twice"));
+        }
+        value.clone_into(&mut option.1);
+    }
+    Ok((options, lines))
+}
+
+/// Is this heading the one of the actions, or one of a code that belongs to an action
+/// in the text or that is about to?
+pub(crate) fn is_of_actions(source: &DesignSource, text: &str, heading: &str) -> bool {
+    if !can_have_actions(source) || heading == "actions" {
+        return can_have_actions(source);
+    }
+    let lines = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("action ")?.split_once(": "));
+    let titles = lines.filter_map(|l| Some(one_line(Action::split_line(l.1)?.0)));
+    let titles: Vec<String> = titles.collect();
+    !matches!(code_section(source, &titles, heading), Ok(None))
+}
+
+/// The section with this heading, if it is one with a code of an action.
+fn code_section(
+    source: &DesignSource,
+    titles: &[String],
+    heading: &str,
+) -> Outcome<Option<CodeSection>> {
+    let place = heading.strip_prefix("action");
+    let Some(place) = place.filter(|p| p.starts_with([' ', ','])) else {
+        return Ok(None);
+    };
+    let languages = [
+        (" (formula)", CodeLanguage::Formula),
+        (" (LotusScript)", CodeLanguage::LotusScript),
+        (" (JavaScript)", CodeLanguage::JavaScript),
+        (" (simple action)", CodeLanguage::SimpleAction),
+    ];
+    let mut found = languages.into_iter();
+    let found = found.find_map(|(end, language)| Some((place.strip_suffix(end)?, language)));
+    let Some((place, language)) = found else {
+        return Ok(None);
+    };
+    let place = place.trim_start();
+    // Of titles that begin in the same way, the longest one.
+    let fits = |title: &&String| {
+        let rest = place.strip_prefix(title.as_str());
+        rest.is_some_and(|r| r.is_empty() || r.starts_with(", "))
+    };
+    let title = titles.iter().filter(fits).max_by_key(|t| t.len());
+    let section = |title: &str, event: &str| CodeSection {
+        title: title.to_owned(),
+        event: event.trim_start_matches(", ").to_owned(),
+        language,
+        heading: heading.to_owned(),
+        text: String::new(),
+    };
+    if let Some(title) = title {
+        return Ok(Some(section(title, &place[title.len()..])));
+    }
+    // An action without a title has the event right behind the place.
+    let mut codes = source
+        .action_codes
+        .iter()
+        .flat_map(|r| &source.codes[r.clone()]);
+    if codes.any(|c| c.heading() == heading) {
+        return Ok(Some(section("", place)));
+    }
+    let event = place.rsplit_once(", ").map(|p| p.1);
+    let is_event = |e: &str| e == "click" || Action::is_optional(e);
+    match event.map_or(language == CodeLanguage::LotusScript, is_event) {
+        true => Err(format!(
+            "the section '{heading}' belongs to no action in the section 'actions'"
+        )),
+        false => Ok(None),
+    }
+}
+
+/// Which action each line was before.
+///
+/// The title tells it. The numbers matter if several actions have the same one, or
+/// if a line has a new title.
+fn match_lines(
+    old: &[Action],
+    new: &[EditedLine<'_>],
+    sections: &[CodeSection],
+    source: &DesignSource,
+) -> Outcome<Vec<Option<usize>>> {
+    // With another command or language, it is another action.
+    let fits = |n: usize, line: &EditedLine<'_>| {
+        let title = one_line(line.title);
+        let codes = source.action_codes.get(n).cloned().unwrap_or_default();
+        let codes = &source.codes[codes];
+        let is_main = |event: &str| !Action::is_optional(event);
+        let mut own = sections.iter();
+        let is_there = |s: &CodeSection| {
+            let mut codes = codes.iter();
+            codes.any(|c| one_line(&c.event) == s.event && c.language == s.language)
+        };
+        old[n].is_like(line.properties)
+            && own.all(|s| s.title != title || !is_main(&s.event) || is_there(s))
+    };
+    let mut found: Vec<Option<usize>> = vec![None; new.len()];
+    let mut by_title: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (i, action) in old.iter().enumerate() {
+        by_title
+            .entry(one_line(&action.title()))
+            .or_default()
+            .0
+            .push(i);
+    }
+    for (i, line) in new.iter().enumerate() {
+        by_title.entry(one_line(line.title)).or_default().1.push(i);
+    }
+    for (title, (olds, news)) in &by_title {
+        let numbers = news.iter().map(|n| new[*n].number);
+        let numbers: Vec<Option<usize>> = numbers.collect();
+        let is_known = numbers.iter().all(|n| n.is_some_and(|n| olds.contains(&n)));
+        let is_ascending = numbers.windows(2).all(|n| n[0] < n[1]);
+        let at = news.last().map_or(0, |n| new[*n].at);
+        if olds.len() > 1 && is_known && !is_ascending {
+            return Err(format!(
+                "line {at}: several actions have the title '{title}', and they have to stay in \
+                 their order; give them different titles first"
+            ));
+        }
+        if news.len() > olds.len() && news.len() > 1 {
+            // Separators in menus often have the same title. Without codes of their own,
+            // there is no doubt which sections belong to them.
+            let kept = numbers.iter().flatten().filter(|n| olds.contains(n));
+            let added = news.iter().zip(&numbers);
+            let added = added.filter(|(_, n)| !n.is_some_and(|n| olds.contains(&n)));
+            let mut added = added.map(|(line, _)| new[*line].properties);
+            let has_no_code = |p: &str| {
+                Action::is_command(p) == Ok(true)
+                    || Action::is_separator(p) == Ok(true)
+                    || matches!(Action::shared_number(p), Ok(Some(_)))
+            };
+            if !kept.eq(olds) || !added.all(has_no_code) {
+                return Err(format!(
+                    "line {at}: there is already an action with the title '{title}'"
+                ));
+            }
+            for (line, number) in news.iter().zip(&numbers) {
+                found[*line] = number.filter(|n| olds.contains(n));
+            }
+            continue;
+        }
+        if news.len() < olds.len() && !news.is_empty() && !(is_known && is_ascending) {
+            return Err(format!(
+                "line {at}: several actions have the title '{title}'; to remove one, keep the \
+                 numbers of the others"
+            ));
+        }
+        for (i, line) in news.iter().enumerate() {
+            found[*line] = match news.len() == olds.len() {
+                true if olds.len() == 1 => Some(olds[0]).filter(|n| fits(*n, &new[*line])),
+                true => Some(olds[i]),
+                false => numbers[i].filter(|_| !olds.is_empty()),
+            };
+        }
+    }
+    // The others have a new title, or they are new. After a change, the numbers can
+    // be old ones, but then the place is right.
+    let has_section = |title: &str| sections.iter().any(|s| s.title == title);
+    for by_number in [true, false] {
+        for i in 0..new.len() {
+            let line = &new[i];
+            let is_known = by_title.get(&one_line(line.title));
+            if found[i].is_some() || is_known.is_some_and(|t| !t.0.is_empty()) {
+                continue;
+            }
+            let place = if by_number { line.number } else { Some(i) };
+            found[i] = place.filter(|n| {
+                *n < old.len()
+                    && !found.contains(&Some(*n))
+                    && fits(*n, line)
+                    && (by_number || !has_section(&one_line(&old[*n].title())))
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Codes of actions that share their title with others. These sections are in the
+/// order of the actions, and none can be added or removed. Returns the numbers of
+/// these actions.
+fn repeated_codes(
+    source: &DesignSource,
+    old: &[Action],
+    (new, matched): (&[EditedLine<'_>], &[Option<usize>]),
+    sections: &mut [Option<CodeSection>],
+    out: &mut Vec<(usize, String)>,
+) -> Outcome<HashSet<usize>> {
+    // With a new title, the sections can have this title or the one from before.
+    let renamed = new.iter().zip(matched).filter_map(|(line, found)| {
+        let title = one_line(line.title);
+        let mut sections = sections.iter().flatten();
+        found.filter(|n| one_line(&old[*n].title()) != title && sections.any(|s| s.title == title))
+    });
+    let renamed: HashSet<usize> = renamed.collect();
+    let mut done = HashSet::new();
+    let mut by_title: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, action) in old.iter().enumerate() {
+        by_title
+            .entry(one_line(&action.title()))
+            .or_default()
+            .push(i);
+    }
+    let is_repeated = |title: &str| {
+        let lines = new.iter().filter(|l| one_line(l.title) == title);
+        lines.count() > 1
+    };
+    let repeated = by_title.iter();
+    for (title, numbers) in repeated.filter(|t| t.1.len() > 1 || is_repeated(t.0)) {
+        let kept = numbers.iter().filter(|n| matched.contains(&Some(**n)));
+        let kept: Vec<&usize> = kept.filter(|n| !renamed.contains(n)).collect();
+        done.extend(kept.iter().copied());
+        let kept = kept.into_iter();
+        let kept = kept.filter_map(|n| source.action_codes.get(*n).cloned());
+        let codes: Vec<usize> = kept.flatten().collect();
+        let own = |s: &&mut Option<CodeSection>| s.as_ref().is_some_and(|s| s.title == *title);
+        let own: Vec<CodeSection> = sections
+            .iter_mut()
+            .filter(own)
+            .filter_map(Option::take)
+            .collect();
+        let is_same = own.len() == codes.len()
+            && own.iter().zip(&codes).all(|(s, c)| {
+                let code = &source.codes[*c];
+                s.event == one_line(&code.event) && s.language == code.language
+            });
+        if !is_same {
+            return Err(format!(
+                "several actions have the title '{title}', and their sections do not fit: there \
+                 are {} instead of {}; to add or remove a formula, give the actions different \
+                 titles first",
+                own.len(),
+                codes.len()
+            ));
+        }
+        for (section, number) in own.into_iter().zip(codes) {
+            change_code(source, number, section, out)?;
+        }
+    }
+    Ok(done)
+}
+
+fn change_code(
+    source: &DesignSource,
+    number: usize,
+    section: CodeSection,
+    codes: &mut Vec<(usize, String)>,
+) -> Outcome<()> {
+    if !crate::codes::same_text(&source.codes[number].source, &section.text) {
+        codes.push((number, section.code()?));
+    }
+    Ok(())
+}
+
+impl CodeSection {
+    fn code(&self) -> Outcome<String> {
+        match self.text.trim_end() {
+            text if text.trim().is_empty() => Err(format!("{}: the code is missing", self.heading)),
+            text => Ok(text.to_owned()),
+        }
+    }
+}
+
+/// The codes of an action that was there before.
+fn own_codes(
+    source: &DesignSource,
+    number: usize,
+    mut sections: Vec<CodeSection>,
+    line: &mut ActionLine,
+    codes: &mut Vec<(usize, String)>,
+) -> Outcome<()> {
+    for index in source.action_codes.get(number).cloned().unwrap_or_default() {
+        let code = &source.codes[index];
+        let event = one_line(&code.event);
+        let found = sections
+            .iter()
+            .position(|s| s.event == event && s.language == code.language);
+        match found {
+            Some(at) => change_code(source, index, sections.remove(at), codes)?,
+            None if Action::is_optional(&event) => line.formulas.push((event, None)),
+            None => {
+                let heading = code.heading();
+                return Err(format!("the line '---- {heading} ----' is missing"));
+            }
+        }
+    }
+    add_formulas(sections, line)
+}
+
+fn add_formulas(sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<()> {
+    for section in sections {
+        let is_formula = section.language == CodeLanguage::Formula;
+        if !is_formula || !Action::is_optional(&section.event) {
+            let heading = section.heading;
+            return Err(format!(
+                "the section '{heading}' cannot be added to this action"
+            ));
+        }
+        if line.formulas.iter().any(|f| f.0 == section.event) {
+            return Err(format!("the section '{}' is there twice", section.heading));
+        }
+        let code = section.code()?;
+        line.formulas.push((section.event, Some(code)));
+    }
+    Ok(())
+}
+
+/// What a new action does.
+fn new_codes(mut sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<()> {
+    line.shared = Action::shared_number(&line.properties)?;
+    if line.shared.is_some() {
+        return match sections.first() {
+            None => Ok(()),
+            Some(section) => Err(format!(
+                "remove the section '{}': the code comes from the shared action",
+                section.heading
+            )),
+        };
+    }
+    if !Action::is_command(&line.properties)? {
+        let is_click = |s: &CodeSection| match s.language {
+            CodeLanguage::Formula => s.event == "click",
+            CodeLanguage::LotusScript => s.event.is_empty(),
+            _ => false,
+        };
+        let title = one_line(&line.title);
+        line.code = match sections.iter().position(is_click) {
+            Some(at) => {
+                let section = sections.remove(at);
+                Some((section.language, section.code()?))
+            }
+            None if Action::is_separator(&line.properties)? => {
+                Some((CodeLanguage::Formula, String::new()))
+            }
+            None => {
+                return Err(format!(
+                    "a new action needs a command of Notes, such as 'edit', or a section '---- \
+                     action {title}, click (formula) ----' or '---- action {title} (LotusScript) \
+                     ----'"
+                ))
+            }
+        };
+    }
+    add_formulas(sections, line)
+}
+
+/// Try the changes, to tell the lines with mistakes.
+fn check(
+    source: &DesignSource,
+    section: &[(usize, &str)],
+    lines: &[EditedLine<'_>],
+    changes: &ActionChanges,
+) -> Outcome<()> {
+    let plain = ActionBar::plain();
+    let mut bar = source.actions.clone().unwrap_or(plain);
+    for (name, value) in &changes.options {
+        bar.set_option(name, value, |_| 0).map_err(|e| {
+            let is_line = |l: &&(usize, &str)| l.1.split(':').next().map(str::trim) == Some(name);
+            match section.iter().find(is_line) {
+                Some((at, _)) => format!("line {at}: {e}"),
+                None => e,
+            }
+        })?;
+    }
+    for (line, change) in lines.iter().zip(&changes.lines) {
+        if change.shared.is_none() {
+            let action = change.action(&bar, &[], &|_| Ok(vec![0; 2]));
+            action.map_err(|e| format!("line {}: {e}", line.at))?;
+        }
+    }
+    Ok(())
+}
+
+/// Titles can have several spaces, which headings do not show.
+fn one_line(text: &str) -> String {
+    let is_space = |c: char| c.is_whitespace() || c == '\0';
+    let words = text.split(is_space).filter(|w| !w.is_empty());
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// The shared actions of a database.
+pub(crate) fn shared_actions(db: &Database) -> Result<Vec<Action>> {
+    let notes = db.enumerate_notes()?.notes;
+    let notes = notes.iter().filter(|n| {
+        let is_form = n.header.note_class.0 & NoteClass::FORM != 0;
+        is_form && !n.in_trash && !n.header.is_likely_deletion_stub()
+    });
+    let sources = notes.filter_map(|n| db.design_source(n));
+    let shared = sources.filter(|s| s.kind == DesignKind::SharedActions);
+    Ok(shared
+        .filter_map(|s| Some(s.actions?.actions))
+        .flatten()
+        .collect())
+}
+
+fn compiler<'a>(locale: &'a Locale, changed: Timedate) -> impl Fn(&str) -> Outcome<Vec<u8>> + 'a {
+    move |text| {
+        let formula = Formula::parse(text, locale).map_err(|e| e.to_string())?;
+        formula.compile(locale, changed).map_err(|e| e.to_string())
+    }
+}
+
+/// The contents of the item with the actions of a new element.
+pub(crate) fn new_actions(
+    title: &str,
+    changes: &ActionChanges,
+    shared: &[Action],
+    locale: &Locale,
+    created: Timedate,
+) -> Result<Vec<u8>> {
+    let bar = changes.apply(&ActionBar::plain(), shared, &compiler(locale, created));
+    let mut items = divide(&bar.map_err(|e| refuse(title, e))?);
+    match (items.pop(), items.pop()) {
+        (Some(item), None) => Ok(item),
+        _ => Err(refuse(title, "the actions need too much space")),
+    }
+}
+
+/// The contents of the items: one, if there is enough space.
+fn divide(bar: &ActionBar) -> Vec<Vec<u8>> {
+    let mut out = vec![Vec::new()];
+    for piece in bar.pieces() {
+        match out.last_mut() {
+            Some(last) if last.len() + piece.len() <= MAX_VALUE => last.extend(piece),
+            _ => out.push(piece),
+        }
+    }
+    out
+}
+
+/// Change, add, remove and move the actions of forms, subforms, pages, views and
+/// folders, and the properties of their bar. Each has its note ID.
+///
+/// Numbers and dates in the formulas follow `locale`. The copy of the actions for
+/// Notes 4 is removed, as Designer no longer writes it. So is the signature, and the
+/// compiled LotusScript of actions that have another place now.
+///
+/// Returns an error, and never a partial result, if a formula cannot be compiled or
+/// a shared action does not exist. Only ODS 55 can be written.
+pub fn change_actions(
+    db: &Database,
+    elements: &[(u32, ActionChanges)],
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<Vec<u8>> {
+    check_version(db, "design element")?;
+    let shared = shared_actions(db)?;
+    let mut changed = next_time(db, changed)?;
+    let mut image = Image::new(db, Some(changed))?;
+    for (n, (id, changes)) in elements.iter().enumerate() {
+        if n > 0 {
+            changed = image.tick().unwrap_or(changed);
+        }
+        let note = find_note(db, *id, "design element")?;
+        let source = db.design_source(&note);
+        let source = source.ok_or_else(|| refuse("actions", "this is no design element"))?;
+        let old = source.actions.clone().unwrap_or_else(ActionBar::plain);
+        let count = source.actions.as_ref().map_or(0, |a| a.actions.len());
+        if count != changes.count {
+            return Err(refuse(&source.title, "the actions were changed in between"));
+        }
+        let new = changes.apply(&old, &shared, &compiler(locale, changed));
+        let new = divide(&new.map_err(|e| refuse(&source.title, e))?);
+
+        let mut record = Record::read(db, &note, &source.title)?;
+        record.count_version(changed);
+        let mut outdated = vec![OLD_ACTIONS.to_owned(), "$Signature".to_owned()];
+        outdated.extend(changes.moved_scripts(&old));
+        let outdated: Vec<&str> = outdated.iter().map(String::as_str).collect();
+        record.take_items(&outdated);
+        match record.positions(ACTIONS)[..] {
+            [first, ref others @ ..] => {
+                for other in others.iter().rev() {
+                    record.replace_at(*other, &source.title, Vec::new())?;
+                }
+                record.replace_at(first, &source.title, new)?;
+            }
+            [] => {
+                let number = image.all_name_numbers(&[(ACTIONS, FieldKind::RichText)])?;
+                let new = Encoded {
+                    flags: 0,
+                    kind: FieldKind::RichText,
+                    summary: Some(false),
+                    values: new,
+                    files: Vec::new(),
+                };
+                let count = new.values.len();
+                record.add_value(ACTIONS, number[0].0, number[0].1, new)?;
+                record.unseal(ACTIONS);
+                let place = record.position("$Body");
+                for _ in 0..count {
+                    record.move_last_to(place);
+                }
+            }
+        }
+        store_in(&mut image, &note, record)?;
+    }
+    design_changed(&mut image, changed)?;
+    image.finish()
+}
+
+impl ActionChanges {
+    /// The items with compiled code of actions that have another number now. The
+    /// items are named after the numbers.
+    fn moved_scripts(&self, old: &ActionBar) -> Vec<String> {
+        let is_moved = |n: &usize| self.lines.get(*n).map_or(true, |l| l.old != Some(*n));
+        let scripts = old.actions.iter().enumerate().filter(|a| a.1.has_script());
+        let scripts = scripts.map(|(n, _)| n).filter(is_moved);
+        let first = old.ignored_actions();
+        let names = scripts.map(|n| format!("$SCRIPTOBJ_{}", first + n));
+        names.collect()
+    }
+
+    /// Has Notes to compile LotusScript of actions after the changes?
+    pub fn needs_compiler(&self, db: &Database, source: &DesignSource) -> Result<bool> {
+        let shared = match self.lines.iter().any(|l| l.shared.is_some()) {
+            true => shared_actions(db)?,
+            false => Vec::new(),
+        };
+        let has_script = |number: u16| {
+            let mut all = shared.iter();
+            all.any(|a| a.has_script() && a.number() == Some(number))
+        };
+        let is_script = |c: &(CodeLanguage, String)| c.0 == CodeLanguage::LotusScript;
+        let old = source.actions.as_ref();
+        let mut lines = self.lines.iter().enumerate();
+        Ok(lines.any(|(i, line)| match line.old {
+            Some(n) => {
+                n != i && old.is_some_and(|a| a.actions.get(n).is_some_and(Action::has_script))
+            }
+            None => {
+                line.code.as_ref().is_some_and(is_script) || line.shared.is_some_and(has_script)
+            }
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::create_database;
+    use crate::design::insert_own_note;
+    use crate::element::replace_element_file;
+    use crate::files::ITEM_SIGN;
+    use nsf_core::ITEM_SUMMARY;
+
+    const TIME: Timedate = Timedate {
+        inner_0: 6_000_000,
+        inner_1: 2_470_000,
+    };
+
+    /// A form without actions, and shared actions with a new number.
+    fn database() -> (Vec<u8>, u32) {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let formula = compiler(&Locale::us(), TIME)("@Command([FileSave])").unwrap();
+        let mut bar = ActionBar::plain();
+        let click = ActionClick::Formula(formula);
+        bar.actions
+            .push(Action::new("Shared", "icon 3", click).unwrap());
+        let mut shared = divide(&bar).remove(0);
+        // Both numbers of a shared action.
+        let action = shared.windows(2).position(|w| w == [0xBE, 0xFF]).unwrap();
+        shared[action + 4 + 8] |= 1;
+        shared[action + 4 + 14] = 7;
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"$ACTIONS".to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, b"34yQC".to_vec()),
+            (ACTIONS, 1, ITEM_SIGN, shared),
+        ];
+        insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, b"C".to_vec()),
+            ("$Signature", 0x500, ITEM_SUMMARY, b"x".to_vec()),
+            ("$SCRIPTOBJ_1", 0, 0, vec![1, 2]),
+            ("$Body", 1, 0, vec![0x81, 2, 0x83, 4, 1, 0]),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        (image.finish().unwrap(), id)
+    }
+
+    fn source(bytes: &[u8], id: u32) -> DesignSource {
+        let db = Database::open(bytes).unwrap();
+        db.design_source(&find_note(&db, id, "").unwrap()).unwrap()
+    }
+
+    fn change(bytes: &[u8], id: u32, text: &str) -> Result<Vec<u8>> {
+        let db = Database::open(bytes).unwrap();
+        let new = replace_element_file(&db, id, 0, text.as_bytes(), &Locale::us(), TIME)?;
+        Ok(new.bytes.unwrap_or_else(|| bytes.to_vec()))
+    }
+
+    const ACTIONS_OF_FORM: &str = "\
+        title: Form\n\n\
+        ---- actions ----\n\
+        bar background: #f0f0f0\n\
+        bar height: 30px\n\
+        bar line: double, red\n\
+        bar border: solid 0px 0px 1px 0px, gray\n\
+        button font: Verdana 10, bold, #112233\n\
+        button borders: always\n\
+        action 1: \"Edit\" (edit, icon 5, hidden when editing)\n\
+        action 2: \"More\\Greet, all\" (image \"a, b.gif\", right aligned, opens in \"Main\")\n\
+        action 3: \"Save\" (checkbox)\n\n\
+        ---- action More\\Greet, all (LotusScript) ----\n\
+        Sub Click(Source As Button)\n\tPrint 1\nEnd Sub\n\n\
+        ---- action Save, click (formula) ----\n\
+        @Command([FileSave])\n\n\
+        ---- action Save, hide when (formula) ----\n\
+        @IsNewDoc\n\n\
+        ---- action Save, label (formula) ----\n\
+        \"Save\"\n";
+
+    #[test]
+    fn a_form_gets_actions() {
+        let (raw, id) = database();
+        let new = change(&raw, id, ACTIONS_OF_FORM).unwrap();
+        let text = source(&new, id).text(None);
+        // The program divides scripts as Designer does.
+        let without_script = |text: &str| {
+            let (before, script) = text.split_once("Sub Click").unwrap();
+            let at = before.rfind("----\n").unwrap();
+            let after = script.find("---- action Save, click").unwrap();
+            format!("{}{}", &before[..at], &script[after..])
+        };
+        assert_eq!(without_script(&text), without_script(ACTIONS_OF_FORM));
+        // The same text again changes nothing, and neither does one from before.
+        assert_eq!(change(&new, id, &text).unwrap(), new);
+        let start = text.find("---- actions").unwrap();
+        let end = text.find("---- action More").unwrap();
+        let old = format!("{}{}", &text[..start], &text[end..]);
+        assert_eq!(change(&new, id, &old).unwrap(), new);
+
+        // The actions come before the text, and are signed.
+        let db = Database::open(&new).unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let note = find_note(&db, id, "").unwrap();
+        let items = db.note_items(&note);
+        let names: Vec<_> = items
+            .iter()
+            .map(|i| names.name(i.name_id).unwrap())
+            .collect();
+        let at = names.iter().position(|n| *n == ACTIONS).unwrap();
+        assert_eq!(names[at + 1], "$Body");
+        assert!(!names.contains(&"$Signature"));
+        assert_eq!(items[at].type_flags & (ITEM_SIGN | ITEM_SUMMARY), ITEM_SIGN);
+    }
+
+    #[test]
+    fn actions_are_moved_renamed_and_removed() {
+        let (raw, id) = database();
+        let first = change(&raw, id, ACTIONS_OF_FORM).unwrap();
+        let text = source(&first, id).text(None);
+        let lines = |text: &str| -> Vec<String> {
+            let lines = text.lines().filter(|l| l.starts_with("action "));
+            lines.map(str::to_owned).collect()
+        };
+        let old = lines(&text);
+
+        // A moved line keeps its codes. A shared one brings them along.
+        let moved = text.replace(&format!("{}\n", old[2]), "").replace(
+            &old[0],
+            &format!(
+                "{}\naction 9: \"Shared\" (shared action 7)\n{}",
+                old[2], old[0]
+            ),
+        );
+        let new = change(&first, id, &moved).unwrap();
+        let after = source(&new, id);
+        let expected = [
+            "action 1: \"Save\" (checkbox)",
+            "action 2: \"Shared\" (shared action 7, icon 3)",
+            "action 3: \"Edit\" (edit, icon 5, hidden when editing)",
+        ];
+        assert_eq!(lines(&after.text(None))[..3], expected);
+        assert_eq!(after.codes[0].heading(), "action Save, click (formula)");
+        assert_eq!(after.codes[3].heading(), "action Shared, click (formula)");
+        assert_eq!(change(&new, id, &moved).unwrap(), new);
+
+        // Lines in menus need no code, and can have the same title.
+        let line = "action 8: \"More\\-\" (separator)\n";
+        let lined = text.replace(&old[0], &format!("{line}{line}{}", old[0]));
+        let new = lines(&source(&change(&first, id, &lined).unwrap(), id).text(None));
+        assert_eq!(new[1], "action 2: \"More\\-\" (separator)");
+        assert_eq!(new.len(), old.len() + 2);
+
+        // A new title can be in the headings as well.
+        for text in [
+            text.replace("\"Save\" (checkbox)", "\"Store\"")
+                .replace("action Save,", "action Store,"),
+            text.replace("\"Save\" (checkbox)", "\"Store\""),
+        ] {
+            let new = source(&change(&first, id, &text).unwrap(), id);
+            assert_eq!(lines(&new.text(None))[2], "action 3: \"Store\"");
+            let last = new.codes.last().unwrap();
+            assert_eq!(last.heading(), "action Store, label (formula)");
+        }
+
+        // Without their sections, these formulas are gone.
+        let hidden = "---- action Save, hide when (formula) ----\n@IsNewDoc\n\n";
+        assert!(text.contains(hidden));
+        let new = change(&first, id, &text.replace(hidden, "")).unwrap();
+        assert_eq!(source(&new, id).codes.len(), 3);
+
+        // Without the line, the sections have to go too.
+        let removed = text.replace(&format!("{}\n", old[2]), "");
+        let error = change(&first, id, &removed).unwrap_err().to_string();
+        assert!(error.contains("is still there"), "{error}");
+        let end = removed.find("---- action Save, click").unwrap();
+        let new = change(&first, id, &removed[..end]).unwrap();
+        assert_eq!(lines(&source(&new, id).text(None)), old[..2]);
+    }
+
+    #[test]
+    fn compiled_scripts_of_moved_actions_are_removed() {
+        let (raw, id) = database();
+        let first = change(&raw, id, ACTIONS_OF_FORM).unwrap();
+        let has_compiled = |bytes: &[u8]| {
+            let db = Database::open(bytes).unwrap();
+            let names = db.bucket_descriptor_block().unwrap().unwrap();
+            let items = db.note_items(&find_note(&db, id, "").unwrap());
+            let mut names = items.iter().filter_map(|i| names.name(i.name_id));
+            names.any(|n| n == "$SCRIPTOBJ_1")
+        };
+        let text = source(&first, id).text(None);
+        let other = change(&first, id, &text.replace("(checkbox)", "(separator)")).unwrap();
+        assert!(has_compiled(&other));
+        let line = "action 1: \"Edit\" (edit, icon 5, hidden when editing)\n";
+        let new = change(&first, id, &text.replace(line, "")).unwrap();
+        assert!(!has_compiled(&new));
+    }
+
+    #[test]
+    fn mistakes_in_actions_are_refused() {
+        let (raw, id) = database();
+        let first = change(&raw, id, ACTIONS_OF_FORM).unwrap();
+        let text = source(&first, id).text(None);
+        for (from, to, reason) in [
+            (
+                "bar height: 30px",
+                "bar height: 30",
+                "line 5: bar height: this is 'default'",
+            ),
+            (
+                "bar height: 30px",
+                "height: 30px",
+                "line 5: 'height' is no option",
+            ),
+            ("bar height: 30px", "bar background: red", "is there twice"),
+            ("double, red", "dotted, red", "'single', 'double', 'triple'"),
+            (
+                "solid 0px 0px 1px 0px",
+                "solid 0px 1px",
+                "one width or four",
+            ),
+            (
+                "(edit, icon 5,",
+                "(edit, icons 5,",
+                "'icons 5' is no property",
+            ),
+            ("\"Edit\" (", "Edit (", "in quotation marks"),
+            ("(checkbox)", "(checkbox, separator)", "does not fit"),
+            (
+                "(checkbox)",
+                "(icon 3, image \"a\")",
+                "either an icon or an image",
+            ),
+            ("\"More\\Greet, all\" (", "\"Save\" (", "already an action"),
+            (
+                "action Save, hide when",
+                "action Store, hide when",
+                "belongs to no action",
+            ),
+            (
+                "---- action Save, click (formula) ----\n@Command([FileSave])\n\n",
+                "",
+                "is missing",
+            ),
+            (
+                "action 1:",
+                "action 9: \"X\" (shared action 8)\naction 1:",
+                "no shared action 8",
+            ),
+            (
+                "action 1:",
+                "action 9: \"X\" (shared action 7)\naction 1:",
+                "is \"Shared\"",
+            ),
+            (
+                "action 1:",
+                "action 9: \"X\"\naction 1:",
+                "click (formula) ----'",
+            ),
+        ] {
+            assert!(text.contains(from), "{from}");
+            let error = change(&first, id, &text.replacen(from, to, 1));
+            let error = error.map(|_| to).unwrap_err().to_string();
+            assert!(error.contains(reason), "{to}: {error}");
+        }
+    }
+}

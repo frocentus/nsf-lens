@@ -508,7 +508,7 @@ has a formula with HTML attributes at 20.
 | `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
 | `7E FF` | computed subform: the same |
 | `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple action, 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
-| `5E FF` | more about an action: `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
+| `5E FF` | more about an action: `u16` 1 = checkbox, 2 = separator at 4, `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
 | `F6 FF`, `71 FF`, `78 FF` | resource: `u16` 1 = formula, `u16` kind at 4, `u16` length at 8; formula at 22 for an address, else at 30 |
 | `F2 FF` | target frame: `u16` length, `u16` 1 = formula, name or formula at 8 |
 | `ED FF` | single category of an embedded view: `u16` length at 8, formula at 28 |
@@ -1073,6 +1073,19 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   are records `BE FF` with the type 5: title at 18, and on an even position behind it the `u16` number of the action and the `u16` command:
   `7C4E` categorize, `0A02` edit, `0A03` send, `0A04` forward, `7C3D` move to a folder, `7C3E` remove from a folder. A view without
   them opens as well.
+- `$V5ACTIONS` has the whole bar: `8B FF` typefaces (if the font needs them), `BD` the bar, `79 FF` more about it, `F6 FF` the image of the buttons, `71 FF` the
+  image of the bar, `FC FF` its border. Then follow the actions in their order, each with
+  `BE FF`, `F6 FF` image, `F2 FF` target frame, `5E FF` more about it, events, and `5F FF` for LotusScript. All but `BE FF` can be missing.
+- 108 views and forms of the templates have actions in front of the others that Notes 6 and later ignore, as the DXL export shows. They are between two
+  records `59 1E`, with `u16` 1 (the version) at 0 and `u32` 1 (begin) or 2 (end) at 2. All are commands of Notes.
+- **Action `BE FF`:** `u16` icon at 4, `u32` flags at 6, `u16` number of the shared action at 14. Flags: `01` in the menu, `02` in the bar, `04` shown in the
+  preview, `08` when reading, `10` when editing, `80` hide formula switched off, `0100` when editing in the preview, `2000` hidden in Notes, `4000` hidden
+  on the web, `010000` shared, `080000` icon at the right, `100000` has an image, `400000` has a target frame, `800000` only the icon, `01000000` right aligned, `04000000` hidden on
+  mobile devices, `10000000` in the right-click menu, `20000000` split button, `40000000` new command (with the type 4).
+- More commands: `7D0E` open, `7C7E` open in a new window, `7C8E` print, `7C9E` delete, `7CBE` cut, `7CCE` copy, `7CDE` copy as a link, `7CEE` copy as a table, `7CFE` paste,
+  `7C5E` mark as read, `7C6E` mark as unread, `7CAE` show properties, `7D1E` add a bookmark. Old elements have `0A06` for categorize.
+- An element has a copy of each shared action that it uses. The compiled code of an action is in `$SCRIPTOBJ_n`, where `n` is its place from 0; ignored actions count. `$ACTIONS` is a copy
+  for Notes 4.
 - If the bar of actions is imported from DXL without `bgcolor`, its buttons have the color `system`. The Notes client shows them as black
   text on black.
 - `$Totals` is a list of texts with a digit per stored column, the kind of its total. It is missing if there is none.

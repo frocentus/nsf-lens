@@ -213,6 +213,123 @@ const VIEW = {
   'restricted initial build': ['only designers and managers can build the index first', YES_NO, 'no'],
   'log updates': ['in the transaction log of the server', YES_NO, 'no'],
 };
+const LOOK_OF_BORDERS = each(['solid', 'dotted', 'dashed', 'double', 'inset', 'outset', 'ridge', 'groove'], '');
+const HEIGHT = { default: '', '30px': 'or another number', '5ex': 'in heights of a letter' };
+/** The same for the bar with the actions. */
+const BAR = {
+  'bar background': ['the color behind the buttons', COLORS, 'white'],
+  'bar image': [
+    'behind the buttons, such as "back.gif", tiled',
+    { none: '', '"name.gif"': 'an image of the database' },
+    'none',
+  ],
+  'bar height': ['', HEIGHT, 'default'],
+  'bar line': [
+    'the line below the bar, such as single, black',
+    { none: '', 'single, ': '', 'double, ': '', 'triple, ': '' },
+    'none',
+  ],
+  'bar border': [
+    'a style, one width or four from the top clockwise, and a color',
+    {
+      none: '',
+      ...Object.fromEntries(Object.keys(LOOK_OF_BORDERS).map((name) => [`${name} 1px, `, ''])),
+    },
+    'none',
+  ],
+  'bar alignment': ['where the buttons begin', { left: '', right: '' }, 'left'],
+  'button font': ['', undefined, 'sans-serif 9'],
+  'button background': ['', { none: 'as the bar', system: 'as in Windows', ...COLORS }, 'none'],
+  'button image': [
+    'behind each button, such as "back.gif"',
+    { none: '', '"name.gif"': 'an image of the database' },
+    'none',
+  ],
+  'button borders': [
+    '',
+    { 'on hover': 'below the mouse pointer', always: '', never: '', 'Notes style': '' },
+    'on hover',
+  ],
+  'button height': ['', { default: '', '20px': 'or another number', minimum: '', 'as the image': '' }, 'default'],
+  'button width': ['', { default: '', 'as the image': '' }, 'default'],
+  'button margin': ['the space between buttons', { default: '', '4px': 'or another number' }, 'default'],
+  'button inner margin': ['the space around the text', { '4px': 'or another number' }, '0px'],
+  'button text': ['', { left: '', center: '', right: '' }, 'left'],
+  'button arrows': ['menus always show their arrow', YES_NO, 'no'],
+  'usual right-click commands': ['those of Notes come before the own ones', YES_NO, 'yes'],
+  'applet in browsers': ['the bar is a Java applet there', YES_NO, 'no'],
+};
+/** Second values of options. */
+const SECOND = {
+  grid: COLORS,
+  'unread rows': { bold: '' },
+  'bar line': COLORS,
+  'bar border': COLORS,
+  'bar image': {
+    ...each(['as it is', 'once', 'tiled', 'tiled horizontally', 'tiled vertically'], ''),
+    ...each(['tiled from the center', 'resized', 'centered'], ''),
+  },
+};
+/** What Notes does without a formula or a script. */
+const COMMANDS = {
+  categorize: '',
+  edit: '',
+  send: '',
+  forward: '',
+  'move to a folder': '',
+  'remove from a folder': '',
+  open: '',
+  'open in a new window': '',
+  print: '',
+  delete: '',
+  cut: '',
+  copy: '',
+  'copy as a link': '',
+  'copy as a table': '',
+  paste: '',
+  'mark as read': '',
+  'mark as unread': '',
+  'show properties': '',
+  'add a bookmark': '',
+};
+/** Properties of actions; only one of a group is possible. */
+const ACTION = [
+  each(Object.keys(COMMANDS), 'a command of Notes; needs no formula'),
+  {
+    'icon ': 'the number of an icon of Notes',
+    'image "name.gif"': 'an image of the database',
+  },
+  { 'not in the bar': '' },
+  { 'not in the menu': 'the menu Actions of Notes' },
+  { 'in the right-click menu': '' },
+  { 'only the icon': 'the button has no text' },
+  { 'icon at the right': 'behind the text' },
+  { 'right aligned': 'at the right end of the bar' },
+  { 'split button': 'a menu with a button of its own' },
+  { 'hidden when reading': '' },
+  { 'hidden when editing': '' },
+  { 'hidden in the preview': '' },
+  { 'hidden when editing in the preview': '' },
+  { 'hidden in Notes': '' },
+  { 'hidden on the web': '' },
+  { 'hidden on mobile devices': '' },
+  { 'opens in "name"': 'the frame for the result' },
+  {
+    checkbox: 'with a mark if the formula "value" is true',
+    separator: 'a line in a menu',
+  },
+  { 'attributes "text"': 'for the HTML of the button' },
+  { 'hide formula switched off': 'it is kept, but does not count' },
+];
+/** Formulas that an action can have. */
+const ACTION_FORMULAS = {
+  click: 'what happens with a click',
+  'hide when': 'the action is not shown if this is true',
+  label: 'calculates the text of the button',
+  'parent label': 'calculates the text of the menu',
+  value: '"1" sets the mark of a checkbox',
+};
+const WITH_ACTIONS = ['forms', 'subforms', 'pages', 'views', 'folders', 'shared-actions'];
 /** Properties of fonts and paragraphs; only one of a group is possible. */
 const FONT = [
   { bold: '' },
@@ -394,6 +511,33 @@ function stylesOf(lines) {
     const match = /^(font|paragraph) ([^\s:]+): *(.*)$/.exec(line);
     return match ? [{ kind: match[1], name: match[2], look: match[3] }] : [];
   });
+}
+
+/** The actions that the text lists, without the copies of shared ones. */
+function actionsOf(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'actions');
+  const found = section ? lines.slice(section.first, section.end) : [];
+  return found.flatMap((line) => {
+    const match = /^action \d+: "(.*?)"(?: \((.*)\))?$/.exec(line);
+    const parts = match ? partsOf(match[2] || '').map((part) => part.trim()) : [];
+    const isOwn = match && !parts.some((part) => part.startsWith('shared action '));
+    return isOwn ? [{ title: match[1].trim(), parts }] : [];
+  });
+}
+
+/** Commas in quotation marks do not divide a list. */
+function partsOf(text) {
+  const parts = [''];
+  let isQuoted = false;
+  for (const letter of text) {
+    isQuoted = isQuoted !== (letter === '"');
+    if (letter === ',' && !isQuoted) {
+      parts.push('');
+    } else {
+      parts[parts.length - 1] += letter;
+    }
+  }
+  return parts;
 }
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -599,8 +743,11 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const section = sections.find((s) => line >= s.first && line < s.end);
   const formula = findFormula({ language, lines, line });
 
-  if (isForm && (formula ? /^--/ : /^-/).test(before) && !HEADING.test(lines[line])) {
-    return headings({ lines, line, before, after, sections, fields });
+  const hasActions = language !== 'nsf-formula' && WITH_ACTIONS.includes(kind);
+
+  const isHeading = (formula ? /^--/ : /^-/).test(before) && !HEADING.test(lines[line]);
+  if ((isForm || hasActions) && isHeading) {
+    return headings({ lines, line, before, after, sections, fields, isForm, kind });
   }
   if (formula) {
     return inFormula({
@@ -629,7 +776,10 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inFields({ lines, line, before, after, sections, fields, invoked });
   }
   if (section.name === 'view' && isView) {
-    return inOptions({ lines, before, after, section, invoked });
+    return inOptions({ lines, before, after, section, invoked, options: VIEW });
+  }
+  if (section.name === 'actions' && hasActions) {
+    return inActions({ lines, line, before, after, section, invoked, kind });
   }
   if (section.name === 'columns' && isView) {
     return inColumns({ lines, line, before, after, section, invoked });
@@ -638,7 +788,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
 }
 
 /** Formulas that a field can get, and the list of fields. */
-function headings({ lines, line, before, after, sections, fields }) {
+function headings({ lines, line, before, after, sections, fields, isForm, kind }) {
   const range = { before: before.length, after: after.length };
   const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
   const names = new Set(sections.map((s) => s.name.toLowerCase()));
@@ -650,8 +800,25 @@ function headings({ lines, line, before, after, sections, fields }) {
     kind: 'heading',
     ...range,
   });
-  const items = names.has('fields') ? [] : [item('fields', 'the types of the fields')];
-  for (const { name, kind } of fields) {
+  const items = isForm && !names.has('fields') ? [item('fields', 'the types of the fields')] : [];
+  if (!names.has('actions') && kind !== 'shared-actions') {
+    items.push(item('actions', 'the bar with the actions'));
+  }
+  for (const { title, parts } of actionsOf(lines)) {
+    const hasCommand = parts.some((part) => Object.hasOwn(COMMANDS, part));
+    const has = (event) => names.has(`action ${title}, ${event} (formula)`.toLowerCase());
+    const hasClick = hasCommand || has('click') || names.has(`action ${title} (lotusscript)`.toLowerCase());
+    for (const [event, detail] of Object.entries(ACTION_FORMULAS)) {
+      const isPossible = { click: !hasClick, 'parent label': title.includes('\\') }[event];
+      if (isPossible !== false && !has(event)) {
+        items.push(item(`action ${title}, ${event} (formula)`, detail));
+      }
+    }
+    if (!hasClick) {
+      items.push(item(`action ${title} (LotusScript)`, 'a script for the click'));
+    }
+  }
+  for (const { name, kind } of isForm ? fields : []) {
     const [type, editing] = kind.split(', ');
     const possible = TYPES.includes(type) && !kind.endsWith(', shared');
     const all = editing === 'editable' && type !== 'rich text';
@@ -750,8 +917,8 @@ function inStyles({ lines, before, after, section, invoked, isView }) {
     }));
 }
 
-/** In the options of a view: those that are missing, and their values. */
-function inOptions({ lines, before, after, section, invoked }) {
+/** In the options of a view or a bar: those that are missing, and their values. */
+function inOptions({ lines, before, after, section, invoked, options }) {
   const colon = before.indexOf(':');
   if (colon < 0) {
     if (before === '' && !invoked) {
@@ -761,7 +928,7 @@ function inOptions({ lines, before, after, section, invoked }) {
     const own = lines.slice(section.first, section.end).map((l) => l.split(':')[0].trim());
     const present = (before + rest).split(':')[0].trim();
     const isFree = (name) => name === present || !own.includes(name);
-    return Object.entries(VIEW)
+    return Object.entries(options)
       .filter(([name]) => isFree(name))
       .map(([label, [detail, , usual]]) => ({
         label,
@@ -773,10 +940,10 @@ function inOptions({ lines, before, after, section, invoked }) {
       }));
   }
   const name = before.slice(0, colon).trim();
-  const option = Object.hasOwn(VIEW, name) ? VIEW[name] : undefined;
+  const option = Object.hasOwn(options, name) ? options[name] : undefined;
   const parts = before.slice(colon + 1).split(',');
   const typed = parts.pop().replace(/^ /, '');
-  const second = { grid: COLORS, 'unread rows': { bold: '' } }[name];
+  const second = Object.hasOwn(SECOND, name) && SECOND[name];
   const values = parts.length === 0 ? option && option[1] : parts.length === 1 && second;
   const rest = /^[^,]*/.exec(after)[0];
   const isKept = after.length > rest.length;
@@ -788,6 +955,65 @@ function inOptions({ lines, before, after, section, invoked }) {
     before: typed.length,
     after: rest.length,
   }));
+}
+
+/** The bar, new actions, and the properties of an action. */
+function inActions({ lines, line, before, after, section, invoked, kind }) {
+  const inside = /^action \d+: ".*?" ?\((.*)$/.exec(before);
+  if (inside) {
+    const parts = partsOf(inside[1]);
+    const typed = parts.pop().replace(/^ /, '');
+    const others = partsOf(after.replace(/\)$/, ''));
+    const rest = others.shift();
+    const used = [...parts, ...others].map((part) => part.trim());
+    if (typed.includes('"') || used.some((part) => part.startsWith('shared action '))) {
+      return [];
+    }
+    const start = (name) => name.replace(/".*"$/, '"');
+    const isUsed = (name) =>
+      used.some((part) => part === name || (/[ "]$/.test(start(name)) && part.startsWith(start(name))));
+    return ACTION.filter((group) => !Object.keys(group).some(isUsed))
+      .flatMap((group) => Object.entries(group))
+      .map(([label, detail]) => ({
+        label: label.trim(),
+        detail,
+        insert: label,
+        kind: 'type',
+        before: typed.length,
+        after: rest.length,
+      }));
+  }
+  if (/^action\b/.test(before) && /\d|:/.test(before)) {
+    return [];
+  }
+  const font = /^button font: ?(.*)$/.exec(before);
+  if (font) {
+    const own = [`font bar: ${font[1]}`];
+    return inStyles({ lines: own, before: own[0], after, section: { first: 0, end: 1 } });
+  }
+  const items = inOptions({ lines, before, after, section, invoked, options: BAR });
+  const canBegin = /^\w*$/.test(before) && after === '' && (before !== '' || invoked);
+  if (!canBegin || kind === 'shared-actions') {
+    return items;
+  }
+  const isAction = (l) => /^action \d+:/.test(l);
+  const count = lines.slice(section.first, line).filter(isAction).length + 1;
+  const range = { insert: '', kind: 'heading', before: before.length, after: 0 };
+  return [
+    {
+      label: 'action',
+      detail: 'a new action; it needs a section with its formula or script',
+      snippet: `action ${count}: "\${1:Title}"$0`,
+      ...range,
+    },
+    {
+      label: 'action with a command',
+      detail: 'a new action with a command of Notes',
+      snippet: `action ${count}: "\${1:Edit}" (\${2:edit})$0`,
+      ...range,
+    },
+    ...items,
+  ];
 }
 
 /** After a `[` in the text of a form: fields that are not in it yet. */

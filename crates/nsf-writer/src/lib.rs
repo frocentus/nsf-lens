@@ -8,6 +8,7 @@
 use nsf_core::{Database, Error, FieldKind, Result};
 
 pub mod acl;
+mod action_lines;
 pub mod attach;
 pub mod author;
 mod check;
@@ -42,6 +43,7 @@ mod update;
 mod view_formulas;
 mod view_index;
 pub use acl::set_access_control_list;
+pub use action_lines::{change_actions, ActionChanges};
 pub use attach::{attach_file, remove_file, NewFile};
 pub use author::record_author;
 pub use check::{check_element_file, check_new_element, TextProblem};

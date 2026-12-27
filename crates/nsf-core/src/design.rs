@@ -1,5 +1,6 @@
 //! Forms, views, agents and other design elements as readable source.
 
+use crate::actions::ActionBar;
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
 use crate::formula::Formula;
@@ -13,6 +14,7 @@ use crate::reader::{u16_at, u32_at};
 use crate::text_styles::{font_faces, name_styles, Definitions, FontStyle, TextStyle, STYLE_NAMES};
 use crate::{Locale, NoteClass};
 use std::collections::HashMap;
+use std::ops::Range;
 
 // Records in the contents of forms, actions and agents.
 const TEXT: u16 = 0xFF85;
@@ -240,6 +242,10 @@ pub struct DesignSource {
     pub parts: Vec<TextPart>,
     /// The fonts and paragraph styles of the text of a form or page.
     pub styles: Vec<TextStyle>,
+    /// The actions of a form or view, or those that are shared, and their bar.
+    pub actions: Option<ActionBar>,
+    /// The numbers of the codes of each action in `codes`.
+    pub action_codes: Vec<Range<usize>>,
     pub agent: Option<AgentSettings>,
     /// The arrangement of a frameset.
     pub frames: Option<FrameSet>,
@@ -296,6 +302,8 @@ impl Database {
             classes: Vec::new(),
             problems: Vec::new(),
             styles: Vec::new(),
+            actions: None,
+            action_codes: Vec::new(),
         };
         out.read_items(&items);
         let selection = items.named("$Formula").next();
@@ -368,9 +376,20 @@ impl Database {
             reader.out.places.extend(place);
         }
         reader.out.text = text.trim().to_owned();
+        let parts = items.named("$V5ACTIONS").map(|i| i.2.data());
+        let parts: Vec<&[u8]> = parts.collect();
+        reader.out.actions = (!parts.is_empty())
+            .then(|| ActionBar::read(&parts))
+            .flatten();
         // The older item has the same actions without what is new.
         match items.has("$V5ACTIONS") {
-            true => reader.read(&items, "$V5ACTIONS"),
+            true => {
+                reader.read(&items, "$V5ACTIONS");
+                reader.end_action();
+                let ignored = reader.out.actions.as_ref();
+                let ignored = ignored.map_or(0, ActionBar::ignored_actions);
+                reader.out.action_codes.drain(..ignored);
+            }
             false => reader.read(&items, "$ACTIONS"),
         }
         let known: Vec<String> = out.fields.iter().map(|f| f.name.clone()).collect();
@@ -1168,7 +1187,12 @@ impl<'a, 'd> Contents<'a, 'd> {
             EMBEDDED_VIEW if body.len() > 28 => self.formula("single category", &body[28..]),
             FRAMESET => self.frames.push(FrameRecord::Set(body)),
             FRAME => self.frame(body),
-            ACTION if body.len() >= 18 => self.action(body),
+            ACTION if body.len() >= 18 => {
+                self.end_action();
+                let count = self.out.codes.len();
+                self.out.action_codes.push(count..count);
+                self.action(body);
+            }
             ACTION_EXTENSION if body.len() >= 24 => self.action_extension(body),
             EVENT | CLIENT_EVENT if body.len() >= 28 => self.begin_event(record),
             EVENT_DATA | CLIENT_EVENT_DATA if body.len() >= 14 => {
@@ -1320,6 +1344,13 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
         }
         self.place.clear();
+    }
+
+    /// All codes since the last action began are part of it.
+    fn end_action(&mut self) {
+        if let Some(last) = self.out.action_codes.last_mut() {
+            last.end = self.out.codes.len();
+        }
     }
 
     fn action(&mut self, body: &[u8]) {
@@ -1569,6 +1600,8 @@ mod tests {
             classes: Vec::new(),
             problems: Vec::new(),
             styles: Vec::new(),
+            actions: None,
+            action_codes: Vec::new(),
         };
         let records = records.concat();
         let mut reader = Contents::new(&mut out);
