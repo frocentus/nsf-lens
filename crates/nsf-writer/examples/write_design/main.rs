@@ -34,8 +34,8 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_actions, change_form_options, change_forms, change_styles, create_design, delete_design,
-    design_text_changes, record_author, replace_code, replace_compiled_source,
+    change_actions, change_form_options, change_forms, change_styles, change_tables, create_design,
+    delete_design, design_text_changes, record_author, replace_code, replace_compiled_source,
     replace_design_codes, replace_design_files, replace_view_formulas, views_with_shared_column,
     ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
 };
@@ -353,6 +353,11 @@ fn write(
     let styles = styles.filter_map(|c| Some((c.id, c.changes.styles.clone()?)));
     let styles: Vec<_> = styles.collect();
     if let Some(new) = change_styles(&Database::open(&image)?, &styles, now()?)? {
+        image = new;
+    }
+    let tables = texts.iter().map(|c| (c.id, c.changes.tables.clone()));
+    let tables: Vec<_> = tables.collect();
+    if let Some(new) = change_tables(&Database::open(&image)?, &tables, now()?)? {
         image = new;
     }
     if texts.iter().any(|c| !c.changes.options.is_empty()) {

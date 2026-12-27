@@ -22,6 +22,8 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields. The same is true for a
   new button and the section `buttons`.
 - **Buttons:** in the section `buttons`, widths, options, fonts and colors.
+- **Tables:** in the section `tables`, widths, tabs, frames and colors; the looks of cells after `cell name:` in `styles`, and their names after
+  `||{`.
 - **Properties of forms, subforms and pages:** in their first section, the options that are not there yet, with their usual values, and what each can be.
 - **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
 - **List of fields:** types, kinds such as `computed`, fields that are in the text only, and below a field its properties and options with their
@@ -56,6 +58,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - Fonts and paragraph styles of forms have names in the section `styles`. A change there changes the whole form, and `{title}` in
   the text uses the style `title`.
 - Buttons of forms and pages have their look in the section `buttons`, and their name in brackets in the text is their place: `[Check]`.
+- Tables of forms and pages begin with `[table name]`. `||` begins a row, `|` a cell; the section `tables` has their look.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
 - Actions of forms, pages and views can be added, removed, moved and changed in the section `actions`.

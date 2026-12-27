@@ -206,7 +206,7 @@ End Sub
         let (new, id, text) = with_buttons();
         let expected = [
             // The name of a button comes from its label.
-            "\nTitle [Save] and [Los!]\n[Empty]\n[subform: S]\n",
+            "\nTitle [Save] and [Los!]\n[Empty]\n[table t1]\n[subform: S]\n",
             "\n---- buttons ----\nSave: at least 3cm wide, rounded, default\n    font: Arial 9, \
              bold, red\n    background: #123456\n    HTML class: big\n\
              Los!: at most 5.08cm wide, 1 line\n\

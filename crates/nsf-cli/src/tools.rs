@@ -110,6 +110,10 @@ const WRITING_TOOLS: [Tool; 5] = [
                       button Send, click (formula) ----` its code. \
                       The section styles names the fonts and paragraph styles, and marks \
                       such as {title} in the section text use them. \
+                      A table is between `[table t1]` and `[end of table]`; `||` begins a row and \
+                      `|` the next cell, `|{red}` gives it the look `cell red: background red` \
+                      of the section styles, and the section tables has the widths, frame and \
+                      so on. Tables, rows and cells cannot be added yet. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, agent or script library is \
                       created instead. Formulas are compiled, so mistakes are reported.",

@@ -9,6 +9,7 @@
     { "include": "#columns-section" },
     { "include": "#fields-section" },
     { "include": "#buttons-section" },
+    { "include": "#tables-section" },
     { "include": "#styles-section" },
     { "include": "#actions-section" },
     { "include": "#form-section" },
@@ -158,13 +159,35 @@
         }
       ]
     },
+    "tables-section": {
+      "begin": "^---- tables ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^    ((?:row \\d+ |cell \\d+,\\d+ )?(?:HTML )?[a-z ]+)(:) ",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        },
+        {
+          "match": "^([^\\s:]+)(:)",
+          "captures": {
+            "1": { "name": "entity.name.section.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        },
+        { "name": "constant.numeric.nsf-design", "match": "#[0-9A-Fa-f]{6}\\b|\\b\\d+(?:\\.\\d+)?(?:cm\\b|px\\b|s\\b|%)?" }
+      ]
+    },
     "styles-section": {
       "begin": "^---- styles ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [
         {
-          "match": "^(font|paragraph) ([^\\s:]+)(:)",
+          "match": "^(font|paragraph|cell) ([^\\s:]+)(:)",
           "captures": {
             "1": { "name": "keyword.other.nsf-design" },
             "2": { "name": "entity.name.tag.nsf-design" },
@@ -195,6 +218,8 @@
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [
+        { "name": "keyword.control.nsf-design", "match": "^(?:\\{[^{}]*\\})?\\[table [^\\]]*\\]$|^\\[end of table\\]$" },
+        { "name": "keyword.control.nsf-design", "match": "^\\|\\|?[>v]?(?=[ {]|$)" },
         { "match": "(?:\\{\\{)+[\\p{L}\\d_-]*\\}?" },
         { "name": "entity.name.tag.nsf-design", "match": "\\{\\p{L}[\\p{L}\\d_-]*\\}" }
       ]

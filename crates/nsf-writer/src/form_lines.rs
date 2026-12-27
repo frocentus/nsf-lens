@@ -21,6 +21,7 @@ mod buttons;
 mod compare;
 mod plan;
 mod styles;
+mod tables;
 
 pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
@@ -28,6 +29,8 @@ use plan::Plan;
 pub(crate) use styles::{can_have_styles, font_family, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
 use styles::{Faces, FONTS};
+pub(crate) use tables::take_tables;
+pub use tables::{change_tables, TableChange};
 
 /// What is changed in a form, as [`design_text_changes`](crate::design_text_changes)
 /// finds it.
@@ -1220,8 +1223,11 @@ pub(crate) mod tests {
         change_forms(&db, &[(id, changes.form)], &Locale::us(), TIME)
     }
 
-    pub(crate) const FORM: &str = "title: Form\n\n---- text ----\nTitle\n[subform: S]\nCell [A]\n\
-        B: [B] [C]\n\n---- fields ----\nA: text, editable\nB: text, editable\nC: text, computed for display\n";
+    pub(crate) const FORM: &str =
+        "title: Form\n\n---- text ----\nTitle\n[table t1]\n[subform: S]\n\
+        || Cell [A]\n[end of table]\nB: [B] [C]\n\n---- fields ----\nA: text, editable\n\
+        B: text, editable\nC: text, computed for display\n\n---- tables ----\n\
+        t1: fixed width\n    columns: 0cm\n";
 
     #[test]
     fn lines_and_fields_are_added() {
@@ -1231,7 +1237,7 @@ pub(crate) mod tests {
         assert_eq!(plain(&source(&unchanged, id)), FORM);
 
         let edited = "title: Form\n\n---- text ----\nTop\nSecond\nTitle\nDate: [D] to [Größe]!\n\
-            [subform: S]\nCell [A]\nAfter\nB: [B] [C]\nEnd: [Who]\n\n---- fields ----\n\
+            [table t1]\n[subform: S]\n|| Cell [A]\n[end of table]\nAfter\nB: [B] [C]\nEnd: [Who]\n\n---- fields ----\n\
             D: date/time, editable\nGröße: number, computed\n    description: how big\n\
             A: text, editable\nB: text, editable\nC: text, computed for display\n\
             Who: names, computed for display\n\n\
@@ -1239,13 +1245,15 @@ pub(crate) mod tests {
             ---- field A, default value (formula) ----\n\"a\"\n\n\
             ---- field A, input validation (formula) ----\n@Success\n\n\
             ---- field Who, default value (formula) ----\n@UserName\n";
+        let tables = &FORM[FORM.find("\n---- tables").unwrap()..];
+        let edited = &edited.replacen("\n---- field G", &format!("{tables}\n---- field G"), 1);
         let new = change(&raw, id, edited).unwrap();
         let text = plain(&source(&new, id));
         let (head, codes) = text.split_once("\n---- field D").unwrap_or((&text, ""));
         assert_eq!(codes, "");
         // The fields are now in the order of the text.
         let expected = [
-            "\nTop\nSecond\nTitle\nDate: [D] to [Größe]!\n[subform: S]\nCell [A]\nAfter\nB: [B] [C]\nEnd: [Who]\n",
+            "\nTop\nSecond\nTitle\nDate: [D] to [Größe]!\n[table t1]\n[subform: S]\n|| Cell [A]\n[end of table]\nAfter\nB: [B] [C]\nEnd: [Who]\n",
             "\nD: date/time, editable\nGröße: number, computed\n    description: how big\nA: text",
             "\nWho: names, computed for display\n",
             "\n---- field Größe, default value (formula) ----\n1 + 1\n",
@@ -1345,7 +1353,7 @@ pub(crate) mod tests {
             ),
         ];
         let (new, text) = changed(&raw, id, &changes);
-        assert!(text.contains("\nA new title: [N]!\n[subform: S]\nCells: [A] (all)\nB = [B][C]\n"));
+        assert!(text.contains("\nA new title: [N]!\n[table t1]\n[subform: S]\n|| Cells: [A] (all)\n[end of table]\nB = [B][C]\n"));
         assert_eq!(listed(&new, id), ["B", "A", "N"]);
         let expected = "81 FF82 s1 DD 3A new title:  D2 DE DD FFFE [N] D2 DE DD 3! D2 DE \
                         81 s2 A3 FF7E 7F A4 81 s3 4Cells:  [A] 4 (all) A5 81 s2 5B =  [B] [C]";
@@ -1364,18 +1372,22 @@ pub(crate) mod tests {
         let (raw, id) = form(b"C", &["B", "A"]);
         // The definition of the style goes to the next paragraph.
         let (new, text) = changed(&raw, id, &[("Title\n", "")]);
-        assert!(text.contains("---- text ----\n[subform: S]\n"));
+        assert!(text.contains("---- text ----\n[table t1]\n[subform: S]\n"));
         assert!(records(&new, id).join(" ").starts_with("81 FF82 s2 A3"));
         // A cell keeps a paragraph, and so does the place after a table.
         let changes = [
-            ("Cell [A]\n", ""),
+            ("|| Cell [A]\n", "||\n"),
             ("B: [B] [C]\n", ""),
             ("A: text, editable\n", ""),
             ("B: text, editable\n", ""),
             ("C: text, computed for display\n", ""),
         ];
         let (new, text) = changed(&raw, id, &changes);
-        assert!(!text.contains("fields") && text.ends_with("\nTitle\n[subform: S]\n"));
+        assert!(!text.contains("fields"));
+        assert!(
+            text.contains("\nTitle\n[table t1]\n[subform: S]\n|| \n[end of table]\n\n----"),
+            "{text}"
+        );
         let found = records(&new, id).join(" ");
         assert!(found.ends_with("A4 81 s3 A5 81 s2"), "{found}");
         assert!(listed(&new, id).is_empty());
@@ -1433,7 +1445,9 @@ pub(crate) mod tests {
             ("\nB: text, editable\n", "\nX: names, editable\n"),
         ];
         let (new, found) = changed(&raw, id, &changes);
-        assert!(found.contains("\nTitle [A]\n[subform: S]\nCell\nB: [X] [C]\n"));
+        assert!(found.contains(
+            "\nTitle [A]\n[table t1]\n[subform: S]\n|| Cell\n[end of table]\nB: [X] [C]\n"
+        ));
         assert!(found.ends_with(formulas));
         assert_eq!(listed(&new, id), ["X", "A"]);
     }
@@ -1714,7 +1728,7 @@ pub(crate) mod tests {
         let (raw, id) = form(b"C", &["A", "B", "C"]);
         let mut db_source = source(&raw, id);
         let lines: Vec<usize> = db_source.places.iter().map(|p| p.lines).collect();
-        assert_eq!(lines, [0, 1, 3, 4]);
+        assert_eq!(lines, [0, 1, 5, 6]);
         db_source.places.remove(2);
         let edited = FORM.replace("Cell [A]\n", "Cell [A]\nx\n");
         let changes = design_text_changes(&db_source, None, &edited).unwrap();
@@ -1732,6 +1746,9 @@ pub(crate) mod tests {
         };
         let edits = body.change_lines(&mut plan, &db_source, &changes.form, new_parts);
         let message = edits.unwrap_err().to_string();
-        assert!(message.contains("after the line 'Cell [A]'"), "{message}");
+        assert!(
+            message.contains("after the line '|| Cell [A]'"),
+            "{message}"
+        );
     }
 }

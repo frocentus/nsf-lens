@@ -53,6 +53,7 @@ mod search;
 pub use search::DocumentUpdate;
 mod form_options;
 mod superblock;
+mod table_looks;
 mod time;
 mod value_formats;
 mod view;
@@ -85,8 +86,8 @@ pub use database::{
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
 pub use design::{
-    AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource, TextPart,
-    TextPartKind, TextPlace,
+    is_table_line, AgentSettings, CodeLanguage, DesignCode, DesignField, DesignKind, DesignSource,
+    TextPart, TextPartKind, TextPlace, TABLE_END,
 };
 pub use eml::Mail;
 pub use error::{Error, Result};
@@ -118,10 +119,15 @@ pub use superblock::{
     SuperblockFooter, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_SIGNATURE,
     TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
 };
+pub use table_looks::{
+    html_lines, set_html, CellColor, CellImage, CellParts, CellStyle, DesignTable, Fill, RowText,
+    TableColumn, TableLook, CELL_COLOR, CELL_HEADER, CELL_HTML, CELL_IMAGE, FRAME, FRAME_IMAGE,
+    HEIGHT, HTML_ID, IMAGE_REPEAT, MORE, PREFIX, ROW_TEXTS, TABLE_HTML, TIMER, TRANSITION, WHOLE,
+};
 pub use text_styles::{
-    color_number, font_faces, is_style_name, read_marks, stored_column_styles, stored_styles,
-    FontStyle, Margin, ParagraphStyle, StyleLook, TextStyle, DEFAULT_STYLE, STYLE_NAMES,
-    TITLE_STYLE,
+    cell_mark, color_number, font_faces, is_style_name, read_marks, stored_column_styles,
+    stored_styles, FontStyle, Margin, ParagraphStyle, StyleKind, StyleLook, TextStyle,
+    DEFAULT_STYLE, STYLE_NAMES, TITLE_STYLE,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
 pub use view::{

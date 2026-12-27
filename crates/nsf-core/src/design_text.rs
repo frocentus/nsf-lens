@@ -442,6 +442,16 @@ fn text(
         }
         section("buttons", &buttons);
     }
+    if !element.tables.is_empty() {
+        let mut tables = String::new();
+        for table in &element.tables {
+            tables += &format!("{}: {}\n", table.name, table.look.words());
+            for (key, value) in table.lines() {
+                tables += &format!("    {key}: {}\n", one_line(&value));
+            }
+        }
+        section("tables", &tables);
+    }
     if let Some(actions) = &element.actions {
         section("actions", &actions.text());
     }

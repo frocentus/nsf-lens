@@ -11,7 +11,9 @@ use nsf_core::{
 use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
-use crate::form_lines::{compare, take_new_sections, take_styles, FormChanges, StyleChanges};
+use crate::form_lines::{
+    compare, take_new_sections, take_styles, take_tables, FormChanges, StyleChanges, TableChange,
+};
 use crate::form_options::{take_options, NewOptions};
 use crate::lotusscript::{designer_source, with_click};
 use crate::outline::replace_formula;
@@ -74,6 +76,8 @@ pub struct TextChanges {
     pub form: FormChanges,
     /// How the text of a form should look after that, if it is different.
     pub styles: Option<StyleChanges>,
+    /// Tables with other properties.
+    pub tables: Vec<TableChange>,
     /// Properties of a form, subform or page with their new values.
     pub options: NewOptions,
     /// The actions that the element should have after that, if they are different.
@@ -86,6 +90,7 @@ impl TextChanges {
             && self.codes.is_empty()
             && self.form.is_empty()
             && self.styles.is_none()
+            && self.tables.is_empty()
             && self.options.is_empty()
             && self.actions.is_none()
     }
@@ -105,6 +110,7 @@ pub fn design_text_changes(
     let without_codes = DesignSource {
         codes: Vec::new(),
         styles: Vec::new(),
+        tables: Vec::new(),
         actions: None,
         options: None,
         ..source.clone()
@@ -150,12 +156,14 @@ pub fn design_text_changes(
         parts.push(Some(rest));
     }
     let new_head = &edited[..head_end.unwrap_or(edited.len())];
-    let (new_head, styles) = take_styles(source, new_head).map_err(error)?;
+    let (new_head, tables) = take_tables(source, new_head).map_err(error)?;
+    let (new_head, styles) = take_styles(source, &new_head).map_err(error)?;
     let (new_head, options) = take_options(source, &new_head).map_err(error)?;
     let new_head = &new_head[..];
 
     let mut out = TextChanges {
         styles,
+        tables,
         options,
         actions: actions.changes,
         ..TextChanges::default()

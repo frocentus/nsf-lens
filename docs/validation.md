@@ -497,6 +497,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - All 83 properties and words that the extension suggests for buttons were written into a form and read again.
 - How the buttons look and work in the window of Notes was not checked yet.
 
+### Tables of forms
+
+- **Places:** Notes made 114 forms from DXL, each with another property of a table or cell. The bytes that differ are in the
+  [format notes](format-notes.md#tables).
+- **Reading:** 2,200 tables with 13,000 cells in six templates have the same 187,000 properties as in the DXL export of Notes. Peculiarities of the
+  export: left margins that belong to the paragraph with the table, frames made of an image as `solid`, and 3 columns
+  with another width than the stored one.
+- **Writing:** in several rounds, a form with many tables and six templates got random changes: all properties of tables, looks and contents of cells, names.
+  Read again, texts, styles and tables are as written, the DXL exports have the same properties as wanted, and `nfixup` reports nothing. If a
+  merged cell is in a column with a fixed width and the table is as wide as the window, the export has the width of the whole cell for this
+  column. It is the same with tables that Notes made itself. If a column is made narrower than a table inside of it, the export has a larger
+  width; the stored one is as written.
+- All 145 properties and words that the extension suggests for tables and cells were written into a form and read again.
+- How the tables look in the window of Notes was not checked yet.
+
 ### Calendars
 
 - **Places:** Notes made 106 calendars from DXL, each with another property or value. The bytes that differ from a calendar without it are in the

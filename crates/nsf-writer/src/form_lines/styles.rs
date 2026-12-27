@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use nsf_core::{
-    color_by_number, color_number, font_faces, read_marks, stored_styles, DesignKind, FontStyle,
-    ParagraphStyle, StyleLook, TextPartKind, TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD,
-    STYLE_NAMES,
+    cell_mark, color_by_number, color_number, font_faces, is_table_line, read_marks, stored_styles,
+    CellStyle, DesignKind, FontStyle, ParagraphStyle, StyleKind, StyleLook, TextPartKind,
+    TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
 };
 
 use super::buttons::BUTTON;
 use super::plan::{Plan, CELLS};
+use super::tables::TABLE_ENDS;
 use super::*;
 
 const HEADING: &str = "---- styles ----";
@@ -50,6 +51,8 @@ pub struct StyleChanges {
 pub struct StyledLine {
     pub text: String,
     pub paragraph: String,
+    /// That of the cell which the line begins.
+    pub cell: String,
     /// Where another font begins. The line begins with the font `default`.
     pub fonts: Vec<(usize, String)>,
 }
@@ -73,6 +76,13 @@ impl StyleChanges {
     fn paragraph(&self, name: &str) -> Option<(&TextStyle, &ParagraphStyle)> {
         self.styles.iter().find_map(|s| match &s.look {
             StyleLook::Paragraph(look) if s.name == name => Some((s, look)),
+            _ => None,
+        })
+    }
+
+    fn cell(&self, name: &str) -> Option<&CellStyle> {
+        self.styles.iter().find_map(|s| match &s.look {
+            StyleLook::Cell(look) if s.name == name => Some(look),
             _ => None,
         })
     }
@@ -109,6 +119,7 @@ impl StyleChanges {
             is_whole
                 && same(name(part.font), line.font_at(part.start))
                 && same(name(part.paragraph), &line.paragraph)
+                && same(name(part.cell), &line.cell)
         })
     }
 }
@@ -128,8 +139,8 @@ fn matched_line<'c>(own: &str, line: &'c StyledLine) -> Option<Cow<'c, StyledLin
     let fonts = fonts.map(|(at, name)| ((*at).max(before) - before + now, name.clone()));
     Some(Cow::Owned(StyledLine {
         text: own.to_owned(),
-        paragraph: line.paragraph.clone(),
         fonts: fonts.collect(),
+        ..line.clone()
     }))
 }
 
@@ -157,8 +168,47 @@ fn with_own_names(own: &str, buttons: &[Range<usize>], line: &StyledLine) -> Opt
     text += &line.text[at..];
     Some(StyledLine {
         text,
-        paragraph: line.paragraph.clone(),
         fonts,
+        ..line.clone()
+    })
+}
+
+/// The line with the mark of a cell and the next one as one line. The text of an element is
+/// shown like this if the first line of a cell was emptied.
+fn joined(mark: &StyledLine, next: &StyledLine) -> Option<StyledLine> {
+    let is_alone = cell_mark(&mark.text) == Some(mark.text.len());
+    if !is_alone || cell_mark(&next.text).is_some() || is_table_line(&next.text) {
+        return None;
+    }
+    let before = mark.text.len() + 1;
+    let fonts = next.fonts.iter();
+    Some(StyledLine {
+        text: format!("{} {}", mark.text, next.text),
+        fonts: fonts
+            .map(|(at, name)| (at + before, name.clone()))
+            .collect(),
+        paragraph: next.paragraph.clone(),
+        cell: mark.cell.clone(),
+    })
+}
+
+/// The line if it is the one with this number, also if its buttons have other names.
+fn with_names<'c>(
+    source: &DesignSource,
+    number: usize,
+    own: &str,
+    line: &'c StyledLine,
+) -> Option<Cow<'c, StyledLine>> {
+    matched_line(own, line).or_else(|| {
+        let first = source.parts.partition_point(|p| p.line < number);
+        let parts = source.parts[first..].iter();
+        let parts = parts.take_while(|p| p.line == number);
+        let buttons = parts.filter(|p| p.kind == TextPartKind::Button);
+        let buttons: Vec<_> = buttons.map(|p| p.start..p.start + p.len).collect();
+        let named = with_own_names(own, &buttons, line);
+        let named = named.filter(|_| !buttons.is_empty());
+        let same = named.as_ref().and_then(|line| matched_line(own, line));
+        same.map(|line| Cow::Owned(line.into_owned()))
     })
 }
 
@@ -173,25 +223,23 @@ fn matched<'c>(
         .filter(|l| !l.1.is_empty())
         .collect();
     let mut out = BTreeMap::new();
-    for ((number, own), line) in present.iter().zip(&changes.lines) {
-        let mut found = matched_line(own, line);
+    let mut lines = changes.lines.iter().peekable();
+    for (number, own) in &present {
+        let Some(line) = lines.next() else { break };
+        let mut found = with_names(source, *number, own, line);
         if found.is_none() {
-            let first = source.parts.partition_point(|p| p.line < *number);
-            let parts = source.parts[first..].iter();
-            let parts = parts.take_while(|p| p.line == *number);
-            let buttons = parts.filter(|p| p.kind == TextPartKind::Button);
-            let buttons: Vec<_> = buttons.map(|p| p.start..p.start + p.len).collect();
-            let named = with_own_names(own, &buttons, line);
-            let named = named.filter(|_| !buttons.is_empty());
-            let same = named.as_ref().and_then(|line| matched_line(own, line));
+            let line = lines.peek().and_then(|next| joined(line, next));
+            let same = line.as_ref();
+            let same = same.and_then(|line| with_names(source, *number, own, line));
             found = same.map(|line| Cow::Owned(line.into_owned()));
+            lines.next_if(|_| found.is_some());
         }
         out.insert(
             *number,
             found.ok_or_else(|| format!("the line '{own}' got another text"))?,
         );
     }
-    match present.len() == changes.lines.len() {
+    match present.len() == out.len() && lines.next().is_none() {
         true => Ok(out),
         false => Err("the form got another number of lines".into()),
     }
@@ -204,7 +252,16 @@ fn check_marks(source: &DesignSource, lines: &BTreeMap<usize, Cow<'_, StyledLine
         let parts = source.parts[first..].iter();
         let parts: Vec<_> = parts.take_while(|p| p.line == *number).collect();
         let text = &line.text;
-        if line.paragraph != DEFAULT_STYLE && (text == "|" || parts.is_empty()) {
+        let is_cell = parts.first().is_some_and(|p| p.cell.is_some());
+        if line.cell != DEFAULT_STYLE && !is_cell {
+            return Err(format!(
+                "the line '{text}': the look '{}' has to be at the first line of a cell that does \
+                 not belong to a merged one",
+                line.cell
+            ));
+        }
+        let is_empty = cell_mark(text) == Some(text.len());
+        if line.paragraph != DEFAULT_STYLE && !is_empty && parts.is_empty() {
             return Err(format!(
                 "the line '{text}': the paragraph style '{}' has to be at a line with a text or \
                  field",
@@ -308,20 +365,19 @@ fn same_styles(source: &DesignSource, new: &[TextStyle]) -> Vec<Option<usize>> {
     let old = &source.styles;
     let mut out: Vec<Option<usize>> = vec![None; new.len()];
     let place = |styles: &[TextStyle], at: usize| {
-        let kind = styles[at].is_font();
-        styles[..at].iter().filter(|s| s.is_font() == kind).count()
+        let kind = styles[at].kind();
+        styles[..at].iter().filter(|s| s.kind() == kind).count()
     };
-    let has_name = |a: &TextStyle, b: &TextStyle| a.name == b.name && a.is_font() == b.is_font();
     for pass in 0..3 {
         for i in 0..new.len() {
             if out[i].is_some() {
                 continue;
             }
             let found = (0..old.len()).find(|n| {
-                let same_kind = old[*n].is_font() == new[i].is_font();
-                let is_gone = !new.iter().any(|s| has_name(s, &old[*n]));
+                let same_kind = old[*n].kind() == new[i].kind();
+                let is_gone = !new.iter().any(|s| s.has_name_of(&old[*n]));
                 let fits = match pass {
-                    0 => has_name(&old[*n], &new[i]),
+                    0 => old[*n].has_name_of(&new[i]),
                     1 => is_gone && old[*n].look == new[i].look,
                     _ => is_gone && place(old, *n) == place(new, i),
                 };
@@ -347,15 +403,19 @@ fn read_styles(source: &DesignSource, lines: &[&str], number: usize) -> Outcome<
             Err(detail) => return fail(detail),
         };
         let name = &style.name;
-        let same_name = |s: &&TextStyle| {
-            s.name == *name && (name != DEFAULT_STYLE || s.is_font() == style.is_font())
-        };
+        let same_name =
+            |s: &&TextStyle| s.name == *name && (name != DEFAULT_STYLE || s.kind() == style.kind());
         if out.iter().any(|s| same_name(&s)) {
             return fail(format!("the style '{name}' is there twice"));
         }
-        if let Some(other) = out.iter().find(|s| s.is_font() && s.look == style.look) {
+        let what = match style.kind() {
+            StyleKind::Font => "fonts",
+            _ => "cells",
+        };
+        let is_same = |s: &&TextStyle| s.kind() != StyleKind::Paragraph && s.look == style.look;
+        if let Some(other) = out.iter().find(is_same) {
             return fail(format!(
-                "the fonts '{}' and '{name}' look the same, so that Notes cannot tell them \
+                "the {what} '{}' and '{name}' look the same, so that Notes cannot tell them \
                  apart: use only one of them",
                 other.name
             ));
@@ -363,12 +423,10 @@ fn read_styles(source: &DesignSource, lines: &[&str], number: usize) -> Outcome<
         numbers.push(number + i);
         out.push(style);
     }
-    let missing = source.styles.iter().find(|s| {
-        s.name == DEFAULT_STYLE
-            && !out
-                .iter()
-                .any(|o| o.name == s.name && o.is_font() == s.is_font())
-    });
+    let missing = source
+        .styles
+        .iter()
+        .find(|s| s.name == DEFAULT_STYLE && !out.iter().any(|o| o.has_name_of(s)));
     if let Some(style) = missing {
         return Err(format!("the line '{style}' is missing"));
     }
@@ -392,21 +450,35 @@ fn read_line(changes: &StyleChanges, line: &str) -> Outcome<StyledLine> {
     let mut out = StyledLine {
         text: text.trim_end().to_owned(),
         paragraph: DEFAULT_STYLE.to_owned(),
+        cell: DEFAULT_STYLE.to_owned(),
         fonts: Vec::new(),
     };
-    for (i, (at, name)) in marks.into_iter().enumerate() {
+    let bars = cell_mark(&text);
+    let mut marks = marks.into_iter().peekable();
+    let at_bars = marks.next_if(|m| Some(m.0) == bars && changes.cell(m.1).is_some());
+    if let Some((_, name)) = at_bars {
+        out.cell = name.to_owned();
+    }
+    let begin = bars.map(|bars| bars + 1);
+    for (i, (at, name)) in marks.enumerate() {
         if changes.font(name).is_some() {
             out.fonts.push((at, name.to_owned()));
+        } else if changes.cell(name).is_some() && name != DEFAULT_STYLE {
+            return Err(format!(
+                "'{{{name}}}' is the look of a cell and has to be directly behind the '|' that \
+                 begins it, with a blank after it"
+            ));
         } else if changes.paragraph(name).is_none() {
             return Err(format!(
                 "'{{{name}}}': there is no style with this name; write '{{{{{name}}}' for the \
                  text itself"
             ));
-        } else if (i, at) == (0, 0) {
+        } else if i == 0 && (at == 0 || Some(at) == begin) {
             out.paragraph = name.to_owned();
         } else {
             return Err(format!(
-                "'{{{name}}}' is a paragraph style and has to be at the beginning of the line"
+                "'{{{name}}}' is a paragraph style and has to be at the beginning of the line, \
+                 or in a cell behind the '|' and a blank"
             ));
         }
     }
@@ -626,6 +698,32 @@ fn restyle(
     changes: &mut StyleChanges,
     changed: Timedate,
 ) -> Result<Option<Vec<u8>>> {
+    let lines = matched(source, changes).map_err(|e| refuse(&source.title, e))?;
+    check_marks(source, &lines).map_err(|e| refuse(&source.title, e))?;
+    rewrite(db, id, changed, |plan, faces| {
+        let title = plan.title;
+        plan.set_paragraphs(source, changes)?;
+        let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
+        plan.set_fonts(source, changes, &lines, faces)?;
+        let mut looks = BTreeMap::new();
+        for part in source.parts.iter().filter(|p| p.cell.is_some()) {
+            let look = lines.get(&part.line).and_then(|l| changes.cell(&l.cell));
+            if let (Some(at), Some(look)) = (plan.number(part), look) {
+                looks.insert(at, look);
+            }
+        }
+        plan.set_cells(&looks)
+    })
+}
+
+/// Change the records of a form. Returns `None` if they are the same after that.
+pub(super) fn rewrite(
+    db: &Database,
+    id: u32,
+    changed: Timedate,
+    change: impl FnOnce(&mut Plan<'_, '_>, &mut Faces) -> Result<()>,
+) -> Result<Option<Vec<u8>>> {
+    let source = source_of(db, id)?;
     let title = &source.title;
     let note = find_note(db, id, "form")?;
     let names = db.bucket_descriptor_block()?;
@@ -640,11 +738,7 @@ fn restyle(
     let mut faces = Faces::read(&body, items.iter().find(|i| named(i, FONTS)));
 
     let mut plan = Plan::new(title, &body);
-    let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
-    check_marks(source, &lines).map_err(|e| refuse(title, e))?;
-    plan.set_paragraphs(source, changes)?;
-    let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
-    plan.set_fonts(source, changes, &lines, &mut faces)?;
+    change(&mut plan, &mut faces)?;
     let new_bodies = plan.finish(&bodies);
 
     let mut record = Record::read(db, &note, title)?;
@@ -982,7 +1076,8 @@ impl<'a> Plan<'_, 'a> {
             // The mark of a cell is in front of the paragraph.
             let own = { own }.find_map(|p| {
                 let at = self.number(p)?;
-                (!CELLS.contains(&parts[at].signature)).then_some(at)
+                let marks = [CELLS, TABLE_ENDS].concat();
+                (!marks.contains(&parts[at].signature)).then_some(at)
             });
             let Some(at) = own else {
                 continue;
@@ -1039,7 +1134,9 @@ mod tests {
         font default: sans-serif 10\n\
         font f1: Arial 16, bold, dark blue\n\
         paragraph default: plain\n\
-        paragraph p2: centered\n";
+        paragraph p2: centered\n\
+        cell default: plain\n";
+    const TABLES: &str = "\n---- tables ----\nt1: fixed width\n    columns: 0cm\n";
 
     fn paragraph(number: u8) -> Vec<u8> {
         [short(PARAGRAPH, &[]), short(STYLE, &[number, 0])].concat()
@@ -1069,7 +1166,10 @@ mod tests {
             text(plain, "Name: {f1}\0More of it"),
             paragraph(1),
             short(0xA3, &[0; 8]),
-            short(0xA4, &[0, 1, 0, 0, 0, 0, 0, 0]),
+            short(
+                0xA4,
+                &[0, 1, 0, 0, 0, 0, 0, 0, 0x55, 0, 0x11, 0x11, 1, 1, 0, 0],
+            ),
             paragraph(1),
             text(plain, "Cell"),
             short(0xA5, &[]),
@@ -1140,12 +1240,14 @@ mod tests {
         let (raw, id) = form();
         let expected = format!(
             "title: Form\n\n---- styles ----\n{STYLES}\n---- text ----\n{{p2}}{{f1}}Title\n\
-             Name: {{{{f1}}\nMore of it\n| \nCell\nEnd\n"
+             Name: {{{{f1}}\nMore of it\n[table t1]\n| Cell\n[end of table]\nEnd\n{TABLES}"
         );
         assert_eq!(text_of(&raw, id), expected);
         assert!(write(&raw, id, &expected).unwrap().is_none());
         // Without the section, the styles stay.
-        let plain = "title: Form\n\n---- text ----\nTitle\nName: {f1}\nMore of it\n| \nCell\nEnd\n";
+        let plain = "title: Form\n\n---- text ----\nTitle\nName: {f1}\nMore of it\n\
+                     [table t1]\n| Cell\n[end of table]\nEnd\n";
+        let plain = &format!("{plain}{TABLES}");
         assert!(write(&raw, id, plain).unwrap().is_none());
         let new = write(&raw, id, &with(plain, &[("Title", "New")])).unwrap();
         let new = text_of(&new.unwrap(), id);
@@ -1307,12 +1409,23 @@ mod tests {
             (
                 "{f1}Title",
                 "{f3}Title",
-                "line 10: '{f3}': there is no style",
+                "line 11: '{f3}': there is no style",
             ),
             ("Cell", "Cell {p2}x", "'{p2}' is a paragraph style"),
             ("Name", "{p2}Name", "are one paragraph"),
-            ("\n| \n", "\n{p2}|\n", "at a line with a text or field"),
-            ("\n| \n", "\n{f1}|\n", "is in front of '|'"),
+            ("| Cell", "|{p2}", "behind the '|' and a blank"),
+            ("| Cell", "| {c1}Cell", "'{c1}': there is no style"),
+            ("cell default: plain", "cell default: plane", "'plane'"),
+            (
+                "cell default: plain\n",
+                "",
+                "'cell default: plain' is missing",
+            ),
+            (
+                "cell default: plain",
+                "cell default: plain\ncell a: plain",
+                "the cells 'default' and 'a' look the same",
+            ),
             (
                 "p2: centered",
                 "p2: hidden by a formula",
@@ -1337,5 +1450,24 @@ mod tests {
             error.contains("the line '---- styles ----' is missing"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn an_emptied_line_joins_the_next_one() {
+        let line = |text: &str, cell: &str| StyledLine {
+            text: text.into(),
+            fonts: vec![(1, "f1".into())],
+            paragraph: "p1".into(),
+            cell: cell.into(),
+        };
+        let found = joined(&line("||", "red"), &line("a b", DEFAULT_STYLE)).unwrap();
+        let expected = StyledLine {
+            fonts: vec![(4, "f1".into())],
+            ..line("|| a b", "red")
+        };
+        assert_eq!(format!("{found:?}"), format!("{expected:?}"));
+        for (mark, next) in [("|| a", "b"), ("|", "| b"), ("|", "[table t2]"), ("a", "b")] {
+            assert!(joined(&line(mark, "red"), &line(next, "red")).is_none());
+        }
     }
 }

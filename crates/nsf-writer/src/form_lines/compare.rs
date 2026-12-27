@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use nsf_core::{ButtonLook, DesignKind, DesignSource, TextPartKind};
+use nsf_core::{cell_mark, is_table_line, ButtonLook, DesignKind, DesignSource, TextPartKind};
 
 use super::*;
 use crate::codes::same_text;
@@ -407,7 +407,12 @@ fn read_line(
         let other = others.get(found);
         let other = other.filter(|o| rest.starts_with(**o));
         if let Some(other) = other {
-            part = Some((LinePart::Other(found), other.len()));
+            let mut len = other.len();
+            if rest.len() == line.len() && cell_mark(line) == Some(len) {
+                // The blank behind the mark of a cell is not in its text.
+                len += usize::from(rest[len..].starts_with(' '));
+            }
+            part = Some((LinePart::Other(found), len));
             found += 1;
         } else if c == '[' {
             let name = rest[1..].split_once(']').map(|(name, _)| name);
@@ -617,8 +622,11 @@ pub(crate) fn compare(
             Step::Add(_, j) if new_lines[j].is_empty() => Vec::new(),
             Step::Add(after, j) => {
                 let line = new_lines[j];
-                if line == "|" || line.starts_with("| ") {
-                    return Err(format!("'{line}': tables cannot get new cells"));
+                if cell_mark(line).is_some() || is_table_line(line) {
+                    return Err(format!(
+                        "'{line}': tables cannot get new cells here, and new tables cannot be \
+                         added yet"
+                    ));
                 }
                 let parts = read_line(line, &[], "", &is_field)?;
                 out.lines.push(NewLine {
@@ -633,9 +641,38 @@ pub(crate) fn compare(
                 let others: Vec<&str> = others.map(|t| t.text.trim_end()).collect();
                 let texts = tokens.iter().filter(|t| t.kind == TextPartKind::Text);
                 let texts: String = texts.map(|t| t.text).collect();
+                let mark = |line: &str| cell_mark(line).map(|len| line[..len].to_owned());
+                let (old_mark, new_mark) = (mark(trimmed[i]), mark(new_lines[j]));
+                if old_mark != new_mark {
+                    return Err(match old_mark {
+                        Some(old) => format!(
+                            "'{}': the cell has to begin with '{old}', as before",
+                            new_lines[j]
+                        ),
+                        None => {
+                            let mut others = tokens.iter();
+                            let other = others.find(|t| t.kind == TextPartKind::Other);
+                            other.map_or_else(
+                                || format!("'{}': tables cannot get new cells here", new_lines[j]),
+                                |o| format!("'{}' cannot be removed or changed here", o.text),
+                            )
+                        }
+                    });
+                }
+                let is_covered = new_mark.is_some_and(|m| m.ends_with(['>', 'v']));
+                if is_covered && cell_mark(trimmed[i]) == Some(trimmed[i].len()) {
+                    return Err(format!(
+                        "'{}': this cell belongs to a merged one, whose contents are in its last \
+                         cell",
+                        new_lines[j]
+                    ));
+                }
                 let is_old_field = |name: &str| old_fields.iter().any(|f| f.name == name);
                 // White space at the end does not count, and stays.
-                let end = &old_lines[i][trimmed[i].len()..];
+                let end = match cell_mark(trimmed[i]) == Some(trimmed[i].len()) {
+                    true => "",
+                    false => &old_lines[i][trimmed[i].len()..],
+                };
                 let line = new_lines[j].to_owned() + end;
                 let parts = read_line(&line, &others, &texts, &is_field)?;
                 let read = read_line(old_lines[i], &others, &texts, &is_old_field)?;

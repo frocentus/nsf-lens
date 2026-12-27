@@ -489,6 +489,11 @@ impl<'b, 'a> Plan<'b, 'a> {
             } else if !gap.is_empty() {
                 let at = match (end, old_start.checked_sub(1)) {
                     (Some(_), _) => self.whole(old[old_end].1).start,
+                    (None, Some(last))
+                        if CELLS.contains(&self.body.parts[old[last].1].signature) =>
+                    {
+                        self.cell_begin(source, line, old[last].1)?
+                    }
                     (None, Some(last)) => self.whole(old[last].1).end,
                     (None, None) => match old.first() {
                         Some(first) => self.whole(first.1).start,
@@ -503,6 +508,34 @@ impl<'b, 'a> Plan<'b, 'a> {
             (old_start, new_start) = (old_end + 1, new_end + 1);
         }
         Ok(())
+    }
+
+    /// Where the contents of an empty cell can be: in its first paragraph.
+    fn cell_begin(&self, source: &DesignSource, line: usize, cell: usize) -> Result<usize> {
+        let parts = &self.body.parts;
+        let known = [PARAGRAPH, STYLE_DEFINITION, STYLE_FORMULA, STYLE];
+        let first = parts[cell + 1..].iter();
+        let count = { first }.take_while(|p| known.contains(&p.signature));
+        let mut found = false;
+        let mut has_paragraph = false;
+        let mut end = cell + 1;
+        for part in count {
+            match part.signature {
+                PARAGRAPH if has_paragraph => break,
+                PARAGRAPH => has_paragraph = true,
+                STYLE => found = true,
+                _ => {}
+            }
+            end += 1;
+        }
+        if !found {
+            let text = source.text.lines().nth(line).unwrap_or_default();
+            return self.fail(format!(
+                "the cell '{}' is stored in an unknown way",
+                text.trim()
+            ));
+        }
+        Ok(end)
     }
 
     /// All records that belong to a field, button or something else.

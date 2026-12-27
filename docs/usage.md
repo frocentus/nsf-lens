@@ -639,6 +639,7 @@ Days: number, computed
 | change a text | the text; it keeps its font and color |
 | change, add, move or remove a button | the section `buttons` and its name in the text, see [below](#buttons-in-forms) |
 | change fonts, colors, margins and so on | the section `styles`, see [below](#fonts-and-paragraph-styles-of-forms) |
+| change a table or its cells | the sections `tables` and `styles`, see [below](#tables-in-forms) |
 | add a line | a new line at any place outside of tables, sections and hotspots |
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
 | move a field | its brackets; it keeps all its properties |
@@ -663,7 +664,7 @@ Days: number, computed
 
 These changes are refused:
 
-- New lines in a table, a section or a hotspot (`the place is in a table …`), new cells, and new subforms and other elements. Those in the
+- New lines in a table, a section or a hotspot (`the place is in a table …`), new cells and tables, and new subforms and other elements. Those in the
   text cannot be moved, renamed or removed.
 - Removing the whole text of a link or hotspot, or putting a field or button into one.
 - Changing a [shared field](design-text.md#the-section-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
@@ -737,12 +738,56 @@ Customer: [Customer]
 These changes are refused:
 
 - Two fonts that look the same, as Notes cannot tell them apart; names that are there twice; a file without the lines `default`.
-- Marks at a line without a text or field, such as the mark of a table cell, and different paragraph styles for lines of one paragraph.
+- Marks of fonts and paragraphs at a line without a text or field, such as an empty cell, and different paragraph styles for lines of one paragraph.
 - More than 20 tabs, or another kind than `3cm` after the 16th, as Notes has no place for it.
 - Adding `hidden by a formula`. A style that has it can be changed and used for more lines; its formula has its own section.
 
 The fonts of links and titles of sections, and effects such as shadow, are not in the text and stay as they are. Those of buttons are in
 their [own section](#buttons-in-forms).
+
+#### Tables in forms
+
+The section [`tables`](design-text.md#the-section-tables) has the look of the tables, and `styles` that of their cells:
+
+```text
+---- styles ----
+font default: Arial 10
+paragraph default: plain
+cell default: no lines
+cell head: background #1f4e79, no lines
+
+---- text ----
+[table prices]
+||{head} Article
+|{head} Price
+|| [Article]
+| [Price]
+[end of table]
+
+---- tables ----
+prices: fixed width
+    columns: 5cm, 3cm
+    background: every second row #eeeeee, others white
+```
+
+| To | Edit |
+|---|---|
+| change the width, the tabs, the frame, the colors of all cells and so on | the lines of the table in `tables`; a property without its line has its usual value |
+| change all cells with the same look | its line in `styles`, such as `cell head: …` |
+| change one cell | a new line in `styles`, and its name behind the mark: `\|{head}` |
+| put a text or field into an empty cell | behind the blank after its mark: `\| Price` |
+| name a table | `[table prices]` in the text and its line in `tables`; this is its HTML ID, too |
+
+- **Texts from older versions have to be exported again** if the form has tables: their cells and tables had no marks of this kind.
+- Columns in percent need a table that is `between the margins` or `as wide as the window`, and are 100% together.
+- `row time` needs a table whose rows change by time.
+
+These changes are refused:
+
+- New tables, rows and cells, more lines in a cell, and removing any of them.
+- A text, a field or a look for a cell that is merged with another one (`|>`, `|v`): the last one has the contents.
+- Two looks of cells that are the same, as Notes cannot tell them apart.
+- Frames that are an image, and `text goes on in the next cell` for tables without it.
 
 #### Buttons in forms
 

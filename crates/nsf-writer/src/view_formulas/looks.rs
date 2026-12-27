@@ -165,7 +165,7 @@ impl Styles {
         let style = self.all.iter().find(|s| s.name == name)?;
         match &style.look {
             StyleLook::Font(font) => Some(font),
-            StyleLook::Paragraph(_) => None,
+            StyleLook::Paragraph(_) | StyleLook::Cell(_) => None,
         }
     }
 

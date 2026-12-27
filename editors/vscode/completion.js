@@ -508,6 +508,85 @@ const BUTTON_LINES = {
   ...each(['HTML id', 'HTML class', 'HTML style', 'HTML title', 'HTML name'], 'for browsers'),
   'HTML attributes': 'for browsers, such as tabindex="1"',
 };
+const LINE_WIDTHS = { 'no lines': '', 'lines 2px': 'or for each side: lines 1px 2px 1px 2px' };
+/** The look of the cells of tables; only one of a group is possible. */
+const CELL = [
+  Object.fromEntries(Object.entries(COLORS).map(([color, detail]) => [`background ${color}`, detail])),
+  LINE_WIDTHS,
+  { 'centered vertically': '', bottom: 'the contents are at the bottom' },
+  {
+    'image "back.gif"': 'an image of the database behind the contents',
+    ...each(['image "back.gif" once', 'image "back.gif" tiled', 'image "back.gif" centered'], ''),
+    ...each(['image "back.gif" tiled vertically', 'image "back.gif" tiled horizontally'], ''),
+    'image "back.gif" resized': '',
+  },
+  { 'column header': 'for screen readers' },
+  { 'row header': 'for screen readers' },
+  each(
+    ['left to right', 'rolling', 'top to bottom', 'wipe', 'boxes', 'explode', 'dissolve'].map(
+      (name) => `transition ${name}`,
+    ),
+    'if the rows are shown one by one',
+  ),
+];
+/** The first part of a table is how wide it is. */
+const TABLE = [
+  {
+    'fixed width': 'the columns are as wide as it says below',
+    'fixed width at the center': '',
+    'fixed width at the right': '',
+    'between the margins': 'columns can have percent',
+    'as wide as the window': 'columns can have percent',
+  },
+  {
+    tabs: 'a row for each tab',
+    ...each(['tabs at the left', 'tabs at the bottom', 'tabs at the right'], ''),
+    'tabs by a field': 'a field has the name of the row; needs an HTML id',
+    captions: 'a click on its title opens a row',
+    'row by a field': 'a field has the name of the row; needs an HTML id',
+    'next row by a click': '',
+    'next row by time': 'see the line row time',
+    'next row by time once': 'when the document is opened',
+    'next row by a click with transition': '',
+  },
+  { 'tabs of equal width': '' },
+  { 'text around it': '' },
+  { 'spacing of Notes 4': '' },
+];
+const PATTERNS = [
+  'every second row',
+  'every second column',
+  'left column and top row',
+  'left column',
+  'right column and top row',
+  'right column',
+  'top row',
+];
+const FRAMES = ['solid', 'double', 'inset', 'outset', 'ridge', 'groove', 'dotted', 'dashed'];
+/** The lines below a table, with some values. */
+const TABLE_LINES = {
+  columns: ['the width of each', { '3cm, 25%, 75%': 'also fitted 3cm: as wide as the contents' }],
+  'row height': ['at least', { '1cm': 'or another height' }],
+  'row spacing': ['', { '0.2cm': 'or another distance' }],
+  'column spacing': ['', { '0.2cm': 'or another distance' }],
+  lines: ['color and style', { ...COLORS, ridge: '', groove: '' }],
+  background: [
+    'of all cells without their own',
+    { ...COLORS, ...each(PATTERNS.map((name) => `${name} #e5e5e5, others white`), '') },
+  ],
+  frame: [
+    'around the table',
+    { ...each(FRAMES.map((name) => `${name} 1px`), ''), 'solid 1px, gray, shadow 12px, inside 3px, outside 3px': '' },
+  ],
+  'row time': ['until the next row', { '2s': 'or other seconds' }],
+  'first tab': ['its distance from the edge', { '10px': 'or another number' }],
+  'tab font': ['usually sans-serif 10', {}],
+  'row 1 label': ['the text of its tab; or another row', {}],
+  'row 1 name': ['for the field that shows it; or another row', {}],
+  'HTML id': ['for browsers, and the field with the name of the row', {}],
+  ...each(['HTML class', 'HTML style', 'HTML title', 'HTML attributes'], ['for browsers', {}]),
+  'cell 1,1 HTML id': ['row and column; also HTML class and others', {}],
+};
 /** What Notes does without a formula or a script. */
 const COMMANDS = {
   categorize: '',
@@ -751,12 +830,12 @@ function buttonsOf(lines) {
   });
 }
 
-/** The fonts and paragraph styles that the text of a form lists. */
+/** The fonts, paragraph styles and looks of cells that the text of a form lists. */
 function stylesOf(lines) {
   const section = sectionsOf(lines).find((s) => s.name === 'styles');
   const found = section ? lines.slice(section.first, section.end) : [];
   return found.flatMap((line) => {
-    const match = /^(font|paragraph) ([^\s:]+): *(.*)$/.exec(line);
+    const match = /^(font|paragraph|cell) ([^\s:]+): *(.*)$/.exec(line);
     return match ? [{ kind: match[1], name: match[2], look: match[3] }] : [];
   });
 }
@@ -1023,6 +1102,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'buttons') {
     return inButtons({ lines, line, before, after, sections, section, fields, invoked });
   }
+  if (hasStyles && section.name === 'tables') {
+    return inTables({ lines, line, before, after, section });
+  }
   if (isForm && section.name === 'fields') {
     return inFields({ lines, line, before, after, sections, fields, invoked, names });
   }
@@ -1118,8 +1200,11 @@ function inBraces({ before, after, styles }) {
   }
   const rest = /^[\p{L}\d_-]*\}/u.exec(after);
   const range = { before: typed.length, after: rest ? rest[0].length : 0 };
-  const possible = styles.filter((style) =>
-    style.kind === 'font' ? true : start === '' && style.name !== 'default',
+  const isMark = /^\|\|?$/.test(start);
+  const isBegin = /^(\|\|?(\{[^{}]*\})? )?$/.test(start);
+  const fits = { font: !isMark, paragraph: isBegin, cell: isMark };
+  const possible = styles.filter(
+    ({ kind, name }) => fits[kind] && (kind === 'font' || name !== 'default'),
   );
   return possible.map(({ kind, name, look }) => ({
     label: name,
@@ -1133,7 +1218,7 @@ function inBraces({ before, after, styles }) {
 
 /** In the list of styles: new ones, and their properties. */
 function inStyles({ lines, before, after, section, invoked, isView }) {
-  const head = /^(font|paragraph) [^\s:]+: ?/.exec(before);
+  const head = /^(font|paragraph|cell) [^\s:]+: ?/.exec(before);
   if (!head) {
     if (!/^\w*$/.test(before) || after !== '' || (before === '' && !invoked)) {
       return [];
@@ -1157,9 +1242,18 @@ function inStyles({ lines, before, after, section, invoked, isView }) {
         snippet: `paragraph \${1:${name('paragraph')}}: $0`,
         ...range,
       },
+      {
+        label: 'cell',
+        detail: 'a new look for cells of tables',
+        snippet: `cell \${1:${name('cell')}}: $0`,
+        ...range,
+      },
     ];
     // Views only have fonts.
     return isView ? items.slice(0, 1) : items;
+  }
+  if (head[1] === 'cell') {
+    return inList({ groups: CELL, value: before.slice(head[0].length), after });
   }
   const parts = before.slice(head[0].length).split(',');
   const typed = parts.pop().replace(/^ /, '');
@@ -1483,6 +1577,53 @@ function inButtons({ lines, line, before, after, sections, section, fields, invo
       after: 0,
     })),
   );
+}
+
+/** In the list of tables: how each is shown, and the lines below. */
+function inTables({ lines, line, before, after, section }) {
+  const below = /^ +([^:]+): ?(.*)$/.exec(before);
+  if (below) {
+    const [, key, typed] = below;
+    if (key === 'tab font') {
+      const own = [`font own: ${typed}`];
+      const items = inStyles({ lines: own, before: own[0], after, section: { first: 0, end: 1 } });
+      return items.filter((item) => item.label !== 'system color');
+    }
+    const values = Object.hasOwn(TABLE_LINES, key) ? TABLE_LINES[key][1] : {};
+    return Object.entries(values).map(([label, detail]) => ({
+      label,
+      detail,
+      insert: label,
+      kind: 'type',
+      before: typed.length,
+      after: after.length,
+    }));
+  }
+  if (/^ +[\w ,]*$/.test(before)) {
+    let first = line;
+    while (first > section.first && lines[first].startsWith(' ')) {
+      first -= 1;
+    }
+    let end = line + 1;
+    while (end < section.end && lines[end].startsWith(' ')) {
+      end += 1;
+    }
+    const own = lines.slice(first + 1, end);
+    return Object.entries(TABLE_LINES)
+      .filter(([label]) => !own.some((l) => l.trim().startsWith(`${label}:`)))
+      .map(([label, [detail, values]]) => ({
+        label,
+        detail,
+        insert: `    ${label}: `,
+        filter: `    ${label}`,
+        again: label === 'tab font' || Object.keys(values).length > 0,
+        kind: 'type',
+        before: before.length,
+        after: after.length,
+      }));
+  }
+  const look = /^\S+: ?(.*)$/.exec(before);
+  return look ? inList({ groups: TABLE, value: look[1], after }) : [];
 }
 
 /** In the list of fields: names, types and kinds. */

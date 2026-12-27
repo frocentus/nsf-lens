@@ -70,7 +70,7 @@ End Sub
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
-  `entries`, `text`, `fields`, `buttons`, `actions`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `text`, `fields`, `buttons`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two links have the same text; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
@@ -98,7 +98,7 @@ conflicts: merge
 
 ### The section `styles`
 
-The fonts and paragraph styles of the text, each with a name, in front of the section `text`:
+The fonts, paragraph styles and [looks of cells](#the-section-tables) of the text, each with a name, in front of the section `text`:
 
 ```text
 ---- styles ----
@@ -151,7 +151,9 @@ paragraph middle: centered, space after 2
 | `[subform: Address]` | an embedded subform; one from a formula has only the section `subform, value (formula)` |
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline |
 | `[pop-up: Help]` | the text that a pop-up shows |
-| <code>&#124;</code> alone or in front of a text | the next cell in the row of a table. Each cell begins a new line; the first of a row has no mark |
+| `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
+| <code>&#124;&#124;</code>, <code>&#124;</code> in front of a text or alone | the first cell of a row, the next cell. More lines of a cell have no mark |
+| <code>&#124;&gt;</code>, <code>&#124;v</code> | a cell that is merged with the one at its right or below it, which has the contents |
 
 Empty paragraphs are left out. Links and hotspots show their text only.
 
@@ -236,6 +238,80 @@ Close: as wide as its label, cancel
 The name is the label. If a field or another button has it already, a number follows, such as `Close (2)`; brackets become
 parentheses, and a button without a label is `unnamed`.
 
+### The section `tables`
+
+Each table in the text has a line `<name>: <width and kind>`, in the order of the text, also those inside of others:
+
+```text
+---- styles ----
+font default: Arial 10
+paragraph default: plain
+cell default: no lines
+cell head: background #1f4e79, no lines, centered vertically
+
+---- text ----
+[table prices]
+||{head} Article
+|{head} Price
+|| [Article]
+| [Price]
+|>
+| [Remarks]
+[end of table]
+
+---- tables ----
+prices: fixed width
+    columns: 5cm, 3cm
+    background: every second row #eeeeee, others white
+    frame: solid 1px, gray
+    cell 1,2 HTML class: price
+```
+
+The name is the HTML ID of the table. A table without one is called `t1`, `t2` and so on, with its number in the text.
+
+| Width | |
+|---|---|
+| `fixed width` | the sum of the columns; also `at the center` and `at the right` |
+| `between the margins`, `as wide as the window` | the columns can have a part of it, in percent |
+
+| Kind and options | Meaning |
+|---|---|
+| none | all rows are shown |
+| `tabs` | one row, and a tab for each; also `at the left`, `at the bottom`, `at the right` |
+| `captions` | a click on the title of a row opens it |
+| `tabs by a field`, `row by a field` | the field that is called `$` and the HTML ID has the name of the row |
+| `next row by a click`, `next row by time`, `next row by time once`, `next row by a click with transition` | the rows are shown one after the other |
+| `tabs of equal width` | |
+| `text around it` | text can be beside the table |
+| `text goes on in the next cell` | when a cell is full; this can only be set in Designer |
+| `spacing of Notes 4` | the space between cells as in this version |
+
+| Line below | Values |
+|---|---|
+| `columns` | the width of each, such as `5cm, 25%, 75%`; `fitted 3cm` is as wide as its contents |
+| `row height`, `row spacing`, `column spacing` | the least height, and the space between the contents of cells |
+| `lines` | the color, and `ridge` or `groove`; usually black |
+| `background` | a color, or `every second row #eeeeee, others white`; also `every second column`, `top row`, `left column`, `right column`, `left column and top row`, `right column and top row` |
+| `frame` | around the table: `solid`, `double`, `inset`, `outset`, `ridge`, `groove`, `dotted` or `dashed` with a width, then a color, `shadow 12px`, `inside 3px`, `outside 3px`. Up to four numbers are for the top, right, bottom and left, as in HTML. `image` is a frame made of an image |
+| `row time` | until the next row, such as `2s` |
+| `first tab`, `tab font` | the distance of the first tab from the edge, such as `10px`, and the font of all |
+| `row 2 label`, `row 2 name` | the text of the tab or title, and the name for the field |
+| `HTML id`, `HTML class`, `HTML style`, `HTML title`, `HTML attributes` | texts for browsers. `HTML id` is only there if it cannot be the name |
+| `cell 1,2 HTML class` and others | the same for the cell in row 1 and column 2 |
+
+The looks of cells have names in the section `styles`. `{head}` directly behind the mark of a cell gives it this look; without it, the cell has
+the look `default`. The font and the paragraph style follow after the blank: `||{head} {middle}{title}Order`.
+
+| Cells | |
+|---|---|
+| none of the others | `plain`: lines of one pixel |
+| color | `background red`, `background red to white` from top to bottom, also with `from the left`; `transparent`, `system color` |
+| lines | `no lines`, `lines 2px`, or `lines 1px 0px 1px 0px` for the top, right, bottom and left |
+| place of the contents | `centered vertically`, `bottom` |
+| image | `image "back.gif"`, then `once`, `tiled`, `tiled vertically`, `tiled horizontally`, `resized` or `centered`; `image by a formula` |
+| for screen readers | `column header`, `row header` |
+| change of rows | `transition left to right`, `rolling`, `top to bottom`, `wipe`, `boxes`, `explode`, `dissolve` |
+
 ### Headings
 
 | Place | Events and formulas |
@@ -260,6 +336,7 @@ known.
 - [Properties of fields](usage.md#properties-of-fields): change, add, remove.
 - [Buttons](usage.md#buttons-in-forms): change, add, remove, move.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
+- [Tables](usage.md#tables-in-forms): change their look and that of their cells, and the contents of cells.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
 - [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
 
@@ -401,7 +478,7 @@ names what Notes knows about an element and the text does not show.
 | All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
 | Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
 | Text of framesets, outlines and others | fonts and paragraph styles |
-| Tables | rows and columns that a cell covers, widths, borders, colors, tabs, HTML IDs |
+| Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
 | Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
 | Pictures | that there is one, its size, its text and its links; an image from the database only if a formula selects it |
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |

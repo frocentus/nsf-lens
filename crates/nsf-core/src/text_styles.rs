@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use crate::cd::walk_cd;
-use crate::design::DesignSource;
+use crate::design::{DesignSource, TextPart, TextPartKind};
+use crate::table_looks::CellStyle;
 use crate::{color_by_number, decode_lmbcs, nearest_color};
 
 /// The name of the font and the paragraph style without a mark in the text.
@@ -656,6 +657,26 @@ impl fmt::Display for ParagraphStyle {
 pub enum StyleLook {
     Font(FontStyle),
     Paragraph(ParagraphStyle),
+    Cell(CellStyle),
+}
+
+/// What a style is for. Each kind has a default of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleKind {
+    Font,
+    Paragraph,
+    Cell,
+}
+
+impl StyleKind {
+    /// How the names begin that are made here.
+    fn letter(self) -> &'static str {
+        match self {
+            Self::Font => "f",
+            Self::Paragraph => "p",
+            Self::Cell => "c",
+        }
+    }
 }
 
 impl fmt::Display for StyleLook {
@@ -663,6 +684,7 @@ impl fmt::Display for StyleLook {
         match self {
             StyleLook::Font(font) => font.fmt(f),
             StyleLook::Paragraph(paragraph) => paragraph.fmt(f),
+            StyleLook::Cell(cell) => cell.fmt(f),
         }
     }
 }
@@ -692,6 +714,7 @@ impl TextStyle {
         let look = match kind {
             "font" => FontStyle::parse(look).map(StyleLook::Font),
             "paragraph" => ParagraphStyle::parse(look).map(StyleLook::Paragraph),
+            "cell" => CellStyle::parse(look).map(StyleLook::Cell),
             _ => return Err(wrong()),
         };
         Ok(Self {
@@ -702,13 +725,30 @@ impl TextStyle {
     }
 
     pub fn is_font(&self) -> bool {
-        matches!(self.look, StyleLook::Font(_))
+        self.kind() == StyleKind::Font
+    }
+
+    pub fn kind(&self) -> StyleKind {
+        match self.look {
+            StyleLook::Font(_) => StyleKind::Font,
+            StyleLook::Paragraph(_) => StyleKind::Paragraph,
+            StyleLook::Cell(_) => StyleKind::Cell,
+        }
+    }
+
+    /// Whether two have the same name and are for the same.
+    pub fn has_name_of(&self, other: &Self) -> bool {
+        self.name == other.name && self.kind() == other.kind()
     }
 }
 
 impl fmt::Display for TextStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = if self.is_font() { "font" } else { "paragraph" };
+        let kind = match self.kind() {
+            StyleKind::Font => "font",
+            StyleKind::Paragraph => "paragraph",
+            StyleKind::Cell => "cell",
+        };
         write!(f, "{kind} {}: {}", self.name, self.look)
     }
 }
@@ -748,18 +788,27 @@ struct Group<'d> {
     count: usize,
 }
 
-/// Gives names to all fonts and paragraph styles. `fonts` are those of the pieces
-/// of the text with their number of characters, `paragraphs` the numbers of the
-/// styles of the lines. `stored` are the lines of the field with the names.
+/// The numbers of the font, the paragraph style and that of the cell of a piece of text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PieceStyles {
+    pub(crate) font: Option<usize>,
+    pub(crate) paragraph: Option<usize>,
+    pub(crate) cell: Option<usize>,
+}
+
+/// Gives names to all fonts, paragraph styles and looks of cells. `fonts` are those of
+/// the pieces of the text with their number of characters, `paragraphs` the numbers of
+/// the styles of the lines, and `cells` the looks for the marks of cells. `stored` are
+/// the lines of the field with the names.
 ///
-/// Returns the styles, and the number of the style for each font and line.
-#[allow(clippy::type_complexity)]
+/// Returns the styles, and those of each piece.
 pub(crate) fn name_styles(
     fonts: &[(Option<FontStyle>, usize)],
     paragraphs: &[Option<u16>],
+    cells: &[Option<CellStyle>],
     definitions: &Definitions<'_>,
     stored: &[String],
-) -> (Vec<TextStyle>, Vec<Option<usize>>, Vec<Option<usize>>) {
+) -> (Vec<TextStyle>, Vec<PieceStyles>) {
     let mut names = StoredNames::read(stored);
 
     let mut used: Vec<(&FontStyle, usize)> = Vec::new();
@@ -785,7 +834,8 @@ pub(crate) fn name_styles(
         .iter()
         .map(|u| StyleLook::Font((*u.0).clone()))
         .collect();
-    let mut styles = names.assign(looks.into_iter().map(|l| (l, Vec::new())), default, "f");
+    let looks = looks.into_iter().map(|l| (l, Vec::new()));
+    let mut styles = names.assign(looks, default, StyleKind::Font);
     let font_count = styles.len();
     let part_styles = fonts.iter().map(|(font, _)| {
         let font = font.as_ref()?;
@@ -793,7 +843,7 @@ pub(crate) fn name_styles(
             .iter()
             .position(|s| s.look == StyleLook::Font(font.clone()))
     });
-    let part_styles = part_styles.collect();
+    let part_styles: Vec<_> = part_styles.collect();
 
     // Those with the same look and formula are one.
     let mut groups: Vec<Group<'_>> = Vec::new();
@@ -822,29 +872,49 @@ pub(crate) fn name_styles(
     let default = most(&mut groups.iter().map(|g| g.count));
     let looks = groups.into_iter();
     let looks = looks.map(|g| (StyleLook::Paragraph(g.look), g.numbers));
-    styles.extend(names.assign(looks, default, "p"));
+    styles.extend(names.assign(looks, default, StyleKind::Paragraph));
     let line_styles = paragraphs.iter().map(|number| {
         let mut found = styles.iter().skip(font_count);
         Some(font_count + found.position(|s| number.is_some_and(|n| s.numbers.contains(&n)))?)
     });
-    let line_styles = line_styles.collect();
+    let line_styles: Vec<_> = line_styles.collect();
+
+    let mut counts: Vec<(&CellStyle, usize)> = Vec::new();
+    for cell in cells.iter().flatten() {
+        match counts.iter_mut().find(|c| c.0 == cell) {
+            Some(count) => count.1 += 1,
+            None => counts.push((cell, 1)),
+        }
+    }
+    let default = most(&mut counts.iter().map(|c| c.1));
+    let looks = counts.into_iter();
+    let looks = looks.map(|(look, _)| (StyleLook::Cell(look.clone()), Vec::new()));
+    styles.extend(names.assign(looks, default, StyleKind::Cell));
+    let cell_style = |cell: &Option<CellStyle>| {
+        let cell = cell.as_ref()?;
+        let is_same = |s: &TextStyle| matches!(&s.look, StyleLook::Cell(c) if c == cell);
+        styles.iter().position(is_same)
+    };
+    let cell_styles: Vec<_> = cells.iter().map(cell_style).collect();
     // The user has given them an order. New ones come last.
     let order = std::mem::take(&mut names.reserved);
     styles.extend(names.unused(&styles));
     let place = |s: &TextStyle| {
         let mut known = order.iter();
-        let place = known.position(|(name, is_font)| *name == s.name && *is_font == s.is_font());
+        let place = known.position(|(name, kind)| *name == s.name && *kind == s.kind());
         place.unwrap_or(order.len())
     };
     let mut sorted: Vec<usize> = (0..styles.len()).collect();
     sorted.sort_by_key(|i| place(&styles[*i]));
-    let moved = |all: Vec<Option<usize>>| -> Vec<Option<usize>> {
-        let new = |old: usize| sorted.iter().position(|i| *i == old);
-        all.into_iter().map(|old| new(old?)).collect()
-    };
-    let (part_styles, line_styles) = (moved(part_styles), moved(line_styles));
+    let moved = |old: Option<usize>| sorted.iter().position(|i| Some(*i) == old);
+    let pieces = part_styles.into_iter().zip(line_styles).zip(cell_styles);
+    let pieces = pieces.map(|((font, paragraph), cell)| PieceStyles {
+        font: moved(font),
+        paragraph: moved(paragraph),
+        cell: moved(cell),
+    });
     let styles = sorted.iter().map(|i| styles[*i].clone()).collect();
-    (styles, part_styles, line_styles)
+    (styles, pieces.collect())
 }
 
 /// In the numbers of a font: the titles of columns are behind their values, and the
@@ -971,8 +1041,8 @@ pub fn stored_column_styles(
 /// The names that a user has given.
 struct StoredNames {
     styles: Vec<TextStyle>,
-    /// All of them, also those that are taken, and whether they are fonts.
-    reserved: Vec<(String, bool)>,
+    /// All of them, also those that are taken.
+    reserved: Vec<(String, StyleKind)>,
 }
 
 impl StoredNames {
@@ -986,10 +1056,7 @@ impl StoredNames {
         });
         let styles: Vec<TextStyle> = styles.collect();
         Self {
-            reserved: styles
-                .iter()
-                .map(|s| (s.name.clone(), s.is_font()))
-                .collect(),
+            reserved: styles.iter().map(|s| (s.name.clone(), s.kind())).collect(),
             styles,
         }
     }
@@ -1015,12 +1082,13 @@ impl StoredNames {
         &mut self,
         looks: impl Iterator<Item = (StyleLook, Vec<u16>)>,
         default: usize,
-        letter: &str,
+        kind: StyleKind,
     ) -> Vec<TextStyle> {
+        let letter = kind.letter();
         let looks: Vec<_> = looks.collect();
         let stored: Vec<_> = looks.iter().map(|(l, n)| self.take(l, n)).collect();
         // Also if no text has it now.
-        let is_default = |s: &TextStyle| s.name == DEFAULT_STYLE && s.is_font() == (letter == "f");
+        let is_default = |s: &TextStyle| s.name == DEFAULT_STYLE && s.kind() == kind;
         let has_default = stored.iter().flatten().any(|n| n == DEFAULT_STYLE)
             || self.styles.iter().any(is_default);
         let mut last = 0;
@@ -1062,8 +1130,8 @@ impl StoredNames {
     fn unused(self, others: &[TextStyle]) -> Vec<TextStyle> {
         let is_free = |s: &TextStyle| {
             let same = |o: &TextStyle| {
-                o.name == s.name && (s.name != DEFAULT_STYLE || o.is_font() == s.is_font())
-                    || s.is_font() && o.look == s.look
+                o.name == s.name && (s.name != DEFAULT_STYLE || o.kind() == s.kind())
+                    || s.kind() != StyleKind::Paragraph && o.look == s.look
             };
             !others.iter().any(same)
         };
@@ -1074,7 +1142,7 @@ impl StoredNames {
                 ..s
             })
             .collect();
-        out.dedup_by(|a, b| a.name == b.name && a.is_font() == b.is_font());
+        out.dedup_by(|a, b| a.has_name_of(b));
         out
     }
 }
@@ -1099,11 +1167,15 @@ impl DesignSource {
         let mut parts = self.parts.iter().peekable();
         let mut out = String::new();
         for (number, line) in self.text.split('\n').enumerate() {
+            let is_other = |p: &&&TextPart| p.line == number && p.kind == TextPartKind::Other;
+            let bars = parts.peek().filter(is_other);
+            let bars = bars.and_then(|p| cell_mark(line.get(p.start..)?).filter(|_| p.start == 0));
             let mut marks: Vec<(usize, &str)> = Vec::new();
             let mut font = DEFAULT_STYLE;
-            let mut paragraph = None;
+            let (mut paragraph, mut cell) = (None, None);
             while let Some(part) = parts.next_if(|p| p.line <= number) {
                 paragraph = paragraph.or(name(part.paragraph));
+                cell = cell.or(name(part.cell));
                 if let Some(new) = name(part.font).filter(|new| *new != font) {
                     marks.push((part.start, new));
                     font = new;
@@ -1116,10 +1188,22 @@ impl DesignSource {
                 out += line;
                 continue;
             }
-            if let Some(name) = paragraph.filter(|name| *name != DEFAULT_STYLE) {
-                out += &format!("{{{name}}}");
-            }
+            let mark = |name: Option<&str>| match name.filter(|name| *name != DEFAULT_STYLE) {
+                Some(name) => format!("{{{name}}}"),
+                None => String::new(),
+            };
             let mut at = 0;
+            if let Some(bars) = bars {
+                // The style of a cell comes directly behind its mark.
+                out += &line[..bars];
+                out += &mark(cell);
+                if line[bars..].trim().is_empty() {
+                    continue;
+                }
+                at = bars + usize::from(line[bars..].starts_with(' '));
+                out += &line[bars..at];
+            }
+            out += &mark(paragraph);
             for (start, name) in marks {
                 push_literal(&mut out, &line[at..start], true);
                 out += &format!("{{{name}}}");
@@ -1129,6 +1213,17 @@ impl DesignSource {
         }
         out
     }
+}
+
+/// How long the mark of a cell is that a line of a form begins with: two bars for the
+/// first one of a row, and what tells that a merged cell goes on at the right or below.
+pub fn cell_mark(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix('|')?;
+    let rest = rest.strip_prefix('|').unwrap_or(rest);
+    let after = |rest: &str| rest.is_empty() || rest.starts_with([' ', '{']);
+    let merged = rest.strip_prefix(['>', 'v']).filter(|r| after(r));
+    let rest = merged.or(Some(rest).filter(|r| after(r)))?;
+    Some(line.len() - rest.len())
 }
 
 /// The length of the name of a style with the brace behind it.

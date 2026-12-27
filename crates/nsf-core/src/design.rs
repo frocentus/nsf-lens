@@ -14,7 +14,11 @@ use crate::item::{FieldKind, NoteItem};
 use crate::lmbcs::decode_lmbcs;
 use crate::outline::{read_outline, OutlineEntry};
 use crate::reader::{u16_at, u32_at};
-use crate::text_styles::{font_faces, name_styles, Definitions, FontStyle, TextStyle, STYLE_NAMES};
+use crate::table_looks::{self, html_lines, CellParts, DesignTable, RowText, TableLook};
+use crate::text_styles::{
+    font_faces, is_style_name, name_styles, Definitions, FontStyle, PieceStyles, TextStyle,
+    STYLE_NAMES,
+};
 use crate::{Locale, NoteClass};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -22,6 +26,9 @@ use std::ops::Range;
 // Records in the contents of forms, actions and agents.
 const TEXT: u16 = 0xFF85;
 const PARAGRAPH: u16 = 0x81;
+/// The line of a form behind the last cell of a table.
+pub const TABLE_END: &str = "[end of table]";
+const TABLES: [u16; 2] = [0xA3, 0xCF];
 const CELLS: [u16; 2] = [0xA4, 0xD0];
 const TABLE_ENDS: [u16; 2] = [0xA5, 0xD1];
 const FIELD: u16 = 0xFF8A;
@@ -200,6 +207,8 @@ pub struct TextPart {
     /// The numbers of its font and its paragraph style in [`DesignSource::styles`].
     pub font: Option<usize>,
     pub paragraph: Option<usize>,
+    /// The number of the look of the cell whose mark this is.
+    pub cell: Option<usize>,
 }
 
 /// A field of a form.
@@ -243,7 +252,10 @@ pub struct DesignSource {
     pub fields: Vec<DesignField>,
     /// Those in the text, in this order.
     pub buttons: Vec<DesignButton>,
-    /// The text of a form or page, with fields and buttons as `[name]`.
+    pub tables: Vec<DesignTable>,
+    /// The text of a form or page, with fields and buttons as `[name]`. A line with
+    /// `[table name]` begins a table, and [`TABLE_END`] ends it. In it, `||` begins the
+    /// first cell of a row and `|` the others.
     pub text: String,
     /// Where paragraphs can be added to it.
     pub places: Vec<TextPlace>,
@@ -304,6 +316,7 @@ impl Database {
             codes: Vec::new(),
             fields: Vec::new(),
             buttons: Vec::new(),
+            tables: Vec::new(),
             text: String::new(),
             places: Vec::new(),
             parts: Vec::new(),
@@ -377,7 +390,7 @@ impl Database {
                 reader.out.styles = looks.0;
                 looks.1
             }
-            _ => vec![(None, None); pieces.len()],
+            _ => vec![PieceStyles::default(); pieces.len()],
         };
         reader.out.parts = text_parts(&text, pieces, &looks, find);
         for (len, record, is_after) in std::mem::take(&mut reader.places) {
@@ -416,7 +429,7 @@ impl Database {
 fn text_parts(
     text: &str,
     parts: Vec<Piece>,
-    looks: &[(Option<usize>, Option<usize>)],
+    looks: &[PieceStyles],
     find: impl Fn(usize) -> Option<(usize, usize)>,
 ) -> Vec<TextPart> {
     let first = text.len() - text.trim_start().len();
@@ -424,7 +437,7 @@ fn text_parts(
     let mut out = Vec::new();
     // The number and start of the line, which only go on.
     let (mut line, mut line_start) = (0, first);
-    for (piece, (font, paragraph)) in parts.into_iter().zip(looks) {
+    for (piece, look) in parts.into_iter().zip(looks) {
         let (kind, range) = (piece.kind, piece.range);
         let Some((item, record)) = find(piece.record) else {
             continue;
@@ -446,8 +459,9 @@ fn text_parts(
                     offset: at - range.start,
                     item,
                     record,
-                    font: *font,
-                    paragraph: *paragraph,
+                    font: look.font,
+                    paragraph: look.paragraph,
+                    cell: look.cell,
                 });
             }
             at += len + 1;
@@ -983,6 +997,11 @@ struct Hotspot {
     label: Option<String>,
 }
 
+/// Whether a line of a form begins or ends a table.
+pub fn is_table_line(line: &str) -> bool {
+    line == TABLE_END || line.starts_with("[table ") && line.ends_with(']')
+}
+
 /// Reads the records of a form, page or bar of actions.
 struct Contents<'a, 'd> {
     out: &'a mut DesignSource,
@@ -1015,6 +1034,22 @@ struct Contents<'a, 'd> {
     field_names: Vec<String>,
     /// Whether the records belong to a button.
     has_button: bool,
+    /// What comes in front of a table.
+    table_look: TableLook,
+    open_tables: Vec<OpenTable>,
+    /// The cells with the number of the piece that begins them.
+    cells: Vec<(usize, CellParts)>,
+    /// Where the text of a cell begins that is empty until now.
+    cell_start: Option<usize>,
+}
+
+/// A table that has not ended.
+struct OpenTable {
+    /// Its number, and that of the present cell.
+    table: usize,
+    cell: Option<usize>,
+    /// The records of the cells in the first row.
+    first: Vec<Vec<u8>>,
 }
 
 /// A piece of the text.
@@ -1056,6 +1091,10 @@ impl<'a, 'd> Contents<'a, 'd> {
             has_color: false,
             field_names: Vec::new(),
             has_button: false,
+            table_look: TableLook::default(),
+            open_tables: Vec::new(),
+            cells: Vec::new(),
+            cell_start: None,
         }
     }
 
@@ -1121,12 +1160,14 @@ impl<'a, 'd> Contents<'a, 'd> {
                 TextPartKind::Button | TextPartKind::Other => None,
             };
             let font: Option<[u8; 4]> = font.and_then(|f| f.try_into().ok());
+            // The paragraph in front of these is not theirs.
+            let marks = [CELLS, TABLE_ENDS].concat();
             self.parts.push(Piece {
                 kind,
                 range: start..self.text.len(),
                 record: place,
                 font: font.map(|f| FontStyle::read(f, &self.faces)),
-                style: (!CELLS.contains(&record.signature)).then_some(self.style),
+                style: (!marks.contains(&record.signature)).then_some(self.style),
             });
         }
     }
@@ -1165,13 +1206,12 @@ impl<'a, 'd> Contents<'a, 'd> {
     }
 
     /// The styles, and the numbers of the font and paragraph style of each piece.
-    #[allow(clippy::type_complexity)]
     fn name_styles(
         &self,
         pieces: &[Piece],
         text: &str,
         stored: &[String],
-    ) -> (Vec<TextStyle>, Vec<(Option<usize>, Option<usize>)>) {
+    ) -> (Vec<TextStyle>, Vec<PieceStyles>) {
         let fonts = pieces.iter().map(|p| {
             // White space looks the same in many fonts.
             let count = text[p.range.clone()].chars();
@@ -1180,9 +1220,127 @@ impl<'a, 'd> Contents<'a, 'd> {
         });
         let fonts: Vec<_> = fonts.collect();
         let paragraphs: Vec<Option<u16>> = pieces.iter().map(|p| p.style).collect();
-        let (styles, fonts, paragraphs) =
-            name_styles(&fonts, &paragraphs, &self.definitions, stored);
-        (styles, fonts.into_iter().zip(paragraphs).collect())
+        let mut cells = vec![None; pieces.len()];
+        for (piece, parts) in &self.cells {
+            // Those that belong to another one do not show their own look.
+            if let Some(cell) = cells.get_mut(*piece).filter(|_| !parts.is_covered()) {
+                *cell = Some(parts.style());
+            }
+        }
+        name_styles(&fonts, &paragraphs, &cells, &self.definitions, stored)
+    }
+
+    /// Reads what belongs to a table or to one of its cells.
+    fn table_part(&mut self, record: &CdRecord<'d>) {
+        let (signature, body) = (record.signature, record.body);
+        let look = &mut self.table_look;
+        let is_new = !look.prefix.is_empty();
+        match signature {
+            table_looks::PREFIX => {
+                *look = TableLook {
+                    prefix: body.to_vec(),
+                    ..TableLook::default()
+                };
+            }
+            table_looks::MORE if is_new => look.more = body.to_vec(),
+            table_looks::FRAME if is_new => look.frame = body.to_vec(),
+            table_looks::FRAME_IMAGE if is_new => look.has_frame_image = true,
+            table_looks::TABLE_HTML if is_new => look.html = body.to_vec(),
+            PARAGRAPH => *look = TableLook::default(),
+            s if TABLES.contains(&s) => {
+                let mut look = std::mem::take(look);
+                look.begin = body.to_vec();
+                self.begin_table(look);
+            }
+            s if TABLE_ENDS.contains(&s) => self.end_table(),
+            s if CELLS.contains(&s) && body.len() >= 2 => self.begin_cell(body),
+            _ => {}
+        }
+        let Some(open) = self.open_tables.last() else {
+            return;
+        };
+        let table = &mut self.out.tables[open.table];
+        match (signature, open.cell) {
+            (table_looks::TIMER, None) => table.look.timer = body.to_vec(),
+            (table_looks::ROW_TEXTS, Some(cell)) => {
+                let row = self.cells[cell].1.cell[0];
+                let text = RowText::read(body).filter(|t| !t.1.is_empty());
+                table
+                    .rows
+                    .extend(text.map(|(kind, text)| (row, kind, text)));
+            }
+            (table_looks::CELL_HTML, Some(cell)) => {
+                let cell = &self.cells[cell].1.cell;
+                let lines = html_lines(body).into_iter();
+                let place = [cell[0], cell[1]];
+                (table.cells).extend(lines.map(|(key, text)| (place, key, text)));
+            }
+            (_, Some(cell)) => {
+                if let Some(part) = self.cells[cell].1.part(signature) {
+                    *part = body.to_vec();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn begin_table(&mut self, look: TableLook) {
+        let tables = &mut self.out.tables;
+        let id = look.id();
+        let has_name = is_style_name(&id)
+            && !(id.starts_with('t') && id[1..].bytes().all(|b| b.is_ascii_digit()))
+            && !tables.iter().any(|t| t.name == id);
+        let name = match has_name {
+            true => id,
+            false => format!("t{}", tables.len() + 1),
+        };
+        self.open_tables.push(OpenTable {
+            table: tables.len(),
+            cell: None,
+            first: Vec::new(),
+        });
+        tables.push(DesignTable {
+            tab_font: look.tab_font(&self.faces),
+            name: name.clone(),
+            look,
+            columns: Vec::new(),
+            rows: Vec::new(),
+            cells: Vec::new(),
+        });
+        self.cell_start = None;
+        self.new_line();
+        self.text += &format!("[table {name}]");
+        self.new_line();
+    }
+
+    fn end_table(&mut self) {
+        self.cell_start = None;
+        self.new_line();
+        if let Some(open) = self.open_tables.pop() {
+            let table = &mut self.out.tables[open.table];
+            table.columns = table.look.columns(&open.first);
+            table.rows.sort_by_key(|r| (r.0, r.1));
+            self.text += TABLE_END;
+        }
+    }
+
+    fn begin_cell(&mut self, body: &[u8]) {
+        self.cell_start = None;
+        self.new_line();
+        let first = if body[1] == 0 { "||" } else { "|" };
+        let parts = CellParts {
+            cell: body.to_vec(),
+            ..CellParts::default()
+        };
+        self.text += &format!("{first}{} ", parts.merged());
+        self.cell_start = Some(self.text.len());
+        if let Some(open) = self.open_tables.last_mut() {
+            open.cell = Some(self.cells.len());
+            if body[0] == 0 {
+                open.first.push(body.to_vec());
+            }
+        }
+        self.cells.push((self.parts.len(), parts));
     }
 
     fn formula(&mut self, event: &str, data: &[u8]) {
@@ -1196,6 +1354,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.end_event();
         }
         self.field_part(record);
+        self.table_part(record);
         if [BEGIN, END, PARAGRAPH].contains(&record.signature) {
             self.has_button = false;
         }
@@ -1204,12 +1363,8 @@ impl<'a, 'd> Contents<'a, 'd> {
                 let text = decode_lmbcs(&body[4..]);
                 self.text += &text.replace(['\0', '\r'], "\n");
             }
-            PARAGRAPH => self.new_line(),
-            s if CELLS.contains(&s) && body.len() >= 2 => {
-                self.new_line();
-                self.text += if body[1] == 0 { "" } else { "| " };
-            }
-            s if TABLE_ENDS.contains(&s) => self.new_line(),
+            // The first text of a cell is in the line with its mark.
+            PARAGRAPH if self.cell_start != Some(self.text.len()) => self.new_line(),
             // What follows does not belong to the field.
             END if [FIELD, FIELD_ID]
                 .iter()
@@ -1319,7 +1474,9 @@ impl<'a, 'd> Contents<'a, 'd> {
         };
         let (fields, buttons) = (&self.field_names, &self.out.buttons);
         let name = button_name(&look.label(), |name| {
-            fields.iter().any(|f| f == name) || buttons.iter().any(|b| b.name == name)
+            fields.iter().any(|f| f == name)
+                || buttons.iter().any(|b| b.name == name)
+                || is_table_line(&format!("[{name}]"))
         });
         self.text += &format!("[{name}]");
         hotspot.label = Some(name.clone());
@@ -1726,6 +1883,7 @@ mod tests {
             codes: Vec::new(),
             fields: Vec::new(),
             buttons: Vec::new(),
+            tables: Vec::new(),
             text: String::new(),
             places: Vec::new(),
             parts: Vec::new(),

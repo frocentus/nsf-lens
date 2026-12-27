@@ -553,6 +553,26 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
             return Some(line);
         }
     }
+    if let Some((name, rest)) = table_in(detail) {
+        let first = section("tables").unwrap_or(lines.len());
+        let is_table = |l: &str| l.split_once(':').is_some_and(|l| l.0 == name);
+        let mut list = lines.iter().enumerate().skip(first + 1);
+        let table = match is_twice {
+            true => list.rfind(|l| is_table(l.1)),
+            false => list.find(|l| is_table(l.1)),
+        };
+        let table = table
+            .map(|l| l.0)
+            .or_else(|| bracket(&format!("table {name}")))?;
+        let below = lines.iter().enumerate().skip(table + 1);
+        let mut below = below.take_while(|(_, l)| l.starts_with([' ', '\t']));
+        let is_key = |key: &str| {
+            rest.strip_prefix(key).is_some_and(|r| r.starts_with(':'))
+                || rest.contains(&format!("'{key}'"))
+        };
+        let line = below.find(|(_, l)| l.split_once(':').is_some_and(|l| is_key(l.0.trim())));
+        return Some(line.map_or(table, |l| l.0));
+    }
     let name = field_in(detail)?;
     let first = section("fields").unwrap_or(lines.len());
     let list = lines.iter().enumerate().skip(first + 1);
@@ -563,6 +583,13 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
         false => list.find(|(_, l)| l.starts_with(&start)),
     };
     line.map(|l| l.0).or_else(|| bracket(name))
+}
+
+/// The name in messages such as `table t1: …` and `the table t1 has …`, and what follows.
+fn table_in(detail: &str) -> Option<(&str, &str)> {
+    let direct = detail.strip_prefix("table ").map(|d| d.split_once(": "));
+    let found = direct.unwrap_or_else(|| detail.split_once("the table ")?.1.split_once([' ', ':']));
+    found.filter(|f| !f.0.is_empty())
 }
 
 /// The name in messages such as `the field A has …` and `A is a shared field`.
@@ -672,7 +699,7 @@ mod tests {
             ("Title\n", "Title\n[X]\n", "<[X]>"),
             ("Title\n", "Title\n[B]\n", "B: <[B]> [C]"),
             ("Title\n", "Title\n| x\n", "<| x>"),
-            ("[subform: S]\n", "", "<Cell [A]>"),
+            ("[subform: S]\n", "", "<|| Cell [A]>"),
             ("[subform: S]", "[subform: T]", "<[subform: T]>"),
             ("Cell [A]", "Cell", "<A: text, editable>"),
             ("B: text, editable\n", "", "B: <[B]> [C]"),
@@ -694,8 +721,14 @@ mod tests {
                 "<A: choices, editable>",
             ),
             ("\nB: text", "\n    x: y\nB: text", "    <x: y>"),
+            ("t1: fixed", "t1: narrow", "<t1: narrow width>"),
+            ("columns: 0cm", "colums: 0cm", "    <colums: 0cm>"),
+            ("    columns: 0cm\n", "", "<t1: fixed width>"),
+            ("t1: fixed", "t2: fixed", "<t2: fixed width>"),
+            ("[table t1]", "[table t2]", "<[table t2]>"),
         ] {
-            assert_eq!(one(&[(from, to)]).0, place, "{to}");
+            let (found, message) = one(&[(from, to)]);
+            assert_eq!(found, place, "{to}: {message}");
         }
         let option = |line: &str| {
             let section = format!("\n\n---- form ----\ntype: document\n{line}\n\n---- text");
@@ -711,6 +744,22 @@ mod tests {
             message.starts_with("[X]: brackets are for fields"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn messages_about_tables_have_a_line() {
+        let text = "---- tables ----\nt1: tabs\n    columns: 1cm\nt2: tabs\n    frame: thick\n\
+                    \x20   columns: 2cm\nt2: tabs";
+        let lines: Vec<&str> = text.lines().collect();
+        for (detail, line) in [
+            ("table t1: 'x' is not known", 1),
+            ("table t2: columns: 'x' is no width", 5),
+            ("the table t2 needs a line with 'columns'", 5),
+            ("table t2: frame: 'thick' is not possible", 4),
+            ("the table t2 is there twice", 6),
+        ] {
+            assert_eq!(named(&lines, detail), Some(line), "{detail}");
+        }
     }
 
     #[test]

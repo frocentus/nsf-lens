@@ -116,7 +116,7 @@ const tests = {
     assert.ok(paragraph.includes('centered') && paragraph.includes('first line'));
     assert.ok(!paragraph.includes('left'));
     const added = items(font('▮'), 'forms', { invoked: true });
-    assert.deepStrictEqual(added.map((i) => i.label), ['font', 'paragraph']);
+    assert.deepStrictEqual(added.map((i) => i.label), ['font', 'paragraph', 'cell']);
     assert.strictEqual(added[0].snippet, 'font ${1:name}: ${2:Arial} ${3:10}');
     assert.strictEqual(added[1].snippet, 'paragraph ${1:default}: $0');
   },
@@ -405,6 +405,28 @@ const tests = {
       assert.ok(words.includes(word), word);
     }
     assert.ok(!labels('@If(S▮', 'formula').includes('SELECT'));
+  },
+  tables() {
+    const styles = 'font big: Arial 16\nparagraph middle: centered\ncell default: plain\ncell red: background red';
+    const form = (line, tables = 't1: fixed width\n    columns: 1cm') =>
+      `title: F\n\n---- styles ----\n${styles}\n\n---- text ----\n[table t1]\n${line}\n[end of table]\n\n---- tables ----\n${tables}\n`;
+    assert.deepStrictEqual(labels(form('||{▮')), ['red']);
+    assert.deepStrictEqual(labels(form('|| {▮')), ['big', 'middle']);
+    assert.deepStrictEqual(labels(form('||{red} {▮')), ['big', 'middle']);
+    assert.deepStrictEqual(labels(form('|| A {▮')), ['big']);
+    assert.ok(choose('red', form('|{▮')).includes('\n|{red}\n'));
+    const cell = (look) => labels(`---- styles ----\ncell a: ${look}`);
+    assert.ok(cell('▮').includes('background light gray') && cell('▮').includes('no lines'));
+    const more = cell('background red, ▮');
+    assert.ok(!more.some((l) => l.startsWith('background')) && more.includes('centered vertically'));
+    const table = (tables) => labels(form('|| A', tables), 'pages');
+    assert.ok(table('t1: ▮').includes('fixed width') && table('t1: ▮').includes('tabs'));
+    assert.ok(!table('t1: fixed width, ▮').includes('between the margins'));
+    const below = table('t1: tabs\n    columns: 1cm\n    ▮');
+    assert.ok(below.includes('frame') && !below.includes('columns'));
+    assert.ok(table('t1: tabs\n    frame: ▮').includes('dashed 1px'));
+    assert.ok(table('t1: tabs\n    tab font: Arial 9, ▮').includes('bold'));
+    assert.deepStrictEqual(table('t1: tabs\n    row 1 label: ▮'), []);
   },
   'arguments of a function'() {
     const help = (text) => signature(at(text, 'formula')) || {};

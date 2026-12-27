@@ -7,7 +7,7 @@ use crate::action_lines::change_actions;
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
-use crate::form_lines::{change_forms, change_styles};
+use crate::form_lines::{change_forms, change_styles, change_tables};
 use crate::form_options::change_form_options;
 use crate::new_design::NewKind;
 use crate::scripts::replace_code;
@@ -186,6 +186,14 @@ fn replace_text(
         let new = match &bytes {
             Some(bytes) => change_styles(&Database::open(bytes)?, &form, changed)?,
             None => change_styles(db, &form, changed)?,
+        };
+        bytes = new.or(bytes);
+    }
+    if !changes.tables.is_empty() {
+        let form = [(note_id, changes.tables)];
+        let new = match &bytes {
+            Some(bytes) => change_tables(&Database::open(bytes)?, &form, changed)?,
+            None => change_tables(db, &form, changed)?,
         };
         bytes = new.or(bytes);
     }

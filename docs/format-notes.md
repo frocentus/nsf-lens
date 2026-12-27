@@ -1392,7 +1392,7 @@ paragraph follows.
   10, 0 for no line; the 2 bits have at most 2. Of the lines between two cells, 99% have the same width in both cells in the
   local databases. The client does not show a line that only the left or the upper cell has.
 - The contents of merged cells are in the last one, at the bottom right. It also has the number of rows and columns, and
-  its left edge is the one of the first column that it covers. The covered cells stay in the table with an empty text: those
+  its left edge is the one of the first column that it covers, or of the last one if the table has a fixed width. The covered cells stay in the table with an empty text: those
   in the last row have the flag 4, those above it the flag 8. The client only shows them as one cell if the space between
   cells in `A3 0E` is large enough: 40 and 60 twips work, as in the tables of Notes; with 20 and 20 all cells of the grid
   appear, with the contents in the last one.
@@ -1410,7 +1410,20 @@ paragraph follows.
   `u16` outer distance for each side, color (`01 00`, red, green, blue, 0; all zeros for the default), 10 zeros. All
   sizes are in pixels. The order of the sides is top, left, bottom, right. A shadow without a frame has the style 0 and
   the width 0.
-- Label of a row, or of a tab: `E3 FF`, 128 bytes with the text.
+- Records in front of a table that needs more than `FB FF`, all between `DD 06` and `DE 06`: `FB FF`, `5C FF`, `FC FF`, `5B FF` (an image as the
+  frame), `7A FF` (attributes for HTML).
+- More in `FB FF`: flags 2 = text around it, 8 = a field selects the row, `0x10` = spacing of version 4, `0x80` = with tabs, `0x100`, `0x200`, `0x400` =
+  tabs at the left, bottom, right. +6: a bit for each column with a fixed width; +14: `u16` how rows are shown (1 next row by a click, 2 by time,
+  3 by time once, 4 tabs, 5 by a field, 6 by a click with a transition, 8 captions); +16: least height in twips; +34: length of the HTML ID, which
+  follows at +40.
+- More flags of `A3 0E`: `0x40` one row at a time, `0x1000` centered, `0x20` at the right, `0x8000` text goes on in the next cell, 8 and 4
+  lines as a ridge and a groove. +6 and +8: the space between columns and rows, if it is not 40 and 60 twips.
+- `5C FF`, 44, 52 or 58 bytes: +0 a bit for each column that is as wide as its contents, +8 tabs of equal width, +10 first tab in pixels,
+  +36 size of the part with the font, +44 font of the tabs, +48 its RGB value, +52 its color in 6 bytes.
+- Behind `A3 0E`: `E2`, the least height, then `E1 0C`, the time until the next row in milliseconds.
+- Behind the contents of a cell, in this order: `E3 FF` name of the row, `E3 FF` label of the row or tab, `E8 FF` transition, `D3 08` color,
+  `78 FF` image, `EE FF` how it is repeated, `57` header of a column (1) or row (2), `7B FF` attributes for HTML. `E3 FF` has 128 bytes with the
+  text, and at +134 `u16` 1 for the name and 2 for the label. The names and labels are in the first cell of the row.
 - A table inside of a table has the records `CF`, `D0` and `D1` instead of `A3`, `A4` and `A5`. Its left margin and the edges
   of its cells count from the edge of the window, as in the outer table. A text, if only an empty one, comes before it in
   the cell. The paragraph style in front of it has the edges of the table as its margins and the flags `86 01`, then 4
