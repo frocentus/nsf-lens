@@ -4,7 +4,7 @@ This tutorial changes a small Notes database without Designer: first by hand in 
 program. After each round, the result is opened in Notes. It takes about half an hour.
 
 ```mermaid
-flowchart LR
+flowchart TB
     A[orders.nsf] -->|Create Working Copy| B[orders.work.nsf]
     B -->|open as folder| C[forms, views, agents<br>as text files]
     C -->|edit and save| B
@@ -13,15 +13,15 @@ flowchart LR
     D -->|yes| E[take the changes over]
 ```
 
-1. [Before you start](#before-you-start)
-2. [Look at the design](#1-look-at-the-design)
-3. [Create a working copy](#2-create-a-working-copy)
-4. [Change the form](#3-change-the-form)
-5. [Change the view](#4-change-the-view)
-6. [Check the result in Notes and Designer](#5-check-the-result-in-notes-and-designer)
-7. [Take the changes over](#6-take-the-changes-over)
-8. [The same with files and Git](#the-same-with-files-and-git)
-9. [Let an AI program do it: the MCP server](#let-an-ai-program-do-it-the-mcp-server)
+- [Before you start](#before-you-start)
+- [1. Look at the design](#1-look-at-the-design)
+- [2. Create a working copy](#2-create-a-working-copy)
+- [3. Change the form](#3-change-the-form)
+- [4. Change the view](#4-change-the-view)
+- [5. Check the result in Notes and Designer](#5-check-the-result-in-notes-and-designer)
+- [6. Take the changes over](#6-take-the-changes-over)
+- [The same with files and Git](#the-same-with-files-and-git)
+- [Let an AI program do it: the MCP server](#let-an-ai-program-do-it-the-mcp-server)
 
 > **NSF-Lens is a prototype, and writing is experimental.** Only change copies of databases, and check the result in Notes.
 
