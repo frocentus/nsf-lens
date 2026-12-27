@@ -10,7 +10,9 @@ use crate::item::{FieldKind, NoteItem};
 use crate::lmbcs::decode_lmbcs;
 use crate::outline::{read_outline, OutlineEntry};
 use crate::reader::{u16_at, u32_at};
+use crate::text_styles::{font_faces, name_styles, Definitions, FontStyle, TextStyle, STYLE_NAMES};
 use crate::{Locale, NoteClass};
+use std::collections::HashMap;
 
 // Records in the contents of forms, actions and agents.
 const TEXT: u16 = 0xFF85;
@@ -20,6 +22,10 @@ const TABLE_ENDS: [u16; 2] = [0xA5, 0xD1];
 const FIELD: u16 = 0xFF8A;
 /// The end of the records of a field, text and so on.
 const END: u16 = 0xDE;
+const BEGIN: u16 = 0xDD;
+const COLOR: u16 = 0xD2;
+const STYLE: u16 = 0x83;
+const STYLE_DEFINITION: u16 = 0xFF82;
 /// The ID of a field for HTML, in front of the field.
 const FIELD_ID: u16 = 0xFFF7;
 /// More about the field in the next record of the kind above.
@@ -184,6 +190,9 @@ pub struct TextPart {
     pub item: usize,
     /// Where its record begins in the item.
     pub record: usize,
+    /// The numbers of its font and its paragraph style in [`DesignSource::styles`].
+    pub font: Option<usize>,
+    pub paragraph: Option<usize>,
 }
 
 /// A field of a form.
@@ -229,6 +238,8 @@ pub struct DesignSource {
     pub places: Vec<TextPlace>,
     /// Where the pieces of its lines come from.
     pub parts: Vec<TextPart>,
+    /// The fonts and paragraph styles of the text of a form or page.
+    pub styles: Vec<TextStyle>,
     pub agent: Option<AgentSettings>,
     /// The arrangement of a frameset.
     pub frames: Option<FrameSet>,
@@ -284,6 +295,7 @@ impl Database {
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),
+            styles: Vec::new(),
         };
         out.read_items(&items);
         let selection = items.named("$Formula").next();
@@ -304,6 +316,7 @@ impl Database {
             _ => out.read_file(&items),
         }
         let mut reader = Contents::new(&mut out);
+        reader.faces = items.fonts();
         reader.read(&items, "$ServerJavaScriptLibrary");
         for code in &mut reader.out.codes {
             if code.language == CodeLanguage::JavaScript {
@@ -335,7 +348,17 @@ impl Database {
             });
             found.next()
         };
-        reader.out.parts = text_parts(&text, std::mem::take(&mut reader.parts), find);
+        let pieces = std::mem::take(&mut reader.parts);
+        let has_styles = [DesignKind::Form, DesignKind::Subform, DesignKind::Page].contains(&kind);
+        let looks = match has_styles {
+            true if !text.trim().is_empty() => {
+                let looks = reader.name_styles(&pieces, &text, &items.texts(STYLE_NAMES));
+                reader.out.styles = looks.0;
+                looks.1
+            }
+            _ => vec![(None, None); pieces.len()],
+        };
+        reader.out.parts = text_parts(&text, pieces, &looks, find);
         for (len, record, is_after) in std::mem::take(&mut reader.places) {
             let place = find(record.start).map(|(item, start)| TextPlace {
                 lines: text.get(leading..len).unwrap_or_default().lines().count(),
@@ -360,7 +383,8 @@ impl Database {
 /// The pieces of the text without the white space around it, for each line.
 fn text_parts(
     text: &str,
-    parts: Vec<(TextPartKind, std::ops::Range<usize>, usize)>,
+    parts: Vec<Piece>,
+    looks: &[(Option<usize>, Option<usize>)],
     find: impl Fn(usize) -> Option<(usize, usize)>,
 ) -> Vec<TextPart> {
     let first = text.len() - text.trim_start().len();
@@ -368,8 +392,9 @@ fn text_parts(
     let mut out = Vec::new();
     // The number and start of the line, which only go on.
     let (mut line, mut line_start) = (0, first);
-    for (kind, range, record) in parts {
-        let Some((item, record)) = find(record) else {
+    for (piece, (font, paragraph)) in parts.into_iter().zip(looks) {
+        let (kind, range) = (piece.kind, piece.range);
+        let Some((item, record)) = find(piece.record) else {
             continue;
         };
         let mut at = range.start.max(first);
@@ -389,6 +414,8 @@ fn text_parts(
                     offset: at - range.start,
                     item,
                     record,
+                    font: *font,
+                    paragraph: *paragraph,
                 });
             }
             at += len + 1;
@@ -477,6 +504,12 @@ impl<'a> Items<'a> {
 
     fn text(&self, name: &str) -> String {
         self.texts(name).join("|")
+    }
+
+    /// The typefaces that the element lists.
+    fn fonts(&self) -> HashMap<u8, String> {
+        let fonts = self.named("$Fonts").next();
+        fonts.map_or_else(HashMap::new, |i| font_faces(i.2.data()))
     }
 
     /// A long text can be in several items.
@@ -903,9 +936,24 @@ struct Contents<'a, 'd> {
     /// Places for new paragraphs: the length of the text before them, a record,
     /// and whether they are after it.
     places: Vec<(usize, CodeLocation, bool)>,
-    /// Pieces of the text: what they are, where they are in it, and the place of
-    /// their record in memory.
-    parts: Vec<(TextPartKind, std::ops::Range<usize>, usize)>,
+    parts: Vec<Piece>,
+    /// The number of the present paragraph style.
+    style: u16,
+    definitions: Definitions<'d>,
+    faces: HashMap<u8, String>,
+    /// How many pieces there were when the present enclosure began.
+    enclosure: Option<usize>,
+}
+
+/// A piece of the text.
+struct Piece {
+    kind: TextPartKind,
+    range: std::ops::Range<usize>,
+    /// The place of its record in memory.
+    record: usize,
+    font: Option<FontStyle>,
+    /// The number of its paragraph style, if the record is inside of a paragraph.
+    style: Option<u16>,
 }
 
 struct Event {
@@ -927,6 +975,10 @@ impl<'a, 'd> Contents<'a, 'd> {
             frames: Vec::new(),
             places: Vec::new(),
             parts: Vec::new(),
+            style: 0,
+            definitions: Definitions::new(),
+            faces: HashMap::new(),
+            enclosure: None,
         }
     }
 
@@ -954,6 +1006,9 @@ impl<'a, 'd> Contents<'a, 'd> {
                 let start = self.text.len();
                 self.record(record);
                 self.add_part(start, record);
+                if name == "$Body" {
+                    self.look(record);
+                }
                 last = Some(CodeLocation::in_memory(record.bytes));
             }
         }
@@ -976,8 +1031,67 @@ impl<'a, 'd> Contents<'a, 'd> {
         };
         if !self.text[start..].trim_matches('\n').is_empty() {
             let place = record.bytes.as_ptr() as usize;
-            self.parts.push((kind, start..self.text.len(), place));
+            let body = record.body;
+            let font = match kind {
+                TextPartKind::Text => body.get(..4),
+                TextPartKind::Field => body.get(14..18),
+                TextPartKind::Other => None,
+            };
+            let font: Option<[u8; 4]> = font.and_then(|f| f.try_into().ok());
+            self.parts.push(Piece {
+                kind,
+                range: start..self.text.len(),
+                record: place,
+                font: font.map(|f| FontStyle::read(f, &self.faces)),
+                style: (!CELLS.contains(&record.signature)).then_some(self.style),
+            });
         }
+    }
+
+    /// Remember what a record says about the look of the text.
+    fn look(&mut self, record: &CdRecord<'d>) {
+        let body = record.body;
+        match record.signature {
+            STYLE if body.len() >= 2 => self.style = u16_at(body, 0),
+            STYLE_DEFINITION if body.len() >= 2 => {
+                let definition = self.definitions.entry(u16_at(body, 0)).or_default();
+                definition.0 = body;
+            }
+            STYLE_FORMULA if body.len() > 10 => {
+                let definition = self.definitions.entry(u16_at(body, 0)).or_default();
+                definition.1 = &body[10..];
+            }
+            BEGIN => self.enclosure = Some(self.parts.len()),
+            END | PARAGRAPH => self.enclosure = None,
+            COLOR => {
+                let first = self.enclosure.unwrap_or(self.parts.len());
+                let fonts = self.parts[first..].iter_mut();
+                let fonts = fonts.filter_map(|p| p.font.as_mut());
+                fonts.for_each(|font| font.read_color(body));
+            }
+            _ => {}
+        }
+    }
+
+    /// The styles, and the numbers of the font and paragraph style of each piece.
+    #[allow(clippy::type_complexity)]
+    fn name_styles(
+        &self,
+        pieces: &[Piece],
+        text: &str,
+        stored: &[String],
+    ) -> (Vec<TextStyle>, Vec<(Option<usize>, Option<usize>)>) {
+        let fonts = pieces.iter().map(|p| {
+            // White space looks the same in many fonts.
+            let count = text[p.range.clone()].chars();
+            let count = count.filter(|c| !c.is_whitespace()).count();
+            (p.font.clone().filter(|_| count > 0), count)
+        });
+        let fonts: Vec<_> = fonts.collect();
+        let paragraphs: Vec<Option<u16>> = pieces.iter().map(|p| p.style).collect();
+        let (styles, fonts, paragraphs) =
+            name_styles(&fonts, &paragraphs, &self.definitions, stored);
+        (styles, fonts.into_iter().zip(paragraphs).collect())
     }
 
     fn formula(&mut self, event: &str, data: &[u8]) {
@@ -1454,6 +1568,7 @@ mod tests {
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),
+            styles: Vec::new(),
         };
         let records = records.concat();
         let mut reader = Contents::new(&mut out);

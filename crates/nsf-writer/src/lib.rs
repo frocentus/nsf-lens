@@ -56,8 +56,8 @@ pub use edit::{add_field, set_field, FieldValue};
 pub use element::{replace_element_file, ReplacedFile};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use form_lines::{
-    change_forms, FieldChange, FieldEditing, FieldFormula, FieldType, FormChanges, LinePart,
-    NewField, NewLine,
+    change_forms, change_styles, FieldChange, FieldEditing, FieldFormula, FieldType, FormChanges,
+    LinePart, NewField, NewLine, StyleChanges, StyledLine,
 };
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{

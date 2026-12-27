@@ -6,7 +6,7 @@ use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Result,
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
-use crate::form_lines::change_forms;
+use crate::form_lines::{change_forms, change_styles};
 use crate::new_design::NewKind;
 use crate::scripts::replace_code;
 use crate::view_formulas::{replace_view_formulas, views_with_shared_column};
@@ -178,6 +178,14 @@ fn replace_text(
             None => change_forms(db, &form, locale, changed)?,
         };
         bytes = Some(new);
+    }
+    if let Some(styles) = changes.styles {
+        let form = [(note_id, styles)];
+        let new = match &bytes {
+            Some(bytes) => change_styles(&Database::open(bytes)?, &form, changed)?,
+            None => change_styles(db, &form, changed)?,
+        };
+        bytes = new.or(bytes);
     }
     Ok(ReplacedFile { bytes, notes })
 }

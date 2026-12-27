@@ -9,7 +9,7 @@ use super::*;
 const STYLE_DEFINITION: u16 = 0xFF82;
 const STYLE_FORMULA: u16 = 0xFFBB;
 /// Records that begin a cell.
-const CELLS: [u16; 2] = [0xA4, 0xD0];
+pub(super) const CELLS: [u16; 2] = [0xA4, 0xD0];
 /// Records that end a table, a hotspot, a section and so on.
 const ENDS: [u16; 8] = [0xA5, 0xD1, 0xAA, 0xAE, 0x7F, 0xFFCD, 0xFFE7, 0xB9];
 const HOTSPOTS: [u16; 3] = [0xFFA9, 0xFFAD, 0xFF7E];
@@ -30,15 +30,15 @@ struct TextEdit {
 
 /// The new state of the records of a form.
 pub(super) struct Plan<'b, 'a> {
-    title: &'b str,
-    body: &'b Body<'a>,
+    pub(super) title: &'b str,
+    pub(super) body: &'b Body<'a>,
     /// New contents of records; nothing for those that are removed.
-    replaced: Vec<Option<Vec<u8>>>,
+    pub(super) replaced: Vec<Option<Vec<u8>>>,
     /// New records in front of each record, and after the last one.
     before: Vec<Vec<u8>>,
     texts: BTreeMap<usize, Vec<TextEdit>>,
-    /// Definitions of styles whose paragraph is removed.
-    definitions: Vec<u8>,
+    /// New definitions of styles, and those whose paragraph is removed.
+    pub(super) definitions: Vec<u8>,
 }
 
 impl<'b, 'a> Plan<'b, 'a> {
@@ -54,7 +54,7 @@ impl<'b, 'a> Plan<'b, 'a> {
         }
     }
 
-    fn fail<T>(&self, detail: impl Into<String>) -> Result<T> {
+    pub(super) fn fail<T>(&self, detail: impl Into<String>) -> Result<T> {
         Err(refuse(self.title, detail))
     }
 
@@ -82,7 +82,7 @@ impl<'b, 'a> Plan<'b, 'a> {
     }
 
     /// The records from the beginning to the end of what a record belongs to.
-    fn enclosure(&self, at: usize) -> Option<std::ops::Range<usize>> {
+    pub(super) fn enclosure(&self, at: usize) -> Option<std::ops::Range<usize>> {
         let parts = &self.body.parts;
         let is_limit = |p: &Part<'_>| [BEGIN, END, PARAGRAPH].contains(&p.signature);
         let start = parts[..at].iter().rposition(is_limit)?;
@@ -147,7 +147,7 @@ impl<'b, 'a> Plan<'b, 'a> {
     }
 
     /// The number of the record that a piece of the text comes from.
-    fn number(&self, part: &TextPart) -> Option<usize> {
+    pub(super) fn number(&self, part: &TextPart) -> Option<usize> {
         let place = (part.item, part.record);
         let parts = &self.body.parts;
         parts
@@ -186,7 +186,7 @@ impl<'b, 'a> Plan<'b, 'a> {
     }
 
     /// The whole text of a record.
-    fn text(&self, at: usize) -> String {
+    pub(super) fn text(&self, at: usize) -> String {
         let text = self.body.parts[at].body.get(4..).unwrap_or_default();
         decode_lmbcs(text).replace(['\0', '\r'], "\n")
     }

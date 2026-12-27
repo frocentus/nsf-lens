@@ -311,8 +311,15 @@ fn text(element: &DesignSource, columns: Option<&str>) -> String {
         let lines = lines.map(|(i, entry)| entry_text(i + 1, entry));
         section("entries", &lines.collect::<Vec<_>>().join("\n"));
     }
+    if !element.styles.is_empty() {
+        let styles = element.styles.iter().map(|s| s.to_string());
+        section("styles", &styles.collect::<Vec<_>>().join("\n"));
+    }
     if !element.text.is_empty() {
-        section("text", &element.text);
+        match element.styles.is_empty() {
+            true => section("text", &element.text),
+            false => section("text", &element.styled_text()),
+        }
     }
     if !element.fields.is_empty() {
         let mut fields = String::new();

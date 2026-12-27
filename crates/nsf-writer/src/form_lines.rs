@@ -18,9 +18,12 @@ use crate::record::Record;
 
 mod compare;
 mod plan;
+mod styles;
 
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
 use plan::Plan;
+pub(crate) use styles::{can_have_styles, take_styles};
+pub use styles::{change_styles, StyleChanges, StyledLine};
 
 /// What is changed in a form, as [`design_text_changes`](crate::design_text_changes)
 /// finds it.
@@ -967,6 +970,15 @@ pub(crate) mod tests {
         db.design_source(&note).unwrap()
     }
 
+    /// The text without styles, as it was before there were some.
+    fn plain(source: &DesignSource) -> String {
+        let source = DesignSource {
+            styles: Vec::new(),
+            ..source.clone()
+        };
+        source.text(None)
+    }
+
     fn listed(raw: &[u8], id: u32) -> Vec<String> {
         let db = Database::open(raw).unwrap();
         let note = find_note(&db, id, "").unwrap();
@@ -994,9 +1006,9 @@ pub(crate) mod tests {
     #[test]
     fn lines_and_fields_are_added() {
         let (raw, id) = form(b"C", &["B", "A"]);
-        assert_eq!(source(&raw, id).text(None), FORM);
+        assert_eq!(plain(&source(&raw, id)), FORM);
         let unchanged = change(&raw, id, &FORM.replace('\n', "\r\n")).unwrap();
-        assert_eq!(source(&unchanged, id).text(None), FORM);
+        assert_eq!(plain(&source(&unchanged, id)), FORM);
 
         let edited = "title: Form\n\n---- text ----\nTop\nSecond\nTitle\nDate: [D] to [Größe]!\n\
             [subform: S]\nCell [A]\nAfter\nB: [B] [C]\nEnd: [Who]\n\n---- fields ----\n\
@@ -1008,7 +1020,7 @@ pub(crate) mod tests {
             ---- field A, input validation (formula) ----\n@Success\n\n\
             ---- field Who, default value (formula) ----\n@UserName\n";
         let new = change(&raw, id, edited).unwrap();
-        let text = source(&new, id).text(None);
+        let text = plain(&source(&new, id));
         let (head, codes) = text.split_once("\n---- field D").unwrap_or((&text, ""));
         assert_eq!(codes, "");
         // The fields are now in the order of the text.
@@ -1066,13 +1078,13 @@ pub(crate) mod tests {
 
     /// The text of the form after this change of its text.
     fn changed(raw: &[u8], id: u32, from: &[(&str, &str)]) -> (Vec<u8>, String) {
-        let mut edited = source(raw, id).text(None);
+        let mut edited = plain(&source(raw, id));
         for (from, to) in from {
             assert_eq!(edited.matches(from).count(), 1, "{from}\n{edited}");
             edited = edited.replace(from, to);
         }
         let new = change(raw, id, &edited).unwrap();
-        let text = source(&new, id).text(None);
+        let text = plain(&source(&new, id));
         // Nothing is left to change.
         let rest = design_text_changes(&source(&new, id), None, &text);
         assert!(rest.unwrap().is_empty());
@@ -1213,7 +1225,7 @@ pub(crate) mod tests {
         let raw = change(&raw, id, &format!("{FORM}{formula}")).unwrap();
         let mut source = source(&raw, id);
         source.fields[1].is_shared = true;
-        let text = source.text(None);
+        let text = plain(&source);
         let line = "\nB: text, editable, shared\n";
         assert!(text.contains(line) && text.ends_with(formula));
         let changes = |edits: &[(&str, &str)]| {
@@ -1269,7 +1281,7 @@ pub(crate) mod tests {
             ("Two\n", "", "1 One\nThree"),
             ("Two\nThree", "3", "1 One\n3"),
         ] {
-            let edited = source(&raw, id).text(None).replace("Two  \n", "Two\n");
+            let edited = plain(&source(&raw, id)).replace("Two  \n", "Two\n");
             let edited = edited.replace(from, to);
             let new = change(&raw, id, &edited).unwrap();
             let found = records(&new, id).join(" ").replace(['\0', '\r'], "\n");

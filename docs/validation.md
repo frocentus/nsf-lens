@@ -409,6 +409,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   properties, and `nfixup` reports nothing new. Four views were refused, one because of its sorting, the others because their
   stored formulas do not fit the columns.
 
+### Fonts and paragraph styles of forms
+
+- In six templates, the DXL export of Notes has the same fonts for all 8,656 compared texts and the same properties for 12,779 of
+  12,808 paragraph styles. The others differ in a margin (22) or in the formula that hides them (7).
+- In 26 templates, each line of the section `styles` and each text with marks reads back as the same, and unchanged texts are written
+  back as unchanged.
+- About 2,200 random changes were read back as they were written: other looks, new fonts for lines and parts of
+  lines, new paragraph styles, other names, and unused styles.
+- All 1,674 styles in 128 forms, subforms and pages of four templates got another look. The DXL export of Notes then had the new
+  look for all 2,058 compared texts and 2,282 paragraph styles, and `nfixup` reported nothing.
+
 ### New lines and fields in forms
 
 - Notes imported a form from DXL in 30 variants, each with one more line and other fields. In 23 of them, the form that the writer

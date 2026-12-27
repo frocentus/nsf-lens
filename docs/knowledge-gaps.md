@@ -134,10 +134,13 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms without a source, and views with fonts, colors, actions or shared columns.
-- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as fonts, tables,
+- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as tables,
   pictures, schedules of agents and most properties of forms and views.
 - In forms, add lines in tables, sections and hotspots, cells, buttons and subforms, fields with choices, and shared fields; rename fields with
   LotusScript.
+- In the styles of forms: add a formula that hides paragraphs; show text effects, highlighted text and the fonts of buttons. In
+  20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
+- Whether Designer keeps the names of styles (the item `$NsfLensStyles`) when it saves a form.
 - Compile LotusScript without Notes; create new XPages, custom controls and Java files.
 - In views, change fonts and colors, and add shared columns; read the second title that columns with icons can have. Formulas with
   functions about the place of a row such as `@DocNumber` are refused.

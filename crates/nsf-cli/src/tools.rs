@@ -103,6 +103,8 @@ const WRITING_TOOLS: [Tool; 5] = [
                       [Total] that also have a line such as `Total: number, computed` in the \
                       section fields, and sections such as `---- field Total, default value \
                       (formula) ----`. Fields marked as shared are changed in their own file. \
+                      The section styles names the fonts and paragraph styles, and marks \
+                      such as {title} in the section text use them. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, agent or script library is \
                       created instead. Formulas are compiled, so mistakes are reported.",

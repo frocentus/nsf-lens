@@ -37,6 +37,72 @@ const COLUMN = [
     'percent of parent': 'the share of the total of the category',
   },
 ];
+const TYPEFACES = {
+  Arial: '',
+  Calibri: '',
+  'Courier New': '',
+  Georgia: '',
+  'Segoe UI': '',
+  Tahoma: '',
+  'Times New Roman': '',
+  Verdana: '',
+  'sans-serif': 'what Notes calls Default Sans Serif',
+  serif: 'what Notes calls Default Serif',
+  monospace: 'what Notes calls Default Monospace',
+  'user-interface': 'the typeface of the menus',
+  multilingual: 'a typeface with the letters of many languages',
+};
+const each = (list, detail) => Object.fromEntries(list.map((name) => [name, detail]));
+/** Properties of fonts and paragraphs; only one of a group is possible. */
+const FONT = [
+  { bold: '' },
+  { italic: '' },
+  { underlined: '' },
+  { 'struck through': '' },
+  { superscript: 'small and high', subscript: 'small and low' },
+  {
+    ...each(['white', 'red', 'lime', 'blue', 'magenta', 'yellow', 'cyan', 'dark red'], 'color'),
+    ...each(['green', 'dark blue', 'purple', 'olive', 'teal', 'gray', 'light gray'], 'color'),
+    'system color': 'the color of texts in Windows',
+    '#': 'any other color, such as #336699',
+  },
+];
+const PARAGRAPH = [
+  { centered: '', 'right aligned': '', justified: '', 'no line breaks': 'long lines go on' },
+  { 'left ': 'the margin, such as left 3cm or left 10%; without it 2.54cm' },
+  { 'first line ': 'the margin of the first line' },
+  { 'right ': 'the right margin, such as right 2cm or right 90%' },
+  { 'line spacing ': '1.5 or 2' },
+  { 'space before ': '1.5 or 2; 1 is no space' },
+  { 'space after ': '1.5 or 2; 1 is no space' },
+  { 'tabs ': 'such as tabs 3cm / right 6cm / decimal 9cm / centered 12cm' },
+  {
+    bullets: 'a list',
+    circles: 'a list',
+    squares: 'a list',
+    numbers: 'a list with 1, 2, 3',
+    'letters A': 'a list with A, B, C',
+    'letters a': 'a list with a, b, c',
+    'Roman numbers I': 'a list with I, II, III',
+    'Roman numbers i': 'a list with i, ii, iii',
+    'empty boxes': 'a list',
+    'checked boxes': 'a list',
+  },
+  { 'new page': 'printed at the top of a page' },
+  { 'keep with next': 'printed on the page of the next paragraph' },
+  { 'keep together': 'printed on one page' },
+  { 'hidden when reading': '' },
+  { 'hidden when editing': '' },
+  { 'hidden when printing': '' },
+  { 'hidden when copying': '' },
+  { 'hidden in the preview': '' },
+  { 'hidden when editing in the preview': '' },
+  { 'hidden in Notes': '' },
+  { 'hidden on the web': '' },
+  { 'hidden on mobile devices': '' },
+  { 'hidden when embedded': '' },
+  { 'right to left': '' },
+];
 const STATEMENTS = {
   SELECT: 'the documents for which this is true',
   FIELD: 'FIELD name := value stores a value in the document',
@@ -157,6 +223,16 @@ function fieldsOf(lines) {
   return found.flatMap((line) => {
     const match = /^(\S.*?): (.*)$/.exec(line);
     return match ? [{ name: match[1], kind: match[2] }] : [];
+  });
+}
+
+/** The fonts and paragraph styles that the text of a form lists. */
+function stylesOf(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'styles');
+  const found = section ? lines.slice(section.first, section.end) : [];
+  return found.flatMap((line) => {
+    const match = /^(font|paragraph) ([^\s:]+): *(.*)$/.exec(line);
+    return match ? [{ kind: match[1], name: match[2], look: match[3] }] : [];
   });
 }
 
@@ -356,6 +432,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const before = lines[line].slice(0, character);
   const after = lines[line].slice(character);
   const isForm = language !== 'nsf-formula' && ['forms', 'subforms'].includes(kind);
+  const hasStyles = isForm || (language !== 'nsf-formula' && kind === 'pages');
   const fields = language === 'nsf-formula' ? [] : fieldsOf(lines);
   const sections = language === 'nsf-formula' ? [] : sectionsOf(lines);
   const section = sections.find((s) => line >= s.first && line < s.end);
@@ -377,6 +454,12 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   }
   if (!section) {
     return [];
+  }
+  if (hasStyles && section.name === 'styles') {
+    return inStyles({ lines, before, after, section, invoked });
+  }
+  if (hasStyles && section.name === 'text' && /\{[^{}[\]]*$/.test(before)) {
+    return inBraces({ before, after, styles: stylesOf(lines) });
   }
   if (isForm && section.name === 'text') {
     return inText({ lines, before, after, sections, section, fields, names });
@@ -416,6 +499,88 @@ function headings({ lines, line, before, after, sections, fields }) {
     }
   }
   return items;
+}
+
+/** After a `{` in the text of a form: the names of styles. */
+function inBraces({ before, after, styles }) {
+  const [, start, braces, typed] = /^(.*?)(\{+)([^{}]*)$/.exec(before);
+  // Two are for a brace that is part of the text.
+  if (braces.length % 2 === 0) {
+    return [];
+  }
+  const rest = /^[\p{L}\d_-]*\}/u.exec(after);
+  const range = { before: typed.length, after: rest ? rest[0].length : 0 };
+  const possible = styles.filter((style) =>
+    style.kind === 'font' ? true : start === '' && style.name !== 'default',
+  );
+  return possible.map(({ kind, name, look }) => ({
+    label: name,
+    detail: `${kind}: ${look}`,
+    insert: `${name}}`,
+    kind: 'type',
+    first: kind === 'paragraph',
+    ...range,
+  }));
+}
+
+/** In the list of styles: new ones, and their properties. */
+function inStyles({ lines, before, after, section, invoked }) {
+  const head = /^(font|paragraph) [^\s:]+: ?/.exec(before);
+  if (!head) {
+    if (!/^\w*$/.test(before) || after !== '' || (before === '' && !invoked)) {
+      return [];
+    }
+    const range = { insert: '', kind: 'heading', before: before.length, after: 0 };
+    const missing = (kind) => {
+      const own = lines.slice(section.first, section.end);
+      return !own.some((line) => line.startsWith(`${kind} default:`));
+    };
+    const name = (kind) => (missing(kind) ? 'default' : 'name');
+    return [
+      {
+        label: 'font',
+        detail: 'a new style for texts and fields',
+        snippet: `font \${1:${name('font')}}: \${2:Arial} \${3:10}`,
+        ...range,
+      },
+      {
+        label: 'paragraph',
+        detail: 'a new style for lines',
+        snippet: `paragraph \${1:${name('paragraph')}}: $0`,
+        ...range,
+      },
+    ];
+  }
+  const parts = before.slice(head[0].length).split(',');
+  const typed = parts.pop().replace(/^ /, '');
+  const rest = /^[^,]*/.exec(after)[0];
+  const range = { before: typed.length, after: rest.length };
+  const isFont = head[1] === 'font';
+  if (isFont && parts.length === 0) {
+    // The size stays.
+    const size = / \d+$/.exec(typed + rest);
+    return Object.entries(TYPEFACES).map(([label, detail]) => ({
+      label,
+      detail,
+      insert: `${label}${size ? size[0] : ' 10'}`,
+      kind: 'type',
+      ...range,
+    }));
+  }
+  const used = [...parts, ...after.slice(rest.length).split(',')].map((p) => p.trim());
+  const isUsed = (name) =>
+    used.some((p) => (name.endsWith(' ') ? new RegExp(`^${name}\\d`).test(p) : p === name));
+  const isColor = (group) => '#' in group && used.some((p) => p.startsWith('#'));
+  return (isFont ? FONT : PARAGRAPH)
+    .filter((group) => !isColor(group) && !Object.keys(group).some(isUsed))
+    .flatMap((group) => Object.entries(group))
+    .map(([label, detail]) => ({
+      label: label.trim(),
+      detail,
+      insert: label,
+      kind: 'type',
+      ...range,
+    }));
 }
 
 /** After a `[` in the text of a form: fields that are not in it yet. */

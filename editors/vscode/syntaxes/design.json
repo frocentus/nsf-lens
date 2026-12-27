@@ -7,6 +7,8 @@
     { "include": "#javascript-section" },
     { "include": "#columns-section" },
     { "include": "#fields-section" },
+    { "include": "#styles-section" },
+    { "include": "#form-section" },
     { "include": "#lines-section" },
     { "include": "#text-section" },
     {
@@ -97,6 +99,31 @@
             "2": { "name": "punctuation.separator.nsf-design" }
           }
         }
+      ]
+    },
+    "styles-section": {
+      "begin": "^---- styles ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^(font|paragraph) ([^\\s:]+)(:)",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "entity.name.tag.nsf-design" },
+            "3": { "name": "punctuation.separator.nsf-design" }
+          }
+        },
+        { "name": "constant.numeric.nsf-design", "match": "#[0-9A-Fa-f]{6}\\b|\\b\\d+(?:\\.\\d+)?(?:cm\\b|%)?" }
+      ]
+    },
+    "form-section": {
+      "begin": "^---- text ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        { "match": "(?:\\{\\{)+[\\p{L}\\d_-]*\\}?" },
+        { "name": "entity.name.tag.nsf-design", "match": "\\{\\p{L}[\\p{L}\\d_-]*\\}" }
       ]
     },
     "lines-section": {

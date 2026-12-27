@@ -632,6 +632,7 @@ Days: number, computed
 | To | Edit |
 |---|---|
 | change a text | the text; it keeps its font and color |
+| change fonts, colors, margins and so on | the section `styles`, see [below](#fonts-and-paragraph-styles-of-forms) |
 | add a line | a new line at any place outside of tables, sections and hotspots |
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
 | move a field | its brackets; it keeps all its properties |
@@ -647,7 +648,7 @@ Days: number, computed
   is its value.
 - **After a field gets another name, only the form knows it.** Documents keep their items with the old name, and other formulas, scripts and
   views are not changed. The program tells this.
-- A new line looks like the one before it: it has the same style, font and color. If a formula hides the paragraphs of this
+- A new line has the styles of its marks, else `default`. If the file has no section `styles`, the line looks like the one before it. If a formula hides the paragraphs of this
   style, it hides the new line too.
 - New dates are shown without the time, in the format of the user. If a field gets another type, its old format is
   removed. All other properties are changed in Designer.
@@ -664,6 +665,40 @@ These changes are refused:
 
 An empty line is not written. Whether a subform has a field with the same name is only checked with the list of fields that Designer
 stores in the form.
+
+#### Fonts and paragraph styles of forms
+
+The section [`styles`](design-text.md#the-section-styles) lists the fonts and paragraph styles of a form, subform or page. A change in one line
+changes the whole form:
+
+```text
+---- styles ----
+font default: Arial 10
+font title: Georgia 22, bold, #1f4e79
+paragraph default: plain
+paragraph middle: centered
+
+---- text ----
+{middle}{title}Order
+Customer: [Customer]
+```
+
+| To | Edit |
+|---|---|
+| change a style everywhere | its line in `styles` |
+| give a style a name | its line, and its marks in the text |
+| add a style | a new line, such as `font hint: Arial 8, italic, gray` |
+| use a style | `{hint}` in front of a text or field, or at the beginning of a line for a paragraph style |
+| remove a style | its marks, then its line |
+
+These changes are refused:
+
+- Two fonts that look the same, as Notes cannot tell them apart; names that are there twice; a file without the lines `default`.
+- Marks at a line without a text or field, such as the mark of a table cell, and different paragraph styles for lines of one paragraph.
+- More than 20 tabs, or another kind than `3cm` after the 16th, as Notes has no place for it.
+- Adding `hidden by a formula`. A style that has it can be changed and used for more lines; its formula has its own section.
+
+The fonts of buttons, links and titles of sections, and effects such as shadow, are not in the text and stay as they are.
 
 #### Formulas and columns of views
 

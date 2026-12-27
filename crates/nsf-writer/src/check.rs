@@ -7,12 +7,14 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use nsf_core::{CodeLanguage, Database, DesignKind, Error, Formula, Locale, Result, Timedate};
+use nsf_core::{
+    read_marks, CodeLanguage, Database, DesignKind, Error, Formula, Locale, Result, Timedate,
+};
 
 use crate::codes::design_text_changes;
 use crate::edit::find_note;
 use crate::element::replace_element_file;
-use crate::form_lines::can_be_new;
+use crate::form_lines::{can_be_new, can_have_styles};
 use crate::view_formulas::ROW_FUNCTIONS;
 use crate::{create_design, NewDesign, NewKind, NAME_INDEX};
 
@@ -60,7 +62,15 @@ pub fn check_element_file(
         [code] if matches!(source.kind, DesignKind::Agent | DesignKind::ScriptLibrary) => {
             (code.source.clone(), true)
         }
-        _ => (source.text(view.as_ref()), false),
+        _ if contents.lines().any(|l| heading(l) == Some("styles")) => {
+            (source.text(view.as_ref()), false)
+        }
+        _ => {
+            // Texts can come without the styles.
+            let mut source = source.clone();
+            source.styles.clear();
+            (source.text(view.as_ref()), false)
+        }
     };
     let is_formula = is_code && source.codes[0].language == CodeLanguage::Formula;
     let contents = contents.trim_start_matches('\u{FEFF}');
@@ -92,6 +102,7 @@ pub fn check_element_file(
     let is_known = |line: &str| {
         old_lines.contains(&line.trim_end())
             || heading(line).is_some_and(|h| can_be_new(&source, h))
+            || heading(line) == Some("styles") && can_have_styles(&source)
     };
     let sections: Vec<usize> = (0..lines.len())
         .filter(|l| !is_code && lines[*l].starts_with("----"))
@@ -494,7 +505,8 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     };
     // A new line is behind the one that is named.
     if let Some((_, after)) = detail.split_once("after the line '") {
-        let line = find(&|l| !l.trim().is_empty() && after.starts_with(&format!("{}'", l.trim())));
+        let is_it = |line: &str| !line.is_empty() && after.starts_with(&format!("{line}'"));
+        let line = find(&|l| is_it(l.trim()) || is_it(read_marks(l).0.trim()));
         return line.map(|n| (n + 1).min(lines.len() - 1));
     }
     let section = |name: &str| find(&|l| heading(l) == Some(name));
@@ -505,7 +517,11 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
                 || detail.starts_with(&h.replace(" (formula)", ":"))
         })
     });
-    let quoted = || find(&|l| !l.trim().is_empty() && detail.contains(&format!("'{}'", l.trim())));
+    let quoted = || {
+        // Messages have the lines without the names of their styles.
+        let is_quoted = |line: &str| !line.is_empty() && detail.contains(&format!("'{line}'"));
+        find(&|l| is_quoted(l.trim()) || is_quoted(read_marks(l).0.trim()))
+    };
     let bracket = |name: &str| find(&|l| l.contains(&format!("[{name}]")));
     let line = by_heading.or_else(quoted);
     if line.is_some() {

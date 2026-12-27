@@ -97,6 +97,29 @@ const tests = {
     );
     assert.deepStrictEqual(labels(text, 'pages'), []);
   },
+  styles() {
+    const styles = 'font default: Arial 10\nfont title: Arial 16, bold\nparagraph middle: centered';
+    const form = (line, more = '') =>
+      `---- styles ----\n${styles}${more}\n\n---- text ----\n${line}\n\n---- fields ----\n`;
+    assert.deepStrictEqual(labels(form('{▮')), ['default', 'title', 'middle']);
+    assert.deepStrictEqual(labels(form('A {▮')), ['default', 'title']);
+    assert.deepStrictEqual(labels(form('A {{▮')), []);
+    assert.ok(choose('title', form('A {de▮fault}B')).includes('\nA {title}B\n'));
+    assert.deepStrictEqual(labels(form('{▮'), 'pages').length, 3);
+    assert.deepStrictEqual(labels(form('{▮'), 'views'), []);
+    const font = (line) => form('A', `\n${line}`);
+    assert.ok(choose('Verdana', font('font a: Ari▮al 12, bold')).includes('font a: Verdana 12, bold'));
+    const properties = labels(font('font a: Arial 12, bold, #112233, ▮'));
+    assert.ok(properties.includes('italic') && !properties.includes('bold'));
+    assert.ok(!properties.includes('red'));
+    const paragraph = labels(font('paragraph b: left 3cm, ▮'));
+    assert.ok(paragraph.includes('centered') && paragraph.includes('first line'));
+    assert.ok(!paragraph.includes('left'));
+    const added = items(font('▮'), 'forms', { invoked: true });
+    assert.deepStrictEqual(added.map((i) => i.label), ['font', 'paragraph']);
+    assert.strictEqual(added[0].snippet, 'font ${1:name}: ${2:Arial} ${3:10}');
+    assert.strictEqual(added[1].snippet, 'paragraph ${1:default}: $0');
+  },
   'the list of fields'() {
     const types = labels(place('Subject: text, editable', 'Subject: ▮'));
     assert.deepStrictEqual(types.slice(0, 3), ['text', 'number', 'date/time']);

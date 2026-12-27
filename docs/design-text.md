@@ -65,7 +65,7 @@ End Sub
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `columns`, `frames`,
-  `entries`, `text`, `fields`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `styles`, `text`, `fields`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two buttons have the same label; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
@@ -74,6 +74,51 @@ End Sub
 - `index.json` lists the elements with more information: IDs, flags, what starts an agent, and `problems` for what could not be read.
 
 ## Forms, subforms, pages and shared fields
+
+### The section `styles`
+
+The fonts and paragraph styles of the text, each with a name, in front of the section `text`:
+
+```text
+---- styles ----
+font default: Arial 10
+font title: Georgia 22, bold, #1f4e79
+font label: Arial 10, bold, dark blue
+paragraph default: tabs 6cm
+paragraph middle: centered, space after 2
+
+---- text ----
+{middle}{title}Order
+{label}Customer:	{default}[Customer]
+[Remarks]
+```
+
+- `{title}` gives the text and the fields after it this font, up to the next mark or the end of the line. A line without a mark has the font
+  `default`.
+- `{middle}` at the beginning of a line gives the paragraph this style. Without it, the paragraph has the style `default`.
+- In the text, `{{title}` stands for `{title}` itself. Other braces are normal text.
+- Notes stores no names for fonts. The program calls the most frequent ones `default` and the others `f1`, `p2` and so on. The number of a
+  paragraph style is that in Notes; the headings `paragraph style <number>` have the same. Own names and their order are stored in the
+  element, in the item `$NsfLensStyles`, which Notes does not show. It is not known yet whether Designer keeps this item when it saves the
+  element. Without it, the looks stay and the names are `f1`, `p2` again.
+
+| Fonts | |
+|---|---|
+| typeface and size | `Arial 10`, or `sans-serif`, `serif`, `monospace`, `multilingual`, `user-interface` for the typefaces that Notes calls Default |
+| style | `bold`, `italic`, `underlined`, `struck through`, `superscript`, `subscript` |
+| color | black if there is none; `white`, `red`, `lime`, `blue`, `magenta`, `yellow`, `cyan`, `dark red`, `green`, `dark blue`, `purple`, `olive`, `teal`, `gray`, `light gray`, `system color`, or any other such as `#1f4e79` |
+
+| Paragraphs | |
+|---|---|
+| none of the others | `plain` |
+| alignment | `centered`, `right aligned`, `justified`, `no line breaks` |
+| margins | `left 3cm`, `first line 4cm`, `right 2cm`, or in percent such as `left 10%`. Without `left`, it is one inch (2.54 cm) |
+| spacing | `line spacing`, `space before`, `space after` with `1.5` or `2`; 1 is the normal one, as in Designer |
+| tabs | `tabs 3cm / right 6cm / decimal 9cm / centered 12cm` |
+| lists | `bullets`, `circles`, `squares`, `checked boxes`, `empty boxes`, `numbers`, `letters A`, `letters a`, `Roman numbers I`, `Roman numbers i` |
+| pages | `new page`, `keep with next`, `keep together` |
+| hiding | `hidden when reading`, `hidden when editing`, `hidden when printing`, `hidden when copying`, `hidden in the preview`, `hidden when editing in the preview`, `hidden in Notes`, `hidden on the web`, `hidden on mobile devices`, `hidden when embedded`, `hidden by a formula` |
+| direction | `right to left` |
 
 ### The section `text`
 
@@ -120,6 +165,7 @@ known.
 ### What can be edited
 
 - [Texts, fields and lines](usage.md#lines-and-fields-of-forms): change, add, remove, move.
+- [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
 - [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
 
 ## Views, folders and shared columns
@@ -204,7 +250,8 @@ names what Notes knows about an element and the text does not show.
 | Element | Not in the text |
 |---|---|
 | All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes, language, versions and authors. Partly in `index.json` as `flags` |
-| Text of forms and pages | fonts, sizes, colors, alignment, margins, spacing, tabs, bullets and numbers; which paragraph has which style; horizontal lines, page breaks |
+| Text of forms and pages | effects such as shadow, highlighted text; fonts of buttons and of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
+| Text of other elements | fonts and paragraph styles |
 | Tables | rows and columns that a cell covers, widths, borders, colors, tabs, HTML IDs |
 | Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
 | Pictures | that there is one, its size, its text and its links; an image from the database only if a formula selects it |

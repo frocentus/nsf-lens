@@ -106,7 +106,7 @@ function register(namesOf) {
   const suggestions = new Suggestions(namesOf);
   const { registerCompletionItemProvider, registerSignatureHelpProvider } = vscode.languages;
   return [
-    registerCompletionItemProvider(LANGUAGES, suggestions, '@', '[', '"', '-', ' ', '(', ';'),
+    registerCompletionItemProvider(LANGUAGES, suggestions, '@', '[', '{', '"', '-', ' ', '(', ';'),
     registerSignatureHelpProvider(LANGUAGES, suggestions, '(', ';'),
   ];
 }

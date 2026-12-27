@@ -26,6 +26,7 @@ mod eml;
 mod error;
 mod formula;
 mod frames;
+mod text_styles;
 pub use frames::{ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSize};
 mod header;
 mod html;
@@ -103,6 +104,10 @@ pub use superblock::{
     swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,
     SuperblockFooter, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_SIGNATURE,
     TRASH_ENTRY_LEN, TRASH_HEADER_LEN,
+};
+pub use text_styles::{
+    color_number, font_faces, is_style_name, read_marks, stored_styles, FontStyle, Margin,
+    ParagraphStyle, StyleLook, TextStyle, DEFAULT_STYLE, STYLE_NAMES,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
 pub use view::{

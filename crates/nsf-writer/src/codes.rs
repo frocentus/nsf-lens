@@ -10,7 +10,7 @@ use nsf_core::{
 
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
-use crate::form_lines::{compare, take_new_sections, FormChanges};
+use crate::form_lines::{compare, take_new_sections, take_styles, FormChanges, StyleChanges};
 use crate::lotusscript::designer_source;
 use crate::outline::replace_formula;
 use crate::record::Record;
@@ -69,11 +69,16 @@ pub struct TextChanges {
     pub codes: Vec<(usize, String)>,
     /// What was changed in the text and the fields of a form.
     pub form: FormChanges,
+    /// How the text of a form should look after that, if it is different.
+    pub styles: Option<StyleChanges>,
 }
 
 impl TextChanges {
     pub fn is_empty(&self) -> bool {
-        self.view.is_empty() && self.codes.is_empty() && self.form.is_empty()
+        self.view.is_empty()
+            && self.codes.is_empty()
+            && self.form.is_empty()
+            && self.styles.is_none()
     }
 }
 
@@ -90,6 +95,7 @@ pub fn design_text_changes(
     let fail = |detail: String| Err(error(detail));
     let without_codes = DesignSource {
         codes: Vec::new(),
+        styles: Vec::new(),
         ..source.clone()
     };
     let head = without_codes.text(view);
@@ -121,8 +127,13 @@ pub fn design_text_changes(
         parts.push(Some(rest));
     }
     let new_head = &edited[..head_end.unwrap_or(edited.len())];
+    let (new_head, styles) = take_styles(source, new_head).map_err(error)?;
+    let new_head = &new_head[..];
 
-    let mut out = TextChanges::default();
+    let mut out = TextChanges {
+        styles,
+        ..TextChanges::default()
+    };
     if view.is_some() {
         out.view = ViewFormulas::from_text(&head, new_head)?;
     } else {

@@ -1,0 +1,1211 @@
+//! Give the texts of a form other fonts and paragraph styles.
+
+use std::collections::{BTreeMap, HashMap};
+
+use nsf_core::{
+    color_number, font_faces, read_marks, stored_styles, DesignKind, FontStyle, ParagraphStyle,
+    StyleLook, TextPartKind, TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
+};
+
+use super::plan::{Plan, CELLS};
+use super::*;
+
+const HEADING: &str = "---- styles ----";
+const TEXT_HEADING: &str = "---- text ----";
+const FIELDS_HEADING: &str = "---- fields ----";
+const FONTS: &str = "$Fonts";
+const FONT_TABLE: u16 = 0xFF8B;
+/// The size of a typeface in the list of the element, and that of its name.
+const FACE: usize = 34;
+/// Notes has numbers of its own for the typefaces below.
+const FIRST_FACE: u8 = 5;
+const STYLE_DEFINITION: u16 = 0xFF82;
+/// The mark for a field that has an ID for HTML.
+const FIELD_ID: u16 = 0xFFF7;
+/// The font of a field in its record.
+const FIELD_FONT: usize = 14;
+/// Bits of a color that mark the text like a highlighter.
+const HIGHLIGHT: u8 = 0xE0;
+
+type Outcome<T> = std::result::Result<T, String>;
+
+/// How the text of a form should look: all of its styles and lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StyleChanges {
+    /// With the numbers of the paragraph styles that the form has already.
+    pub styles: Vec<TextStyle>,
+    pub lines: Vec<StyledLine>,
+    /// Fonts that look different now, for texts that are not in these lines.
+    replaced: Vec<(FontStyle, FontStyle)>,
+}
+
+/// A line that is not empty, and the names of its styles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyledLine {
+    pub text: String,
+    pub paragraph: String,
+    /// Where another font begins. The line begins with the font `default`.
+    pub fonts: Vec<(usize, String)>,
+}
+
+impl StyledLine {
+    /// The font at a place.
+    fn font_at(&self, at: usize) -> &str {
+        let before = self.fonts.iter().take_while(|f| f.0 <= at);
+        before.last().map_or(DEFAULT_STYLE, |f| &f.1)
+    }
+}
+
+impl StyleChanges {
+    fn font(&self, name: &str) -> Option<&FontStyle> {
+        self.styles.iter().find_map(|s| match &s.look {
+            StyleLook::Font(font) if s.name == name => Some(font),
+            _ => None,
+        })
+    }
+
+    fn paragraph(&self, name: &str) -> Option<(&TextStyle, &ParagraphStyle)> {
+        self.styles.iter().find_map(|s| match &s.look {
+            StyleLook::Paragraph(look) if s.name == name => Some((s, look)),
+            _ => None,
+        })
+    }
+
+    /// Whether the form looks like this, with the same names.
+    fn fits(&self, source: &DesignSource) -> bool {
+        let shown = |s: &TextStyle| s.to_string();
+        let sorted = |styles: &[TextStyle]| {
+            let mut styles: Vec<String> = styles.iter().map(shown).collect();
+            styles.sort();
+            styles
+        };
+        if sorted(&self.styles) != sorted(&source.styles) {
+            return false;
+        }
+        let name = |style: Option<usize>| Some(source.styles.get(style?)?.name.as_str());
+        let Ok(lines) = matched(source, self) else {
+            return false;
+        };
+        if check_marks(source, &lines).is_err() {
+            return false;
+        }
+        source.parts.iter().all(|part| {
+            let Some(line) = lines.get(&part.line) else {
+                return true;
+            };
+            let same = |own: Option<&str>, wanted: &str| own.map_or(true, |own| own == wanted);
+            let end = part.start + part.len;
+            let mut inside = line.fonts.iter();
+            let is_whole = part.font.is_none()
+                || !inside.any(|(at, name)| {
+                    (part.start + 1..end).contains(at) && name != line.font_at(part.start)
+                });
+            is_whole
+                && same(name(part.font), line.font_at(part.start))
+                && same(name(part.paragraph), &line.paragraph)
+        })
+    }
+}
+
+/// The lines of a form by their numbers.
+fn matched<'c>(
+    source: &DesignSource,
+    changes: &'c StyleChanges,
+) -> Outcome<BTreeMap<usize, &'c StyledLine>> {
+    let present = source.text.lines().enumerate();
+    let present: Vec<(usize, &str)> = present
+        .map(|(i, line)| (i, line.trim_end()))
+        .filter(|l| !l.1.is_empty())
+        .collect();
+    let same = present.len() == changes.lines.len();
+    let mut pairs = present.iter().zip(&changes.lines);
+    match pairs.find(|(own, line)| own.1 != line.text) {
+        Some((own, _)) => Err(format!("the line '{}' got another text", own.1)),
+        None if !same => Err("the form got another number of lines".into()),
+        None => Ok(present.iter().map(|p| p.0).zip(&changes.lines).collect()),
+    }
+}
+
+/// Refuses names of styles in places where they mean nothing.
+fn check_marks(source: &DesignSource, lines: &BTreeMap<usize, &StyledLine>) -> Outcome<()> {
+    for (number, line) in lines {
+        let first = source.parts.partition_point(|p| p.line < *number);
+        let parts = source.parts[first..].iter();
+        let parts: Vec<_> = parts.take_while(|p| p.line == *number).collect();
+        let text = &line.text;
+        if line.paragraph != DEFAULT_STYLE && (text == "|" || parts.is_empty()) {
+            return Err(format!(
+                "the line '{text}': the paragraph style '{}' has to be at a line with a text or \
+                 field",
+                line.paragraph
+            ));
+        }
+        for (i, (at, name)) in line.fonts.iter().enumerate() {
+            let next = line.fonts.get(i + 1).map_or(text.len(), |f| f.0);
+            let covered = text.get(*at..next).unwrap_or_default();
+            let mut shown = parts.iter().filter(|p| p.font.is_some());
+            let has_text = shown.any(|p| p.start < next && *at < p.start + p.len);
+            if !has_text && !covered.trim().is_empty() && name != DEFAULT_STYLE {
+                return Err(format!(
+                    "the line '{text}': '{{{name}}}' is in front of '{}', which has no font here",
+                    covered.trim()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the text of an element can have a section with styles.
+pub(crate) fn can_have_styles(source: &DesignSource) -> bool {
+    use DesignKind::*;
+    matches!(source.kind, Form | Subform | Page)
+}
+
+/// Takes the section `styles` and the names of styles in the lines out of a text,
+/// which is that of an element up to its first code.
+///
+/// Without the section, the text is one without styles, and the element keeps them.
+pub(crate) fn take_styles(
+    source: &DesignSource,
+    text: &str,
+) -> Outcome<(String, Option<StyleChanges>)> {
+    if !can_have_styles(source) {
+        return Ok((text.to_owned(), None));
+    }
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let first = lines.iter().position(|l| *l == TEXT_HEADING);
+    let last = lines.iter().rposition(|l| *l == FIELDS_HEADING);
+    let last = last.filter(|l| first.map_or(true, |f| f < *l));
+    let end = last.unwrap_or(lines.len());
+    let begin = first.map_or(end, |f| f + 1);
+    let head = first.unwrap_or(end);
+    let own_name = |name: &str| source.styles.iter().any(|s| s.name == name);
+    let Some(heading) = lines[..head].iter().position(|l| *l == HEADING) else {
+        for (i, line) in lines[begin..end].iter().enumerate() {
+            let mut marks = read_marks(line).1.into_iter();
+            let is_mark =
+                |name: &str| own_name(name) && !source.text.contains(&format!("{{{name}}}"));
+            if let Some((_, name)) = marks.find(|m| is_mark(m.1)) {
+                return Err(format!(
+                    "line {}: '{{{name}}}' is the name of a style, but the line '{HEADING}' is \
+                     missing",
+                    begin + i + 1
+                ));
+            }
+        }
+        return Ok((text.to_owned(), None));
+    };
+
+    let mut out = StyleChanges {
+        styles: read_styles(source, &lines[heading + 1..head], heading + 2)?,
+        ..Default::default()
+    };
+    let mut plain: Vec<String> = lines[..heading].iter().map(|l| (*l).to_owned()).collect();
+    plain.extend(first.map(|f| lines[f].to_owned()));
+    for (i, line) in lines[begin..end].iter().enumerate() {
+        let line = read_line(&out, line).map_err(|e| format!("line {}: {e}", begin + i + 1))?;
+        plain.push(line.text.clone());
+        if !line.text.is_empty() {
+            out.lines.push(line);
+        }
+    }
+    plain.extend(lines[end..].iter().map(|l| (*l).to_owned()));
+    let olds = same_styles(source, &out.styles);
+    for (new, old) in out.styles.iter().zip(olds) {
+        let old = old.map(|old| &source.styles[old].look);
+        if let (Some(StyleLook::Font(old)), StyleLook::Font(new)) = (old, &new.look) {
+            if old != new {
+                out.replaced.push((old.clone(), new.clone()));
+            }
+        }
+    }
+    let is_same = out.fits(source);
+    Ok((plain.join("\n"), (!is_same).then_some(out)))
+}
+
+fn hides_by_formula(style: &TextStyle) -> bool {
+    matches!(&style.look, StyleLook::Paragraph(look) if look.is_hidden_by_formula())
+}
+
+/// Which style of the element each of the new ones was: that with the same name,
+/// else one with the same look or at the same place whose name is gone.
+fn same_styles(source: &DesignSource, new: &[TextStyle]) -> Vec<Option<usize>> {
+    let old = &source.styles;
+    let mut out: Vec<Option<usize>> = vec![None; new.len()];
+    let place = |styles: &[TextStyle], at: usize| {
+        let kind = styles[at].is_font();
+        styles[..at].iter().filter(|s| s.is_font() == kind).count()
+    };
+    let has_name = |a: &TextStyle, b: &TextStyle| a.name == b.name && a.is_font() == b.is_font();
+    for pass in 0..3 {
+        for i in 0..new.len() {
+            if out[i].is_some() {
+                continue;
+            }
+            let found = (0..old.len()).find(|n| {
+                let same_kind = old[*n].is_font() == new[i].is_font();
+                let is_gone = !new.iter().any(|s| has_name(s, &old[*n]));
+                let fits = match pass {
+                    0 => has_name(&old[*n], &new[i]),
+                    1 => is_gone && old[*n].look == new[i].look,
+                    _ => is_gone && place(old, *n) == place(new, i),
+                };
+                same_kind && fits && !out.contains(&Some(*n))
+            });
+            out[i] = found;
+        }
+    }
+    out
+}
+
+/// The lines of the section. `number` is that of the first one.
+fn read_styles(source: &DesignSource, lines: &[&str], number: usize) -> Outcome<Vec<TextStyle>> {
+    let mut out: Vec<TextStyle> = Vec::new();
+    let mut numbers = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let fail = |detail: String| Err(format!("line {}: {detail}", number + i));
+        let style = match TextStyle::parse(line.trim()) {
+            Ok(style) => style,
+            Err(detail) => return fail(detail),
+        };
+        let name = &style.name;
+        let same_name = |s: &&TextStyle| {
+            s.name == *name && (name != DEFAULT_STYLE || s.is_font() == style.is_font())
+        };
+        if out.iter().any(|s| same_name(&s)) {
+            return fail(format!("the style '{name}' is there twice"));
+        }
+        if let Some(other) = out.iter().find(|s| s.is_font() && s.look == style.look) {
+            return fail(format!(
+                "the fonts '{}' and '{name}' look the same, so that Notes cannot tell them \
+                 apart: use only one of them",
+                other.name
+            ));
+        }
+        numbers.push(number + i);
+        out.push(style);
+    }
+    let missing = source.styles.iter().find(|s| {
+        s.name == DEFAULT_STYLE
+            && !out
+                .iter()
+                .any(|o| o.name == s.name && o.is_font() == s.is_font())
+    });
+    if let Some(style) = missing {
+        return Err(format!("the line '{style}' is missing"));
+    }
+    let olds = same_styles(source, &out);
+    for ((style, old), number) in out.iter_mut().zip(olds).zip(numbers) {
+        let had_formula = old.is_some_and(|old| hides_by_formula(&source.styles[old]));
+        if hides_by_formula(style) && !had_formula {
+            let name = &style.name;
+            return Err(format!(
+                "line {number}: style {name}: 'hidden by a formula' cannot be added here"
+            ));
+        }
+        let old = old.map(|old| source.styles[old].numbers.clone());
+        style.numbers = old.unwrap_or_default();
+    }
+    Ok(out)
+}
+
+fn read_line(changes: &StyleChanges, line: &str) -> Outcome<StyledLine> {
+    let (text, marks) = read_marks(line);
+    let mut out = StyledLine {
+        text: text.trim_end().to_owned(),
+        paragraph: DEFAULT_STYLE.to_owned(),
+        fonts: Vec::new(),
+    };
+    for (i, (at, name)) in marks.into_iter().enumerate() {
+        if changes.font(name).is_some() {
+            out.fonts.push((at, name.to_owned()));
+        } else if changes.paragraph(name).is_none() {
+            return Err(format!(
+                "'{{{name}}}': there is no style with this name; write '{{{{{name}}}' for the \
+                 text itself"
+            ));
+        } else if (i, at) == (0, 0) {
+            out.paragraph = name.to_owned();
+        } else {
+            return Err(format!(
+                "'{{{name}}}' is a paragraph style and has to be at the beginning of the line"
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Give the texts and fields of forms, subforms and pages other fonts and
+/// paragraph styles. Each has its note ID and how it should look.
+///
+/// The names of styles are stored in the element if they are not those that
+/// [`DesignSource::styles`] would find without them. Returns `None` if nothing is
+/// different.
+///
+/// Returns an error, and never a partial result, if a text is stored in a way that
+/// does not allow it. Only ODS 55 can be written.
+pub fn change_styles(
+    db: &Database,
+    forms: &[(u32, StyleChanges)],
+    changed: Timedate,
+) -> Result<Option<Vec<u8>>> {
+    check_version(db, "form")?;
+    let mut out: Option<Vec<u8>> = None;
+    for (id, changes) in forms {
+        let new = match &out {
+            Some(bytes) => change_form(&Database::open(bytes)?, *id, changes, changed)?,
+            None => change_form(db, *id, changes, changed)?,
+        };
+        out = new.or(out);
+    }
+    Ok(out)
+}
+
+fn change_form(
+    db: &Database,
+    id: u32,
+    changes: &StyleChanges,
+    changed: Timedate,
+) -> Result<Option<Vec<u8>>> {
+    let source = source_of(db, id)?;
+    if changes.fits(&source) {
+        return Ok(None);
+    }
+    let mut changes = changes.clone();
+    let looks = restyle(db, id, &source, &mut changes, changed)?;
+    let fits = |bytes: &[u8]| -> Result<bool> {
+        let source = source_of(&Database::open(bytes)?, id)?;
+        Ok(changes.fits(&source))
+    };
+    if let Some(bytes) = &looks {
+        if fits(bytes)? {
+            return Ok(looks);
+        }
+    }
+    // The names are not those that the styles get by themselves.
+    let names = stored_styles(&changes.styles);
+    let bytes = match &looks {
+        Some(bytes) => store_names(&Database::open(bytes)?, id, &source.title, &names, changed)?,
+        None => store_names(db, id, &source.title, &names, changed)?,
+    };
+    match fits(&bytes)? {
+        true => Ok(Some(bytes)),
+        false => Err(refuse(
+            &source.title,
+            "these styles cannot be stored: a text of this form is not like others",
+        )),
+    }
+}
+
+fn source_of(db: &Database, id: u32) -> Result<DesignSource> {
+    let source = db.design_source(&find_note(db, id, "form")?);
+    source.ok_or_else(|| refuse("form", "is no design element"))
+}
+
+/// The typefaces of an element.
+struct Faces {
+    by_number: HashMap<u8, String>,
+    new: Vec<(u8, String)>,
+}
+
+impl Faces {
+    /// The number of a typeface, which can be a new one.
+    fn number(&mut self, title: &str, font: &FontStyle) -> Result<u8> {
+        if let Some(number) = font.known_face() {
+            return Ok(number);
+        }
+        let mut found = self.by_number.iter().filter(|f| *f.1 == font.face);
+        if let Some((number, _)) = found.next() {
+            return Ok(*number);
+        }
+        let mut free = (FIRST_FACE..=u8::MAX).filter(|n| !self.by_number.contains_key(n));
+        let number = free.next();
+        let number = number.ok_or_else(|| refuse(title, "has too many typefaces"))?;
+        self.by_number.insert(number, font.face.clone());
+        self.new.push((number, font.face.clone()));
+        Ok(number)
+    }
+
+    /// The list of the element with the new ones.
+    fn list(&self, title: &str, old: &[u8]) -> Result<Vec<u8>> {
+        let mut entries = Vec::new();
+        let mut others = Vec::new();
+        for record in walk_cd(old).records {
+            match record.signature == FONT_TABLE && record.body.len() >= 2 {
+                true => entries.extend(&record.body[2..]),
+                false => others.extend(record.bytes),
+            }
+        }
+        for (number, name) in &self.new {
+            let mut entry = vec![*number, family(name)];
+            let name = encode_text(title, name)?;
+            entry.extend(&name[..name.len().min(FACE - 3)]);
+            entry.resize(FACE, 0);
+            entries.extend(entry);
+        }
+        let count = u16::try_from(entries.len() / FACE).unwrap_or(u16::MAX);
+        let body = [&count.to_le_bytes()[..], &entries].concat();
+        Ok([long(title, FONT_TABLE, &body)?, others].concat())
+    }
+}
+
+/// The kind of a typeface as in Windows, for computers that do not have it.
+fn family(name: &str) -> u8 {
+    const FIXED: [&str; 4] = ["courier", "consolas", "mono", "lucida console"];
+    const SERIF: [&str; 7] = [
+        "times", "georgia", "garamond", "cambria", "palatino", "bookman", "century",
+    ];
+    // All others are TrueType.
+    const BITMAPS: [&str; 5] = [
+        "courier",
+        "ms sans serif",
+        "ms serif",
+        "small fonts",
+        "system",
+    ];
+    let name = name.to_lowercase();
+    let is = |list: &[&str]| list.iter().any(|n| name.contains(n));
+    let family = match (is(&FIXED), is(&SERIF)) {
+        (true, _) => 0x31,
+        (_, true) => 0x12,
+        _ => 0x22,
+    };
+    match BITMAPS.contains(&&name[..]) {
+        true => family,
+        false => family | 4,
+    }
+}
+
+/// Write the fonts and paragraph styles. New styles get their numbers.
+fn restyle(
+    db: &Database,
+    id: u32,
+    source: &DesignSource,
+    changes: &mut StyleChanges,
+    changed: Timedate,
+) -> Result<Option<Vec<u8>>> {
+    let title = &source.title;
+    let note = find_note(db, id, "form")?;
+    let names = db.bucket_descriptor_block()?;
+    let items = db.note_items(&note);
+    let named = |i: &NoteItem<'_>, wanted: &str| {
+        let name = names.as_ref().and_then(|n| n.name(i.name_id));
+        name.is_some_and(|n| n.eq_ignore_ascii_case(wanted))
+    };
+    let bodies = items.iter().enumerate().filter(|i| named(i.1, "$Body"));
+    let bodies: Vec<(usize, &[u8])> = bodies.map(|(i, item)| (i, item.data())).collect();
+    let body = Body::read(title, &bodies)?;
+    let fonts = items.iter().find(|i| named(i, FONTS)).map(|i| i.data());
+    let mut faces = Faces {
+        by_number: fonts.map(font_faces).unwrap_or_default(),
+        new: Vec::new(),
+    };
+    // Numbers that are used without a name are not free.
+    for part in body.parts.iter().filter(|p| has_font(p)) {
+        let face = part.body[font_place(part)];
+        let name = || format!("typeface {face}");
+        faces.by_number.entry(face).or_insert_with(name);
+    }
+
+    let mut plan = Plan::new(title, &body);
+    let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
+    check_marks(source, &lines).map_err(|e| refuse(title, e))?;
+    plan.set_paragraphs(source, changes)?;
+    let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
+    plan.set_fonts(source, changes, &lines, &mut faces)?;
+    let new_bodies = plan.finish(&bodies);
+
+    let mut record = Record::read(db, &note, title)?;
+    let mut image = Image::new(db, Some(next_time(db, changed)?))?;
+    let changed = next_time(db, changed)?;
+    let mut is_same = true;
+    record.count_version(changed);
+    // The last one first, so that the numbers still fit.
+    for ((item, old), (_, data)) in bodies.iter().zip(&new_bodies).rev() {
+        if old != data {
+            is_same = false;
+            record.replace_at(*item, title, rich_text(title, data, &[])?)?;
+        }
+    }
+    if is_same {
+        return Ok(None);
+    }
+    if !faces.new.is_empty() {
+        let list = faces.list(title, fonts.unwrap_or_default())?;
+        match record.position(FONTS) {
+            Some(at) => record.replace_at(at, title, vec![list])?,
+            None => {
+                let kind = FieldKind::RichText;
+                let number = image.all_name_numbers(&[(FONTS, kind)])?;
+                let (name, same_type) = number[0];
+                // As Notes does it, neither signed nor encrypted.
+                let (flags, value) = match same_type {
+                    true => (ITEM_NO_TYPE_WORD, list),
+                    false => (0, [&1u16.to_le_bytes()[..], &list].concat()),
+                };
+                let sequence = record.sequence_number();
+                let added = record.add_raw(name, flags, 0, sequence, value);
+                added.ok_or_else(|| refuse(title, "has too many typefaces"))?;
+            }
+        }
+    }
+    record.take_items(&["$Signature"]);
+    store_in(&mut image, &note, record)?;
+    design_changed(&mut image, changed)?;
+    image.finish().map(Some)
+}
+
+/// Store the names of the styles in a field of the element.
+fn store_names(
+    db: &Database,
+    id: u32,
+    title: &str,
+    lines: &[String],
+    changed: Timedate,
+) -> Result<Vec<u8>> {
+    let changed = next_time(db, changed)?;
+    let mut image = Image::new(db, Some(changed))?;
+    let note = find_note(db, id, "form")?;
+    let mut record = Record::read(db, &note, title)?;
+    record.count_version(changed);
+    record.take_items(&["$Signature", STYLE_NAMES]);
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut new = encode_value(STYLE_NAMES, FieldValue::TextList(&lines))?;
+    // It can be long, and no view shows it.
+    new.summary = Some(false);
+    let number = image.all_name_numbers(&[(STYLE_NAMES, new.kind)])?;
+    record.add_value(STYLE_NAMES, number[0].0, number[0].1, new)?;
+    store_in(&mut image, &note, record)?;
+    design_changed(&mut image, changed)?;
+    image.finish()
+}
+
+/// Where the font is in the contents of a text or field.
+fn font_place(part: &Part<'_>) -> usize {
+    match part.signature {
+        FIELD => FIELD_FONT,
+        _ => 0,
+    }
+}
+
+/// The records of a color after a text or field.
+fn color_records(color: Option<[u8; 3]>, highlight: u8) -> Vec<u8> {
+    match color {
+        Some(rgb) if highlight == 0 && color_number(rgb).1 => Vec::new(),
+        Some([red, green, blue]) => short(COLOR, &[1, highlight, red, green, blue, 0]),
+        None => short(COLOR, &[8, highlight, 0, 0, 0, 0]),
+    }
+}
+
+/// The four bytes of a font that has another look now, and its colors, if they
+/// are other ones.
+fn new_font(
+    title: &str,
+    (old, colors): ([u8; 4], &[&[u8]]),
+    (before, after): (&FontStyle, &FontStyle),
+    faces: &mut Faces,
+) -> Result<([u8; 4], Option<Vec<u8>>)> {
+    let mut font = old;
+    if before.face != after.face {
+        font[0] = faces.number(title, after)?;
+    }
+    if before.attributes != after.attributes {
+        let mut visible = FontStyle::visible(old[1]);
+        if after.attributes & !visible != 0 {
+            // The effect uses the same bits.
+            visible = u8::MAX;
+        }
+        font[1] = old[1] & !visible | after.attributes;
+    }
+    font[3] = after.size;
+    if before.color == after.color {
+        return Ok((font, None));
+    }
+    font[2] = after.color.map_or(0, |rgb| color_number(rgb).0);
+    let highlight = colors.first().and_then(|c| c.get(1));
+    let highlight = highlight.map_or(0, |flags| flags & HIGHLIGHT);
+    Ok((font, Some(color_records(after.color, highlight))))
+}
+
+impl<'a> Plan<'_, 'a> {
+    /// The enclosure of a text or field that has nothing else in it.
+    fn own_enclosure(&self, at: usize) -> Option<std::ops::Range<usize>> {
+        let parts = &self.body.parts;
+        let is_own = |of: u16| {
+            let signature = parts[at].signature;
+            of == signature || signature == FIELD && of == FIELD_ID
+        };
+        let range = self.enclosure(at)?;
+        let body = parts[range.start].body;
+        let of = body.get(body.len().checked_sub(2)?..)?;
+        is_own(u16::from_le_bytes([of[0], of[1]])).then_some(range)
+    }
+
+    /// The numbers of the records with the colors of a text or field.
+    fn colors(&self, at: usize) -> Vec<usize> {
+        let range = self.own_enclosure(at).map_or(at..at, |r| at + 1..r.end);
+        let parts = &self.body.parts;
+        range.filter(|i| parts[*i].signature == COLOR).collect()
+    }
+
+    fn set_fonts(
+        &mut self,
+        source: &DesignSource,
+        changes: &StyleChanges,
+        lines: &BTreeMap<usize, &StyledLine>,
+        faces: &mut Faces,
+    ) -> Result<()> {
+        // What the lines say about each record, with the places in its text.
+        let mut wanted: BTreeMap<usize, Vec<(usize, &FontStyle)>> = BTreeMap::new();
+        for part in &source.parts {
+            let Some(line) = lines.get(&part.line) else {
+                continue;
+            };
+            let end = part.start + part.len;
+            let inside = |at: usize| part.start < at && at < end;
+            if part.kind != TextPartKind::Text {
+                if let Some((_, name)) = line.fonts.iter().find(|f| inside(f.0)) {
+                    let piece = &line.text[part.start..end.min(line.text.len())];
+                    return self.fail(format!("'{piece}': '{{{name}}}' cannot be inside of it"));
+                }
+            }
+            if part.font.is_none() {
+                continue;
+            }
+            let Some(record) = self.number(part) else {
+                return self.fail(format!("the line '{}' cannot be changed", line.text));
+            };
+            let runs = wanted.entry(record).or_default();
+            let begin = [(part.start, line.font_at(part.start))];
+            let others = line.fonts.iter().filter(|f| inside(f.0));
+            let others = others.map(|f| (f.0, &f.1[..]));
+            for (at, name) in begin.into_iter().chain(others) {
+                // A form without texts has no default.
+                if let Some(font) = changes.font(name) {
+                    runs.push((at - part.start + part.offset, font));
+                }
+            }
+        }
+        for at in 0..self.body.parts.len() {
+            let part = &self.body.parts[at];
+            if ![TEXT, FIELD].contains(&part.signature) || part.body.len() < font_place(part) + 4 {
+                continue;
+            }
+            let place = font_place(part);
+            let Ok(old) = <[u8; 4]>::try_from(&part.body[place..place + 4]) else {
+                continue;
+            };
+            let colors = self.colors(at);
+            let records: Vec<&[u8]> = colors.iter().map(|i| self.body.parts[*i].body).collect();
+            let mut before = FontStyle::read(old, &faces.by_number);
+            records.iter().for_each(|color| before.read_color(color));
+
+            let mut runs = wanted.remove(&at).unwrap_or_default();
+            if runs.is_empty() {
+                let new = changes.replaced.iter().find(|r| r.0 == before);
+                runs.extend(new.map(|r| (0, &r.1)));
+            }
+            runs.sort_by_key(|r| r.0);
+            runs.dedup_by(|b, a| a.1 == b.1);
+            match &runs[..] {
+                [] => {}
+                [(_, font)] => {
+                    let look = (&before, *font);
+                    let (font, new) = new_font(self.title, (old, &records), look, faces)?;
+                    self.set_font(at, font, new, &colors)?;
+                }
+                _ => {
+                    let mut pieces = Vec::new();
+                    let text = self.text(at);
+                    for (i, (start, font)) in runs.iter().enumerate() {
+                        let start = if i == 0 { 0 } else { *start };
+                        let end = runs.get(i + 1).map_or(text.len(), |r| r.0);
+                        let look = (&before, *font);
+                        let new = new_font(self.title, (old, &records), look, faces)?;
+                        let old = || colors.iter().flat_map(|i| self.body.parts[*i].raw);
+                        let colors = new.1.unwrap_or_else(|| old().copied().collect());
+                        pieces.push((text[start..end].to_owned(), new.0, colors));
+                    }
+                    self.split(at, &pieces, &colors)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Give a text or field another font, and other colors if there are some.
+    fn set_font(
+        &mut self,
+        at: usize,
+        font: [u8; 4],
+        new_colors: Option<Vec<u8>>,
+        colors: &[usize],
+    ) -> Result<()> {
+        let part = &self.body.parts[at];
+        let place = part.bytes.len() - part.body.len() + font_place(part);
+        if part.bytes[place..place + 4] == font && new_colors.is_none() {
+            return Ok(());
+        }
+        let mut record = part.raw.to_vec();
+        record[place..place + 4].copy_from_slice(&font);
+        if let Some(new) = new_colors {
+            record.resize(record.len().next_multiple_of(2), 0);
+            for i in colors {
+                self.replaced[*i] = Some(Vec::new());
+            }
+            if self.own_enclosure(at).is_some() {
+                record.extend(new);
+            } else if !new.is_empty() {
+                if part.signature == FIELD {
+                    return self.fail("a field is stored in an unknown way");
+                }
+                record = enclosed(TEXT, &[&record, &new]);
+            }
+        }
+        self.replaced[at] = Some(record);
+        Ok(())
+    }
+
+    /// Divide a text into several ones with their fonts and colors.
+    fn split(
+        &mut self,
+        at: usize,
+        pieces: &[(String, [u8; 4], Vec<u8>)],
+        colors: &[usize],
+    ) -> Result<()> {
+        let range = self.own_enclosure(at).unwrap_or(at..at + 1);
+        let mut others = range.clone().skip(1).take(range.len().saturating_sub(2));
+        if others.any(|i| i != at && !colors.contains(&i)) {
+            let text = self.text(at);
+            return self.fail(format!("'{}' is stored in an unknown way", text.trim()));
+        }
+        let mut out = Vec::new();
+        for (text, font, colors) in pieces {
+            let body = [&font[..], &encode_text(self.title, text)?].concat();
+            let text = long(self.title, TEXT, &body)?;
+            match colors.is_empty() {
+                true => out.extend(text),
+                false => out.extend(enclosed(TEXT, &[&text, colors])),
+            }
+        }
+        for i in range.clone() {
+            self.replaced[i] = Some(Vec::new());
+        }
+        self.replaced[range.start] = Some(out);
+        Ok(())
+    }
+
+    /// Change the definitions of paragraph styles, and which of them a paragraph has.
+    fn set_paragraphs(&mut self, source: &DesignSource, changes: &mut StyleChanges) -> Result<()> {
+        let title = self.title;
+        let parts = &self.body.parts;
+        let number_of = |p: &Part<'_>| p.body.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let known = |p: &&Part<'_>| [STYLE, STYLE_DEFINITION].contains(&p.signature);
+        let mut last = parts.iter().filter(known).filter_map(number_of).max();
+        // Those that are used get a number.
+        let used: Vec<&str> = changes.lines.iter().map(|l| &l.paragraph[..]).collect();
+        for style in &mut changes.styles {
+            let is_used = used.contains(&&style.name[..]);
+            let StyleLook::Paragraph(look) = &style.look else {
+                continue;
+            };
+            if style.numbers.is_empty() && is_used {
+                let next = last.map_or(Some(1), |n| n.checked_add(1));
+                let next = next.ok_or_else(|| refuse(title, "has too many paragraph styles"))?;
+                last = Some(next);
+                let body = look.new_definition(next);
+                self.definitions
+                    .extend(long(title, STYLE_DEFINITION, &body)?);
+                style.numbers.push(next);
+            }
+        }
+        for (i, part) in parts.iter().enumerate() {
+            if part.signature != STYLE_DEFINITION {
+                continue;
+            }
+            let number = number_of(part);
+            let style = changes.styles.iter().find_map(|s| match &s.look {
+                StyleLook::Paragraph(p) if number.is_some_and(|n| s.numbers.contains(&n)) => {
+                    Some(p)
+                }
+                _ => None,
+            });
+            let before = ParagraphStyle::read(part.body);
+            if let Some(style) = style.filter(|s| **s != before) {
+                let body = style.write(&before, part.body);
+                self.replaced[i] = Some(long(title, STYLE_DEFINITION, &body)?);
+            }
+        }
+
+        let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
+        // The number that each paragraph gets, and a line of it.
+        let mut wanted: BTreeMap<usize, (u16, &str)> = BTreeMap::new();
+        for (number, line) in &lines {
+            let first = source.parts.partition_point(|p| p.line < *number);
+            let own = source.parts[first..]
+                .iter()
+                .take_while(|p| p.line == *number);
+            // The mark of a cell is in front of the paragraph.
+            let own = { own }.find_map(|p| {
+                let at = self.number(p)?;
+                (!CELLS.contains(&parts[at].signature)).then_some(at)
+            });
+            let Some(at) = own else {
+                continue;
+            };
+            let Some((style, _)) = changes.paragraph(&line.paragraph) else {
+                continue;
+            };
+            let place = parts[..at].iter().rposition(|p| p.signature == STYLE);
+            let start = parts[..at].iter().rposition(|p| p.signature == PARAGRAPH);
+            let (Some(place), true) = (place, place >= start) else {
+                return self.fail(format!(
+                    "the paragraph with '{}' is stored in an unknown way",
+                    line.text
+                ));
+            };
+            let present = number_of(&parts[place]).unwrap_or_default();
+            let new = match style.numbers.contains(&present) {
+                true => present,
+                false => style.numbers.first().copied().unwrap_or(present),
+            };
+            match wanted.get(&place) {
+                Some((other, text)) if *other != new => {
+                    return self.fail(format!(
+                        "the lines '{text}' and '{}' are one paragraph: both need the same \
+                         paragraph style",
+                        line.text
+                    ));
+                }
+                _ => wanted.insert(place, (new, &line.text)),
+            };
+        }
+        for (place, (number, _)) in wanted {
+            if number_of(&parts[place]) != Some(number) {
+                self.replaced[place] = Some(short(STYLE, &number.to_le_bytes()));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::create_database;
+    use crate::design::insert_own_note;
+    use crate::element::replace_element_file;
+    use nsf_core::NoteClass;
+
+    const TIME: Timedate = Timedate {
+        inner_0: 6_000_000,
+        inner_1: 2_470_000,
+    };
+    const STYLES: &str = "\
+        font default: sans-serif 10\n\
+        font f1: Arial 16, bold, dark blue\n\
+        paragraph default: plain\n\
+        paragraph p2: centered\n";
+
+    fn paragraph(number: u8) -> Vec<u8> {
+        [short(PARAGRAPH, &[]), short(STYLE, &[number, 0])].concat()
+    }
+
+    fn text(font: [u8; 4], text: &str) -> Vec<u8> {
+        long("", TEXT, &[&font, text.as_bytes()].concat()).unwrap()
+    }
+
+    /// A form with a title in the middle, two lines in one paragraph and a cell.
+    fn form() -> (Vec<u8>, u32) {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let define = |number: u16, look: &str| {
+            let look = ParagraphStyle::parse(look).unwrap();
+            long("", STYLE_DEFINITION, &look.new_definition(number)).unwrap()
+        };
+        let plain = [1, 0, 0, 10];
+        let body = [
+            short(PARAGRAPH, &[]),
+            define(1, "plain"),
+            define(2, "centered"),
+            short(STYLE, &[2, 0]),
+            text([5, 1, 10, 16], "Title"),
+            paragraph(1),
+            text(plain, "Name: {f1}\0More of it"),
+            paragraph(1),
+            short(0xA3, &[0; 8]),
+            short(0xA4, &[0, 1, 0, 0, 0, 0, 0, 0]),
+            paragraph(1),
+            text(plain, "Cell"),
+            short(0xA5, &[]),
+            paragraph(1),
+            text(plain, "End"),
+        ];
+        let mut face = vec![1, 0, 5, 0x22];
+        face.extend(b"Arial");
+        face.resize(2 + FACE, 0);
+        let fonts = long("", FONT_TABLE, &face).unwrap();
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, b"C".to_vec()),
+            ("$Body", 1, 0, body.concat()),
+            (FONTS, 1, 0, fonts),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        (image.finish().unwrap(), id)
+    }
+
+    fn text_of(raw: &[u8], id: u32) -> String {
+        let db = Database::open(raw).unwrap();
+        source_of(&db, id).unwrap().text(None)
+    }
+
+    fn write(raw: &[u8], id: u32, text: &str) -> Result<Option<Vec<u8>>> {
+        let db = Database::open(raw).unwrap();
+        let new = replace_element_file(&db, id, 0, text.as_bytes(), &Locale::us(), TIME)?;
+        Ok(new.bytes)
+    }
+
+    fn with(text: &str, changes: &[(&str, &str)]) -> String {
+        changes.iter().fold(text.to_owned(), |text, (old, new)| {
+            assert_eq!(text.matches(old).count(), 1, "{old}");
+            text.replace(old, new)
+        })
+    }
+
+    /// Changes the text, which has to be the same afterwards.
+    fn changed(raw: &[u8], id: u32, changes: &[(&str, &str)]) -> (Vec<u8>, String) {
+        let edited = with(&text_of(raw, id), changes);
+        let new = write(raw, id, &edited).unwrap().unwrap();
+        let text = text_of(&new, id);
+        let sorted = |text: &str| {
+            let mut lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+            // The order of the styles is not kept.
+            let end = lines.iter().position(|l| *l == TEXT_HEADING).unwrap();
+            lines[..end].sort_unstable();
+            lines.join("\n")
+        };
+        assert_eq!(sorted(&text), sorted(&edited));
+        (new, text)
+    }
+
+    fn has_names(raw: &[u8], id: u32) -> bool {
+        let db = Database::open(raw).unwrap();
+        let note = find_note(&db, id, "").unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let items = db.note_items(&note);
+        let has = items
+            .iter()
+            .any(|i| names.name(i.name_id) == Some(STYLE_NAMES));
+        has
+    }
+
+    #[test]
+    fn styles_are_shown() {
+        let (raw, id) = form();
+        let expected = format!(
+            "title: Form\n\n---- styles ----\n{STYLES}\n---- text ----\n{{p2}}{{f1}}Title\n\
+             Name: {{{{f1}}\nMore of it\n| \nCell\nEnd\n"
+        );
+        assert_eq!(text_of(&raw, id), expected);
+        assert!(write(&raw, id, &expected).unwrap().is_none());
+        // Without the section, the styles stay.
+        let plain = "title: Form\n\n---- text ----\nTitle\nName: {f1}\nMore of it\n| \nCell\nEnd\n";
+        assert!(write(&raw, id, plain).unwrap().is_none());
+        let new = write(&raw, id, &with(plain, &[("Title", "New")])).unwrap();
+        let new = text_of(&new.unwrap(), id);
+        assert_eq!(new, with(&expected, &[("Title", "New")]));
+    }
+
+    #[test]
+    fn looks_are_changed() {
+        let (raw, id) = form();
+        let (new, _) = changed(
+            &raw,
+            id,
+            &[("Arial 16, bold, dark blue", "Verdana 20, #102030")],
+        );
+        assert!(!has_names(&new, id));
+        let (new, _) = changed(&new, id, &[("p2: centered", "p2: left 5%, bullets")]);
+        let (new, _) = changed(
+            &new,
+            id,
+            &[(": sans-serif 10", ": Times New Roman 9, italic")],
+        );
+        // Back again, it is the same as before.
+        let edited = with(&text_of(&raw, id), &[("Name", "Name")]);
+        let new = write(&new, id, &edited).unwrap().unwrap();
+        assert_eq!(text_of(&new, id), edited);
+    }
+
+    #[test]
+    fn styles_are_added_named_and_removed() {
+        let (raw, id) = form();
+        let names = [
+            ("font f1:", "font title:"),
+            ("paragraph p2:", "paragraph middle:"),
+            ("{p2}{f1}", "{middle}{title}"),
+        ];
+        let (new, _) = changed(&raw, id, &names);
+        assert!(has_names(&new, id));
+        // They keep the order that the user has given them.
+        let title = "font title: Arial 16, bold, dark blue\n";
+        let default = "font default: sans-serif 10\n";
+        let text = with(&text_of(&new, id), &[(title, ""), (default, "")]);
+        let start = [default, "font big: Arial 30\n", title].concat();
+        let text = with(
+            &text,
+            &[("- styles ----\n", &format!("- styles ----\n{start}"))],
+        );
+        let ordered = write(&new, id, &text).unwrap().unwrap();
+        assert_eq!(text_of(&ordered, id), text);
+
+        // Another name and another look at once.
+        let both = [
+            (
+                "paragraph middle: centered",
+                "paragraph head: right aligned",
+            ),
+            ("{middle}", "{head}"),
+        ];
+        let (other, _) = changed(&new, id, &both);
+        let db = Database::open(&other).unwrap();
+        assert!(source_of(&db, id)
+            .unwrap()
+            .styles
+            .iter()
+            .any(|s| s.numbers == [2]));
+
+        // A part of a line, a cell, a new line and a style that nothing has.
+        let more = [
+            (
+                "\nparagraph default",
+                "\nfont label: Arial 8, red\nparagraph default",
+            ),
+            (
+                "\nparagraph middle",
+                "\nfont later: Georgia 9\nparagraph right: right aligned\nparagraph middle",
+            ),
+            ("More of it", "More {label}of{default} it"),
+            ("Cell", "{right}{label}Cell"),
+            ("End", "End\n{middle}{title}Last"),
+        ];
+        let (new, text) = changed(&new, id, &more);
+        // Another change keeps the names, and all text can lose its style.
+        let (new, _) = changed(
+            &new,
+            id,
+            &[("Arial 8, red", "Arial 8, green"), ("End", "The end")],
+        );
+        let without = [
+            ("{middle}{title}Title", "Title"),
+            ("\n{middle}{title}Last", ""),
+            ("paragraph middle: centered\n", ""),
+        ];
+        let (_, text_after) = changed(&new, id, &without);
+        assert!(text.contains("middle") && !text_after.contains("middle"));
+    }
+
+    #[test]
+    fn the_default_can_be_unused() {
+        let (raw, id) = form();
+        let changes = [
+            ("Name", "{f1}Name"),
+            ("More", "{f1}More"),
+            ("Cell", "{f1}Cell"),
+            ("End", "{f1}End"),
+        ];
+        let (new, text) = changed(&raw, id, &changes);
+        assert!(text.contains("font default: sans-serif 10"));
+        changed(&new, id, &[("{f1}End", "End")]);
+    }
+
+    #[test]
+    fn mistakes_have_a_place() {
+        let (raw, id) = form();
+        let db = Database::open(&raw).unwrap();
+        let text = text_of(&raw, id);
+        let place = |old: &str, new: &str| {
+            let text = with(&text, &[(old, new)]);
+            let found = crate::check_element_file(&db, id, 0, &text, &Locale::us(), TIME).unwrap();
+            let marked = found.iter().map(|p| {
+                let line = text.lines().nth(p.line).unwrap();
+                line[p.start..p.end].to_owned()
+            });
+            marked.collect::<Vec<_>>()
+        };
+        assert!(place("Name", "Name").is_empty());
+        assert_eq!(place("bold,", "bolt,"), ["bolt"]);
+        assert_eq!(place("p2: centered", "p2: midle"), ["midle"]);
+        assert_eq!(place("Cell", "{x}Cell"), ["{x}"]);
+        assert_eq!(place("Cell", "{p2}Cell"), Vec::<String>::new());
+        assert_eq!(place("Name", "{p2}Name"), ["{p2}Name: {{f1}"]);
+    }
+
+    #[test]
+    fn wrong_styles_are_refused() {
+        let (raw, id) = form();
+        let text = text_of(&raw, id);
+        let cases = [
+            ("Arial 16", "Arial", "line 5: style f1: 'Arial' is no font"),
+            ("bold,", "bolt,", "line 5: style f1: 'bolt' is no color"),
+            (
+                "p2: centered",
+                "p2: midle",
+                "line 7: style p2: 'midle' is no property",
+            ),
+            (
+                "p2: centered",
+                "f1: centered",
+                "line 7: the style 'f1' is there twice",
+            ),
+            (
+                "font default: sans-serif 10\n",
+                "",
+                "'font default: sans-serif 10' is missing",
+            ),
+            (
+                "Arial 16, bold, dark blue",
+                "sans-serif 10",
+                "'default' and 'f1' look the same",
+            ),
+            (
+                "{f1}Title",
+                "{f3}Title",
+                "line 10: '{f3}': there is no style",
+            ),
+            ("Cell", "Cell {p2}x", "'{p2}' is a paragraph style"),
+            ("Name", "{p2}Name", "are one paragraph"),
+            ("\n| \n", "\n{p2}|\n", "at a line with a text or field"),
+            ("\n| \n", "\n{f1}|\n", "is in front of '|'"),
+            (
+                "p2: centered",
+                "p2: hidden by a formula",
+                "cannot be added here",
+            ),
+            (
+                "---- styles ----\n",
+                "",
+                "is the name of a style, but the line",
+            ),
+        ];
+        for (old, new, expected) in cases {
+            let error = write(&raw, id, &with(&text, &[(old, new)])).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains(expected), "{new}: {error}");
+        }
+        let start = text.find("---- styles").unwrap();
+        let end = text.find("---- text").unwrap();
+        let without = [&text[..start], &text[end..]].concat();
+        let error = write(&raw, id, &without).unwrap_err().to_string();
+        assert!(
+            error.contains("the line '---- styles ----' is missing"),
+            "{error}"
+        );
+    }
+}

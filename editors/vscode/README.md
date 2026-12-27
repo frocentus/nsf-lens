@@ -20,6 +20,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
   names of views in `@DbLookup` and `@DbColumn`, of forms after `Form =`, and of fields, agents and pages in functions and
   commands that need one; the quotation marks are added.
 - **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
+- **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
 - **List of fields:** types, kinds such as `computed`, and fields that are in the text only.
 - **Sections:** after `--`, the headings for formulas that a field can still get.
 - **Columns of views:** a new column, and properties such as `ascending` that fit the others.
@@ -45,6 +46,8 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   mistake, the file is not saved, and the message names the place.
 - In forms, texts and fields can be changed, added, moved and removed: `Due: [Due]` in the text, and `Due: date/time, editable` in
   the list of fields. A section `---- field Due, default value (formula) ----` gives a field a formula.
+- Fonts and paragraph styles of forms have names in the section `styles`. A change there changes the whole form, and `{title}` in
+  the text uses the style `title`.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views and folders (`.txt`),

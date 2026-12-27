@@ -1130,6 +1130,11 @@ day afterwards. Notes reads a constant from left to right:
 - Alignment: 0 left, 1 right, 2 justified, 3 centered, 4 without line breaks. Line spacing: 0 single, 1 one and a half,
   2 double. Space before and after is counted in half lines.
 - A left margin of 1,440 stands for no indentation. In a table, margins count from the left edge of the cell.
+- A definition with 78 bytes or more has a second word of flags at 66 that says how each margin is given: 4, `0x10`, `0x40` as a
+  length and 8, `0x20`, `0x80` in percent, for left, first line and right; `0x100`, `0x200`, `0x400` stand for the default (one inch on the
+  left, nothing on the right). Six words hold the values, length and percent for each. A new definition of Notes has `0x0794`.
+- If the flags contain `0x8000`, more of them follow at 78: `u32` 1, then `u32` with 1 hidden when embedded and 2 hidden on
+  mobile devices.
 - Flags: 1 new page, `0x0010` hidden when reading, `0x0020` when editing, `0x0040` when printing, `0x0400` bullets,
   `0x0800` hidden by a formula, `0x1000` numbers, `0x2000` hidden in the preview, `0x8000` hidden in Notes.
 - The formula that hides paragraphs is in the record `BB FF`: `u16` number of the style, 8 bytes, the compiled formula. It
