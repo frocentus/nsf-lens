@@ -8,6 +8,7 @@
     { "include": "#view-section" },
     { "include": "#columns-section" },
     { "include": "#fields-section" },
+    { "include": "#buttons-section" },
     { "include": "#styles-section" },
     { "include": "#actions-section" },
     { "include": "#form-section" },
@@ -130,6 +131,28 @@
           "match": "^(\\S.*?)(:) ",
           "captures": {
             "1": { "name": "variable.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        }
+      ]
+    },
+    "buttons-section": {
+      "begin": "^---- buttons ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "match": "^    (label|font|background|HTML (?:id|class|style|title|attributes|name))(:) (.*)$",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" },
+            "3": { "name": "string.unquoted.nsf-design" }
+          }
+        },
+        {
+          "match": "^(\\S.*)(:)(?= |$)",
+          "captures": {
+            "1": { "name": "entity.name.function.nsf-design" },
             "2": { "name": "punctuation.separator.nsf-design" }
           }
         }

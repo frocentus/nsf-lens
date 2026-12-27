@@ -166,6 +166,7 @@ const tests = {
   headings() {
     const all = labels(place('---- field Total', '--▮\n---- field Total'));
     assert.deepStrictEqual(all, [
+      'buttons',
       'actions',
       'field Subject, default value (formula)',
       'field Subject, input translation (formula)',
@@ -173,7 +174,7 @@ const tests = {
       'field Old, default value (formula)',
     ]);
     const text = place('1 + 1\n', '1 + 1\n----▮');
-    assert.ok(choose(all[3], text).endsWith(`1 + 1\n\n---- ${all[3]} ----\n`));
+    assert.ok(choose(all[4], text).endsWith(`1 + 1\n\n---- ${all[4]} ----\n`));
     assert.deepStrictEqual(labels(place('1 + 1', '-▮')), []);
     assert.deepStrictEqual(labels(text, 'views'), ['actions', 'calendar']);
     assert.deepStrictEqual(labels(text, 'outlines'), []);
@@ -317,6 +318,43 @@ const tests = {
     assert.ok(!labels(view('').replace('grid: none', 'h▮'), 'views').includes('headings'));
     assert.ok(labels('title: V\n\n-▮', 'views').includes('calendar'));
     assert.ok(!labels('title: V\n\n-▮', 'folders').includes('calendar'));
+  },
+  buttons() {
+    const form = (text, buttons, rest = '') =>
+      `title: F\n\n---- text ----\n${text}\n\n---- fields ----\nA: text, editable\n\n---- buttons ----\n${buttons}\n${rest}`;
+    const save = 'Save: at most 5cm wide, 1 line';
+    // References in the text.
+    assert.ok(labels(form('[▮', save)).includes('Save'));
+    assert.ok(!labels(form('[Save] [▮', save)).includes('Save'));
+    assert.strictEqual(choose('Save', form('[Sa▮', save)), form('[Save]', save));
+    const page = 'title: P\n\n---- text ----\n[Go on▮\n';
+    assert.deepStrictEqual(labels(page, 'pages'), ['Go on (button)']);
+    const [item] = suggest(at(page, 'pages'));
+    assert.deepStrictEqual([item.insert, item.also.text], ['Go on]', '\n---- buttons ----\nGo on:\n']);
+    const [own] = suggest(at(form('[Go▮', save))).filter((i) => i.label === 'Go (button)');
+    assert.deepStrictEqual(own.also, { line: 9, character: save.length, text: '\nGo:' });
+    // Properties.
+    const first = labels(form('[Save]', 'Save: ▮'));
+    assert.ok(first.includes('5cm wide') && first.includes('rounded') && first.includes('2 lines'));
+    const more = labels(form('[Save]', 'Save: 3cm wide, square, ▮'));
+    assert.ok(!more.some((l) => / wide| lines?$|rounded/.test(l)) && more.includes('default'));
+    assert.strictEqual(
+      choose('OK', form('[Save]', `${save}, ▮`)),
+      form('[Save]', `${save}, OK`),
+    );
+    const below = labels(form('[Save]', 'Save:\n    font: Arial 9\n    ▮'));
+    assert.ok(below.includes('background') && !below.includes('font'));
+    assert.ok(labels(form('[Save]', 'Save:\n    background: ▮')).includes('none'));
+    assert.ok(labels(form('[Save]', 'Save:\n    font: A▮')).includes('Arial'));
+    const fonts = labels(form('[Save]', 'Save:\n    font: Arial 9, ▮'));
+    assert.ok(fonts.includes('bold') && !fonts.includes('system color'));
+    assert.deepStrictEqual(labels(form('[Save] [Go]', `${save}\nG▮`)), ['Go']);
+    // Headings.
+    assert.ok(labels('title: P\n\n-▮', 'pages').includes('buttons'));
+    const codes = labels(form('[Save]', save, '\n-▮'));
+    assert.ok(codes.includes('button Save, click (formula)') && codes.includes('button Save (LotusScript)'));
+    const done = '\n---- button Save, click (formula) ----\n1\n\n-▮';
+    assert.ok(!labels(form('[Save]', save, done)).some((l) => l.startsWith('button Save')));
   },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));

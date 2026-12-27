@@ -70,9 +70,9 @@ End Sub
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
-  `entries`, `text`, `fields`, `actions`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `text`, `fields`, `buttons`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
-  be there several times, for example if two buttons have the same label; the order tells them apart.
+  be there several times, for example if two links have the same text; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
 - Formulas are the source text that Notes shows, with numbers and dates as in the USA: `1.5`, `[12/24/2026]`.
 - LotusScript is shown as in the designer. The declarations that Designer adds to it are left out.
@@ -147,7 +147,7 @@ paragraph middle: centered, space after 2
 |---|---|
 | a line | a paragraph, or a line break in one |
 | `[Subject]` | the field `Subject` |
-| `[Send]` | a button with this label. Only the section `fields` tells if it is a field |
+| `[Send]` | the button `Send`, if the section [`buttons`](#the-section-buttons) has this name, and a field if it is in the section `fields` |
 | `[subform: Address]` | an embedded subform; one from a formula has only the section `subform, value (formula)` |
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline |
 | `[pop-up: Help]` | the text that a pop-up shows |
@@ -200,6 +200,42 @@ Below it are its other properties, each in a line with four spaces in front. Tho
 | `fields as values` | for formulas: names of fields stay as they are |
 | `stored as MIME` | for rich text |
 
+### The section `buttons`
+
+Each button in the text has a line `<name>: <properties>`, in the order of the text. The text places it with its name in brackets.
+
+```text
+---- text ----
+[Save] [Close]
+
+---- buttons ----
+Save: at most 5.08cm wide, 1 line, rounded, default
+    font: Arial 9, bold
+    background: #1f4e79
+Close: as wide as its label, cancel
+    label: Close window
+```
+
+| Property | Meaning |
+|---|---|
+| `at most 5.08cm wide, 1 line` | as wide as the label up to this width; then the label goes on in as many lines |
+| `at least 5cm wide`, `5cm wide`, `20 characters wide`, `as wide as its label` | other widths |
+| `no wrapping` | the label is not divided into lines |
+| `rounded`, `square` | the corners; else as the system has them |
+| `right to left` | the direction of the label |
+| `OK`, `cancel`, `help` | what the button is for |
+| `default` | the button of the enter key |
+
+| Line below | Values |
+|---|---|
+| `label` | the text on the button, if it is not the name |
+| `font` | as in [`styles`](#the-section-styles), such as `Arial 9, bold, red`; usually `sans-serif 10` |
+| `background` | a color or `none`; usually the color of the system |
+| `HTML id`, `HTML class`, `HTML style`, `HTML title`, `HTML attributes`, `HTML name` | texts for browsers |
+
+The name is the label. If a field or another button has it already, a number follows, such as `Close (2)`; brackets become
+parentheses, and a button without a label is `unnamed`.
+
 ### Headings
 
 | Place | Events and formulas |
@@ -207,7 +243,7 @@ Below it are its other properties, each in a line with four spaces in front. Tho
 | none: the form or page | `window title`, `form` (form formula), `help request`, `HTML head`, `HTML body`, `web query open`, `web query save`, `query open`, `post open`, `query recalc`, `post recalc`, `query close`, `load`, `onLoad`, `onUnload`, `onSubmit`, `onHelp`, `JS header` and others |
 | `globals` | the LotusScript for the whole form |
 | `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
-| `button <label>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
+| `button <name>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
 | `computed text`, `subform`, `embedded view`, `embedded element` | `value` (the formula for the text or the name) |
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
@@ -222,6 +258,7 @@ known.
 - [Properties of the form, subform or page](usage.md#properties-of-forms).
 - [Texts, fields and lines](usage.md#lines-and-fields-of-forms): change, add, remove, move.
 - [Properties of fields](usage.md#properties-of-fields): change, add, remove.
+- [Buttons](usage.md#buttons-in-forms): change, add, remove, move.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
 - [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
@@ -362,7 +399,7 @@ names what Notes knows about an element and the text does not show.
 | Element | Not in the text |
 |---|---|
 | All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
-| Text of forms and pages | effects such as shadow, highlighted text; fonts of buttons and of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
+| Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; horizontal lines, page breaks |
 | Text of framesets, outlines and others | fonts and paragraph styles |
 | Tables | rows and columns that a cell covers, widths, borders, colors, tabs, HTML IDs |
 | Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
@@ -383,7 +420,7 @@ names what Notes knows about an element and the text does not show.
 
 - title, alias, comment; the lines of framesets and outlines; the fields of shared fields apart from their formulas
 - simple actions, and the formulas inside of them
-- subforms, embedded elements and buttons in the text: they cannot be moved, renamed or removed
+- subforms and embedded elements in the text: they cannot be moved, renamed or removed
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
 - the help documents and the database script
 

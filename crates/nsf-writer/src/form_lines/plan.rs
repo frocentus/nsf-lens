@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nsf_core::{decode_lmbcs, DesignSource, TextPart, TextPartKind};
+use nsf_core::{decode_lmbcs, ButtonLook, DesignSource, TextPart, TextPartKind};
 
 use super::*;
 
@@ -39,6 +39,8 @@ pub(super) struct Plan<'b, 'a> {
     /// New records in front of each record, and after the last one.
     before: Vec<Vec<u8>>,
     texts: BTreeMap<usize, Vec<TextEdit>>,
+    /// The names of the buttons, with the numbers of their records.
+    buttons: BTreeMap<String, usize>,
     /// New definitions of styles, and those whose paragraph is removed.
     pub(super) definitions: Vec<u8>,
 }
@@ -52,6 +54,7 @@ impl<'b, 'a> Plan<'b, 'a> {
             replaced: vec![None; count],
             before: vec![Vec::new(); count + 1],
             texts: BTreeMap::new(),
+            buttons: BTreeMap::new(),
             definitions: Vec::new(),
         }
     }
@@ -81,6 +84,105 @@ impl<'b, 'a> Plan<'b, 'a> {
             )
         })?;
         Ok((range, at))
+    }
+
+    pub(super) fn find_buttons(&mut self, source: &DesignSource) {
+        let lines: Vec<&str> = source.text.lines().collect();
+        let parts = source.parts.iter();
+        for part in parts.filter(|p| p.kind == TextPartKind::Button) {
+            let name = lines[part.line].get(part.start + 1..(part.start + part.len).max(1) - 1);
+            if let (Some(name), Some(at)) = (name, self.number(part)) {
+                self.buttons.insert(name.to_owned(), at);
+            }
+        }
+    }
+
+    /// The records of a button.
+    fn button(&self, name: &str, at: usize) -> Result<std::ops::Range<usize>> {
+        let parts = &self.body.parts;
+        let is_limit = |p: &Part<'_>| [BEGIN, END, PARAGRAPH].contains(&p.signature);
+        let start = parts[..at].iter().rposition(is_limit);
+        let end = parts[at..].iter().position(is_limit).map(|n| at + n);
+        let range = start.zip(end).filter(|(start, end)| {
+            let around = (parts[*start].body, parts[*end].body);
+            around == buttons::AROUND && parts[start + 1..*end].iter().any(is_hotspot)
+        });
+        match range {
+            Some((start, end)) => Ok(start..end + 1),
+            None => self.fail(format!(
+                "the button {name} is stored in an unknown way and cannot be changed or moved"
+            )),
+        }
+    }
+
+    /// Give a button other properties or a formula.
+    pub(super) fn change_button(
+        &mut self,
+        change: &ButtonChange,
+        new_parts: &NewParts<'_>,
+    ) -> Result<()> {
+        let name = &change.name;
+        let Some(at) = self.buttons.get(name).copied() else {
+            return self.fail(format!("has no button {name}"));
+        };
+        let range = self.button(name, at)?;
+        let parts = &self.body.parts;
+        if parts[at].body.len() < buttons::HEAD {
+            return self.fail(format!("the button {name} is not readable"));
+        }
+        // Behind the button, and before its scripts.
+        let known = [COLOR, buttons::BACKGROUND, buttons::PURPOSE, HTML];
+        let count = parts[at + 1..range.end].iter();
+        let count = count.take_while(|p| known.contains(&p.signature)).count();
+        let own = at + 1..at + 1 + count;
+        let find = |signature: u16| own.clone().find(|i| parts[*i].signature == signature);
+        let body = |signature: u16| find(signature).map_or(Vec::new(), |i| parts[i].body.to_vec());
+        let old = ButtonLook {
+            button: parts[at].body.to_vec(),
+            font_color: body(COLOR),
+            background: body(buttons::BACKGROUND),
+            purpose: body(buttons::PURPOSE),
+            html: body(HTML),
+        };
+        let mut new = old.clone();
+        let faces = &mut |font: &FontStyle| new_parts.faces.face(font);
+        let applied = change.properties.apply(&mut new, faces);
+        applied.map_err(|e| refuse(self.title, format!("button {name}: {e}")))?;
+        let mut edits = Vec::new();
+        if old.button != new.button {
+            edits.push((
+                Some(at),
+                at,
+                long(self.title, buttons::BUTTON, &new.button)?,
+            ));
+        }
+        for ((signature, old), (_, new)) in buttons::parts(&old).iter().zip(buttons::parts(&new)) {
+            if *old != new {
+                // The next one of those that come later.
+                let later = known.iter().skip_while(|k| *k != signature).skip(1);
+                let next = later.filter_map(|k| find(*k)).min().unwrap_or(own.end);
+                let record = buttons::record(self.title, *signature, new)?;
+                edits.push((find(*signature), next, record));
+            }
+        }
+        if let Some(text) = &change.click {
+            let is_begin = |i: &usize| is_hotspot(&parts[*i]);
+            let begin = range.clone().find(is_begin).unwrap_or(range.start);
+            if parts[begin].signature != HOTSPOTS[0] || u16_of(parts[begin].body, 6) != 0 {
+                return self.fail(format!("the button {name} has another code already"));
+            }
+            let click = Some((CodeLanguage::Formula, &text[..]));
+            let (title, locale) = (self.title, new_parts.locale);
+            let new = buttons::hotspot(title, name, click, locale, new_parts.changed)?;
+            edits.push((Some(begin), begin, new.0));
+        }
+        for (present, place, record) in edits {
+            match present {
+                Some(i) => self.replaced[i] = Some(record),
+                None => self.insert(place, &record),
+            }
+        }
+        Ok(())
     }
 
     /// The records from the beginning to the end of what a record belongs to.
@@ -183,13 +285,16 @@ impl<'b, 'a> Plan<'b, 'a> {
         Ok(())
     }
 
-    /// The records of a field, which leave their place.
-    pub(super) fn take_field(&mut self, name: &str) -> Result<Vec<u8>> {
-        let (range, _) = self.field(name)?;
+    /// The records of a field or button, which leave their place.
+    pub(super) fn take(&mut self, name: &str) -> Result<Vec<u8>> {
+        let range = match self.buttons.get(name) {
+            Some(at) => self.button(name, *at)?,
+            None => self.field(name)?.0,
+        };
         let mut out = Vec::new();
         for i in range.clone() {
             if i > range.start {
-                // What is new in front of the field itself stays there.
+                // What is new in front of all of it stays there.
                 out.append(&mut self.before[i]);
             }
             out.extend(
@@ -269,6 +374,11 @@ impl<'b, 'a> Plan<'b, 'a> {
                     let name = field_name(self.body.parts[*at].body);
                     name.map(LinePart::Present)
                 }
+                TextPartKind::Button => {
+                    let mut buttons = self.buttons.iter();
+                    let button = buttons.find(|b| b.1 == at);
+                    button.map(|b| LinePart::Present(b.0.clone()))
+                }
                 TextPartKind::Other => {
                     others += 1;
                     Some(LinePart::Other(others - 1))
@@ -327,9 +437,9 @@ impl<'b, 'a> Plan<'b, 'a> {
         })
     }
 
-    /// The fields that the changed and new lines have at another place than
-    /// before.
-    pub(super) fn moved_fields(
+    /// The fields and buttons that the changed and new lines have at another place
+    /// than before.
+    pub(super) fn moved(
         &self,
         source: &DesignSource,
         changes: &FormChanges,
@@ -397,7 +507,10 @@ impl<'b, 'a> Plan<'b, 'a> {
 
     /// All records that belong to a field, button or something else.
     fn whole(&self, at: usize) -> std::ops::Range<usize> {
-        let whole = self.hotspot(at).or_else(|| self.enclosure(at));
+        let is_button = self.body.parts[at].signature == buttons::BUTTON;
+        let button = is_button.then(|| self.button("", at).ok()).flatten();
+        let whole = button.or_else(|| self.hotspot(at));
+        let whole = whole.or_else(|| self.enclosure(at));
         whole.unwrap_or(at..at + 1)
     }
 
@@ -477,9 +590,21 @@ impl<'b, 'a> Plan<'b, 'a> {
                 true => after - 1,
                 false => after,
             };
-            let has_records = new.iter().any(|p| matches!(p, Piece::Records(_)));
-            if has_records && is_in_link[target] {
-                return self.fail("a field cannot be put into a link or button");
+            let mut new = new;
+            let first = new.iter().position(|p| matches!(p, Piece::Records(_)));
+            if let Some(first) = first.filter(|_| is_in_link[target]) {
+                // Behind the text of the link is also behind the link.
+                let is_behind = start == end && start == starts[target] + old[target].0.len;
+                let is_text = |p: &Piece| matches!(p, Piece::Text(text) if !text.is_empty());
+                if !is_behind || new[first..].iter().any(is_text) {
+                    return self.fail("a field or button cannot be put into a link");
+                }
+                let place = self.whole(old[target].1).end;
+                for piece in new.drain(first..) {
+                    if let Piece::Records(records) = piece {
+                        self.insert(place, &records);
+                    }
+                }
             }
             let mut new = Some(new);
             for (i, (part, record)) in old.iter().enumerate() {
@@ -679,6 +804,10 @@ impl<'b, 'a> Plan<'b, 'a> {
         }
         out
     }
+}
+
+fn is_hotspot(part: &Part<'_>) -> bool {
+    HOTSPOTS.contains(&part.signature)
 }
 
 /// The help text of a rich text field, which is stored like a hint.

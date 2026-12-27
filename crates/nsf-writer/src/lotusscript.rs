@@ -177,6 +177,22 @@ impl Script {
     }
 }
 
+/// The script of a button or action with the hidden procedure that calls `Click`.
+/// Notes does nothing on a click without it.
+pub(crate) fn with_click(source: &str) -> String {
+    let has = |start: &str| {
+        let mut lines = source.lines().map(|l| words(&l.replace('(', " ")));
+        lines.any(|l| starts_with_words(without_modifiers(&l), start))
+    };
+    if has("sub bindevents") || !has("sub click") {
+        return source.to_owned();
+    }
+    format!(
+        "Private Sub {BIND_EVENTS}(Byval Objectname_ As String)\n\tStatic Source As BUTTON\n\
+         \tSet Source = Bind(Objectname_)\nEnd Sub\n\n{source}"
+    )
+}
+
 /// Divide source as the designer does. Statements that are not part of a
 /// procedure go to the declarations, and procedures and classes are declared
 /// ahead, so that they can be used in any order.

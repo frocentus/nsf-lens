@@ -485,6 +485,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   properties, except for the peculiarities above. `nfixup` reports nothing.
 - All 435 properties and words that the extension suggests for fields were written into a form and read again.
 
+### Buttons
+
+- **Places:** Notes made 65 buttons from DXL, each with another property, font or code. The bytes that differ are in the
+  [format notes](format-notes.md#sections-pop-ups-and-lines).
+- **Reading:** 61 of these buttons and 389 in four templates have the same 9,000 properties as in the DXL export of Notes.
+- **Writing:** in five rounds, a test form and six templates got random changes: about 1,050 new buttons, 700 with other properties, and 600 renamed, moved
+  or removed. The DXL exports with 2,900 buttons in all have the same 58,000 properties as wanted. Read again, texts, buttons and codes are as
+  written, and `nfixup` reports nothing.
+- Notes compiled the LotusScript of new and changed buttons.
+- All 83 properties and words that the extension suggests for buttons were written into a form and read again.
+- How the buttons look and work in the window of Notes was not checked yet.
+
 ### Calendars
 
 - **Places:** Notes made 106 calendars from DXL, each with another property or value. The bytes that differ from a calendar without it are in the

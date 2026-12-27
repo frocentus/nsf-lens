@@ -19,13 +19,15 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Formulas:** functions with their arguments, keywords such as `[CN]` that belong to a function, fields, and variables. Also the
   names of views in `@DbLookup` and `@DbColumn`, of forms after `Form =`, and of fields, agents and pages in functions and
   commands that need one; the quotation marks are added.
-- **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields.
+- **Text of a form:** after `[`, the fields. A field that is new in the form also gets its line in the list of fields. The same is true for a
+  new button and the section `buttons`.
+- **Buttons:** in the section `buttons`, widths, options, fonts and colors.
 - **Properties of forms, subforms and pages:** in their first section, the options that are not there yet, with their usual values, and what each can be.
 - **Styles of a form:** in the section `styles`, typefaces, colors and other properties; after `{` in the text, the names of the styles.
 - **List of fields:** types, kinds such as `computed`, fields that are in the text only, and below a field its properties and options with their
   values, as far as they fit its type.
 - **Actions:** in the section `actions`, new actions, their properties such as `hidden when editing`, and the options of the bar with their values.
-- **Sections:** after `--`, the headings for formulas that a field or an action can still get.
+- **Sections:** after `--`, the headings for formulas that a field, a button or an action can still get.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
 - **Calendars:** the heading of the section `calendar`, its properties, formats, colors and fonts.
 - **Columns of views:** a new column, properties such as `ascending` that fit the others, and below a column its fonts and formats of numbers and dates.
@@ -53,6 +55,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   the list of fields. A section `---- field Due, default value (formula) ----` gives a field a formula.
 - Fonts and paragraph styles of forms have names in the section `styles`. A change there changes the whole form, and `{title}` in
   the text uses the style `title`.
+- Buttons of forms and pages have their look in the section `buttons`, and their name in brackets in the text is their place: `[Check]`.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new
   numbers, and the name of a new column.
 - Actions of forms, pages and views can be added, removed, moved and changed in the section `actions`.

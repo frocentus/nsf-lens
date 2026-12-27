@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use nsf_core::{
     decode_lmbcs, walk_cd, CdNesting, CodeLanguage, Database, DesignCode, DesignSource, FieldKind,
-    FieldLook, Formula, Locale, NoteItem, Result, Timedate, ITEM_PLACEHOLDER, ITEM_SUMMARY,
+    FieldLook, FontStyle, Formula, Locale, NoteItem, Result, Timedate, ITEM_PLACEHOLDER,
+    ITEM_SUMMARY,
 };
 
-use crate::codes::{compiled_scripts, rich_text};
+use crate::codes::{compiled_items, compiled_scripts, rich_text};
 use crate::design::design_changed;
 use crate::edit::{
     check_version, encode_text, encode_value, find_note, next_time, refuse, store_in, u16_of,
@@ -16,14 +17,17 @@ use crate::edit::{
 use crate::files::ITEM_SIGN;
 use crate::record::Record;
 
+mod buttons;
 mod compare;
 mod plan;
 mod styles;
 
+pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
 use plan::Plan;
 pub(crate) use styles::{can_have_styles, font_family, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
+use styles::{Faces, FONTS};
 
 /// What is changed in a form, as [`design_text_changes`](crate::design_text_changes)
 /// finds it.
@@ -34,9 +38,11 @@ pub struct FormChanges {
     pub edited_lines: Vec<(usize, Vec<LinePart>)>,
     pub removed_lines: Vec<usize>,
     pub removed_fields: Vec<String>,
+    pub removed_buttons: Vec<String>,
     /// The old and the new name. All others in here are the old ones.
     pub renamed: Vec<(String, String)>,
     pub fields: Vec<FieldChange>,
+    pub buttons: Vec<ButtonChange>,
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
     pub removed_formulas: Vec<(String, FieldFormula)>,
@@ -56,6 +62,30 @@ impl FormChanges {
             let field = c.place.strip_prefix("field ");
             field.is_some_and(|name| self.removed_fields.iter().any(|f| f == name))
         })
+    }
+
+    /// Whether a new button has LotusScript, which Notes has to compile.
+    pub fn adds_script(&self) -> bool {
+        let edited = self.edited_lines.iter().map(|l| &l.1);
+        let parts = self.lines.iter().map(|l| &l.parts).chain(edited).flatten();
+        let mut buttons = parts.filter_map(|p| match p {
+            LinePart::Button(button) => button.click.as_ref(),
+            _ => None,
+        });
+        buttons.any(|c| c.0 == CodeLanguage::LotusScript)
+    }
+
+    /// The fonts of new and changed buttons.
+    fn fonts(&self) -> Vec<FontStyle> {
+        let edited = self.edited_lines.iter().map(|l| &l.1);
+        let parts = self.lines.iter().map(|l| &l.parts).chain(edited).flatten();
+        let new = parts.filter_map(|p| match p {
+            LinePart::Button(button) => Some(&button.properties),
+            _ => None,
+        });
+        let all = new.chain(self.buttons.iter().map(|b| &b.properties));
+        let fonts = all.flat_map(|p| &p.others).filter(|p| p.0 == "font");
+        fonts.filter_map(|p| FontStyle::parse(&p.1).ok()).collect()
     }
 
     /// What the user should know about these changes.
@@ -94,9 +124,10 @@ pub struct NewLine {
 pub enum LinePart {
     Text(String),
     Field(NewField),
-    /// A field that the form has, here or at another place.
+    Button(NewButton),
+    /// A field or button that the form has, here or at another place.
     Present(String),
-    /// Something else that the line has, such as a subform or a button, with its
+    /// Something else that the line has, such as a subform or a link, with its
     /// number among them.
     Other(usize),
 }
@@ -272,9 +303,24 @@ pub fn change_forms(
         let bodies = items.iter().enumerate().filter(|i| named(i.1, "$Body"));
         let bodies: Vec<(usize, &[u8])> = bodies.map(|(i, item)| (i, item.data())).collect();
         let body = Body::read(title, &bodies)?;
+        let mut faces = Faces::read(&body, items.iter().find(|i| named(i, FONTS)));
+        for font in changes.fonts() {
+            faces.number(title, &font)?;
+        }
+        let new_parts = NewParts {
+            title,
+            locale,
+            changed,
+            faces: &faces,
+            moved: BTreeMap::new(),
+        };
         let mut plan = Plan::new(title, &body);
+        plan.find_buttons(&source);
         change_fields(&mut plan, title, changes, locale, changed)?;
-        body.change_lines(&mut plan, &source, changes, locale, changed)?;
+        for change in &changes.buttons {
+            plan.change_button(change, &new_parts)?;
+        }
+        body.change_lines(&mut plan, &source, changes, new_parts)?;
         let new_bodies = plan.finish(&bodies);
 
         // The last one first, so that the numbers still fit.
@@ -320,6 +366,7 @@ pub fn change_forms(
             record.replace_at(item, title, parts)?;
         }
         // Now the numbers of the items no longer matter.
+        faces.store(&mut record, &mut image, title)?;
         if let Some((name, list)) = list {
             let texts: Vec<&str> = list.iter().map(String::as_str).collect();
             let new = encode_value(&name, FieldValue::TextList(&texts))?;
@@ -354,7 +401,11 @@ pub fn change_forms(
                 .filter(|n| !n.eq_ignore_ascii_case("$Body"));
             without.extend(name.map(str::to_owned));
         }
-        without.extend(compiled_scripts(db, &note, &source, &codes)?);
+        // Notes compiles all scripts of an element, or none.
+        without.extend(match changes.adds_script() {
+            true => compiled_items(db, &note)?,
+            false => compiled_scripts(db, &note, &source, &codes)?,
+        });
         let without: Vec<&str> = without.iter().map(String::as_str).collect();
         record.take_items(&without);
         store_in(&mut image, &note, record)?;
@@ -611,22 +662,23 @@ impl<'a> Body<'a> {
         plan: &mut Plan<'_, 'a>,
         source: &DesignSource,
         changes: &FormChanges,
-        locale: &Locale,
-        changed: Timedate,
+        mut new_parts: NewParts<'_>,
     ) -> Result<()> {
-        let title = &source.title;
-        let mut fields = BTreeMap::new();
-        for name in plan.moved_fields(source, changes)? {
-            let records = plan.take_field(&name)?;
-            fields.insert(name, records);
+        for name in plan.moved(source, changes)? {
+            let records = plan.take(&name)?;
+            new_parts.moved.insert(name, records);
         }
-        for name in &changes.removed_fields {
-            plan.take_field(name)?;
+        for name in changes
+            .removed_fields
+            .iter()
+            .chain(&changes.removed_buttons)
+        {
+            plan.take(name)?;
         }
         for (line, parts) in &changes.edited_lines {
             plan.edit_line(source, *line, parts, &mut |at, part| {
                 let (label, field) = self.looks_in_line(at);
-                new_part(title, part, &label, &field, &fields, locale, changed)
+                new_parts.records(part, &label, &field)
             })?;
         }
         for line in &changes.removed_lines {
@@ -634,7 +686,7 @@ impl<'a> Body<'a> {
         }
         plan.write_texts()?;
         plan.remove_paragraphs(source, &changes.removed_lines);
-        self.new_lines(plan, source, &changes.lines, &fields, locale, changed)
+        self.new_lines(plan, source, &changes.lines, &new_parts)
     }
 
     fn new_lines(
@@ -642,9 +694,7 @@ impl<'a> Body<'a> {
         plan: &mut Plan<'_, 'a>,
         source: &DesignSource,
         lines: &[NewLine],
-        fields: &BTreeMap<String, Vec<u8>>,
-        locale: &Locale,
-        changed: Timedate,
+        new_parts: &NewParts<'_>,
     ) -> Result<()> {
         let title = &source.title;
         let total = source.text.lines().count();
@@ -677,9 +727,7 @@ impl<'a> Body<'a> {
             for line in lines.iter().filter(|l| l.after == after) {
                 let mut content = Vec::new();
                 for part in &line.parts {
-                    content.extend(new_part(
-                        title, part, &label, &field, fields, locale, changed,
-                    )?);
+                    content.extend(new_parts.records(part, &label, &field)?);
                 }
                 contents.push(content);
             }
@@ -807,10 +855,16 @@ impl<'a> Body<'a> {
         let mut new: Vec<String> = Vec::new();
         // Those that move are listed again, at their new place.
         let mut again: Vec<String> = Vec::new();
+        let fields = self.fields();
+        // A button can have the name of a field in a subform.
+        let is_field = |name: &String| {
+            let new = renamed(name);
+            listed.contains(name) && fields.iter().any(|f| f.0 == new)
+        };
         for part in parts.flatten() {
             match part {
                 LinePart::Field(field) => new.push(field.name.clone()),
-                LinePart::Present(name) if listed.contains(name) => again.push(renamed(name)),
+                LinePart::Present(name) if is_field(name) => again.push(renamed(name)),
                 _ => {}
             }
         }
@@ -830,7 +884,6 @@ impl<'a> Body<'a> {
         }
         list.retain(|name| !again.contains(name));
         new.extend(again);
-        let fields = self.fields();
         for (i, (name, is_shown_only)) in fields.iter().enumerate() {
             if !new.contains(name) || *is_shown_only && order.without_shown {
                 continue;
@@ -895,6 +948,15 @@ fn put_size(title: &str, body: &mut [u8], number: usize, size: usize) -> Result<
     Ok(())
 }
 
+fn compile_text(
+    text: &str,
+    locale: &Locale,
+    changed: Timedate,
+) -> std::result::Result<Vec<u8>, String> {
+    let formula = Formula::parse(text, locale).map_err(|e| e.to_string())?;
+    formula.compile(locale, changed).map_err(|e| e.to_string())
+}
+
 fn compile(
     title: &str,
     name: &str,
@@ -903,8 +965,7 @@ fn compile(
     locale: &Locale,
     changed: Timedate,
 ) -> Result<Vec<u8>> {
-    let formula = Formula::parse(text, locale).map_err(|e| e.to_string());
-    let formula = formula.and_then(|f| f.compile(locale, changed).map_err(|e| e.to_string()));
+    let formula = compile_text(text, locale, changed);
     let event_name = name_of(&FORMULAS, &event);
     let formula =
         formula.map_err(|e| refuse(title, format!("field {name}, {event_name} (formula): {e}")))?;
@@ -917,40 +978,49 @@ fn compile(
     Ok([start, &formula].concat())
 }
 
-/// The records of a piece of a line. `fields` are those of fields that move.
-fn new_part(
-    title: &str,
-    part: &LinePart,
-    label: &Look,
-    field: &Look,
-    fields: &BTreeMap<String, Vec<u8>>,
-    locale: &Locale,
+/// What is needed to make records.
+struct NewParts<'c> {
+    title: &'c str,
+    locale: &'c Locale,
     changed: Timedate,
-) -> Result<Vec<u8>> {
-    let unknown = || refuse(title, "a line has an unknown part");
-    Ok(match part {
-        LinePart::Text(text) => {
-            let body = [&label.font[..], &encode_text(title, text)?].concat();
-            let text = long(title, TEXT, &body)?;
-            match label.colors.is_empty() {
-                true => text,
-                false => enclosed(TEXT, &[&text, &label.colors]),
+    /// They have the fonts of all changes already.
+    faces: &'c Faces,
+    /// The records of fields and buttons that move.
+    moved: BTreeMap<String, Vec<u8>>,
+}
+
+impl NewParts<'_> {
+    /// The records of a piece of a line.
+    fn records(&self, part: &LinePart, label: &Look, field: &Look) -> Result<Vec<u8>> {
+        let (title, locale, changed) = (self.title, self.locale, self.changed);
+        let unknown = || refuse(title, "a line has an unknown part");
+        Ok(match part {
+            LinePart::Text(text) => {
+                let body = [&label.font[..], &encode_text(title, text)?].concat();
+                let text = long(title, TEXT, &body)?;
+                match label.colors.is_empty() {
+                    true => text,
+                    false => enclosed(TEXT, &[&text, &label.colors]),
+                }
             }
-        }
-        LinePart::Field(new) => {
-            let mut look = new_look(new.data_type, new.editing);
-            look.head[14..18].copy_from_slice(&field.font);
-            let colors = walk_cd(&field.colors).records;
-            look.colors = colors.iter().map(|c| c.body.to_vec()).collect();
-            let set = look.set_all(&new.look);
-            set.map_err(|e| refuse(title, format!("field {}: {e}", new.name)))?;
-            let parts = new_parts(title, new, locale, changed)?;
-            let record = plan::FieldRecord::new(look, parts);
-            record.enclosed(title)?
-        }
-        LinePart::Present(name) => fields.get(name).ok_or_else(unknown)?.clone(),
-        LinePart::Other(_) => return Err(unknown()),
-    })
+            LinePart::Field(new) => {
+                let mut look = new_look(new.data_type, new.editing);
+                look.head[14..18].copy_from_slice(&field.font);
+                let colors = walk_cd(&field.colors).records;
+                look.colors = colors.iter().map(|c| c.body.to_vec()).collect();
+                let set = look.set_all(&new.look);
+                set.map_err(|e| refuse(title, format!("field {}: {e}", new.name)))?;
+                let parts = new_parts(title, new, locale, changed)?;
+                let record = plan::FieldRecord::new(look, parts);
+                record.enclosed(title)?
+            }
+            LinePart::Button(new) => {
+                new.records(title, &mut |f| self.faces.face(f), locale, changed)?
+            }
+            LinePart::Present(name) => self.moved.get(name).ok_or_else(unknown)?.clone(),
+            LinePart::Other(_) => return Err(unknown()),
+        })
+    }
 }
 
 /// The flags, the type and the separators of a field, as Notes sets them.
@@ -1043,7 +1113,7 @@ pub(crate) mod tests {
     use crate::{create_database, design_text_changes};
     use nsf_core::{NoteClass, ITEM_SUMMARY};
 
-    const TIME: Timedate = Timedate {
+    pub(crate) const TIME: Timedate = Timedate {
         inner_0: 6_000_000,
         inner_1: 2_470_000,
     };
@@ -1113,14 +1183,14 @@ pub(crate) mod tests {
         (image.finish().unwrap(), id)
     }
 
-    fn source(raw: &[u8], id: u32) -> DesignSource {
+    pub(crate) fn source(raw: &[u8], id: u32) -> DesignSource {
         let db = Database::open(raw).unwrap();
         let note = find_note(&db, id, "").unwrap();
         db.design_source(&note).unwrap()
     }
 
     /// The text without styles and options, as it was before there were some.
-    fn plain(source: &DesignSource) -> String {
+    pub(crate) fn plain(source: &DesignSource) -> String {
         let source = DesignSource {
             styles: Vec::new(),
             options: None,
@@ -1143,7 +1213,7 @@ pub(crate) mod tests {
         list_of(list.unwrap().data())
     }
 
-    fn change(raw: &[u8], id: u32, text: &str) -> Result<Vec<u8>> {
+    pub(crate) fn change(raw: &[u8], id: u32, text: &str) -> Result<Vec<u8>> {
         let changes = design_text_changes(&source(raw, id), None, text)?;
         assert!(changes.codes.is_empty());
         let db = Database::open(raw).unwrap();
@@ -1653,7 +1723,14 @@ pub(crate) mod tests {
         let bodies = db.note_items(&note);
         let body = Body::read("", &[(3, bodies[3].data())]).unwrap();
         let mut plan = Plan::new("", &body);
-        let edits = body.change_lines(&mut plan, &db_source, &changes.form, &Locale::us(), TIME);
+        let new_parts = NewParts {
+            title: "Form",
+            locale: &Locale::us(),
+            changed: TIME,
+            faces: &Faces::read(&body, None),
+            moved: BTreeMap::new(),
+        };
+        let edits = body.change_lines(&mut plan, &db_source, &changes.form, new_parts);
         let message = edits.unwrap_err().to_string();
         assert!(message.contains("after the line 'Cell [A]'"), "{message}");
     }

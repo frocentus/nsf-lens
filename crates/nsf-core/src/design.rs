@@ -1,6 +1,7 @@
 //! Forms, views, agents and other design elements as readable source.
 
 use crate::actions::ActionBar;
+use crate::button_looks::{self, button_name, ButtonLook, DesignButton, BUTTON};
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
 use crate::field_looks::FieldLook;
@@ -41,7 +42,6 @@ const HTML: u16 = 0xFF7A;
 const STYLE_FORMULA: u16 = 0xFFBB;
 const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
 const HOTSPOT_ENDS: [u16; 3] = [0xAA, 0xAE, 0x7F];
-const BUTTON: u16 = 0xFFAB;
 const LINK: u16 = 0xFF7E;
 /// The target of a link, an image and the like.
 const RESOURCES: [u16; 3] = [0xFFF6, 0xFF71, 0xFF78];
@@ -177,7 +177,8 @@ pub struct TextPlace {
 pub enum TextPartKind {
     Text,
     Field,
-    /// The name of a subform, the label of a button, the mark of a cell and so on.
+    Button,
+    /// The name of a subform, the mark of a cell and so on.
     Other,
 }
 
@@ -240,7 +241,9 @@ pub struct DesignSource {
     pub flags: String,
     pub codes: Vec<DesignCode>,
     pub fields: Vec<DesignField>,
-    /// The text of a form or page, with fields as `[name]`.
+    /// Those in the text, in this order.
+    pub buttons: Vec<DesignButton>,
+    /// The text of a form or page, with fields and buttons as `[name]`.
     pub text: String,
     /// Where paragraphs can be added to it.
     pub places: Vec<TextPlace>,
@@ -300,6 +303,7 @@ impl Database {
             flags,
             codes: Vec::new(),
             fields: Vec::new(),
+            buttons: Vec::new(),
             text: String::new(),
             places: Vec::new(),
             parts: Vec::new(),
@@ -960,6 +964,16 @@ fn documents(number: u16) -> Option<&'static str> {
     })
 }
 
+/// The name of a field in its record.
+fn field_name(body: &[u8]) -> String {
+    let sizes = [18, 20, 24].map(|at| usize::from(u16_at(body, at)));
+    let start = 32 + sizes.iter().sum::<usize>();
+    decode_lmbcs(
+        body.get(start..start + usize::from(u16_at(body, 26)))
+            .unwrap_or_default(),
+    )
+}
+
 /// A button or link that is still open.
 struct Hotspot {
     /// Its first code and where its text begins.
@@ -997,6 +1011,10 @@ struct Contents<'a, 'd> {
     has_field: bool,
     /// Whether there was a color.
     has_color: bool,
+    /// The names of all fields in the text.
+    field_names: Vec<String>,
+    /// Whether the records belong to a button.
+    has_button: bool,
 }
 
 /// A piece of the text.
@@ -1036,6 +1054,8 @@ impl<'a, 'd> Contents<'a, 'd> {
             field_look: FieldLook::default(),
             has_field: false,
             has_color: false,
+            field_names: Vec::new(),
+            has_button: false,
         }
     }
 
@@ -1044,6 +1064,11 @@ impl<'a, 'd> Contents<'a, 'd> {
             "$BackgroundR5" => "background".to_owned(),
             _ => String::new(),
         };
+        if name == "$Body" {
+            let fields = items.named(name).flat_map(|i| walk_cd(i.2.data()).records);
+            let fields = fields.filter(|r| r.signature == FIELD && r.body.len() >= 32);
+            self.field_names = fields.map(|r| field_name(r.body)).collect();
+        }
         let mut nesting = CdNesting::default();
         let mut last = None;
         for (_, _, item) in items.named(name).filter(|i| i.1 == FieldKind::RichText) {
@@ -1084,6 +1109,7 @@ impl<'a, 'd> Contents<'a, 'd> {
         let kind = match record.signature {
             TEXT => TextPartKind::Text,
             FIELD => TextPartKind::Field,
+            BUTTON if self.has_button => TextPartKind::Button,
             _ => TextPartKind::Other,
         };
         if !self.text[start..].trim_matches('\n').is_empty() {
@@ -1092,7 +1118,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             let font = match kind {
                 TextPartKind::Text => body.get(..4),
                 TextPartKind::Field => body.get(14..18),
-                TextPartKind::Other => None,
+                TextPartKind::Button | TextPartKind::Other => None,
             };
             let font: Option<[u8; 4]> = font.and_then(|f| f.try_into().ok());
             self.parts.push(Piece {
@@ -1170,6 +1196,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.end_event();
         }
         self.field_part(record);
+        if [BEGIN, END, PARAGRAPH].contains(&record.signature) {
+            self.has_button = false;
+        }
         match record.signature {
             TEXT if body.len() >= 4 => {
                 let text = decode_lmbcs(&body[4..]);
@@ -1220,13 +1249,8 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
             s if HOTSPOTS.contains(&s) && body.len() >= 8 => self.begin_hotspot(body),
             s if HOTSPOT_ENDS.contains(&s) => self.end_hotspot(),
-            BUTTON if body.len() >= 12 => {
-                if let Some(hotspot) = self.hotspots.last_mut() {
-                    let label = until_nul(&body[12..]);
-                    self.text += &format!("[{label}]");
-                    hotspot.label = Some(label);
-                }
-            }
+            BUTTON if body.len() >= 12 => self.button(body),
+            s if self.has_button => self.button_part(s, body),
             s if RESOURCES.contains(&s) && body.len() > 22 => self.resource(body),
             TARGET_FRAME if body.len() > 8 && u16_at(body, 2) == 1 => {
                 let len = usize::from(u16_at(body, 0));
@@ -1282,6 +1306,48 @@ impl<'a, 'd> Contents<'a, 'd> {
         if let Some(field) = self.out.fields.last_mut().filter(|_| self.has_field) {
             field.look = look.clone();
         }
+    }
+
+    fn button(&mut self, body: &[u8]) {
+        let hotspot = self.hotspots.last_mut();
+        let Some(hotspot) = hotspot.filter(|h| h.label.is_none()) else {
+            return;
+        };
+        let look = ButtonLook {
+            button: body.to_vec(),
+            ..ButtonLook::default()
+        };
+        let (fields, buttons) = (&self.field_names, &self.out.buttons);
+        let name = button_name(&look.label(), |name| {
+            fields.iter().any(|f| f == name) || buttons.iter().any(|b| b.name == name)
+        });
+        self.text += &format!("[{name}]");
+        hotspot.label = Some(name.clone());
+        self.has_button = true;
+        self.out.buttons.push(DesignButton {
+            name,
+            font: look.font(&self.faces),
+            look,
+        });
+    }
+
+    /// The records behind a button that say more about it.
+    fn button_part(&mut self, signature: u16, body: &[u8]) {
+        let Some(button) = self.out.buttons.last_mut() else {
+            return;
+        };
+        let look = &mut button.look;
+        let part = match signature {
+            button_looks::FONT_COLOR => {
+                button.font.read_color(body);
+                &mut look.font_color
+            }
+            button_looks::BACKGROUND => &mut look.background,
+            button_looks::PURPOSE => &mut look.purpose,
+            HTML => &mut look.html,
+            _ => return,
+        };
+        *part = body.to_vec();
     }
 
     fn new_line(&mut self) {
@@ -1414,6 +1480,7 @@ impl<'a, 'd> Contents<'a, 'd> {
 
     /// Now the label is known.
     fn end_hotspot(&mut self) {
+        self.has_button = false;
         let Some(hotspot) = self.hotspots.pop() else {
             return;
         };
@@ -1658,6 +1725,7 @@ mod tests {
             flags: String::new(),
             codes: Vec::new(),
             fields: Vec::new(),
+            buttons: Vec::new(),
             text: String::new(),
             places: Vec::new(),
             parts: Vec::new(),

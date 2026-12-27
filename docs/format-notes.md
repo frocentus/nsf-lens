@@ -1299,7 +1299,22 @@ time, and the second one the length in minutes.
   `0x00040000` it is a formula.
 - Computed text: `A9 FF` with type 1, the flag `0x00040000` and the compiled formula, an empty text whose font and color
   apply to the result, `AA 02`. Elements of a list are separated by a comma and a space.
-- Button: `A9 FF` with type 3, record `AB FF` with the label from offset 12 of its contents on, `AA 02`.
+- Button: `DD` with `00 00 AD FF`, `A9 FF` or `AD FF` with type 3 and the formula or LotusScript, `AB FF` with the button, records with its look,
+  `AA 02` or `AE 02`, and `DE` with `00 00 AE 00`. Contents of `AB FF`:
+
+  | Offset | Contents |
+  |---|---|
+  | 0 | `u16`: `0002` no wrapping, `0100` right to left, `1000` rounded, `2000` square; width: 0 at most, `0200` fixed, `0400` at least, `0800` as the label, `4800` characters |
+  | 2 | `u16` width in twips or characters |
+  | 4 | `u16` height when it was last shown; 0 for new ones |
+  | 6 | `u16` greatest number of lines, if the width is `at most` |
+  | 8 | FONTID of the label. The color of the system does not exist: DXL with it is imported as black |
+  | 12 | label |
+
+  Behind it are, if they are needed, `D2` with the exact color of the font, `72` with the background (`01 00`, red, green, blue, 0; `09` = color
+  of the system, `05 00 FF FF FF 00` = none), `62` (at 8: 1 OK, 2 cancel, 4 help; at 9: bit 0 = default button) and `7A FF` with the HTML
+  attributes: six `u16` lengths for ID, class, style, title, other attributes and name, the texts from 22.
+  `B1 FF` has the compiled LotusScript. Scripts of events in JavaScript follow in their own records.
 - Anchor: `CB FF`, `u16` length, `u32` 0, name. A link to it has the address `#name`.
 - Line: `C9 FF`, `u32` flags (1 = has a color, 2 = gradient, 4 = width in percent, 8 = no shadow), `u16` width and height in
   twips. The exact color follows in `D2 08`.

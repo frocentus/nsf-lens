@@ -482,6 +482,32 @@ const SECOND = {
     ...each(['tiled from the center', 'resized', 'centered'], ''),
   },
 };
+/** The first part is how wide a button is. */
+const BUTTON_WIDTHS = {
+  'at most 5cm wide': 'as wide as its label up to this; more lines are possible',
+  'at least 5cm wide': '',
+  '5cm wide': 'always; or another size',
+  '20 characters wide': 'or another number',
+  'as wide as its label': '',
+};
+/** Properties of buttons; only one of a group is possible. */
+const BUTTON = [
+  BUTTON_WIDTHS,
+  { '1 line': '', '2 lines': 'or another number' },
+  { 'no wrapping': 'the label has one line' },
+  { rounded: 'the corners', square: 'the corners' },
+  { 'right to left': '' },
+  { OK: 'closes a dialog', cancel: 'closes a dialog', help: '' },
+  { default: 'the enter key presses it' },
+];
+/** The lines below a button. */
+const BUTTON_LINES = {
+  label: 'if it is not the name of the button',
+  font: 'usually sans-serif 10',
+  background: 'the color behind the label',
+  ...each(['HTML id', 'HTML class', 'HTML style', 'HTML title', 'HTML name'], 'for browsers'),
+  'HTML attributes': 'for browsers, such as tabindex="1"',
+};
 /** What Notes does without a formula or a script. */
 const COMMANDS = {
   categorize: '',
@@ -712,6 +738,16 @@ function fieldsOf(lines) {
   return found.flatMap((line) => {
     const match = /^(\S.*?): (.*)$/.exec(line);
     return match ? [{ name: match[1], kind: match[2] }] : [];
+  });
+}
+
+/** The buttons that the text of a form or page lists. A name can have a colon, too. */
+function buttonsOf(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'buttons');
+  const found = section ? lines.slice(section.first, section.end) : [];
+  return found.flatMap((line) => {
+    const match = /^(\S.*?):$/.exec(line) || /^(\S.*): (.*)$/.exec(line);
+    return match ? [{ name: match[1], look: match[2] || '' }] : [];
   });
 }
 
@@ -959,7 +995,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
 
   const isHeading = (formula ? /^--/ : /^-/).test(before) && !HEADING.test(lines[line]);
   if ((isForm || hasActions) && isHeading) {
-    return headings({ lines, line, before, after, sections, fields, isForm, kind });
+    return headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind });
   }
   if (formula) {
     return inFormula({
@@ -981,8 +1017,11 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'text' && /\{[^{}[\]]*$/.test(before)) {
     return inBraces({ before, after, styles: stylesOf(lines) });
   }
-  if (isForm && section.name === 'text') {
-    return inText({ lines, before, after, sections, section, fields, names });
+  if (hasStyles && section.name === 'text') {
+    return inText({ lines, line, before, after, sections, section, fields, names, isForm });
+  }
+  if (hasStyles && section.name === 'buttons') {
+    return inButtons({ lines, line, before, after, sections, section, fields, invoked });
   }
   if (isForm && section.name === 'fields') {
     return inFields({ lines, line, before, after, sections, fields, invoked, names });
@@ -1011,7 +1050,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
 }
 
 /** Formulas that a field can get, and the list of fields. */
-function headings({ lines, line, before, after, sections, fields, isForm, kind }) {
+function headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind }) {
   const range = { before: before.length, after: after.length };
   const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
   const names = new Set(sections.map((s) => s.name.toLowerCase()));
@@ -1024,6 +1063,16 @@ function headings({ lines, line, before, after, sections, fields, isForm, kind }
     ...range,
   });
   const items = isForm && !names.has('fields') ? [item('fields', 'the types of the fields')] : [];
+  if (hasStyles && !names.has('buttons')) {
+    items.push(item('buttons', 'the buttons in the text'));
+  }
+  for (const { name } of hasStyles ? buttonsOf(lines) : []) {
+    const place = `button ${name}`;
+    if (![...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `))) {
+      items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
+      items.push(item(`${place} (LotusScript)`, 'a script for the click'));
+    }
+  }
   if (!names.has('actions') && kind !== 'shared-actions') {
     items.push(item('actions', 'the bar with the actions'));
   }
@@ -1289,8 +1338,8 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
   ];
 }
 
-/** After a `[` in the text of a form: fields that are not in it yet. */
-function inText({ lines, before, after, sections, section, fields, names }) {
+/** After a `[` in the text of a form or page: fields and buttons that are not in it yet. */
+function inText({ lines, line: own, before, after, sections, section, fields, names, isForm }) {
   const open = /\[([^\][]*)$/.exec(before);
   if (!open || /^\S+: /.test(open[1])) {
     return [];
@@ -1302,25 +1351,36 @@ function inText({ lines, before, after, sections, section, fields, names }) {
   const whole = typed + (rest ? rest[0].slice(0, -1) : '');
   const present = [...text.matchAll(/\[([^\][]*)\]/g)].map((m) => m[1]);
   const isPresent = (name) => !same(name, whole) && present.some((p) => same(p, name));
-  const isListed = (name) => fields.some((f) => same(f.name, name));
+  const buttons = buttonsOf(lines);
+  const isListed = (name) => [...fields, ...buttons].some((f) => same(f.name, name));
 
-  const list = sections.find((s) => s.name === 'fields');
-  const line = (name, kind) => {
+  /** Where the new line of a list belongs, in a new section if there is none. */
+  const listed = (heading, text) => {
+    const find = (name) => sections.find((s) => s.name === name);
+    const list = find(heading);
     if (list) {
       let last = list.end;
       while (last > list.first && lines[last - 1].trim() === '') {
         last -= 1;
       }
-      return { line: last - 1, character: lines[last - 1].length, text: `\n${name}: ${kind}` };
+      return { line: last - 1, character: lines[last - 1].length, text: `\n${text}` };
     }
-    return section.end < lines.length
-      ? { line: section.end, character: 0, text: `---- fields ----\n${name}: ${kind}\n\n` }
+    const { end } = (heading === 'buttons' && find('fields')) || section;
+    if (end < lines.length) {
+      return { line: end, character: 0, text: `---- ${heading} ----\n${text}\n\n` };
+    }
+    return own < end - 1 && lines[end - 1] === ''
+      ? { line: end - 1, character: 0, text: `\n---- ${heading} ----\n${text}\n` }
       : undefined;
   };
+  const line = (name, kind) => listed('fields', `${name}: ${kind}`);
   const isName = /^[\p{L}_$][\p{L}\d_$.]*$/u;
-  const added = names.fields.filter((f) => !isListed(f.name) && !isPresent(f.name));
+  const added = (isForm ? names.fields : []).filter((f) => !isListed(f.name) && !isPresent(f.name));
   const items = [
-    ...fields
+    ...buttons
+      .filter((b) => !isPresent(b.name))
+      .map((b) => ({ label: b.name, detail: `button: ${b.look}`, kind: 'function' })),
+    ...(isForm ? fields : [])
       .filter((f) => !isPresent(f.name))
       .map((f) => ({ label: f.name, detail: f.kind, kind: 'field' })),
     ...added.map((f) => {
@@ -1332,11 +1392,97 @@ function inText({ lines, before, after, sections, section, fields, names }) {
       return { label: f.name, detail, kind: 'field', later: true, also: line(f.name, kind) };
     }),
   ];
-  if (isName.test(typed) && !items.some((i) => same(i.label, typed)) && !isPresent(typed)) {
+  const isNew = !isListed(typed) && !isPresent(typed);
+  // The label of a button can be any text, but `[name: …]` is something else.
+  if (/^[^\s:](?:[^:]*[^\s:])?$/.test(typed) && isNew) {
+    const also = listed('buttons', `${typed}:`);
+    const label = `${typed} (button)`;
+    const detail = 'a new button; it needs a section with its formula or script';
+    items.push({ label, detail, insert: `${typed}]`, filter: typed, kind: 'function', later: true, also });
+  }
+  if (isForm && isName.test(typed) && isNew && !items.some((i) => same(i.label, typed))) {
     const detail = 'a new field: text, editable';
     items.push({ label: typed, detail, kind: 'field', also: line(typed, 'text, editable') });
   }
   return unique(items).map((item) => ({ insert: `${item.label}]`, ...item, ...range }));
+}
+
+/** In the list of buttons: names, properties, and the lines below. */
+function inButtons({ lines, line, before, after, sections, section, fields, invoked }) {
+  const below = /^ +([^:]+): ?(.*)$/.exec(before);
+  if (below) {
+    const [, key, typed] = below;
+    if (key === 'font') {
+      const own = [`font own: ${typed}`];
+      const items = inStyles({ lines: own, before: own[0], after, section: { first: 0, end: 1 } });
+      return items.filter((item) => item.label !== 'system color');
+    }
+    return Object.entries(key === 'background' ? { ...COLORS, none: 'as the window' } : {}).map(
+      ([label, detail]) => ({
+        label,
+        detail,
+        insert: label,
+        kind: 'type',
+        before: typed.length,
+        after: after.length,
+      }),
+    );
+  }
+  if (/^ +[\w ]*$/.test(before)) {
+    let first = line;
+    while (first > section.first && lines[first].startsWith(' ')) {
+      first -= 1;
+    }
+    let end = line + 1;
+    while (end < section.end && lines[end].startsWith(' ')) {
+      end += 1;
+    }
+    const own = lines.slice(first + 1, end);
+    return Object.entries(BUTTON_LINES)
+      .filter(([label]) => !own.some((l) => l.trim().startsWith(`${label}:`)))
+      .map(([label, detail]) => ({
+        label,
+        detail,
+        insert: `    ${label}: `,
+        filter: `    ${label}`,
+        again: ['font', 'background'].includes(label),
+        kind: 'type',
+        before: before.length,
+        after: after.length,
+      }));
+  }
+  const look = /^\S.*: ?([^:]*)$/.exec(before);
+  if (look) {
+    const isOther = /\b(at least|as wide)\b|(^|, )[\d.]+(cm| characters) wide/.test(look[1] + after);
+    const groups = BUTTON.filter((group) => !('1 line' in group && isOther));
+    // Only one width is possible.
+    const hasWidth = [...look[1].split(',').slice(0, -1), ...after.split(',').slice(1)];
+    const isSet = hasWidth.some((part) => / wide\b/.test(part));
+    return inList({
+      groups: groups.filter((group) => group !== BUTTON_WIDTHS || !isSet),
+      value: look[1],
+      after,
+    });
+  }
+  if (after !== '' || (before === '' && !invoked)) {
+    return [];
+  }
+  const text = sections.find((s) => s.name === 'text');
+  const inside = text ? lines.slice(text.first, text.end).join('\n') : '';
+  const present = [...inside.matchAll(/\[([^\][:]+)\]/g)].map((m) => m[1]);
+  const known = [...fields, ...buttonsOf(lines)];
+  const missing = present.filter((name) => !known.some((f) => same(f.name, name)));
+  return unique(
+    missing.map((label) => ({
+      label,
+      detail: 'in the text, but not in this list',
+      insert: `${label}: `,
+      again: true,
+      kind: 'function',
+      before: before.length,
+      after: 0,
+    })),
+  );
 }
 
 /** In the list of fields: names, types and kinds. */

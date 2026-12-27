@@ -610,7 +610,7 @@ window.close();
   is added by the program. This procedure, which Designer does not show, has to be there. A form or field without any
   LotusScript cannot get some.
 - Simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
-- A button can have a signature of its own. It is removed if its formula changes.
+- A button can have a signature of its own. It is removed if its formula or script changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula. If more than a formula of the actions changes,
   the copy is removed.
 
@@ -637,6 +637,7 @@ Days: number, computed
 | To | Edit |
 |---|---|
 | change a text | the text; it keeps its font and color |
+| change, add, move or remove a button | the section `buttons` and its name in the text, see [below](#buttons-in-forms) |
 | change fonts, colors, margins and so on | the section `styles`, see [below](#fonts-and-paragraph-styles-of-forms) |
 | add a line | a new line at any place outside of tables, sections and hotspots |
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
@@ -662,12 +663,12 @@ Days: number, computed
 
 These changes are refused:
 
-- New lines in a table, a section or a hotspot (`the place is in a table …`), new cells, and new subforms, buttons and other elements. Those in the
+- New lines in a table, a section or a hotspot (`the place is in a table …`), new cells, and new subforms and other elements. Those in the
   text cannot be moved, renamed or removed.
-- Removing the whole text of a link or hotspot, or putting a field into one.
+- Removing the whole text of a link or hotspot, or putting a field or button into one.
 - Changing a [shared field](design-text.md#the-section-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
 - Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
-- Pages can get lines with text, but no fields.
+- Pages can get lines with text and buttons, but no fields.
 
 An empty line is not written. Whether a subform has a field with the same name is only checked with the list of fields that Designer
 stores in the form.
@@ -740,7 +741,49 @@ These changes are refused:
 - More than 20 tabs, or another kind than `3cm` after the 16th, as Notes has no place for it.
 - Adding `hidden by a formula`. A style that has it can be changed and used for more lines; its formula has its own section.
 
-The fonts of buttons, links and titles of sections, and effects such as shadow, are not in the text and stay as they are.
+The fonts of links and titles of sections, and effects such as shadow, are not in the text and stay as they are. Those of buttons are in
+their [own section](#buttons-in-forms).
+
+#### Buttons in forms
+
+The buttons in the text of forms, subforms and pages are declared once in the section `buttons`, and placed with their name in brackets:
+
+```text
+---- text ----
+Customer: [Customer] [Check]
+
+---- fields ----
+Customer: text, editable
+
+---- buttons ----
+Check: 3cm wide, rounded
+    font: Arial 9, bold
+    background: light gray
+
+---- button Check, click (formula) ----
+@Prompt([Ok]; "Customer"; Customer)
+```
+
+| To | Edit |
+|---|---|
+| change how it looks | its line in `buttons` and [those below](design-text.md#the-section-buttons) |
+| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)` or `button Name (LotusScript)` |
+| add one that looks as usual | the same, with the line `Name:` |
+| move a button | its brackets; its properties and its code go with it |
+| rename a button | the name in the brackets, in `buttons` and in the heading of its code. This is also its new label if it has no line `label:` |
+| change its code | the section with the formula or script |
+| remove a button | the brackets, its line in `buttons`, and its code |
+
+- **Without its line, a property has its usual value.** A button without a width has `at most 5.08cm wide, 1 line`.
+- In LotusScript, the procedure for the click is `Sub Click(Source As Button)`. The program adds the line that connects it with the
+  button. The form then has to be [compiled](#compile-lotusscript).
+- After writing, a new button has the name of its label. If they are different, use the label for the next change.
+
+These changes are refused:
+
+- New buttons with JavaScript, a formula for a button that has a script, and the other way round.
+- Buttons in lines with a link or a pop-up whose text has brackets, and in empty table cells.
+- The font color `system color`, which buttons do not have in Notes.
 
 #### Properties of forms
 

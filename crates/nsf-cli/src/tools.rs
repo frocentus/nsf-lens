@@ -105,6 +105,9 @@ const WRITING_TOOLS: [Tool; 5] = [
                       (formula) ----`. Fields marked as shared are changed in their own file. \
                       The sections view, form, subform and page have the properties of the \
                       element; one that is missing has its usual value. \
+                      The section buttons has the look of the buttons, such as `Send: 3cm \
+                      wide, rounded`; `[Send]` in the section text is its place, and `---- \
+                      button Send, click (formula) ----` its code. \
                       The section styles names the fonts and paragraph styles, and marks \
                       such as {title} in the section text use them. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \

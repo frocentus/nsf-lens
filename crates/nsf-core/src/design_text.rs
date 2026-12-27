@@ -349,7 +349,7 @@ fn heading(code: &DesignCode) -> String {
     }
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let is_space = |c: char| c.is_whitespace() || c == '\0';
     text.split(is_space)
         .filter(|w| !w.is_empty())
@@ -431,6 +431,16 @@ fn text(
             }
         }
         section("fields", &fields);
+    }
+    if !element.buttons.is_empty() {
+        let mut buttons = String::new();
+        for button in &element.buttons {
+            buttons += &format!("{}: {}\n", button.name, button.look.words());
+            for (key, value) in button.lines() {
+                buttons += &format!("    {key}: {value}\n");
+            }
+        }
+        section("buttons", &buttons);
     }
     if let Some(actions) = &element.actions {
         section("actions", &actions.text());

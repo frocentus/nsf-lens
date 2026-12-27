@@ -10,7 +10,7 @@ use nsf_core::{
 use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Encoded, Image};
 use crate::form_lines::font_family;
-use crate::lotusscript::designer_source;
+use crate::lotusscript::{designer_source, with_click};
 use crate::record::Record;
 
 const ACTIONS: &str = "$V5ACTIONS";
@@ -126,7 +126,7 @@ impl ActionLine {
                     }
                     Some((CodeLanguage::Formula, text)) => ActionClick::Formula(compile(text)?),
                     Some((_, text)) => {
-                        let text = designer_source(&text.replace("\r\n", "\n"))?;
+                        let text = designer_source(&with_click(&text.replace("\r\n", "\n")))?;
                         let mut text = [&encode_lmbcs(&text)[..], &[0]].concat();
                         text.resize(text.len().next_multiple_of(2), 0);
                         ActionClick::LotusScript(text)
@@ -370,6 +370,7 @@ pub(crate) fn new_view_actions(text: &str) -> Outcome<EditedActions> {
         flags: String::new(),
         codes: Vec::new(),
         fields: Vec::new(),
+        buttons: Vec::new(),
         text: String::new(),
         places: Vec::new(),
         parts: Vec::new(),

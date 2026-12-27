@@ -142,10 +142,11 @@ These functions are missing. What the existing ones refuse is listed under
   and who may create or read documents. How Notes and Designer show the changed properties was not checked in their windows yet.
 - Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in tables, sections and hotspots, cells, buttons and subforms, and shared fields; rename fields with LotusScript.
+- In forms, add lines in tables, sections and hotspots, cells and subforms, and shared fields; rename fields with LotusScript; add buttons with
+  JavaScript. How Notes and Designer show changed and new buttons was not checked in their windows yet.
 - In fields of forms: what a field of the type rich text lite can contain, the types `rich text lite` and `formula` for new fields, and the properties
   of shared fields in their own file. How Notes and Designer show the changed properties was not checked in their windows yet.
-- In the styles of forms: add a formula that hides paragraphs; show text effects, highlighted text and the fonts of buttons. In
+- In the styles of forms: add a formula that hides paragraphs; show text effects and highlighted text. In
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the item `$NsfLensStyles`) when it saves a form.
 - Compile LotusScript without Notes; create new XPages, custom controls and Java files.

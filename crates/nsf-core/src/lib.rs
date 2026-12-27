@@ -16,6 +16,7 @@ mod attachment;
 mod bdb;
 mod bitmap;
 mod bucket;
+mod button_looks;
 mod calculated_view;
 mod calendar;
 mod cd;
@@ -64,6 +65,7 @@ pub use address_book::AddressBook;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
+pub use button_looks::{ButtonLook, DesignButton};
 pub use calculated_view::{
     CalculatedView, IndexCategory, IndexDocument, IndexGroup, IndexRow, IndexSorting, IndexValues,
     ViewContents,

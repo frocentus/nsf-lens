@@ -146,7 +146,7 @@ fn replace_text(
     let changes = design_text_changes(source, view.as_ref(), text)?;
     let (formulas, codes) = (changes.view, changes.codes);
     let mut notes = changes.form.notes();
-    let removes_script = changes.form.removes_script(source);
+    let needs_compiler = changes.form.removes_script(source) || changes.form.adds_script();
     let mut bytes = None;
     if !formulas.is_empty() {
         let new = replace_view_formulas(db, &[(note_id, formulas)], locale, changed)?;
@@ -160,7 +160,7 @@ fn replace_text(
     }
     let of = |n: usize| source.codes.get(n).map(|c| c.language);
     let mut languages = codes.iter().map(|c| of(c.0));
-    if removes_script || languages.any(|l| l == Some(CodeLanguage::LotusScript)) {
+    if needs_compiler || languages.any(|l| l == Some(CodeLanguage::LotusScript)) {
         notes.push(COMPILE.to_owned());
     }
     if !codes.is_empty() {

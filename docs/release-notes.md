@@ -16,6 +16,9 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 - Fields of forms: change all common properties as text, such as several values, hint, size, border, tab order, formats of numbers and
   dates, lookup of names, encryption, and lists as check boxes, radio buttons and combo boxes; add fields with choices
 - Forms, subforms and pages: change their properties as text, such as type, colors, menu, inheritance, versions, conflicts and access
+- Buttons in forms, subforms and pages: declare them in a section of their own and place them with their name in the text; change their
+  size, font, colors and purpose, add, move and remove them, with a formula or LotusScript
+- Fixed: actions that were added with LotusScript lacked the hidden procedure that connects the click with the script
 - Visual Studio Code: suggestions for these styles, options and properties
 
 Update both, the program and the extension.

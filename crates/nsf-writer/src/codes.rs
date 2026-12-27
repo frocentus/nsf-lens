@@ -13,7 +13,7 @@ use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
 use crate::form_lines::{compare, take_new_sections, take_styles, FormChanges, StyleChanges};
 use crate::form_options::{take_options, NewOptions};
-use crate::lotusscript::designer_source;
+use crate::lotusscript::{designer_source, with_click};
 use crate::outline::replace_formula;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
@@ -26,6 +26,7 @@ const FIELD_EXTENSION: u16 = 0xFFFE;
 const HTML_ATTRIBUTES: u16 = 0xFFB0;
 const STYLE_FORMULA: u16 = 0xFFBB;
 const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
+const COMPILED_SCRIPT: u16 = 0xFFB1;
 const LINK: u16 = 0xFF7E;
 const RESOURCES: [u16; 3] = [0xFFF6, 0xFF71, 0xFF78];
 const TARGET_FRAME: u16 = 0xFFF2;
@@ -132,7 +133,10 @@ pub fn design_text_changes(
         });
         let Some((start, end)) = found else {
             // That of a field can be removed.
-            if view.is_some() || !code.place.starts_with("field ") {
+            let can_be_removed = ["field ", "button "]
+                .iter()
+                .any(|p| code.place.starts_with(p));
+            if view.is_some() || !can_be_removed {
                 return fail(format!("the line '{heading}' is missing"));
             }
             parts.push(None);
@@ -280,9 +284,16 @@ pub(crate) fn compiled_scripts(
         let numbers = places.map(|p| starts.partition_point(|s| *s <= (p.item, p.start)));
         return Ok(numbers.map(|n| format!("$SCRIPTOBJ_{}", n - 1)).collect());
     }
-    if changed.next().is_none() {
-        return Ok(Vec::new());
+    match changed.next() {
+        Some(_) => compiled_items(db, note),
+        None => Ok(Vec::new()),
     }
+}
+
+/// The names of all items with compiled LotusScript.
+pub(crate) fn compiled_items(db: &Database, note: &ResolvedNote) -> Result<Vec<String>> {
+    let names = db.bucket_descriptor_block()?;
+    let items = db.note_items(note);
     let named = items.iter().filter_map(|i| {
         let names = names.as_ref()?;
         let name = names.name(i.name_id)?;
@@ -341,7 +352,13 @@ fn new_items(
                 New::Event(text.replace("\r\n", "\n"))
             }
             CodeLanguage::LotusScript => {
-                let text = text.replace("\r\n", "\n");
+                let mut text = text.replace("\r\n", "\n");
+                if ["button ", "action "]
+                    .iter()
+                    .any(|p| code.place.starts_with(p))
+                {
+                    text = with_click(&text);
+                }
                 New::LotusScript(designer_source(&text).map_err(fail)?)
             }
             _ => return Err(fail("this code cannot be written yet".into())),
@@ -463,16 +480,23 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
     let mut groups: Vec<Vec<Vec<u8>>> = Vec::new();
     // Up to here, the old records are replaced.
     let mut done = 0;
+    let mut has_new_script = false;
     for record in &walk.records {
         let start = offset(data, record);
         let end = start + record.bytes.len();
         if start < done {
             continue;
         }
+        // The compiled code of a button follows its script.
+        if std::mem::take(&mut has_new_script) && record.signature == COMPILED_SCRIPT {
+            continue;
+        }
         let mut new = Vec::new();
         while let Some(change) = left.next_if(|c| c.start < end) {
             new.push(change);
         }
+        has_new_script = HOTSPOTS.contains(&record.signature)
+            && (new.iter()).any(|c| matches!(c.data, New::LotusScript(_)));
         let mut records = match &new[..] {
             // With the byte that fills it up.
             [] => vec![data[start..data.len().min(end.next_multiple_of(2))].to_vec()],

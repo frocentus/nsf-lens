@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 use nsf_core::{
     color_by_number, color_number, font_faces, read_marks, stored_styles, DesignKind, FontStyle,
@@ -9,13 +10,15 @@ use nsf_core::{
     STYLE_NAMES,
 };
 
+use super::buttons::BUTTON;
 use super::plan::{Plan, CELLS};
 use super::*;
 
 const HEADING: &str = "---- styles ----";
 const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
-const FONTS: &str = "$Fonts";
+const BUTTONS_HEADING: &str = "---- buttons ----";
+pub(super) const FONTS: &str = "$Fonts";
 const FONT_TABLE: u16 = 0xFF8B;
 /// The size of a typeface in the list of the element, and that of its name.
 const FACE: usize = 34;
@@ -26,6 +29,7 @@ const STYLE_DEFINITION: u16 = 0xFF82;
 const FIELD_ID: u16 = 0xFFF7;
 /// The font of a field in its record.
 const FIELD_FONT: usize = 14;
+const BUTTON_FONT: usize = 8;
 /// Bits of a color that mark the text like a highlighter.
 const HIGHLIGHT: u8 = 0xE0;
 
@@ -129,6 +133,35 @@ fn matched_line<'c>(own: &str, line: &'c StyledLine) -> Option<Cow<'c, StyledLin
     }))
 }
 
+/// The line with the names that the buttons have now. A new one can get another name
+/// than in the text, as that comes from its label.
+fn with_own_names(own: &str, buttons: &[Range<usize>], line: &StyledLine) -> Option<StyledLine> {
+    let blanks = |text: &str| text.len() - text.trim_start().len();
+    let (mut own_at, mut at) = (blanks(own), blanks(&line.text));
+    let mut text = line.text[..at].to_owned();
+    let mut fonts = line.fonts.clone();
+    for button in buttons {
+        let before = own.get(own_at..button.start)?;
+        let rest = line.text[at..].strip_prefix(before)?;
+        let name = &rest[..rest.starts_with('[').then(|| rest.find(']'))?? + 1];
+        let end = at + before.len() + name.len();
+        text += before;
+        text += &own[button.clone()];
+        for (font, old) in fonts.iter_mut().zip(&line.fonts) {
+            if old.0 >= end {
+                font.0 = old.0 - end + text.len();
+            }
+        }
+        (own_at, at) = (button.end, end);
+    }
+    text += &line.text[at..];
+    Some(StyledLine {
+        text,
+        paragraph: line.paragraph.clone(),
+        fonts,
+    })
+}
+
 /// The lines of a form by their numbers.
 fn matched<'c>(
     source: &DesignSource,
@@ -141,7 +174,18 @@ fn matched<'c>(
         .collect();
     let mut out = BTreeMap::new();
     for ((number, own), line) in present.iter().zip(&changes.lines) {
-        let found = matched_line(own, line);
+        let mut found = matched_line(own, line);
+        if found.is_none() {
+            let first = source.parts.partition_point(|p| p.line < *number);
+            let parts = source.parts[first..].iter();
+            let parts = parts.take_while(|p| p.line == *number);
+            let buttons = parts.filter(|p| p.kind == TextPartKind::Button);
+            let buttons: Vec<_> = buttons.map(|p| p.start..p.start + p.len).collect();
+            let named = with_own_names(own, &buttons, line);
+            let named = named.filter(|_| !buttons.is_empty());
+            let same = named.as_ref().and_then(|line| matched_line(own, line));
+            found = same.map(|line| Cow::Owned(line.into_owned()));
+        }
         out.insert(
             *number,
             found.ok_or_else(|| format!("the line '{own}' got another text"))?,
@@ -202,8 +246,11 @@ pub(crate) fn take_styles(
     }
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let first = lines.iter().position(|l| *l == TEXT_HEADING);
-    let last = lines.iter().rposition(|l| *l == FIELDS_HEADING);
-    let last = last.filter(|l| first.map_or(true, |f| f < *l));
+    let find = |heading: &str| {
+        let last = lines.iter().rposition(|l| *l == heading);
+        last.filter(|l| first.map_or(true, |f| f < *l))
+    };
+    let last = find(FIELDS_HEADING).or_else(|| find(BUTTONS_HEADING));
     let end = last.unwrap_or(lines.len());
     let begin = first.map_or(end, |f| f + 1);
     let head = first.unwrap_or(end);
@@ -403,6 +450,15 @@ fn change_form(
         return Ok(None);
     }
     let mut changes = changes.clone();
+    let is_font = |s: &&TextStyle| matches!(s.look, StyleLook::Font(_));
+    if !changes.styles.iter().any(|s| is_font(&s)) {
+        // The first text of all brings the first font.
+        let fonts = source.styles.iter().filter(is_font);
+        changes.styles.extend(fonts.cloned());
+        if changes.fits(&source) {
+            return Ok(None);
+        }
+    }
     let looks = restyle(db, id, &source, &mut changes, changed)?;
     let fits = |bytes: &[u8]| -> Result<bool> {
         let source = source_of(&Database::open(bytes)?, id)?;
@@ -434,14 +490,69 @@ fn source_of(db: &Database, id: u32) -> Result<DesignSource> {
 }
 
 /// The typefaces of an element.
-struct Faces {
+pub(super) struct Faces {
     by_number: HashMap<u8, String>,
     new: Vec<(u8, String)>,
+    /// The item that lists them, if there is one.
+    stored: Option<Vec<u8>>,
 }
 
 impl Faces {
+    /// `fonts` is the item that lists them.
+    pub(super) fn read(body: &Body<'_>, fonts: Option<&NoteItem<'_>>) -> Self {
+        let mut out = Self {
+            by_number: fonts.map(|i| font_faces(i.data())).unwrap_or_default(),
+            new: Vec::new(),
+            stored: fonts.map(|i| i.data().to_vec()),
+        };
+        // Numbers that are used without a name are not free.
+        let is_button = |p: &Part<'_>| p.signature == BUTTON && p.body.len() >= 12;
+        let used = body.parts.iter().filter(|p| has_font(p) || is_button(p));
+        for part in used {
+            let face = part.body[font_place(part)];
+            let name = || format!("typeface {face}");
+            out.by_number.entry(face).or_insert_with(name);
+        }
+        out
+    }
+
+    /// The number of a typeface that is there.
+    pub(super) fn face(&self, font: &FontStyle) -> Outcome<u8> {
+        let mut found = self.by_number.iter().filter(|f| *f.1 == font.face);
+        let found = font.known_face().or_else(|| found.next().map(|f| *f.0));
+        found.ok_or_else(|| format!("the typeface {} is not there", font.face))
+    }
+
+    /// Add the new ones to the item, or make one.
+    pub(super) fn store(
+        &self,
+        record: &mut Record,
+        image: &mut Image<'_>,
+        title: &str,
+    ) -> Result<()> {
+        if self.new.is_empty() {
+            return Ok(());
+        }
+        let list = self.list(title, self.stored.as_deref().unwrap_or_default())?;
+        if let Some(at) = record.position(FONTS) {
+            return record.replace_at(at, title, vec![list]);
+        }
+        let kind = FieldKind::RichText;
+        let number = image.all_name_numbers(&[(FONTS, kind)])?;
+        let (name, same_type) = number[0];
+        // As Notes does it, neither signed nor encrypted.
+        let (flags, value) = match same_type {
+            true => (ITEM_NO_TYPE_WORD, list),
+            false => (0, [&1u16.to_le_bytes()[..], &list].concat()),
+        };
+        let sequence = record.sequence_number();
+        let added = record.add_raw(name, flags, 0, sequence, value);
+        added.ok_or_else(|| refuse(title, "has too many typefaces"))?;
+        Ok(())
+    }
+
     /// The number of a typeface, which can be a new one.
-    fn number(&mut self, title: &str, font: &FontStyle) -> Result<u8> {
+    pub(super) fn number(&mut self, title: &str, font: &FontStyle) -> Result<u8> {
         if let Some(number) = font.known_face() {
             return Ok(number);
         }
@@ -526,17 +637,7 @@ fn restyle(
     let bodies = items.iter().enumerate().filter(|i| named(i.1, "$Body"));
     let bodies: Vec<(usize, &[u8])> = bodies.map(|(i, item)| (i, item.data())).collect();
     let body = Body::read(title, &bodies)?;
-    let fonts = items.iter().find(|i| named(i, FONTS)).map(|i| i.data());
-    let mut faces = Faces {
-        by_number: fonts.map(font_faces).unwrap_or_default(),
-        new: Vec::new(),
-    };
-    // Numbers that are used without a name are not free.
-    for part in body.parts.iter().filter(|p| has_font(p)) {
-        let face = part.body[font_place(part)];
-        let name = || format!("typeface {face}");
-        faces.by_number.entry(face).or_insert_with(name);
-    }
+    let mut faces = Faces::read(&body, items.iter().find(|i| named(i, FONTS)));
 
     let mut plan = Plan::new(title, &body);
     let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
@@ -561,25 +662,7 @@ fn restyle(
     if is_same {
         return Ok(None);
     }
-    if !faces.new.is_empty() {
-        let list = faces.list(title, fonts.unwrap_or_default())?;
-        match record.position(FONTS) {
-            Some(at) => record.replace_at(at, title, vec![list])?,
-            None => {
-                let kind = FieldKind::RichText;
-                let number = image.all_name_numbers(&[(FONTS, kind)])?;
-                let (name, same_type) = number[0];
-                // As Notes does it, neither signed nor encrypted.
-                let (flags, value) = match same_type {
-                    true => (ITEM_NO_TYPE_WORD, list),
-                    false => (0, [&1u16.to_le_bytes()[..], &list].concat()),
-                };
-                let sequence = record.sequence_number();
-                let added = record.add_raw(name, flags, 0, sequence, value);
-                added.ok_or_else(|| refuse(title, "has too many typefaces"))?;
-            }
-        }
-    }
+    faces.store(&mut record, &mut image, title)?;
     record.take_items(&["$Signature"]);
     store_in(&mut image, &note, record)?;
     design_changed(&mut image, changed)?;
@@ -615,6 +698,7 @@ fn store_names(
 fn font_place(part: &Part<'_>) -> usize {
     match part.signature {
         FIELD => FIELD_FONT,
+        BUTTON => BUTTON_FONT,
         _ => 0,
     }
 }

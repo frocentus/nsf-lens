@@ -331,6 +331,7 @@ fn write(
             .filter_map(|n| c.source.codes.get(n.0));
         codes.any(|c| c.language == CodeLanguage::LotusScript)
             || c.changes.form.removes_script(&c.source)
+            || c.changes.form.adds_script()
     };
     if texts.iter().any(is_script) {
         println!("LotusScript has to be compiled, for instance by sign_design compile=new");
