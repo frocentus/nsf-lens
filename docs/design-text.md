@@ -26,7 +26,7 @@ does not show stays as it is.
 | Form, subform | `.txt` | text, fields, actions, formulas, scripts | no |
 | Page | `.txt` | text, actions, formulas, scripts | no |
 | Shared field | `.txt` | formulas, scripts | no |
-| View, folder | `.txt` | options, columns, selection, actions, formulas, scripts | yes |
+| View, folder | `.txt` | options, calendar, columns, selection, actions, formulas, scripts | yes |
 | Shared column | `.txt` | the column | no |
 | Shared actions | `.txt` | their properties, formulas, scripts | no |
 | Frameset | `.txt` | formulas | no |
@@ -65,8 +65,8 @@ End Sub
 ```
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
-- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `columns`, `frames`,
-  `entries`, `styles`, `text`, `fields`, `actions`, then one section for each formula and script, in the order in which they are stored.
+- **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `styles`, `columns`, `frames`,
+  `entries`, `text`, `fields`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two buttons have the same label; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
@@ -202,6 +202,8 @@ column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
 
 - The section `view` has [the options of the view](usage.md#options-of-views): colors, lines, margins, unread marks, index settings and others.
   Seven of them are always there. Another one that is not there has its usual value. Shared columns have no such section.
+- A view that shows its documents in a calendar has a section `calendar` below it with [the properties of the calendar](usage.md#calendars). A list does
+  not have this section. In a calendar, `headings` is there and not in `view`.
 - The section `styles` has the fonts of the columns, written as [in forms](#the-section-styles). `default` is the font of all values and `titles` that of all
   titles; a column with another one has a line `font:` or `title font:` with its name. Views have no paragraph styles.
 - A column has its programmatic name, its title in quotation marks, and [its properties](usage.md#formulas-and-columns-of-views) in parentheses. A column without a formula shows
@@ -211,7 +213,7 @@ column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
 - Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
   `globals` and `LotusScript` are their scripts.
 
-What can be edited: [options](usage.md#options-of-views), [formulas and columns](usage.md#formulas-and-columns-of-views), [actions](usage.md#actions-of-forms-and-views) and [how to create views](usage.md#new-views-and-folders).
+What can be edited: [options](usage.md#options-of-views), [calendars](usage.md#calendars), [formulas and columns](usage.md#formulas-and-columns-of-views), [actions](usage.md#actions-of-forms-and-views) and [how to create views](usage.md#new-views-and-folders).
 
 ## Actions
 
@@ -314,7 +316,7 @@ names what Notes knows about an element and the text does not show.
 | Fields | several values and their separators, formats of numbers and dates, size and border, hint and HTML ID, tab order, signing and encryption, lookup of names, and how a list looks (check boxes, radio buttons) |
 | Forms | type (response), default form, menu, colors and background, launch settings, field inheritance, conflict handling, access rights for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
-| Views | calendar format, form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
+| Views | form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | fonts and colors of the captions, HTML names |
 | Outlines | – nothing found for the entries |

@@ -17,6 +17,7 @@ mod bdb;
 mod bitmap;
 mod bucket;
 mod calculated_view;
+mod calendar;
 mod cd;
 mod colors;
 mod cx;
@@ -64,6 +65,7 @@ pub use calculated_view::{
     CalculatedView, IndexCategory, IndexDocument, IndexGroup, IndexRow, IndexSorting, IndexValues,
     ViewContents,
 };
+pub use calendar::Calendar;
 pub use cd::{
     parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdNesting, CdRecord,
     CdWalk, Link, LinkTarget, RichText,

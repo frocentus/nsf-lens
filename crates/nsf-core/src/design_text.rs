@@ -5,7 +5,8 @@ use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{
-    ColumnLook, Formula, Locale, Result, TextStyle, ViewOptions, DEFAULT_STYLE, TITLE_STYLE,
+    Calendar, ColumnLook, Formula, Locale, Result, TextStyle, ViewOptions, DEFAULT_STYLE,
+    TITLE_STYLE,
 };
 
 impl DesignSource {
@@ -20,6 +21,7 @@ impl DesignSource {
         text(
             self,
             options.as_deref(),
+            view.and_then(calendar_text).as_deref(),
             styles,
             view.map(view_text).as_deref(),
         )
@@ -64,6 +66,17 @@ fn total_label(total: ViewTotal) -> &'static str {
         ViewTotal::PercentOfParent => "percent of parent",
         ViewTotal::AveragePerDocument => "average per document",
     }
+}
+
+fn calendar_text(design: &ViewDesign) -> Option<String> {
+    let mut out = design.calendar.as_ref()?.text();
+    for (line, font) in Calendar::FONTS.iter().zip(&design.calendar_fonts) {
+        let name = design.styles.get(*font).map(|s| &s.name[..]);
+        if let Some(name) = name.filter(|name| *name != DEFAULT_STYLE) {
+            out += &format!("{line}: {name}\n");
+        }
+    }
+    Some(out)
 }
 
 fn view_text(design: &ViewDesign) -> String {
@@ -348,6 +361,7 @@ fn one_line(text: &str) -> String {
 fn text(
     element: &DesignSource,
     options: Option<&str>,
+    calendar: Option<&str>,
     styles: &[TextStyle],
     columns: Option<&str>,
 ) -> String {
@@ -364,6 +378,9 @@ fn text(
     };
     if let Some(options) = options {
         section("view", options);
+    }
+    if let Some(calendar) = calendar {
+        section("calendar", calendar);
     }
     let styles = styles.iter().map(|s| s.to_string());
     let styles = styles.collect::<Vec<_>>().join("\n");

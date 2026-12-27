@@ -25,6 +25,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Actions:** in the section `actions`, new actions, their properties such as `hidden when editing`, and the options of the bar with their values.
 - **Sections:** after `--`, the headings for formulas that a field or an action can still get.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
+- **Calendars:** the heading of the section `calendar`, its properties, formats, colors and fonts.
 - **Columns of views:** a new column, properties such as `ascending` that fit the others, and below a column its fonts and formats of numbers and dates.
 
 For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.

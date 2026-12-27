@@ -144,7 +144,7 @@ const tests = {
     const text = place('1 + 1\n', '1 + 1\n----▮');
     assert.ok(choose(all[3], text).endsWith(`1 + 1\n\n---- ${all[3]} ----\n`));
     assert.deepStrictEqual(labels(place('1 + 1', '-▮')), []);
-    assert.deepStrictEqual(labels(text, 'views'), ['actions']);
+    assert.deepStrictEqual(labels(text, 'views'), ['actions', 'calendar']);
     assert.deepStrictEqual(labels(text, 'outlines'), []);
   },
   'options of views'() {
@@ -237,6 +237,7 @@ const tests = {
     const two = 'action 1: "Menu\\New"\naction 2: "Edit" (edit)\naction 3: "S" (shared action 2)';
     const first = labels(bar(two, '-▮'), 'views');
     assert.deepStrictEqual(first, [
+      'calendar',
       'action Menu\\New, click (formula)',
       'action Menu\\New, hide when (formula)',
       'action Menu\\New, label (formula)',
@@ -249,8 +250,22 @@ const tests = {
     ]);
     const click = '---- action Menu\\New, click (formula) ----\n@True\n\n--▮';
     const rest = labels(bar(two, click), 'views');
-    assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 7);
+    assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 8);
     assert.deepStrictEqual(labels('title: A\n\n-▮', 'agents'), []);
+  },
+  calendars() {
+    const view = (calendar) =>
+      `title: V\n\n---- view ----\ngrid: none\n\n---- calendar ----\n${calendar}\n\n` +
+      '---- styles ----\nfont default: Arial 10\nfont big: Arial 14, bold\n';
+    const names = labels(view('today: red\nda▮'), 'views');
+    assert.ok(names.includes('day separators') && !names.includes('today'));
+    assert.ok(labels(view('today: ▮'), 'views').includes('dark red'));
+    const formats = labels(view('formats: one day, ▮, one year'), 'views');
+    assert.ok(formats.length === 5 && !formats.includes('one day') && formats.includes('one week'));
+    assert.deepStrictEqual(labels(view('heading font: ▮'), 'views'), ['default', 'big']);
+    assert.ok(!labels(view('').replace('grid: none', 'h▮'), 'views').includes('headings'));
+    assert.ok(labels('title: V\n\n-▮', 'views').includes('calendar'));
+    assert.ok(!labels('title: V\n\n-▮', 'folders').includes('calendar'));
   },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));

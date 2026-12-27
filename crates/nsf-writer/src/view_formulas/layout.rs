@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use nsf_core::{encode_lmbcs, FontStyle, Formula, Locale, Timedate};
 
+use super::calendar::CalendarLines;
 use super::columns::{
     all_changes, heading_changes, Heading, FLAGS, SECOND_COLUMN, SECOND_DESCENDING, SECOND_NUMBER,
 };
@@ -495,6 +496,9 @@ pub(super) fn compare_columns<'a>(
     if new_styles.is_missing(&old_styles) {
         return Err(format!("the line '{}' is missing", super::looks::HEADING));
     }
+    let old_calendar = CalendarLines::take(&mut old_others)?;
+    let new_calendar = CalendarLines::take(&mut new_others)?;
+    changes.calendar = old_calendar.changes(&old_styles, &new_calendar, &new_styles)?;
     let at_line = |lines: &Lines<'_>, detail: &str| format!("line {}: {detail}", lines.part.number);
 
     let mut found: Vec<Option<usize>> = vec![None; new.len()];
@@ -636,8 +640,12 @@ pub(super) fn compare_columns<'a>(
         .map(|f| f.unwrap_or(old.len()))
         .eq(0..old.len());
     // The names are kept with the numbers of the columns.
-    if new_styles != old_styles || names(&old) != names(&new) || !stays && new_styles.has_names() {
-        changes.styles = Some(new_styles.stored(&names(&new)));
+    if new_styles != old_styles
+        || names(&old) != names(&new)
+        || old_calendar.font_names() != new_calendar.font_names()
+        || !stays && new_styles.has_names()
+    {
+        changes.styles = Some(new_styles.stored(&names(&new), &new_calendar));
     }
     if stays {
         return Ok((old_others, new_others));

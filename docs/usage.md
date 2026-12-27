@@ -763,9 +763,58 @@ sets it back.
 - Colors have the same names as [in forms](design-text.md#the-section-styles), or are written as `#1f4e79`.
 - The section itself cannot be missing in a view that exists.
 - `unknown` stands for a value that the program does not know. It can stay, or be replaced.
-- Calendars keep their own colors and headings in a format that is not in the text. Options that only lists have do nothing there.
+- [Calendars](#calendars) have their colors and headings in a section of their own. Options that only lists have do nothing there.
 - For a view with the option "show response documents without their parents", the hierarchy can only be changed in Designer.
 - Views that were last saved by an old version of Notes can have no place for some options. These are refused.
+
+#### Calendars
+
+A view that shows its documents in a calendar has another section:
+
+```text
+---- calendar ----
+formats: one day, work week, one week, one month
+first format: one month
+headings: tabs
+time slots: 7:00 to 18:00, 30 minutes
+mark conflicts: yes
+today: dark red
+day background: #dce6f1
+heading font: big
+
+---- styles ----
+font default: sans-serif 10
+font titles: sans-serif 9
+font big: Segoe UI 14, bold
+```
+
+**Adding this section to a list makes it a calendar, and removing it makes the calendar a list again.** The lines can be in any order. As in the section
+`view`, a property without a line has its usual value.
+
+A calendar needs a first column that is sorted and has the date and time, and a second one with the length in minutes. Usually both are `hidden`. The other
+columns are the text of the entries. `nsf-lens` checks that the first column is sorted, but not what is in the columns.
+
+| Property | Values, the usual one first |
+|---|---|
+| `formats` | those that people can switch to: `one day`, `two days`, `work week`, `one week`, `two weeks`, `one month`, `one year`; usually all of them |
+| `first format` | `last used`, or one of the formats |
+| `headings` | `tabs`, `plain`, `none` |
+| `time slots` | `8:00 to 18:00, 60 minutes`, other times and lengths, or `none` |
+| `change time slots` | `no`, `yes`: people can choose other times |
+| `time slot icons`, `group times`, `mark conflicts` | `no`, `yes` |
+| `month heading`, `today button`, `format button` | `yes`, `no` |
+| `day tab`, `week tab`, `month tab`, `owner name` | `yes`, `no` |
+| `meetings`, `trash`, `large numbers` | `no`, `yes` |
+| `day separators`, `busy times` | `light gray` or another color |
+| `today` | `red` or another color |
+| `other months text` | `gray` or another color |
+| `day background`, `other months background`, `grid background`, `work hours background`, `to do background`, `heading background` | `white` or another color |
+| `day font`, `time slot font`, `heading font`, `one week font` | `default`, or another font of the section `styles` |
+
+- Only views can become calendars, not folders.
+- A calendar that becomes a list keeps its properties in the database, but they are not in the text. A new section replaces them.
+- Calendars that were last saved by Notes 4 can have no place for these properties. Changes are refused then.
+- The names of the switches are those of the C API and DXL. What each one does in the window was not checked.
 
 #### Formulas and columns of views
 

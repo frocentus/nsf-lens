@@ -11,8 +11,8 @@ use crate::reader::{slice, u16_at, u32_at};
 use crate::row_codes::add_category_codes;
 use crate::text_styles::name_column_fonts;
 use crate::{
-    decode_lmbcs, ColumnLook, Database, Error, FieldKind, Formula, NoteItem, ResolvedNote, Result,
-    TextStyle, Timedate, ViewOptions, STYLE_NAMES,
+    decode_lmbcs, Calendar, ColumnLook, Database, Error, FieldKind, Formula, NoteItem,
+    ResolvedNote, Result, TextStyle, Timedate, ViewOptions, STYLE_NAMES,
 };
 
 /// In the table of pages (object of `$ViewContainer`), behind the object header.
@@ -83,6 +83,7 @@ const COLUMN_SIGNATURE: u16 = 0x4356;
 const FLAG_FLAT_INDEX: u16 = 0x0002;
 /// In `$Collation`: each key is in the view only once.
 const UNIQUE_KEYS: u8 = 0x01;
+const CALENDAR_FORMAT: &str = "$CalendarFormat";
 /// In `$Flags`.
 const SHARED_COLUMN: char = '^';
 /// In the second word with flags.
@@ -361,6 +362,10 @@ pub struct ViewDesign {
     pub styles: Vec<TextStyle>,
     /// Which of them the values and the title of each column have.
     pub fonts: Vec<(usize, usize)>,
+    /// If the view shows its documents in a calendar, how it does.
+    pub calendar: Option<Calendar>,
+    /// Which of the styles the parts of the calendar have.
+    pub calendar_fonts: Vec<usize>,
 }
 
 impl Database {
@@ -406,11 +411,28 @@ impl Database {
             let looks = format.columns.iter().map(|c| c.look.font(title, &faces));
             looks.collect::<Vec<_>>()
         };
-        let (styles, fonts) =
-            name_column_fonts(&fonts(false), &fonts(true), &names.unwrap_or_default());
+        let calendar = item(CALENDAR_FORMAT).filter(|_| {
+            // Views that are lists again still have it.
+            options.as_ref().is_some_and(ViewOptions::is_calendar)
+        });
+        let calendar = calendar
+            .zip(options.as_ref())
+            .map(|(item, options)| Calendar {
+                format: item.data().to_vec(),
+                headings: options.calendar_headings(),
+            });
+        let parts = calendar.as_ref().map(|c| c.fonts(&faces));
+        let (styles, fonts, calendar_fonts) = name_column_fonts(
+            &fonts(false),
+            &fonts(true),
+            parts.as_ref().map_or(&[], |p| &p[..]),
+            &names.unwrap_or_default(),
+        );
         Ok(Some(ViewDesign {
             styles,
             fonts,
+            calendar,
+            calendar_fonts,
             options,
             selection: item("$Formula").map(|i| Formula::from_compiled(i.data())),
             columns: format.columns,

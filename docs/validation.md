@@ -463,6 +463,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes built the index of a view after its hierarchy was switched on, and again after it was switched off and unique keys were switched on. The
   rows are those that `nsf-lens view` calculates.
 
+### Calendars
+
+- **Places:** Notes made 106 calendars from DXL, each with another property or value. The bytes that differ from a calendar without it are in the
+  [format notes](format-notes.md#calendars).
+- **Reading:** these calendars and the 3 in two templates have the same 3,486 properties as in the DXL export of Notes, among them all fonts and colors.
+- **Writing:** 100 calendars got random properties and fonts, 9 became lists, and 80 lists in five templates became calendars. The DXL export of Notes has
+  the 5,742 properties as wanted, and a second reading shows the same text. In the address book, Notes leaves out
+  the name `Arial` for calendars and for columns with the same number of a typeface. `nfixup` reports nothing.
+- Notes built the index of a list that became a calendar, with the same rows as before.
+- How the calendars look in the window of Notes was not checked yet.
+
 ### Looks of columns
 
 - **Places:** Notes made 167 views from DXL, one for each option and value. The bytes that differ from a view without the option are the tables in the

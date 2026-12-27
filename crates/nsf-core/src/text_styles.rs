@@ -105,6 +105,24 @@ impl FontStyle {
         }
     }
 
+    /// The number of the color, as views have no exact ones for texts.
+    pub(crate) fn number_in_view(&self) -> Result<u8, String> {
+        let color = self
+            .color
+            .ok_or("a text in a view cannot have the system color")?;
+        let (number, is_exact) = color_number(color);
+        if is_exact {
+            return Ok(number);
+        }
+        let near = Self {
+            color: color_by_number(number.into()),
+            ..self.clone()
+        };
+        Err(format!(
+            "texts in views can only have the 240 colors of Notes; the nearest is in '{near}'"
+        ))
+    }
+
     /// The number of the typeface, if it is not one that the element has to list.
     pub fn known_face(&self) -> Option<u8> {
         let known = FACES.iter().find(|f| f.0 == self.face).map(|f| f.1);
@@ -829,19 +847,23 @@ pub(crate) fn name_styles(
     (styles, part_styles, line_styles)
 }
 
-/// In the numbers of a font: the titles of columns are behind their values.
+/// In the numbers of a font: the titles of columns are behind their values, and the
+/// parts of a calendar are behind them.
 const TITLES: u16 = 1000;
+const CALENDARS: u16 = 2000;
 
-/// Gives names to the fonts of the values and the titles of the columns of a view.
-/// `stored` are the lines of the field with the names.
-///
-/// Returns the styles, and for each column which of them its values and its title
-/// have.
+/// The styles of a view, and which of them the values and the title of each column
+/// have, and the parts of a calendar.
+type ViewFonts = (Vec<TextStyle>, Vec<(usize, usize)>, Vec<usize>);
+
+/// Gives names to the fonts of the values and the titles of the columns of a view,
+/// and of a calendar. `stored` are the lines of the field with the names.
 pub(crate) fn name_column_fonts(
     values: &[FontStyle],
     titles: &[FontStyle],
+    calendar: &[FontStyle],
     stored: &[String],
-) -> (Vec<TextStyle>, Vec<(usize, usize)>) {
+) -> ViewFonts {
     let mut styles = StoredNames::read(stored).styles;
     styles.retain(TextStyle::is_font);
     let given = styles.len();
@@ -849,9 +871,11 @@ pub(crate) fn name_column_fonts(
     for (looks, first, own, other, letter) in [
         (values, 1, DEFAULT_STYLE, TITLE_STYLE, "f"),
         (titles, TITLES + 1, TITLE_STYLE, DEFAULT_STYLE, "t"),
+        (calendar, CALENDARS + 1, DEFAULT_STYLE, "", "c"),
     ] {
         // Titles do not get the names that were made for values.
-        let start = styles.len();
+        let is_calendar = first > CALENDARS;
+        let start = if is_calendar { 0 } else { styles.len() };
         let has_look = |s: &TextStyle, look: &FontStyle| s.look == StyleLook::Font(look.clone());
         let known = |styles: &[TextStyle], i: usize, look: &FontStyle| {
             let number = u16::try_from(i).ok().and_then(|i| i.checked_add(first));
@@ -880,7 +904,7 @@ pub(crate) fn name_column_fonts(
         let is_taken = styles.iter().any(|s| s.name == own);
         let mut last = 0;
         for (i, (look, _)) in counts.iter().enumerate() {
-            let name = match Some(i) == main && !is_taken {
+            let name = match Some(i) == main && !is_taken && !is_calendar {
                 true => own.to_owned(),
                 false => loop {
                     last += 1;
@@ -916,22 +940,30 @@ pub(crate) fn name_column_fonts(
     let place = |old: usize| order.iter().position(|o| *o == old).unwrap_or(0);
     let pairs = kinds[0].iter().zip(&kinds[1]);
     let fonts = pairs.map(|(v, t)| (place(*v), place(*t))).collect();
+    let calendar = kinds[2].iter().map(|c| place(*c)).collect();
     for style in &mut styles {
         style.numbers.clear();
     }
-    (order.iter().map(|i| styles[*i].clone()).collect(), fonts)
+    let styles = order.iter().map(|i| styles[*i].clone()).collect();
+    (styles, fonts, calendar)
 }
 
 /// The lines for the field with the names of the fonts of columns. `columns` has the
-/// names for the values and the title of each.
-pub fn stored_column_styles(styles: &[TextStyle], columns: &[(String, String)]) -> Vec<String> {
+/// names for the values and the title of each, and `calendar` those of its parts.
+pub fn stored_column_styles(
+    styles: &[TextStyle],
+    columns: &[(String, String)],
+    calendar: &[String],
+) -> Vec<String> {
     let mut styles = styles.to_vec();
     for style in &mut styles {
         let numbers = (1..).zip(columns).flat_map(|(i, (value, title))| {
             let value = (*value == style.name).then_some(i);
             [value, (*title == style.name).then_some(TITLES + i)]
         });
-        style.numbers = numbers.flatten().collect();
+        let parts = (CALENDARS + 1..).zip(calendar);
+        let parts = parts.filter(|(_, name)| **name == style.name);
+        style.numbers = numbers.flatten().chain(parts.map(|p| p.0)).collect();
     }
     stored_styles(&styles)
 }

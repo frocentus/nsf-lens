@@ -4,11 +4,13 @@ use nsf_core::{
     encode_lmbcs, Action, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY, STYLE_NAMES,
 };
 
+use super::calendar::{self, CalendarLines};
 use super::layout::{ColumnPlace, NewColumn};
 use super::looks::{LookLines, Styles, HEADING};
 use super::{
-    options, parts, text_list, uses_time, Combined, Format, Part, Place, FONTS, FORMULA, ITEM_SIGN,
-    SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME, VIEW_FORMAT,
+    options, parts, text_list, uses_time, CalendarChange, Combined, Format, Part, Place, FONTS,
+    FORMULA, ITEM_SIGN, SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME,
+    VIEW_FORMAT,
 };
 use crate::action_lines::{new_actions, new_view_actions, ActionChanges};
 use crate::design::OwnItem;
@@ -72,6 +74,7 @@ pub(crate) struct NewView {
     columns: Vec<NewColumn>,
     /// The names of the fonts, if the text has some.
     styles: Vec<String>,
+    calendar: Option<CalendarChange>,
     /// The usual ones, if the text has no section for them.
     actions: Option<ActionChanges>,
 }
@@ -87,6 +90,7 @@ impl NewView {
             selection: None,
             columns: Vec::new(),
             styles: Vec::new(),
+            calendar: None,
             actions: None,
         };
         let taken = new_view_actions(text).map_err(|detail| refuse(name, detail))?;
@@ -100,7 +104,10 @@ impl NewView {
         // What is not named is like in a new view of Designer.
         out.options = options;
         let fail_all = |detail: String| refuse(name, detail);
-        let styles = Styles::take(&mut all.iter().collect()).map_err(fail_all)?;
+        let mut lines: Vec<&Part> = all.iter().collect();
+        let styles = Styles::take(&mut lines).map_err(fail_all)?;
+        let calendar = CalendarLines::take(&mut lines).map_err(fail_all)?;
+        out.calendar = calendar.as_new(&styles).map_err(fail_all)?;
         // The lines of each column, and those about its look.
         let mut looks: Vec<(&Part, LookLines)> = Vec::new();
         for part in &all {
@@ -144,7 +151,7 @@ impl NewView {
                     }
                     continue;
                 }
-                Some(Place::Option | Place::Style) => continue,
+                Some(Place::Option | Place::Style | Place::Calendar) => continue,
                 None => {}
             }
             let value = |start: &str| line.strip_prefix(start).map(|v| v.trim().to_owned());
@@ -152,10 +159,10 @@ impl NewView {
                 continue;
             } else if line.starts_with("---- ") {
                 in_columns = line == "---- columns ----";
-                if !in_columns && ![options::HEADING, HEADING].contains(&line) {
+                if !in_columns && ![options::HEADING, calendar::HEADING, HEADING].contains(&line) {
                     return fail(
-                        "a new view can only have options, styles, columns and actions, no other \
-                         sections",
+                        "a new view can only have options, a calendar, styles, columns and actions, \
+                         no other sections",
                     );
                 }
             } else if let Some(hierarchy) = value(HIERARCHY).filter(|_| in_columns) {
@@ -187,7 +194,7 @@ impl NewView {
         }
         if styles.has_names() {
             let names: Vec<_> = looks.iter().map(|(_, look)| look.fonts()).collect();
-            out.styles = styles.stored(&names);
+            out.styles = styles.stored(&names, &calendar);
         }
         Ok(out)
     }
@@ -221,7 +228,16 @@ impl NewView {
         if is_folder {
             plain.flags = "F3Y".into();
         }
-        let options = options::changed(&plain, &self.options).map_err(fail)?;
+        if self.calendar.is_some() {
+            if is_folder {
+                return Err(fail("only views can be calendars, not folders".into()));
+            }
+            plain.set_calendar(true);
+        }
+        let mut options = options::changed(&plain, &self.options).map_err(fail)?;
+        let calendar = self.calendar.as_ref();
+        let calendar = calendar.map(|c| c.apply(None, &mut options, &mut format));
+        let calendar = calendar.transpose().map_err(fail)?.flatten();
         let added = options::names(&plain, &options, vec![b"$Conflict".to_vec()]).map_err(fail)?;
         let put = format.put_options(&options);
         put.ok_or_else(|| fail("the options do not fit".into()))?;
@@ -261,6 +277,9 @@ impl NewView {
                 b"8.5.3".to_vec(),
             ),
         ];
+        if let Some(calendar) = calendar {
+            items.push((calendar::ITEM, calendar::TYPE, signed, calendar));
+        }
         for (name, flags, list) in [
             (FONTS, ITEM_SUMMARY, &format.faces),
             (STYLE_NAMES, 0, &self.styles),

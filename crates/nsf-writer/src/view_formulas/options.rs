@@ -3,8 +3,8 @@
 use nsf_core::{encode_lmbcs, Result, ViewOptions, ITEM_SUMMARY};
 
 use super::{
-    position_of_sorting, Format, Part, Place, ViewFormulas, COLUMN_2, HEAD, ITEM_SIGN, SORTING,
-    TYPE_TEXT,
+    position_of_sorting, CalendarChange, Format, Part, Place, ViewFormulas, COLUMN_2, HEAD,
+    ITEM_SIGN, SORTING, TYPE_TEXT,
 };
 use crate::design::OwnItem;
 use crate::edit::u16_of;
@@ -71,12 +71,14 @@ pub(super) fn compare<'a>(
     let (before, old): (Vec<_>, Vec<_>) = old.into_iter().partition(is_option);
     let (after, new): (Vec<_>, Vec<_>) = new.into_iter().partition(is_option);
     let lines = |parts: &[&'a Part]| parts.iter().map(|p| &p.line[..]).collect::<Vec<&'a str>>();
-    if lines(&before) != lines(&after) || after.iter().any(|p| !p.text.is_empty()) {
+    // The calendar had headings of its own.
+    let becomes_list = changes.calendar == Some(CalendarChange::Removed);
+    if becomes_list || lines(&before) != lines(&after) || after.iter().any(|p| !p.text.is_empty()) {
         let (before, after) = (parse(&before)?, parse(&after)?);
         let changed = before
             .into_iter()
             .zip(after)
-            .filter(|(old, new)| old != new);
+            .filter(|(old, new)| old != new || becomes_list && new.0 == "headings");
         changes.options = changed.map(|(_, new)| new).collect();
     }
     Ok((old, new))

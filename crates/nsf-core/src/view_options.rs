@@ -11,7 +11,7 @@ const OPTIONS: [(&str, &str, bool); 37] = [
     ("background", "white", true),
     ("alternate rows", "none", true),
     ("grid", "none", true),
-    ("headings", "beveled", true),
+    (HEADINGS, "beveled", true),
     ("heading background", "white", false),
     ("heading lines", "1", false),
     ("lines per row", "1", true),
@@ -45,6 +45,9 @@ const OPTIONS: [(&str, &str, bool); 37] = [
     ("restricted initial build", "no", false),
     ("log updates", "no", false),
 ];
+const HEADINGS: &str = "headings";
+/// In `$Flags`.
+const CALENDAR: char = 'c';
 const HIERARCHY: &str = "responses in a hierarchy";
 
 /// The three parts of `$ViewFormat` about the whole view.
@@ -204,11 +207,35 @@ impl ViewOptions {
     /// One line for each option that is different from the usual, and for the most
     /// important ones.
     pub fn text(&self) -> String {
-        let lines = OPTIONS.iter().filter_map(|(name, usual, always)| {
+        let is_calendar = self.is_calendar();
+        let lines = OPTIONS.iter().filter(|o| o.0 != HEADINGS || !is_calendar);
+        let lines = lines.filter_map(|(name, usual, always)| {
             let value = self.get(name)?;
             (*always || value != *usual).then(|| format!("{name}: {value}\n"))
         });
         lines.collect()
+    }
+
+    /// Does the view show its documents in a calendar? See [`crate::Calendar`].
+    pub fn is_calendar(&self) -> bool {
+        self.flags.contains(CALENDAR)
+    }
+
+    pub fn set_calendar(&mut self, on: bool) {
+        if on != self.is_calendar() {
+            self.set_flag(CALENDAR, on);
+        }
+    }
+
+    /// The bytes that tell which headings a calendar has.
+    pub fn calendar_headings(&self) -> [u8; 2] {
+        [7, 8].map(|at| self.byte(Head, at).unwrap_or(0))
+    }
+
+    pub fn set_calendar_headings(&mut self, headings: [u8; 2]) {
+        if let Some(bytes) = self.head.get_mut(7..9) {
+            bytes.copy_from_slice(&headings);
+        }
     }
 
     fn part(&self, part: Part) -> Option<&Vec<u8>> {
@@ -386,6 +413,9 @@ impl ViewOptions {
         }
         if self.get(name).is_some_and(|present| present == value) {
             return Ok(());
+        }
+        if name == HEADINGS && self.is_calendar() {
+            return Err("a calendar has them in a section of its own".into());
         }
         if let Some((_, part, at, bit, inverted)) = SWITCHES.iter().find(|s| s.0 == name) {
             let on = is_yes(value)? != *inverted;

@@ -6,6 +6,7 @@ use nsf_core::{
     DEFAULT_STYLE, TITLE_STYLE,
 };
 
+use super::calendar::CalendarLines;
 use super::layout::Rest;
 use super::{Format, Part, Place};
 use crate::edit::u16_of;
@@ -189,7 +190,7 @@ impl Styles {
     /// Does the text have names that are not made by the program?
     pub(super) fn has_names(&self) -> bool {
         let is_made = |name: &str| {
-            let digits = name.strip_prefix(['f', 't']).unwrap_or_default();
+            let digits = name.strip_prefix(['f', 't', 'c']).unwrap_or_default();
             [DEFAULT_STYLE, TITLE_STYLE].contains(&name)
                 || !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
         };
@@ -197,8 +198,12 @@ impl Styles {
     }
 
     /// The lines for the item that keeps the names.
-    pub(super) fn stored(&self, columns: &[(String, String)]) -> Vec<String> {
-        stored_column_styles(&self.all, columns)
+    pub(super) fn stored(
+        &self,
+        columns: &[(String, String)],
+        calendar: &CalendarLines,
+    ) -> Vec<String> {
+        stored_column_styles(&self.all, columns, &calendar.font_names())
     }
 }
 
@@ -275,6 +280,11 @@ impl Format {
 
     /// The number of a typeface, which can be a new one.
     fn face(&mut self, font: &FontStyle) -> Result<u8, String> {
+        self.face_with(font, &[])
+    }
+
+    /// `others` are numbers that something else than a column has.
+    pub(super) fn face_with(&mut self, font: &FontStyle, others: &[u8]) -> Result<u8, String> {
         if let Some(number) = font.known_face() {
             return Ok(number);
         }
@@ -284,7 +294,7 @@ impl Format {
         if let Some(number) = present.and_then(|f| f[0].parse().ok()) {
             return Ok(number);
         }
-        let mut taken: Vec<u8> = Vec::new();
+        let mut taken: Vec<u8> = others.to_vec();
         taken.extend(self.faces.chunks(3).filter_map(|f| f[0].parse::<u8>().ok()));
         // Some have a number that the list does not have.
         let more = self.about_columns();

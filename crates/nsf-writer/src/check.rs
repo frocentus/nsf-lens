@@ -104,6 +104,7 @@ pub fn check_element_file(
         old_lines.contains(&line.trim_end())
             || heading(line).is_some_and(|h| can_be_new(&source, h))
             || heading(line) == Some("styles") && can_have_styles(&source)
+            || heading(line) == Some("calendar") && source.kind == DesignKind::View
             || heading(line).is_some_and(|h| is_of_actions(&source, contents, h))
     };
     let sections: Vec<usize> = (0..lines.len())
@@ -804,6 +805,9 @@ mod tests {
             format!("{wide}, <red>)")
         );
         assert!(one(wide, "column 2: $1 \"B\" (width x").starts_with("<column 2"));
+        let first = "---- columns ----";
+        let calendar = format!("---- calendar ----\ntoday: bright\n\n{first}");
+        assert_eq!(one(first, &calendar), "today: <bright>");
         // Without the spaces, it is no formula of the column.
         let column = "<column 2: $1 \"B\" (width 9)>";
         assert_eq!(one("    A + 1", "A + 1"), column);

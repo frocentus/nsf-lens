@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use nsf_core::{
-    encode_lmbcs, Database, DesignKind, DesignSource, Expr, Formula, Locale, NoteItem,
+    encode_lmbcs, Database, DesignKind, DesignSource, Expr, FontStyle, Formula, Locale, NoteItem,
     ResolvedNote, Result, Statement, StatementKind, Timedate, ITEM_SUMMARY, STYLE_NAMES,
 };
 
@@ -18,6 +18,7 @@ use crate::reencode_nibble_layer;
 use layout::number_of;
 use looks::LookLine;
 
+mod calendar;
 mod columns;
 mod layout;
 mod looks;
@@ -96,6 +97,25 @@ pub struct ViewFormulas {
     pub order: Option<Vec<ColumnPlace>>,
     /// The names of the fonts, for the item that keeps them.
     pub styles: Option<Vec<String>>,
+    pub calendar: Option<CalendarChange>,
+}
+
+/// What changes about the calendar of a view: properties with their new values, as
+/// [`nsf_core::Calendar`] has them, and fonts with their place in
+/// [`nsf_core::Calendar::FONTS`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalendarChange {
+    /// The view was a list. All properties are given.
+    New {
+        options: Vec<(String, String)>,
+        fonts: Vec<(usize, FontStyle)>,
+    },
+    Changed {
+        options: Vec<(String, String)>,
+        fonts: Vec<(usize, FontStyle)>,
+    },
+    /// The view becomes a list.
+    Removed,
 }
 
 /// Which formula of the text a part belongs to.
@@ -103,6 +123,8 @@ pub struct ViewFormulas {
 enum Place {
     /// A line of the section with the options.
     Option,
+    /// A line of the section about the calendar.
+    Calendar,
     /// A line of the section with the fonts.
     Style,
     Selection,
@@ -202,12 +224,14 @@ impl Part {
 fn parts(text: &str) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
     let (mut in_columns, mut in_options, mut in_styles) = (false, false, false);
+    let mut in_calendar = false;
     let mut column = 0;
     for (i, line) in text.lines().enumerate() {
         if line.starts_with("---- ") {
             in_columns = line.trim_end() == "---- columns ----";
             in_options = line.trim_end() == options::HEADING;
             in_styles = line.trim_end() == looks::HEADING;
+            in_calendar = line.trim_end() == calendar::HEADING;
         }
         let below = parts.last_mut().filter(|p| p.place.is_some());
         if let Some(part) = below.filter(|_| line.trim().is_empty() || line.starts_with("    ")) {
@@ -225,6 +249,9 @@ fn parts(text: &str) -> Vec<Part> {
         };
         let place = match line {
             _ if in_options && line != options::HEADING && !line.is_empty() => Some(Place::Option),
+            _ if in_calendar && line != calendar::HEADING && !line.is_empty() => {
+                Some(Place::Calendar)
+            }
             _ if in_styles && line != looks::HEADING && !line.is_empty() => Some(Place::Style),
             _ if !in_columns => None,
             "selection:" => Some(Place::Selection),
@@ -509,12 +536,27 @@ fn replace(
         format.arrange(order, locale, changed).map_err(fail)?;
     }
 
-    let added = match formulas.options.is_empty() {
+    let mut new_calendar = None;
+    let added = match formulas.options.is_empty() && formulas.calendar.is_none() {
         true => added,
         false => {
             let design = db.view_design(note)?.and_then(|d| d.options);
             let before = design.ok_or_else(|| fail("a shared column has no options".into()))?;
-            let after = options::changed(&before, &formulas.options).map_err(fail)?;
+            let mut base = before.clone();
+            match formulas.calendar {
+                Some(CalendarChange::New { .. }) if source.kind != DesignKind::View => {
+                    return Err(fail("only views can become calendars, not folders".into()));
+                }
+                Some(CalendarChange::New { .. }) => base.set_calendar(true),
+                Some(CalendarChange::Removed) => base.set_calendar(false),
+                _ => {}
+            }
+            let mut after = options::changed(&base, &formulas.options).map_err(fail)?;
+            if let Some(change) = &formulas.calendar {
+                let present = item(calendar::ITEM).map(|i| i.data());
+                let new = change.apply(present, &mut after, &mut format);
+                new_calendar = new.map_err(fail)?;
+            }
             let added = options::names(&before, &after, added).map_err(fail)?;
             (format.put_options(&after)).ok_or_else(|| unknown(VIEW_FORMAT))?;
             option_items = Some((before, after));
@@ -642,6 +684,15 @@ fn replace(
     if let Some((before, after)) = &option_items {
         let present: Vec<&str> = items.iter().filter_map(name).collect();
         new.extend(options::store(&mut record, &present, before, after)?);
+    }
+    if let Some(data) = new_calendar {
+        match item(calendar::ITEM).and_then(name) {
+            Some(name) => record.replace_data(name, |_| Some(data.clone()))?,
+            None => {
+                let flags = ITEM_SUMMARY | ITEM_SIGN;
+                new.push((calendar::ITEM, calendar::TYPE, flags, data));
+            }
+        }
     }
     let faces = Some(&format.faces).filter(|f| f.len() > old_faces);
     for (wanted, flags, list) in [

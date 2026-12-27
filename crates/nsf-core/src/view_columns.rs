@@ -317,18 +317,7 @@ impl ColumnLook {
 
     /// Store the font with the number of its typeface.
     pub fn set_font(&mut self, title: bool, face: u8, font: &FontStyle) -> Result<(), String> {
-        let color = font.color.ok_or("a column cannot have the system color")?;
-        let (number, is_exact) = crate::color_number(color);
-        if !is_exact {
-            let near = FontStyle {
-                color: crate::color_by_number(number.into()),
-                ..font.clone()
-            };
-            return Err(format!(
-                "texts in views can only have the 240 colors of Notes; the nearest is in \
-                 '{near}'"
-            ));
-        }
+        let number = font.number_in_view()?;
         let (bytes, at) = match title {
             true => (&mut self.about, TITLE_FONT),
             false => (&mut self.column, FONT),

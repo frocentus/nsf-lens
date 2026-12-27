@@ -1140,6 +1140,30 @@ day afterwards. Notes reads a constant from left to right:
   earlier moment comes first.
 - Not all time zones have a name here: `ZE1` or `ZW5` are ignored like other unknown words.
 
+### Calendars
+
+A view shows its documents in a calendar if `$Flags` has a `c`. The item `$CalendarFormat` (type `0x0018`, 118 bytes) has the properties. Views that
+are lists again still have it, and the DXL export then leaves it out.
+
+| Offset | Meaning |
+|---|---|
+| +0, +40 | version 1, minor version (Notes 14.5 writes 4; the colors from +42 on count only since 3, those from +46 on since 4) |
+| +1 | formats: `01` two days, `02` one week, `04` two weeks, `08` one month, `10` one year, `20` one day, `40` work week (since minor version 2) |
+| +2, +6, +10, +102 | fonts of the dates, the time slots, the headings and the dates of one week: typeface, attributes, color, size |
+| +14, +16, +20 | `u16` old color numbers: day separators, today, busy times |
+| +18 | `01` marks conflicts, `02` has time slots, `04` icons of time slots, `08` groups times, `10` people can change the time slots, `20` no month heading, `40` no button for today, `80` trash |
+| +19 | `01` meetings, `02` no button for the format, `04`, `08`, `10` no tab for the day, the week, the month, `20` large numbers, `40` no name of the owner |
+| +22, +24, +26 | `u16` minutes: start of the time slots, end, and length of each |
+| +28, +34, +96 | exact colors of the day separators, busy times and today: `u16` flags (1 exact), then red, green and blue, 6 bytes in all |
+| +41 | the first format as one bit of +1, or 0 for the last used one |
+| +42, +46, +50, +54 | red, green, blue and 0: background of the grid, the work hours, the tasks, the headings |
+| +58 | `23 03`, the second part |
+| +60, +66, +72 | exact colors: background of the dates, background and text of other months |
+| +78, +84, +90 | exact colors of the first three fonts; the DXL import does not set them |
+
+The headings are in the start of `$ViewFormat`: `04` at +7 for tabs, otherwise `08` at +8 for none, otherwise plain ones. The first column has the date and
+time, and the second one the length in minutes.
+
 ## Rich text / CD stream
 
 - Every item of type `0x0001` holds a sequence of complete CD records of its own. Long fields are spread over

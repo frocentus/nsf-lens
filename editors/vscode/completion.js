@@ -213,6 +213,49 @@ const VIEW = {
   'restricted initial build': ['only designers and managers can build the index first', YES_NO, 'no'],
   'log updates': ['in the transaction log of the server', YES_NO, 'no'],
 };
+const FORMATS = each(
+  ['one day', 'two days', 'work week', 'one week', 'two weeks', 'one month', 'one year'],
+  '',
+);
+/** The same for views that show their documents in a calendar. */
+const CALENDAR = {
+  formats: ['what people can switch to', FORMATS, 'all of them'],
+  'first format': ['how it opens', { 'last used': 'by each person', ...FORMATS }, 'last used'],
+  headings: ['', { tabs: 'for a day, a week and a month', plain: '', none: '' }, 'tabs'],
+  'time slots': [
+    'the hours of a day, such as 8:00 to 18:00, 60 minutes',
+    { none: '', '8:00 to 18:00, 60 minutes': 'or other times' },
+    '8:00 to 18:00, 60 minutes',
+  ],
+  'change time slots': ['people can choose others', YES_NO, 'no'],
+  'time slot icons': ['', YES_NO, 'no'],
+  'group times': ['entries at the same time are together', YES_NO, 'no'],
+  'mark conflicts': ['entries at the same time have a mark', YES_NO, 'no'],
+  'month heading': ['the name of the month', YES_NO, 'yes'],
+  'today button': ['', YES_NO, 'yes'],
+  'format button': ['', YES_NO, 'yes'],
+  'day tab': ['', YES_NO, 'yes'],
+  'week tab': ['', YES_NO, 'yes'],
+  'month tab': ['', YES_NO, 'yes'],
+  meetings: ['a tab for meetings', YES_NO, 'no'],
+  trash: ['a tab for the trash', YES_NO, 'no'],
+  'owner name': ['whose calendar it is', YES_NO, 'yes'],
+  'large numbers': ['for the days', YES_NO, 'no'],
+  'day separators': ['the color of the lines between days', COLORS, 'light gray'],
+  today: ['the color of the present day', COLORS, 'red'],
+  'busy times': ['the color', COLORS, 'light gray'],
+  'day background': ['the color behind the dates', COLORS, 'white'],
+  'other months background': ['the color of days of other months', COLORS, 'white'],
+  'other months text': ['the color of dates of other months', COLORS, 'gray'],
+  'grid background': ['the color behind the hours', COLORS, 'white'],
+  'work hours background': ['the color of the time slots', COLORS, 'white'],
+  'to do background': ['the color behind tasks', COLORS, 'white'],
+  'heading background': ['the color behind the headings', COLORS, 'white'],
+  'day font': ['for the dates; a font of the section styles', undefined, 'default'],
+  'time slot font': ['a font of the section styles', undefined, 'default'],
+  'heading font': ['a font of the section styles', undefined, 'default'],
+  'one week font': ['for the dates of one week; a font of the section styles', undefined, 'default'],
+};
 const LOOK_OF_BORDERS = each(['solid', 'dotted', 'dashed', 'double', 'inset', 'outset', 'ridge', 'groove'], '');
 const HEIGHT = { default: '', '30px': 'or another number', '5ex': 'in heights of a letter' };
 /** The same for the bar with the actions. */
@@ -776,7 +819,14 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inFields({ lines, line, before, after, sections, fields, invoked });
   }
   if (section.name === 'view' && isView) {
-    return inOptions({ lines, before, after, section, invoked, options: VIEW });
+    const options = { ...VIEW };
+    if (sections.some((s) => s.name === 'calendar')) {
+      delete options.headings;
+    }
+    return inOptions({ lines, before, after, section, invoked, options });
+  }
+  if (section.name === 'calendar' && isView) {
+    return inCalendar({ lines, before, after, section, invoked });
   }
   if (section.name === 'actions' && hasActions) {
     return inActions({ lines, line, before, after, section, invoked, kind });
@@ -803,6 +853,9 @@ function headings({ lines, line, before, after, sections, fields, isForm, kind }
   const items = isForm && !names.has('fields') ? [item('fields', 'the types of the fields')] : [];
   if (!names.has('actions') && kind !== 'shared-actions') {
     items.push(item('actions', 'the bar with the actions'));
+  }
+  if (kind === 'views' && !names.has('calendar')) {
+    items.push(item('calendar', 'the view shows its documents in a calendar'));
   }
   for (const { title, parts } of actionsOf(lines)) {
     const hasCommand = parts.some((part) => Object.hasOwn(COMMANDS, part));
@@ -955,6 +1008,31 @@ function inOptions({ lines, before, after, section, invoked, options }) {
     before: typed.length,
     after: rest.length,
   }));
+}
+
+/** The properties of a calendar; it can have several formats, and names of fonts. */
+function inCalendar({ lines, before, after, section, invoked }) {
+  const list = /^(formats|.* font):(.*)$/.exec(before);
+  if (!list) {
+    return inOptions({ lines, before, after, section, invoked, options: CALENDAR });
+  }
+  const parts = list[2].split(',');
+  const typed = parts.pop().replace(/^ /, '');
+  const rest = /^[^,]*/.exec(after)[0];
+  const used = [...parts, ...after.slice(rest.length).split(',')].map((part) => part.trim());
+  const fonts = stylesOf(lines).filter((style) => style.kind === 'font');
+  const values =
+    list[1] === 'formats' ? FORMATS : Object.fromEntries(fonts.map(({ name, look }) => [name, look]));
+  return Object.entries(values)
+    .filter(([label]) => !used.includes(label))
+    .map(([label, detail]) => ({
+      label,
+      detail,
+      insert: label,
+      kind: 'type',
+      before: typed.length,
+      after: rest.length,
+    }));
 }
 
 /** The bar, new actions, and the properties of an action. */
