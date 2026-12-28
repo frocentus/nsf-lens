@@ -1,0 +1,74 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Function Checked(n As Integer) As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession
+Dim doc As NotesDocument
+Dim i As Integer, zero As Integer, trace As String, text As String
+Set doc = session.CurrentDatabase.CreateDocument
+doc.Form = "Result"
+doc.Origin = "Errors from the source"
+On Error Goto failed
+i = 7 \ zero
+trace = trace & "|after"
+i = 1
+On Error 11 Resume Next
+i = 7 \ zero
+trace = trace & "|next " & Cstr(i) & " " & Cstr(Err)
+On Error 11 Goto again
+i = 7 \ zero
+trace = trace & "|not reached"
+again:
+trace = trace & "|again"
+If i < 3 Then
+i = i + 1
+zero = 0
+Resume behind
+End If
+behind:
+On Error Goto failed
+On Error 11 Goto 0
+Error 1000, "own text"
+trace = trace & "|own"
+i = 0
+repeat:
+i = i + 1
+Gosub count
+If i < 3 Then Goto repeat
+On i Goto one, two, three
+one: trace = trace & "|one"
+two: trace = trace & "|two"
+three: trace = trace & "|three"
+On 2 Gosub count, last
+trace = trace & "|" & Checked(4) & Checked(0)
+Err = 5
+trace = trace & "|" & Cstr(Err) & " " & Error$(11)
+doc.Trace = trace
+Call doc.Save(True, False)
+Exit Sub
+count:
+trace = trace & "|count" & Cstr(i)
+Return
+last:
+trace = trace & "|last"
+Return
+failed:
+trace = trace & "|error " & Cstr(Err) & " in " & Cstr(Erl) & " " & Error$
+Resume Next
+End Sub
+'++LotusScript Development Environment:2:1:Checked:1:8
+Function Checked(n As Integer) As String
+On Error Goto wrong
+Checked = Cstr(12 \ n)
+Exit Function
+wrong:
+Checked = "wrong" & Cstr(Err)
+Resume done
+done:
+End Function

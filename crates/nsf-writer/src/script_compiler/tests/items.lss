@@ -1,0 +1,64 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Function Change(Byval n As Integer, what) As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession, person As New NotesName("Some One/Unit/Org")
+Dim db As NotesDatabase
+Dim doc As NotesDocument, other As NotesDocument
+Dim item As NotesItem
+Dim i As Integer, text As String, made, target
+Set db = session.CurrentDatabase
+Set doc = New NotesDocument(db)
+doc.Form = "Result"
+doc.Origin = "Items from the source"
+On Error Goto failed
+doc.Words = Split("one two three")
+doc.Words(1) = "second"
+doc.Number = 41
+i = doc.Number(0) + 1
+doc.Sum = i + doc.Number(0)
+text = Left$(doc.Words(0), 2) & Ucase(doc.Words(2)) & Len(doc.Words(1))
+doc.Text = text
+doc.Changed = Change(doc.Number(0), doc.Words(1))
+doc.Group = (doc.Number(0)) & (doc.Words(2))
+For i = 1 To doc.Number(0) Step 20
+doc.Loop = i
+Next
+Select Case doc.Words(1)
+Case doc.Words(0) To "p"
+doc.Chosen = "wrong"
+Case "two"
+doc.Chosen = "right"
+End Select
+Set item = doc.GetFirstItem(doc.Words(0) & "")
+If item Is Nothing Then Set item = New NotesItem(doc, "Made", doc.Words)
+doc.Made2 = item.Values
+Set target = db
+doc.Titled = target.Title
+Set made = target.CreateDocument
+made.Form = "Second"
+made.Origin = "Items from the source"
+made.Kept = target.AllDocuments.Count
+Call made.ReplaceItemValue("Replaced", doc.Number)
+made.ReplaceItemValue "Again", "x"
+made.Common = person.Common
+Set other = made
+doc.Seen = other.Replaced(0) + made.GetItemValue("Replaced")(0)
+Call made.Save(True, False)
+Call doc.Save(doc.Number(0) = 41, False)
+Exit Sub
+failed:
+doc.Problems = doc.Problems(0) & Erl & " " & Error$ & "|"
+Resume Next
+End Sub
+'++LotusScript Development Environment:2:1:Change:1:8
+Function Change(Byval n As Integer, what) As String
+n = n * 2
+Change = n & what
+End Function

@@ -109,7 +109,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 19] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 22] = scripts![
         "empty",
         "assign",
         "operators",
@@ -129,6 +129,9 @@ mod tests {
         "agent_twice",
         "constants",
         "agent_include",
+        "errors",
+        "items",
+        "client",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -346,7 +349,15 @@ mod tests {
             ("x = unknown", "UNKNOWN is not known"),
             ("Dim a(5) As Integer", "arrays and lists"),
             ("Dim a List As String", "arrays and lists"),
-            ("Dim doc As NotesUIDocument", "NOTESUIDOCUMENT"),
+            (
+                "Dim x As NotesRichTextItem\nCall x.AppendText(1)",
+                "APPENDTEXT",
+            ),
+            ("Dim doc As NotesUIDocument\nx = doc.Subject", "SUBJECT"),
+            ("Dim doc As New NotesUIDocument", "NOTESUIDOCUMENT"),
+            ("Dim doc As NotesDocument\nx = doc.Send", "SEND"),
+            ("Dim doc As NotesDocument\ndoc.Subject()", "not expected"),
+            ("Dim i As Integer\ni.Count = 1", "no members"),
             ("Dim doc As NotesDocument\nx = doc.Encrypt", "ENCRYPT"),
             ("Dim db As NotesDatabase\nx = db.Titel", "TITEL"),
             ("Dim db As NotesDatabase\nx = db", "an object"),
@@ -354,9 +365,10 @@ mod tests {
                 "Dim db As NotesDatabase\nDim d As NotesDocument\nSet d = db",
                 "not for this object",
             ),
-            ("On Error Goto failed", "ON"),
-            ("again:\nx = 1", "labels"),
-            ("Goto again", "GOTO"),
+            ("On Error Goto failed", "FAILED"),
+            ("On Error 70000 Resume Next", "number of the error"),
+            ("again:\nagain:", "AGAIN"),
+            ("Goto again", "AGAIN"),
             ("ReDim a(5)", "REDIM"),
             ("x = 1: y = 2", "several statements"),
             ("x = Evaluate(\"@Now\")", "EVALUATE"),

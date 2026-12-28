@@ -17,6 +17,8 @@ pub struct Slot {
 /// Flags of a type.
 const BY_VALUE: u16 = 0x0800;
 const OPTIONAL: u16 = 0x0080;
+/// A string for which other values are passed without a conversion.
+const ANY_TEXT: u16 = 0x26;
 /// The number of the type of objects.
 pub const OBJECT: u16 = 0x0209;
 /// Methods have this if they return an object of their own.
@@ -34,7 +36,8 @@ impl Slot {
             0 => Some(Type::Variant),
             1 => Some(Type::Integer),
             2 => Some(Type::Long),
-            6 => Some(Type::String),
+            4 => Some(Type::Double),
+            6 | ANY_TEXT => Some(Type::String),
             0x0D => Some(Type::Boolean),
             _ => None,
         }
@@ -46,6 +49,40 @@ impl Slot {
 
     pub fn is_optional(self) -> bool {
         self.number & OPTIONAL != 0
+    }
+
+    pub fn is_any_text(self) -> bool {
+        self.number & 0x7F == ANY_TEXT
+    }
+}
+
+/// A library of Notes with classes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Library {
+    /// Databases, documents and others that every script can use.
+    Data,
+    /// The windows of the client.
+    Client,
+    /// What the events of a design element are about.
+    Design,
+}
+
+impl Library {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Data => "%LSXBE",
+            Self::Client => "%LSXUI",
+            Self::Design => "%LSIDE",
+        }
+    }
+
+    /// The second byte of the GUIDs of its classes.
+    pub fn guid(self) -> u8 {
+        match self {
+            Self::Data => 0x14,
+            Self::Client => 0x15,
+            Self::Design => 0x16,
+        }
     }
 }
 
@@ -73,10 +110,13 @@ pub struct Member {
 #[derive(Debug)]
 pub struct Class {
     pub name: &'static str,
-    /// Begins its GUID. The rest is the same for all classes.
+    pub library: Library,
+    /// Begins its GUID. The rest is the same for all classes of the library.
     pub guid: u8,
     /// The same for the class that it extends, or 0.
     pub base: u8,
+    /// A number whose meaning is not known.
+    pub number: u16,
     /// Whether names that are not members are items.
     pub has_items: bool,
     /// The number and parameters of `New`.
@@ -186,6 +226,11 @@ const L: Slot = slot(2 | BY_VALUE);
 const S: Slot = slot(6 | BY_VALUE);
 const OPT_I: Slot = slot(1 | BY_VALUE | OPTIONAL);
 const OPT_S: Slot = slot(6 | BY_VALUE | OPTIONAL);
+const OPT_L: Slot = slot(2 | BY_VALUE | OPTIONAL);
+const OPT_D: Slot = slot(4 | BY_VALUE | OPTIONAL);
+const OPT_VAL_V: Slot = slot(BY_VALUE | OPTIONAL);
+const TEXT: Slot = slot(ANY_TEXT | BY_VALUE);
+const OPT_TEXT: Slot = slot(ANY_TEXT | BY_VALUE | OPTIONAL);
 
 /// The place of each class in the list.
 const SESSION: u8 = 0;
@@ -222,6 +267,9 @@ const TIMER: u8 = 30;
 const VIEWENTRY: u8 = 31;
 const VIEWENTRYCOLLECTION: u8 = 32;
 const VIEWNAVIGATOR: u8 = 33;
+const UIDATABASE: u8 = 35;
+const UIDOCUMENT: u8 = 36;
+const UIVIEW: u8 = 37;
 
 /// Members of `NotesDocument` that cannot be compiled yet. They are no items.
 pub const OTHER_DOCUMENT_MEMBERS: &[&str] = &[
@@ -235,11 +283,13 @@ pub const OTHER_DOCUMENT_MEMBERS: &[&str] = &[
     "REMOVEFROMFOLDERBYUNID",
 ];
 
-static CLASSES: [Class; 34] = [
+static CLASSES: [Class; 42] = [
     Class {
         name: "NOTESSESSION",
+        library: Library::Data,
         guid: 0x01,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x04B2, &[])),
         members: &[
@@ -338,8 +388,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESDATABASE",
+        library: Library::Data,
         guid: 0x02,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x0412, &[S, S])),
         members: &[
@@ -497,8 +549,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESDOCUMENT",
+        library: Library::Data,
         guid: 0x04,
         base: 0,
+        number: 2,
         has_items: true,
         new: Some((0x048D, &[object(DATABASE)])),
         members: &[
@@ -592,8 +646,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESITEM",
+        library: Library::Data,
         guid: 0x05,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x0428, &[object_value(DOCUMENT), S, V, OPT_I])),
         members: &[
@@ -631,8 +687,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESVIEW",
+        library: Library::Data,
         guid: 0x03,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[
@@ -751,8 +809,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESDOCUMENTCOLLECTION",
+        library: Library::Data,
         guid: 0x0B,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[
@@ -801,8 +861,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESDATETIME",
+        library: Library::Data,
         guid: 0x08,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x04F2, &[S])),
         members: &[
@@ -831,8 +893,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESNAME",
+        library: Library::Data,
         guid: 0x13,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x0665, &[S, OPT_S])),
         members: &[
@@ -859,8 +923,10 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESAGENT",
+        library: Library::Data,
         guid: 0x09,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[
@@ -907,200 +973,618 @@ static CLASSES: [Class; 34] = [
     },
     Class {
         name: "NOTESACL",
+        library: Library::Data,
         guid: 0x0D,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESCOLOROBJECT",
+        library: Library::Data,
         guid: 0x52,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESDATERANGE",
+        library: Library::Data,
         guid: 0x16,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESDBDIRECTORY",
+        library: Library::Data,
         guid: 0x0A,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x04DA, &[S])),
         members: &[],
     },
     Class {
         name: "NOTESDOMINOQUERY",
+        library: Library::Data,
         guid: 0x7A,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESDOMPARSER",
+        library: Library::Data,
         guid: 0x3D,
         base: 0x41,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESDXLEXPORTER",
+        library: Library::Data,
         guid: 0x37,
         base: 0x41,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESDXLIMPORTER",
+        library: Library::Data,
         guid: 0x38,
         base: 0x41,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESEMBEDDEDOBJECT",
+        library: Library::Data,
         guid: 0x10,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESFORM",
+        library: Library::Data,
         guid: 0x14,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESINTERNATIONAL",
+        library: Library::Data,
         guid: 0x15,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESLOG",
+        library: Library::Data,
         guid: 0x0C,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x0525, &[S])),
         members: &[],
     },
     Class {
         name: "NOTESMIMEENTITY",
+        library: Library::Data,
         guid: 0x32,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESNEWSLETTER",
+        library: Library::Data,
         guid: 0x07,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x04C7, &[object_value(DOCUMENTCOLLECTION)])),
         members: &[],
     },
     Class {
         name: "NOTESNOTECOLLECTION",
+        library: Library::Data,
         guid: 0x36,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESOUTLINE",
+        library: Library::Data,
         guid: 0x31,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESREPLICATION",
+        library: Library::Data,
         guid: 0x2B,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESRICHTEXTITEM",
+        library: Library::Data,
         guid: 0x06,
         base: 0x05,
+        number: 2,
         has_items: false,
         new: Some((0x0549, &[object_value(DOCUMENT), S])),
         members: &[],
     },
     Class {
         name: "NOTESRICHTEXTPARAGRAPHSTYLE",
+        library: Library::Data,
         guid: 0x1D,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESRICHTEXTSTYLE",
+        library: Library::Data,
         guid: 0x1A,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESSTREAM",
+        library: Library::Data,
         guid: 0x4F,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESTIMER",
+        library: Library::Data,
         guid: 0x12,
         base: 0,
+        number: 2,
         has_items: false,
         new: Some((0x0643, &[OPT_I, OPT_S])),
         members: &[],
     },
     Class {
         name: "NOTESVIEWENTRY",
+        library: Library::Data,
         guid: 0x1B,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESVIEWENTRYCOLLECTION",
+        library: Library::Data,
         guid: 0x1C,
         base: 0,
+        number: 2,
         has_items: false,
         new: None,
         members: &[],
     },
     Class {
         name: "NOTESVIEWNAVIGATOR",
+        library: Library::Data,
         guid: 0x2C,
         base: 0,
+        number: 2,
+        has_items: false,
+        new: None,
+        members: &[],
+    },
+    Class {
+        name: "NOTESUIWORKSPACE",
+        library: Library::Client,
+        guid: 0x02,
+        base: 0,
+        number: 0x000A,
+        has_items: false,
+        new: Some((0x0600, &[])),
+        members: &[
+            marked(method("ADDBOOKMARK", 0x0608, V, &[TEXT])),
+            method("ADDDATABASE", 0x05F8, NOTHING, &[TEXT, TEXT]),
+            marked(method("ADDDATABASETOPORTFOLIO", 0x0607, NOTHING, &[])),
+            method("CHECKALARMS", 0x0605, NOTHING, &[]),
+            method(
+                "COMPOSEDOCUMENT",
+                0x05FC,
+                new_object(UIDOCUMENT),
+                &[OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_D, OPT_D, OPT_VAL_V],
+            ),
+            marked(method("CREATE_DIALENTRY_DIALOG", 0x07A2, NOTHING, &[TEXT])),
+            read("CURRENTCALENDARDATETIME", 0x05DF, V),
+            read("CURRENTDATABASE", 0x05E4, object(UIDATABASE)),
+            read("CURRENTDOCUMENT", 0x05E2, object(UIDOCUMENT)),
+            read("CURRENTVIEW", 0x05E3, object(UIVIEW)),
+            method(
+                "DIALOGBOX",
+                0x05FA,
+                V,
+                &[
+                    TEXT, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V,
+                    OPT_TEXT, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V,
+                ],
+            ),
+            method(
+                "EDITDOCUMENT",
+                0x05FB,
+                new_object(UIDOCUMENT),
+                &[
+                    OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_TEXT, OPT_VAL_V, OPT_VAL_V,
+                ],
+            ),
+            method(
+                "EDITPROFILE",
+                0x0603,
+                new_object(UIDOCUMENT),
+                &[TEXT, OPT_TEXT],
+            ),
+            method("ENABLEALARMS", 0x0606, NOTHING, &[VAL_V]),
+            method("FOLDER", 0x073E, V, &[OPT_TEXT, OPT_VAL_V]),
+            method("GETCURRENTDATABASE", 0x05F9, new_object(UIDATABASE), &[]),
+            method("GETLISTOFTUNES", 0x0609, V, &[]),
+            marked(method("GET_DIALENTRY_INFO", 0x07A3, V, &[TEXT, TEXT])),
+            marked(method("GET_DIALENTRY_LIST", 0x07A1, V, &[TEXT])),
+            read("ISEMBEDDEDINSIDEWCT", 0x0622, V),
+            method(
+                "OPENDATABASE",
+                0x05FF,
+                NOTHING,
+                &[TEXT, TEXT, OPT_TEXT, OPT_TEXT, OPT_VAL_V, OPT_VAL_V],
+            ),
+            method(
+                "OPENFILEDIALOG",
+                0x060D,
+                V,
+                &[VAL_V, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT],
+            ),
+            method("OPENFRAMESET", 0x07A6, NOTHING, &[TEXT]),
+            method("OPENPAGE", 0x07A5, NOTHING, &[TEXT]),
+            method("OUTLINERELOAD", 0x0625, NOTHING, &[TEXT, TEXT]),
+            method(
+                "PICKLISTCOLLECTION",
+                0x060C,
+                new_object(DOCUMENTCOLLECTION),
+                &[
+                    I, OPT_I, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT,
+                ],
+            ),
+            method(
+                "PICKLISTSTRINGS",
+                0x060B,
+                V,
+                &[
+                    I, OPT_I, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_I, OPT_TEXT,
+                ],
+            ),
+            method("PLAYTUNE", 0x060A, NOTHING, &[TEXT]),
+            method("PROMPT", 0x073D, V, &[I, TEXT, TEXT, OPT_V, OPT_V]),
+            method("REFRESHPARENTNOTE", 0x061D, NOTHING, &[]),
+            method("RELOADWINDOW", 0x07A7, NOTHING, &[]),
+            method(
+                "SAVEFILEDIALOG",
+                0x073A,
+                V,
+                &[VAL_V, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT],
+            ),
+            method("SETCURRENTLOCATION", 0x073C, NOTHING, &[OPT_TEXT]),
+            method("SETTARGETFRAME", 0x07A4, NOTHING, &[TEXT]),
+            method(
+                "URLOPEN",
+                0x0604,
+                V,
+                &[
+                    OPT_TEXT, OPT_I, OPT_VAL_V, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_TEXT,
+                    OPT_VAL_V,
+                ],
+            ),
+            method("USELSX", 0x0601, NOTHING, &[TEXT]),
+            method("VIEWREBUILD", 0x0620, NOTHING, &[OPT_VAL_V, OPT_VAL_V]),
+            method(
+                "VIEWREBUILDBYDBID",
+                0x07DA,
+                NOTHING,
+                &[TEXT, OPT_TEXT, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V],
+            ),
+            method("VIEWREFRESH", 0x0602, NOTHING, &[]),
+            method(
+                "VIEWREFRESHBYDBID",
+                0x07D9,
+                NOTHING,
+                &[TEXT, OPT_TEXT, OPT_VAL_V],
+            ),
+        ],
+    },
+    Class {
+        name: "NOTESUIDATABASE",
+        library: Library::Client,
+        guid: 0x03,
+        base: 0,
+        number: 0x000A,
+        has_items: false,
+        new: None,
+        members: &[
+            method("CLOSE", 0x0641, NOTHING, &[]),
+            read("DATABASE", 0x061B, object(DATABASE)),
+            read("DOCUMENTS", 0x061C, object(DOCUMENTCOLLECTION)),
+            marked(method("EDITARCHIVESETTINGS", 0x0668, LONG, &[OPT_VAL_V])),
+            method("OPENNAVIGATOR", 0x0667, NOTHING, &[TEXT, OPT_VAL_V]),
+            method(
+                "OPENVIEW",
+                0x063F,
+                NOTHING,
+                &[TEXT, OPT_TEXT, OPT_VAL_V, OPT_VAL_V],
+            ),
+        ],
+    },
+    Class {
+        name: "NOTESUIDOCUMENT",
+        library: Library::Client,
+        guid: 0x04,
+        base: 0,
+        number: 0x000A,
+        has_items: false,
+        new: None,
+        members: &[
+            property("AUTORELOAD", 0x06AF, V),
+            method("CATEGORIZE", 0x06DC, NOTHING, &[OPT_TEXT]),
+            method("CLEAR", 0x06EE, NOTHING, &[]),
+            method("CLOSE", 0x06D7, NOTHING, &[OPT_V]),
+            method("COLLAPSEALLSECTIONS", 0x06F2, NOTHING, &[]),
+            method("COPY", 0x06EB, NOTHING, &[]),
+            method("CREATEOBJECT", 0x06F5, V, &[OPT_TEXT, OPT_TEXT, OPT_TEXT]),
+            read("CURRENTFIELD", 0x06AD, STRING),
+            method("CUT", 0x06EC, NOTHING, &[]),
+            method("DELETEDOCUMENT", 0x06E9, NOTHING, &[]),
+            marked(method("DELETESIGNATURE", 0x07DD, NOTHING, &[])),
+            method("DESELECTALL", 0x06F0, NOTHING, &[]),
+            read("DIALOGBOXCANCELED", 0x06B1, V),
+            read("DOCUMENT", 0x06A8, object(DOCUMENT)),
+            property("EDITMODE", 0x06A5, V),
+            method("EXPANDALLSECTIONS", 0x06F1, NOTHING, &[]),
+            method("FIELDAPPENDTEXT", 0x06E1, NOTHING, &[TEXT, TEXT]),
+            method("FIELDCLEAR", 0x06E2, NOTHING, &[OPT_TEXT]),
+            method("FIELDCONTAINS", 0x06F4, V, &[TEXT, TEXT]),
+            method("FIELDGETTEXT", 0x06DF, S, &[OPT_TEXT]),
+            property("FIELDHELP", 0x06AC, V),
+            method("FIELDSETTEXT", 0x06E0, NOTHING, &[TEXT, TEXT]),
+            method(
+                "FINDFREETIMEDIALOG",
+                0x06F3,
+                NOTHING,
+                &[TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT],
+            ),
+            method(
+                "FINDFREETIMEDIALOGEX",
+                0x0701,
+                V,
+                &[V, V, V, V, V, V, V, TEXT, TEXT],
+            ),
+            method(
+                "FINDSTRING",
+                0x06FF,
+                NOTHING,
+                &[
+                    OPT_TEXT, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V, OPT_VAL_V,
+                    OPT_VAL_V, OPT_VAL_V, OPT_VAL_V,
+                ],
+            ),
+            method("FORWARD", 0x06DB, NOTHING, &[]),
+            method("GETOBJECT", 0x06F6, V, &[TEXT]),
+            method("GETSCHEDULEROBJECT", 0x07AA, V, &[TEXT]),
+            method("GETSELECTEDTEXT", 0x0700, S, &[OPT_TEXT]),
+            method("GOTOBOTTOM", 0x06E8, NOTHING, &[]),
+            method("GOTOFIELD", 0x06E4, NOTHING, &[TEXT]),
+            method("GOTONEXTFIELD", 0x06E5, NOTHING, &[]),
+            method("GOTOPREVFIELD", 0x06E6, NOTHING, &[]),
+            method("GOTOTOP", 0x06E7, NOTHING, &[]),
+            property("HIDDENCHARS", 0x06AB, V),
+            property("HORZSCROLLBAR", 0x06AA, V),
+            method("IMPORT", 0x0704, NOTHING, &[OPT_TEXT, OPT_TEXT]),
+            method("IMPORTITEM", 0x07DB, NOTHING, &[VAL_V, TEXT]),
+            marked(method(
+                "IMPORTSIGNATURE",
+                0x07DE,
+                NOTHING,
+                &[OPT_TEXT, OPT_TEXT],
+            )),
+            read("INPREVIEWPANE", 0x06B0, V),
+            method("INSERTTEXT", 0x06EA, NOTHING, &[TEXT]),
+            read("ISNEWDOC", 0x06AE, V),
+            read("MODIFIEDSINCESAVED", 0x07A9, V),
+            marked(method(
+                "NAVBARSETPREVNEXTSTATE",
+                0x07A8,
+                NOTHING,
+                &[LONG, VAL_V],
+            )),
+            method("NAVBARSETTEXT", 0x06FE, NOTHING, &[TEXT, OPT_TEXT]),
+            method("NAVBARSPINNERSTART", 0x06FC, NOTHING, &[]),
+            method("NAVBARSPINNERSTOP", 0x06FD, NOTHING, &[]),
+            marked(read("PARENTVIEWNAME", 0x06B2, TEXT)),
+            method("PASTE", 0x06ED, NOTHING, &[]),
+            property("PREVIEWDOCLINK", 0x06A7, V),
+            property("PREVIEWPARENTDOC", 0x06A6, V),
+            method(
+                "PRINT",
+                0x06DD,
+                NOTHING,
+                &[OPT_I, OPT_I, OPT_I, OPT_VAL_V, OPT_TEXT],
+            ),
+            method("REFRESH", 0x06D8, NOTHING, &[OPT_V, OPT_V, OPT_V]),
+            method("REFRESHHIDEFORMULAS", 0x06F7, NOTHING, &[]),
+            method("RELOAD", 0x06DE, NOTHING, &[]),
+            property("RULER", 0x06A9, V),
+            method("SAVE", 0x06D9, NOTHING, &[]),
+            method("SAVENEWVERSION", 0x06E3, NOTHING, &[]),
+            method("SELECTALL", 0x06EF, NOTHING, &[]),
+            method("SEND", 0x06DA, NOTHING, &[]),
+            method("SPELLCHECK", 0x05E5, NOTHING, &[]),
+            read("WINDOWTITLE", 0x06A4, STRING),
+        ],
+    },
+    Class {
+        name: "NOTESUIVIEW",
+        library: Library::Client,
+        guid: 0x06,
+        base: 0,
+        number: 0x000A,
+        has_items: false,
+        new: None,
+        members: &[
+            read("CALENDARDATETIME", 0x06F9, V),
+            read("CALENDARDATETIMEEND", 0x0705, V),
+            property("CARETCATEGORY", 0x0703, V),
+            read("CARETNOTEID", 0x05E7, TEXT),
+            method("CLOSE", 0x05E6, NOTHING, &[]),
+            method("DESELECTALL", 0x0707, NOTHING, &[]),
+            read("DOCUMENTS", 0x06FA, object(DOCUMENTCOLLECTION)),
+            method(
+                "PRINT",
+                0x0702,
+                NOTHING,
+                &[
+                    OPT_I, OPT_I, OPT_I, OPT_VAL_V, OPT_I, OPT_TEXT, OPT_VAL_V, OPT_VAL_V,
+                    OPT_VAL_V, OPT_TEXT,
+                ],
+            ),
+            method("SELECTDOCUMENT", 0x06FB, NOTHING, &[VAL_V]),
+            read("VIEW", 0x06F8, object(VIEW)),
+            property("VIEWALIAS", 0x061F, TEXT),
+            property("VIEWNAME", 0x061E, TEXT),
+        ],
+    },
+    Class {
+        name: "NOTESUISCHEDULER",
+        library: Library::Client,
+        guid: 0x0A,
+        base: 0,
+        number: 0x000A,
+        has_items: false,
+        new: None,
+        members: &[
+            method(
+                "ADDPARTICIPANT",
+                0x07B2,
+                NOTHING,
+                &[TEXT, L, L, OPT_L, OPT_TEXT, OPT_TEXT, OPT_TEXT, OPT_L],
+            ),
+            property("COLORLEGEND", 0x07AF, V),
+            property("DISPLAYALTERNATENAMES", 0x07B4, V),
+            property("DISPLAYHOURSPERDAY", 0x07AE, LONG),
+            property("DISPLAYMEETINGSUGGESTIONS", 0x07BC, V),
+            property("DISPLAYPARTICIPANTSTATUS", 0x07B5, V),
+            property("DISPLAYPEOPLE", 0x07B8, V),
+            property("DISPLAYRESOURCES", 0x07BA, V),
+            property("DISPLAYROOMS", 0x07B9, V),
+            property("DISPLAYTWISTIES", 0x07BB, V),
+            method("GETPARTICIPANTS", 0x07B1, V, &[L]),
+            method("GETSCHEDULEDATA", 0x07B0, NOTHING, &[OPT_L]),
+            marked(method("GETSUGGESTIONS", 0x07D7, V, &[])),
+            property("INTERVAL", 0x07AD, object(DATERANGE)),
+            marked(method("PARTICIPANTTABLECOPY", 0x07BE, V, &[I])),
+            marked(method("REFRESH", 0x07C0, NOTHING, &[OPT_VAL_V, OPT_L])),
+            method("REMOVEPARTICIPANTS", 0x07B3, V, &[V]),
+            property("SCHEDULEGRIDSTART", 0x07BD, object(DATETIME)),
+            marked(method(
+                "SETPARTICIPANTSFROMITEMS",
+                0x07C4,
+                NOTHING,
+                &[OPT_L],
+            )),
+            marked(method("SETPARTICIPANTSFROMTABLE", 0x07BF, NOTHING, &[V])),
+            property("SETSUGGESTIONRANGE", 0x07D8, LONG),
+            property("TIMEZONE", 0x07C1, STRING),
+            marked(method(
+                "UPDATEPARTICIPANTSFROMITEMS",
+                0x07C5,
+                NOTHING,
+                &[OPT_L],
+            )),
+            marked(method(
+                "UPDATEPARTICIPANTSFROMTABLE",
+                0x07C3,
+                NOTHING,
+                &[V, OPT_L, OPT_L],
+            )),
+            marked(method("UPDATEPARTICIPANTSTATUS", 0x07C2, NOTHING, &[V])),
+        ],
+    },
+    Class {
+        name: "BUTTON",
+        library: Library::Design,
+        guid: 0x01,
+        base: 0,
+        number: 0x045A,
+        has_items: false,
+        new: None,
+        members: &[],
+    },
+    Class {
+        name: "FIELD",
+        library: Library::Design,
+        guid: 0x03,
+        base: 0,
+        number: 0x045C,
+        has_items: false,
+        new: None,
+        members: &[],
+    },
+    Class {
+        name: "NAVIGATOR",
+        library: Library::Design,
+        guid: 0x05,
+        base: 0,
+        number: 0x045F,
         has_items: false,
         new: None,
         members: &[],

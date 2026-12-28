@@ -607,7 +607,9 @@ impl Checker<'_> {
         let name = self.word_at(at);
         let Some(index) = class.member(name) else {
             let value = self.any(value)?;
-            if !class.has_items && !words::is_other_member(class.name, name) {
+            let is_known = words::is_other_member(class.name, name)
+                || words::HAS_OTHER_MEMBERS.contains(&class.name);
+            if !class.has_items && !is_known {
                 self.note(at, "there is no such property or method in this class");
             }
             return Ok(value);
@@ -785,7 +787,9 @@ impl Checker<'_> {
         }
         for (parameter, argument) in procedure.parameters.iter().zip(arguments) {
             if let Some(argument) = argument {
-                self.check_parentheses(argument);
+                if !parameter.is_by_value {
+                    self.check_parentheses(argument);
+                }
                 self.check_argument(parameter, argument);
             }
         }
@@ -845,8 +849,11 @@ impl Checker<'_> {
                 }
                 continue;
             };
-            self.check_parentheses(argument);
-            if !argument.is_one() {
+            if !slot.is_by_value() {
+                self.check_parentheses(argument);
+            }
+            // Some methods of the client take each value, also objects.
+            if !argument.is_one() || slot.is_any_text() {
                 continue;
             }
             let type_ = match (slot.class, slot.type_()) {
@@ -860,7 +867,9 @@ impl Checker<'_> {
 
     /// Parentheses pass a value and no reference, which objects cannot do.
     fn check_parentheses(&mut self, argument: &Value) {
-        let is_in_parentheses = self.tokens[argument.from].is("(");
+        let is_open = |index: usize| self.tokens.get(index).is_some_and(|t| t.is("("));
+        // Without `Call`, there can be two of them.
+        let is_in_parentheses = is_open(argument.from) && !is_open(argument.from + 1);
         if is_in_parentheses
             && argument.is_one()
             && argument.source == Source::Other

@@ -21,16 +21,28 @@ mod op {
     pub const NEW: u8 = 0x2B;
     pub const DO_NEW: u8 = 0x24;
     pub const DO_SET: u8 = 0x21;
+    pub const DO_SET_OBJECT: u8 = 0x22;
     pub const OBJECT: u8 = 0x4B;
+    /// The object of a member that is only known while the script runs.
+    pub const OBJECT_OF_VARIANT: u8 = 0x4E;
+    pub const OBJECT_OF_ITEM: u8 = 0x4F;
+    pub const CALL_ITEM: u8 = 0x54;
+    pub const DO_CALL_ITEM: u8 = 0x27;
     pub const ITEM: u8 = 0x50;
     pub const SET_ITEM: u8 = 0x51;
+    pub const SET_INDEXED_ITEM: u8 = 0xD9;
+    pub const DO_SET_ITEM: u8 = 0x28;
     pub const INDEXED_ITEM: u8 = 0x53;
     pub const DO_ITEM: u8 = 0x25;
+    /// These are followed by the type that is wanted.
+    pub const ITEM_AS: u8 = 0x55;
+    pub const DO_ITEM_AS: u8 = 0x26;
     pub const INDEXED: u8 = 0x64;
     pub const ELEMENT: u8 = 0x65;
     pub const ELEMENT_ADDRESS: u8 = 0x66;
     /// Makes a reference to an element. The type follows.
     pub const REFERENCE: u8 = 0x9D;
+    pub const OBJECT_REFERENCE: u8 = 0x9E;
     pub const NOTHING: u8 = 0x81;
     pub const MISSING_ARGUMENT: u8 = 0x8B;
     pub const STORE_OBJECT: u8 = 0xA6;
@@ -51,6 +63,22 @@ mod op {
     pub const JUMP_IF_FALSE: u8 = 0x38;
     pub const JUMP_IF_TRUE: u8 = 0x39;
     pub const JUMP: u8 = 0x3A;
+    pub const ON_GOTO: u8 = 0x3B;
+    pub const GOSUB: u8 = 0x3C;
+    pub const ON_GOSUB: u8 = 0x3D;
+    pub const RETURN: u8 = 0x3E;
+    /// The number of the error follows, and the state for the last two.
+    pub const NO_HANDLER: u8 = 0x0A;
+    pub const HANDLER: u8 = 0x0B;
+    pub const IGNORE_ERRORS: u8 = 0x0C;
+    /// Follows `HANDLER`, and a jump follows it.
+    pub const HANDLER_JUMP: u8 = 0x09;
+    pub const RESUME_NEXT: u8 = 0x0D;
+    pub const RESUME: u8 = 0x0E;
+    pub const RESUME_LABEL: u8 = 0x0F;
+    pub const ERROR_WITH_TEXT: u8 = 0x11;
+    pub const ERROR: u8 = 0x12;
+    pub const SET_ERR: u8 = 0x13;
     pub const PRINT_LINE: u8 = 0x3F;
     pub const PRINT: u8 = 0x40;
     pub const TAB: u8 = 0x41;
@@ -76,6 +104,37 @@ struct Signature {
     symbol: Symbol,
     result: Option<Type>,
     parameters: Vec<(Type, bool)>,
+}
+
+/// The flag of the types of values that are passed.
+const BY_VALUE: u16 = 0x0800;
+
+fn without_group(expression: &Expression) -> &Expression {
+    match expression {
+        Expression::Group(inner) => without_group(inner),
+        _ => expression,
+    }
+}
+
+/// The item that an expression is, also in parentheses.
+fn as_item(expression: &Expression) -> Option<&Item> {
+    match without_group(expression) {
+        Expression::Item(item) => Some(item),
+        _ => None,
+    }
+}
+
+fn comes_from_object(expression: &Expression) -> bool {
+    match expression {
+        Expression::Member(_) => true,
+        Expression::Indexed(..) => !is_item_element(expression),
+        _ => false,
+    }
+}
+
+/// Whether this is an element of the array that an element of an item has.
+fn is_item_element(expression: &Expression) -> bool {
+    matches!(expression, Expression::Indexed(array, _) if matches!(**array, Expression::Item(_)))
 }
 
 /// The parameter of an item.
@@ -117,6 +176,9 @@ struct Generator<'a> {
     place: Position,
     /// The jumps out of the loops around the current statement.
     exits: Vec<(bool, Vec<usize>)>,
+    /// Where the labels of the procedure are, and the jumps to them.
+    labels: Vec<usize>,
+    label_jumps: Vec<(usize, usize)>,
     /// The declarations that are created now.
     late: Vec<u16>,
 }
@@ -191,11 +253,15 @@ pub fn generate(
         line: script.uses.last().map_or(0, |&(line, _)| line),
         place: Position::START,
         exits: Vec::new(),
+        labels: Vec::new(),
+        label_jumps: Vec::new(),
     };
     for procedure in &script.procedures {
         let start = generator.code.len() as u16;
         generator.max_depth = 0;
+        generator.labels = vec![0; procedure.labels.len()];
         let result = generator.block(&procedure.body);
+        let result = result.and_then(|()| generator.finish_labels(&procedure.labels));
         result.map_err(|message| (generator.place, message))?;
         generator.mark(procedure.body.end);
         generator.code.push(op::END_PROCEDURE);
@@ -258,12 +324,31 @@ impl Generator<'_> {
         self.set_jump(jump, target)
     }
 
+    fn finish_labels(&mut self, symbols: &[u16]) -> Result<()> {
+        for (jump, label) in std::mem::take(&mut self.label_jumps) {
+            self.set_jump(jump, self.labels[label])?;
+        }
+        for (&symbol, &place) in symbols.iter().zip(&self.labels) {
+            self.declarations.set_label(symbol, place as u16);
+        }
+        Ok(())
+    }
+
+    /// Writes the distance to a label, which is counted from behind it.
+    fn jump_to_label(&mut self, label: usize) {
+        object::put(&mut self.code, 0);
+        self.label_jumps.push((self.code.len(), label));
+    }
+
     fn block(&mut self, block: &Block) -> Result<()> {
         self.statements(&block.statements)
     }
 
     fn statements(&mut self, statements: &[Statement]) -> Result<()> {
         for (index, statement) in statements.iter().enumerate() {
+            if let StatementKind::Label(label) = statement.kind {
+                self.labels[label] = self.code.len();
+            }
             match statement.line {
                 Some(line) => self.mark(line),
                 None if index > 0 => self.code.push(op::NEXT_STATEMENT),
@@ -279,7 +364,10 @@ impl Generator<'_> {
             StatementKind::Let(variable, value) => self.assign(variable, value),
             StatementKind::Set(variable, value) => {
                 self.address(variable);
-                let type_ = self.object(value)?;
+                let type_ = match variable.type_ {
+                    Type::Variant => self.object(without_group(value))?,
+                    _ => self.object(value)?,
+                };
                 check_objects(variable.type_, type_)?;
                 self.put(op::STORE_OBJECT, None, -2);
                 Ok(())
@@ -296,36 +384,95 @@ impl Generator<'_> {
                 self.depth = before;
                 Ok(())
             }
-            StatementKind::LetMember(access, value) => {
+            StatementKind::Builtin(instructions, argument) => {
+                let before = self.depth;
+                match argument {
+                    Some((argument, type_)) => self.typed(argument, *type_)?,
+                    // One function for the argument of the other.
+                    None if instructions.len() > 2 => self.change_stack(1),
+                    None => {}
+                }
+                if instructions == &[op::FUNCTION, 0x5E] {
+                    self.declarations.need_version((4, 0));
+                }
+                self.code.extend(*instructions);
+                self.depth = before;
+                Ok(())
+            }
+            StatementKind::NewObjects(objects) => {
+                for (index, object) in objects.iter().enumerate() {
+                    if index > 0 {
+                        self.code.push(op::NEXT_STATEMENT);
+                    }
+                    self.statement(object)?;
+                }
+                Ok(())
+            }
+            StatementKind::LetMember(access, value) | StatementKind::SetMember(access, value) => {
+                let is_set = matches!(statement, StatementKind::SetMember(..));
                 let before = self.depth;
                 self.owner(&access.object)?;
                 let member = &classes::class(access.class).members[access.member];
                 let type_ = member.result.type_().ok_or("")?;
                 let symbol = self.late[access.symbol];
                 self.put(op::SET_PROPERTY, Some(symbol), CALL_STACK as i16);
-                self.refuse_item(value)?;
-                self.converted_once(value, type_)?;
-                self.code.push(op::DO_SET);
+                match (as_item(value), type_) {
+                    (Some(item), Type::Object(class)) => {
+                        let class = self.declarations.class(self.names, class);
+                        self.item(item, Some((classes::OBJECT, class)))?;
+                    }
+                    (None, Type::Object(_)) => {
+                        let object = self.object(value)?;
+                        check_objects(type_, object)?;
+                    }
+                    (Some(item), _) if matches!(value, Expression::Group(_)) => {
+                        let converted = (type_ != Type::Variant).then_some(type_);
+                        self.item_as(item, member.result.number | BY_VALUE, converted)?;
+                    }
+                    (Some(item), _) => self.item(item, Some((member.result.number, 0)))?,
+                    (None, _) if is_item_element(value) => drop(self.value(value)?),
+                    (None, _) => drop(self.converted_once(value, type_)?),
+                }
+                self.code.push(match is_set {
+                    true => op::DO_SET_OBJECT,
+                    false => op::DO_SET,
+                });
                 self.depth = before;
                 Ok(())
             }
-            StatementKind::LetItem(item, value) => {
+            StatementKind::LetItem(item, value) | StatementKind::SetItem(item, value) => {
+                let is_set = matches!(statement, StatementKind::SetItem(..));
                 let before = self.depth;
                 self.owner(&item.object)?;
                 let symbol = self.late[item.symbol];
-                self.put(op::SET_ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                if !item.is_indexed {
+                    self.put(op::SET_ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                } else {
+                    self.put(op::SET_INDEXED_ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                    self.declarations.need_version((3, 1));
+                    for argument in &item.arguments {
+                        self.any_argument(argument)?;
+                    }
+                    self.code.push(op::DO_SET_ITEM);
+                }
                 self.depth = before + 1;
-                self.value(value)?;
-                self.code.push(op::STORE);
+                if let (true, Expression::Group(_)) = (is_set, value) {
+                    return Err("this is no object, or cannot be compiled as one yet".into());
+                }
+                self.store_content(value, is_set)?;
                 self.depth = before;
                 Ok(())
             }
-            StatementKind::LetElement(variable, indexes, value) => {
+            StatementKind::LetElement(variable, indexes, value)
+            | StatementKind::SetElement(variable, indexes, value) => {
+                let is_set = matches!(statement, StatementKind::SetElement(..));
                 let before = self.depth;
+                if !is_set {
+                    self.type_of_value(value)?;
+                }
                 self.element(op::ELEMENT_ADDRESS, variable, indexes)?;
                 self.code.push(1);
-                self.value(value)?;
-                self.code.push(op::STORE);
+                self.store_content(value, is_set)?;
                 self.depth = before;
                 Ok(())
             }
@@ -333,6 +480,18 @@ impl Generator<'_> {
                 if self.access_member(access)?.is_some() {
                     self.put(op::DROP, None, -1);
                 }
+                Ok(())
+            }
+            StatementKind::CallItem(item) => {
+                let before = self.depth;
+                self.owner(&item.object)?;
+                let symbol = self.late[item.symbol];
+                self.put(op::CALL_ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                for argument in &item.arguments {
+                    self.any_argument(argument)?;
+                }
+                self.code.push(op::DO_CALL_ITEM);
+                self.depth = before;
                 Ok(())
             }
             StatementKind::Call(name, arguments) => {
@@ -358,6 +517,70 @@ impl Generator<'_> {
             StatementKind::For(statement) => self.for_(statement),
             StatementKind::Do(statement) => self.do_(statement),
             StatementKind::Select(statement) => self.select(statement),
+            StatementKind::Label(_) => Ok(()),
+            StatementKind::GoTo(label) | StatementKind::GoSub(label) => {
+                self.code.push(match statement {
+                    StatementKind::GoTo(_) => op::JUMP,
+                    _ => op::GOSUB,
+                });
+                self.jump_to_label(*label);
+                Ok(())
+            }
+            StatementKind::Return => {
+                self.code.push(op::RETURN);
+                Ok(())
+            }
+            StatementKind::OnValue(value, returns, labels) => {
+                self.typed(value, Type::Integer)?;
+                let instruction = if *returns { op::ON_GOSUB } else { op::ON_GOTO };
+                self.put(instruction, None, -1);
+                self.code.push(labels.len() as u8);
+                labels.iter().for_each(|&label| self.jump_to_label(label));
+                Ok(())
+            }
+            StatementKind::OnError(number, handler) => {
+                let (instruction, state) = match handler {
+                    Handler::GoTo(_, state) => (op::HANDLER, Some(*state)),
+                    Handler::Next(state) => (op::IGNORE_ERRORS, Some(*state)),
+                    Handler::Off => (op::NO_HANDLER, None),
+                };
+                self.put(instruction, Some(*number), 0);
+                if let Some(state) = state {
+                    object::put(&mut self.code, state);
+                }
+                if let Handler::GoTo(label, _) = handler {
+                    self.code.extend([op::HANDLER_JUMP, op::JUMP]);
+                    self.jump_to_label(*label);
+                }
+                Ok(())
+            }
+            StatementKind::Resume(resume) => {
+                match resume {
+                    Resume::Same => self.code.push(op::RESUME),
+                    Resume::Next => self.code.push(op::RESUME_NEXT),
+                    Resume::Label(label) => {
+                        self.code.push(op::RESUME_LABEL);
+                        self.jump_to_label(*label);
+                    }
+                }
+                Ok(())
+            }
+            StatementKind::Error(number, text) => {
+                self.typed(number, Type::Integer)?;
+                match text {
+                    Some(text) => {
+                        self.typed(text, Type::String)?;
+                        self.put(op::ERROR_WITH_TEXT, None, -2);
+                    }
+                    None => self.put(op::ERROR, None, -1),
+                }
+                Ok(())
+            }
+            StatementKind::SetErr(number) => {
+                self.typed(number, Type::Integer)?;
+                self.put(op::SET_ERR, None, -1);
+                Ok(())
+            }
             StatementKind::ExitFor | StatementKind::ExitDo => {
                 let for_ = matches!(statement, StatementKind::ExitFor);
                 let jump = self.jump(op::JUMP);
@@ -385,7 +608,7 @@ impl Generator<'_> {
                             self.value(value)?;
                         }
                         PrintItem::Tab(value) => {
-                            self.converted(value, Type::Integer)?;
+                            self.typed(value, Type::Integer)?;
                             self.put(op::TAB, None, 0);
                         }
                         PrintItem::Comma => self.put(op::COMMA, None, 1),
@@ -400,11 +623,15 @@ impl Generator<'_> {
                 for (index, argument) in arguments.iter().enumerate() {
                     match argument {
                         None => self.put(op::MISSING, None, 1),
-                        Some(argument) if index == 1 => {
-                            self.converted(argument, Type::Integer)?;
-                        }
+                        Some(argument) if index == 1 => self.typed(argument, Type::Integer)?,
                         Some(argument) => {
-                            self.content(argument)?;
+                            match as_item(argument) {
+                                Some(item) => self.item_as(item, BY_VALUE, Some(Type::Variant))?,
+                                None => {
+                                    self.type_of_value(argument)?;
+                                    self.content(argument)?;
+                                }
+                            }
                             self.convert(Type::String);
                         }
                     }
@@ -416,9 +643,29 @@ impl Generator<'_> {
         }
     }
 
+    /// Stores a value or an object in an item or an element.
+    fn store_content(&mut self, value: &Expression, is_set: bool) -> Result<()> {
+        if is_set {
+            self.object(without_group(value))?;
+            self.code.push(op::STORE_OBJECT);
+        } else {
+            if let Expression::Group(_) | Expression::Nothing = value {
+                self.type_of_value(value)?;
+            }
+            self.plain_value(value)?;
+            self.code.push(op::STORE);
+        }
+        Ok(())
+    }
+
     fn assign(&mut self, variable: &Variable, value: &Expression) -> Result<()> {
         self.address(variable);
-        if let Expression::Item(_) = value {
+        if variable.type_ == Type::Variant && as_item(value).is_some() {
+            self.plain_value(value)?;
+            self.put(op::STORE, None, -2);
+            return Ok(());
+        }
+        if matches!(value, Expression::Item(_)) || is_item_element(value) {
             if let Type::Object(_) = variable.type_ {
                 return Err("Set is missing".into());
             }
@@ -617,7 +864,10 @@ impl Generator<'_> {
     }
 
     fn compare(&mut self, value: &Expression, type_: Type, operator: Operator) -> Result<()> {
-        self.converted(value, type_)?;
+        match (as_item(value), type_) {
+            (Some(_), Type::Variant) => self.plain_value(value)?,
+            _ => self.converted(value, type_)?,
+        };
         // Two fractions are compared here as other numbers are.
         let instruction = operator.rule(type_, type_).instruction;
         let fraction = matches!(type_, Type::Single | Type::Double | Type::Currency);
@@ -670,31 +920,35 @@ impl Generator<'_> {
     /// from an object twice here.
     fn converted(&mut self, expression: &Expression, type_: Type) -> Result<Pushed> {
         let pushed = self.converted_once(expression, type_)?;
-        if let Expression::Member(_) | Expression::Indexed(..) = expression {
-            if pushed.type_ != type_ && type_ != Type::Variant {
-                self.convert(type_);
-            }
+        let is_other = pushed.type_ != type_ && type_ != Type::Variant;
+        if is_other && comes_from_object(expression) {
+            self.convert(type_);
         }
         Ok(pushed)
+    }
+
+    /// Writes a value to be stored, where parentheses around an item make no
+    /// difference.
+    fn plain_value(&mut self, expression: &Expression) -> Result<Pushed> {
+        let Some(item) = as_item(expression) else {
+            return self.any_value(expression);
+        };
+        self.item(item, None)?;
+        let variable = matches!(expression, Expression::Item(_));
+        Ok(Pushed {
+            type_: Type::Variant,
+            variable,
+            reference: true,
+        })
     }
 
     fn converted_once(&mut self, expression: &Expression, type_: Type) -> Result<Pushed> {
         if let Type::Object(_) = type_ {
             return Err("an object cannot be used here".into());
         }
-        if type_ != Type::Variant {
-            self.refuse_item(expression)?;
-            if matches!(expression, Expression::Group(inner) if matches!(**inner, Expression::Element(..)))
-            {
-                return Err("parentheses around an element cannot be compiled here yet".into());
-            }
-        }
         if fold(expression)?.is_some() {
             // Parentheses around a constant with a name make no difference.
-            let mut inner = expression;
-            while let Expression::Group(next) = inner {
-                inner = next;
-            }
+            let inner = without_group(expression);
             if let Expression::Named(value, _) = inner {
                 if value.type_() == type_ || type_ == Type::Variant {
                     return self.value(inner);
@@ -704,9 +958,21 @@ impl Generator<'_> {
             let value = self.calculator().settle(value, new, type_)?;
             return self.constant(&value);
         }
-        let pushed = self.value(expression)?;
+        let pushed = match type_ {
+            Type::Variant => self.value(expression)?,
+            _ => {
+                self.type_of_value(expression)?;
+                self.plain_value(expression)?
+            }
+        };
         if pushed.type_ != type_ && type_ != Type::Variant {
             self.convert(type_);
+            // Parentheses around what comes from an object, or an element.
+            let inner = without_group(expression);
+            let is_group = matches!(expression, Expression::Group(_));
+            if is_group && (comes_from_object(inner) || matches!(inner, Expression::Element(..))) {
+                self.convert(type_);
+            }
         }
         Ok(pushed)
     }
@@ -813,7 +1079,13 @@ impl Generator<'_> {
                 // The procedure has its own copy.
                 result.reference = variable.storage != Storage::Copy;
             }
-            Expression::Group(inner) => result.reference = self.value(inner)?.reference,
+            Expression::Group(inner) => {
+                result.reference = self.any_value(inner)?.reference;
+                let is_whole = |item: &Item| !item.is_indexed;
+                if matches!(&**inner, Expression::Item(item) if is_whole(item)) {
+                    self.code.push(op::CONTENT);
+                }
+            }
             Expression::Binary(operator, left, right) => {
                 let rule = operator.rule(self.type_of(left)?, self.type_of(right)?);
                 let variant = rule.result == Type::Variant;
@@ -858,7 +1130,17 @@ impl Generator<'_> {
                 let before = self.depth;
                 for (index, (pass, default)) in function.arguments.iter().enumerate() {
                     match arguments.get(index).and_then(Option::as_ref) {
-                        Some(argument) => self.argument(argument, *pass)?,
+                        Some(argument) => {
+                            // An argument that can be missing has another type,
+                            // but not in `MsgBox`.
+                            let flags = match *default {
+                                [] => 0,
+                                _ if function.instructions == [op::FUNCTION, 0x2B] => 0,
+                                [op::MISSING] => 0x10,
+                                _ => 0x90,
+                            };
+                            self.argument(argument, *pass, flags)?;
+                        }
                         None if default.is_empty() => {
                             return Err(format!("{} needs more arguments", function.name))
                         }
@@ -875,9 +1157,9 @@ impl Generator<'_> {
                     [op::FUNCTION, 0x71, ..] => self.declarations.need_version((3, 1)),
                     _ => {}
                 }
-                if matches!(function.returns, Returns::Text | Returns::OnlyText)
-                    && function.instructions.len() > 1
-                {
+                // The text of an error is a string without a conversion.
+                let raw = function.instructions.len() == 1 && *type_ == Some(Type::String);
+                if matches!(function.returns, Returns::Text | Returns::OnlyText) && !raw {
                     self.convert(type_.unwrap_or(Type::Variant));
                 }
                 self.depth = before;
@@ -888,6 +1170,7 @@ impl Generator<'_> {
                 result.variable = true;
                 result.reference = true;
             }
+            Expression::Missing => return Err("an argument is missing".into()),
             Expression::Nothing => self.put(op::NOTHING, None, 1),
             Expression::Member(access) => {
                 self.access_member(access)?;
@@ -895,19 +1178,7 @@ impl Generator<'_> {
                 result.reference = true;
             }
             Expression::Item(item) => {
-                let before = self.depth;
-                self.owner(&item.object)?;
-                let symbol = self.late[item.symbol];
-                if item.arguments.is_empty() {
-                    self.put(op::ITEM, Some(symbol), CALL_STACK as i16 + 1);
-                } else {
-                    self.put(op::INDEXED_ITEM, Some(symbol), CALL_STACK as i16 + 1);
-                    for argument in &item.arguments {
-                        self.member_argument(argument, VARIANT)?;
-                    }
-                    self.code.push(op::DO_ITEM);
-                }
-                self.depth = before + 1;
+                self.item(item, None)?;
                 result.variable = true;
                 result.reference = true;
             }
@@ -921,6 +1192,10 @@ impl Generator<'_> {
             Expression::Indexed(array, indexes) => {
                 let before = self.depth;
                 self.value(array)?;
+                if let Expression::Item(item) = &**array {
+                    // Notes counts as if the item were still being read.
+                    self.depth = before + CALL_STACK + 2 + item.arguments.len() as u16;
+                }
                 for index in indexes {
                     self.value(index)?;
                 }
@@ -930,8 +1205,12 @@ impl Generator<'_> {
                 result.reference = true;
             }
             Expression::Is(left, right) => {
-                self.object(left)?;
-                self.object(right)?;
+                for side in [left, right] {
+                    match as_item(side) {
+                        Some(item) => self.item(item, None)?,
+                        None => drop(self.object(side)?),
+                    }
+                }
                 self.put(op::IS, None, -1);
             }
         }
@@ -948,6 +1227,7 @@ impl Generator<'_> {
             | Expression::Member(_)
             | Expression::Item(_)
             | Expression::Element(..) => Some(self.type_of(expression)?),
+            _ if is_item_element(expression) => Some(Type::Variant),
             _ => return Err("this is no object, or cannot be compiled as one yet".into()),
         };
         if !matches!(type_, None | Some(Type::Object(_) | Type::Variant)) {
@@ -962,7 +1242,17 @@ impl Generator<'_> {
         match object {
             Expression::Variable(variable) => {
                 let symbol = self.symbol(variable.symbol);
-                self.put(op::OBJECT, Some(symbol), 1);
+                let instruction = match variable.type_ {
+                    Type::Variant => op::OBJECT_OF_VARIANT,
+                    _ => op::OBJECT,
+                };
+                self.put(instruction, Some(symbol), 1);
+            }
+            Expression::Item(item) if !item.is_indexed => {
+                let before = self.depth;
+                self.owner(&item.object)?;
+                self.put(op::OBJECT_OF_ITEM, Some(self.late[item.symbol]), 0);
+                self.depth = before + 1;
             }
             _ => drop(self.any_value(object)?),
         }
@@ -992,27 +1282,58 @@ impl Generator<'_> {
         if arguments.len() > parameters.len() {
             return Err("there are too many arguments".into());
         }
+        let mut class = 0;
         for (index, &parameter) in parameters.iter().enumerate() {
+            class = self.last_class(parameter.type_(), class);
             match arguments.get(index) {
-                Some(argument) => self.member_argument(argument, parameter)?,
-                None if parameter.is_optional() => {
+                Some(argument) if !matches!(argument, Expression::Missing) => {
+                    self.member_argument(argument, parameter, class)?;
+                }
+                _ if parameter.is_optional() => {
                     let type_ = match parameter.type_() {
-                        Some(Type::Integer) => Type::Integer.code(),
-                        Some(Type::String) => Type::String.code(),
-                        _ => 0,
+                        Some(Type::Variant) | None => 0,
+                        Some(type_) => type_.code(),
                     };
                     self.put(op::MISSING_ARGUMENT, None, 1);
                     self.code.push(type_);
                 }
-                None => return Err("an argument is missing".into()),
+                _ => return Err("an argument is missing".into()),
             }
         }
         Ok(())
     }
 
-    fn member_argument(&mut self, argument: &Expression, parameter: Slot) -> Result<()> {
+    /// Writes an argument of an item or of a member that is only known while
+    /// the script runs. An object can also stand in parentheses here.
+    fn any_argument(&mut self, argument: &Expression) -> Result<()> {
+        if let (Expression::Group(_), None) = (argument, as_item(argument)) {
+            if let Type::Object(_) = self.type_of(argument)? {
+                return self.object(without_group(argument)).map(drop);
+            }
+        }
+        self.member_argument(argument, VARIANT, 0)
+    }
+
+    fn member_argument(
+        &mut self,
+        argument: &Expression,
+        parameter: Slot,
+        class: u16,
+    ) -> Result<()> {
         let type_ = parameter.type_().ok_or("")?;
-        self.refuse_item(argument)?;
+        if let Some(item) = as_item(argument) {
+            let is_group = matches!(argument, Expression::Group(_));
+            return self.item_argument(item, parameter, is_group, class);
+        }
+        let is_object = matches!(type_, Type::Object(_));
+        if (is_object || !parameter.is_by_value()) && is_item_element(argument) {
+            return self.refer(argument, type_);
+        }
+        if let (Expression::Group(_), false) = (argument, parameter.is_by_value()) {
+            if let Type::Object(_) = self.type_of(argument)? {
+                return Err("an object cannot be passed in parentheses here".into());
+            }
+        }
         match (type_, argument) {
             (Type::Object(_), Expression::Variable(variable)) if variable.type_ == type_ => {
                 match parameter.is_by_value() {
@@ -1028,9 +1349,21 @@ impl Generator<'_> {
                     _ => {}
                 }
             }
+            (Type::Object(_), Expression::Element(..)) if parameter.is_by_value() => {
+                self.value(argument)?;
+            }
+            (Type::Object(_), Expression::Element(variable, indexes)) => {
+                self.element_reference(variable, indexes, type_)?;
+            }
             (Type::Object(_), _) => return Err("this argument cannot be compiled yet".into()),
-            (Type::Variant, Expression::Nothing) => {
-                return Err("this argument cannot be compiled yet".into())
+            (Type::Variant, Expression::Nothing) => drop(self.any_value(argument)?),
+            (Type::Variant, Expression::Missing) => {
+                self.put(op::MISSING_ARGUMENT, None, 1);
+                self.code.push(0);
+            }
+            (Type::String, _) if parameter.is_any_text() => drop(self.any_value(argument)?),
+            (Type::Variant, _) if parameter.is_by_value() && parameter.is_optional() => {
+                self.any_value(argument)?;
             }
             (Type::Variant, _) if parameter.is_by_value() => self.content(argument)?,
             (Type::Variant, Expression::Element(variable, indexes)) => {
@@ -1040,17 +1373,133 @@ impl Generator<'_> {
             (Type::Variant, Expression::Group(_)) if !parameter.is_optional() => {
                 self.content(argument)?;
             }
-            (Type::Variant, _) => drop(self.value(argument)?),
+            (Type::Variant, _) => drop(self.any_value(argument)?),
+            (_, Expression::Element(variable, indexes)) if !parameter.is_by_value() => {
+                self.element_reference(variable, indexes, type_)?;
+            }
+            (_, Expression::Variable(variable)) if !parameter.is_by_value() => {
+                if variable.type_ != type_ {
+                    return Err("a parameter is a reference with another type".into());
+                }
+                self.address(variable);
+            }
+            (_, Expression::Member(_) | Expression::Indexed(..))
+                if !parameter.is_by_value() && type_ != self.type_of(argument)? =>
+            {
+                return Err("a parameter is a reference with another type".into());
+            }
             _ => drop(self.converted(argument, type_)?),
         }
         Ok(())
     }
 
-    /// Notes writes items in another way where their type is given.
-    fn refuse_item(&self, expression: &Expression) -> Result<()> {
-        match expression {
-            Expression::Item(_) => Err("an item cannot be compiled here yet".into()),
-            _ => Ok(()),
+    /// Writes the value of an item. Where a type is given, for example for the
+    /// argument of a method, its number and the position of its class follow.
+    fn item(&mut self, item: &Item, wanted: Option<(u16, u16)>) -> Result<()> {
+        let before = self.depth;
+        self.owner(&item.object)?;
+        let symbol = self.late[item.symbol];
+        let instruction = match (!item.is_indexed, wanted) {
+            (true, None) => op::ITEM,
+            (true, Some(_)) => op::ITEM_AS,
+            (false, _) => op::INDEXED_ITEM,
+        };
+        self.put(instruction, Some(symbol), CALL_STACK as i16 + 1);
+        for argument in &item.arguments {
+            self.any_argument(argument)?;
+        }
+        match wanted {
+            Some(_) if !item.is_indexed => {}
+            Some(_) => self.code.push(op::DO_ITEM_AS),
+            None if !item.is_indexed => {}
+            None => self.code.push(op::DO_ITEM),
+        }
+        if let Some((number, class)) = wanted {
+            object::put(&mut self.code, number);
+            object::put(&mut self.code, class);
+        }
+        self.depth = before + 1;
+        Ok(())
+    }
+
+    /// Writes the value of an item for an argument, and converts it.
+    fn item_as(&mut self, item: &Item, number: u16, type_: Option<Type>) -> Result<()> {
+        self.item(item, Some((number, 0)))?;
+        match type_ {
+            Some(Type::Variant) => self.code.push(op::CONTENT),
+            Some(type_) => self.convert(type_),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// Writes a value of a type for a statement of the language.
+    fn typed(&mut self, expression: &Expression, type_: Type) -> Result<()> {
+        match as_item(expression) {
+            Some(item) => self.item_as(item, type_.number() | BY_VALUE, Some(type_)),
+            None => self.converted(expression, type_).map(drop),
+        }
+    }
+
+    /// Writes an item as the argument of a procedure or method. Behind an
+    /// object, the class of this object is also there for the next items.
+    fn item_argument(
+        &mut self,
+        item: &Item,
+        parameter: Slot,
+        is_group: bool,
+        class: u16,
+    ) -> Result<()> {
+        let type_ = parameter.type_().ok_or("")?;
+        if let Type::Object(_) = type_ {
+            if is_group {
+                return Err("an object cannot be passed in parentheses here".into());
+            }
+            self.item(item, Some((parameter.number, class)))?;
+            if parameter.is_by_value() {
+                self.reference(type_);
+            }
+            return Ok(());
+        }
+        if parameter.is_any_text() {
+            // Without the number of a string.
+            let number = parameter.number & !Type::String.number();
+            return self.item(item, Some((number, class)));
+        }
+        let by_value = parameter.is_by_value() || is_group;
+        let number = parameter.number | if by_value { BY_VALUE } else { 0 };
+        self.item(item, Some((number, class)))?;
+        match type_ {
+            _ if !by_value => {}
+            Type::Variant if parameter.is_optional() => {}
+            Type::Variant => self.code.push(op::CONTENT),
+            _ => self.convert(type_),
+        }
+        Ok(())
+    }
+
+    /// The position of the class of a parameter, or that of the last one.
+    fn last_class(&mut self, type_: Option<Type>, last: u16) -> u16 {
+        match type_ {
+            Some(Type::Object(class)) => self.declarations.class(self.names, class),
+            _ => last,
+        }
+    }
+
+    /// Writes a reference to an element of the array that is in an item.
+    fn refer(&mut self, element: &Expression, type_: Type) -> Result<()> {
+        self.any_value(element)?;
+        self.reference(type_);
+        Ok(())
+    }
+
+    fn reference(&mut self, type_: Type) {
+        if let Type::Object(class) = type_ {
+            let class = self.declarations.class(self.names, class);
+            self.code.extend([op::OBJECT_REFERENCE, 0x23, 0]);
+            object::put(&mut self.code, class);
+        } else {
+            self.code.extend([op::REFERENCE, type_.code(), 0]);
         }
     }
 
@@ -1060,11 +1509,9 @@ impl Generator<'_> {
         indexes: &[Expression],
         type_: Type,
     ) -> Result<()> {
-        if let Type::Object(_) = type_ {
-            return Err("an element cannot be compiled as an object here yet".into());
-        }
         self.element(op::ELEMENT_ADDRESS, variable, indexes)?;
-        self.code.extend([0, op::REFERENCE, type_.code(), 0]);
+        self.code.push(0);
+        self.reference(type_);
         Ok(())
     }
 
@@ -1086,14 +1533,23 @@ impl Generator<'_> {
     }
 
     /// The argument of a function of the language.
-    fn argument(&mut self, argument: &Expression, pass: Pass) -> Result<()> {
-        self.refuse_item(argument)?;
+    fn argument(&mut self, argument: &Expression, pass: Pass, flags: u16) -> Result<()> {
+        if let (Some(item), false) = (as_item(argument), pass == Pass::Plain) {
+            let is_group = matches!(argument, Expression::Group(_));
+            return self.item_for(item, pass, flags, is_group);
+        }
         if let Expression::Element(variable, indexes) = argument {
             if let Pass::Reference | Pass::Address = pass {
                 return self.element_reference(variable, indexes, Type::Variant);
             }
         }
+        if matches!(argument, Expression::Group(_)) || pass == Pass::Address {
+            self.type_of_value(argument)?;
+        }
         match (pass, argument) {
+            (Pass::Reference | Pass::Address, _) if is_item_element(argument) => {
+                self.refer(argument, Type::Variant)?;
+            }
             (Pass::Reference | Pass::Address, Expression::Variable(variable)) => {
                 self.address(variable)
             }
@@ -1105,11 +1561,13 @@ impl Generator<'_> {
             (
                 Pass::Reference,
                 Expression::Call(..) | Expression::Member(_) | Expression::Indexed(..),
-            )
-            | (Pass::Plain | Pass::Address, _) => {
-                self.value(argument)?;
+            ) => drop(self.any_value(argument)?),
+            (Pass::Plain | Pass::Address, _) => drop(self.value(argument)?),
+            (Pass::Reference, _) => self.content(argument)?,
+            (Pass::Date, _) => {
+                self.type_of_value(argument)?;
+                self.content(argument)?;
             }
-            (Pass::Reference | Pass::Date, _) => self.content(argument)?,
             (Pass::As(type_), _) => {
                 self.converted(argument, type_)?;
             }
@@ -1119,7 +1577,10 @@ impl Generator<'_> {
             }
             (Pass::Message | Pass::Title, _) => {
                 match pass {
-                    Pass::Message => self.content(argument)?,
+                    Pass::Message => {
+                        self.type_of_value(argument)?;
+                        self.content(argument)?;
+                    }
                     _ => drop(self.value(argument)?),
                 }
                 self.convert(Type::String);
@@ -1137,11 +1598,34 @@ impl Generator<'_> {
         Ok(())
     }
 
+    /// Writes an item as the argument of a function of the language.
+    fn item_for(&mut self, item: &Item, pass: Pass, flags: u16, is_group: bool) -> Result<()> {
+        let (number, type_) = match pass {
+            Pass::Reference if is_group => (BY_VALUE, Type::Variant),
+            Pass::Reference | Pass::Plain => return self.item_as(item, 0, None),
+            Pass::Address => return self.item_as(item, 8, None),
+            Pass::Array if is_group => return Err("this is not an array".into()),
+            Pass::Array => return self.item_as(item, 0x2800, None),
+            Pass::Text => {
+                self.item(item, Some((0x20 | BY_VALUE, 0)))?;
+                self.convert(Type::Variant);
+                return Ok(());
+            }
+            Pass::Message | Pass::Title => {
+                self.item_as(item, BY_VALUE, Some(Type::Variant))?;
+                self.convert(Type::String);
+                return Ok(());
+            }
+            Pass::Date => (BY_VALUE, Type::Variant),
+            Pass::As(type_) => (type_.number() | BY_VALUE, type_),
+        };
+        self.item_as(item, number | flags, Some(type_))
+    }
+
     /// Writes a value. A variant that could be a reference is replaced with
     /// what it refers to.
     fn content(&mut self, expression: &Expression) -> Result<()> {
-        self.refuse_item(expression)?;
-        let pushed = self.value(expression)?;
+        let pushed = self.any_value(expression)?;
         if pushed.reference && pushed.type_ == Type::Variant {
             self.code.push(op::CONTENT);
         }
@@ -1164,9 +1648,25 @@ impl Generator<'_> {
         if result.is_some() {
             self.change_stack(1);
         }
+        let mut class = 0;
         for (argument, (type_, by_value)) in arguments.iter().zip(parameters) {
-            self.refuse_item(argument)?;
+            class = self.last_class(Some(type_), class);
+            if let Some(item) = as_item(argument) {
+                let parameter = Slot {
+                    number: type_.number() | if by_value { BY_VALUE } else { 0 },
+                    class: match type_ {
+                        Type::Object(class) => Some(class),
+                        _ => None,
+                    },
+                };
+                let is_group = matches!(argument, Expression::Group(_));
+                self.item_argument(item, parameter, is_group, class)?;
+                continue;
+            }
             match argument {
+                Expression::Indexed(..) if !by_value && is_item_element(argument) => {
+                    self.refer(argument, type_)?;
+                }
                 Expression::Element(variable, indexes) if !by_value => {
                     self.element_reference(variable, indexes, type_)?;
                 }
@@ -1178,12 +1678,30 @@ impl Generator<'_> {
                     }
                     self.address(variable);
                 }
+                Expression::Member(_) | Expression::Nothing
+                    if !by_value && type_ == Type::Variant =>
+                {
+                    self.any_value(argument)?;
+                }
+                Expression::Nothing if matches!(type_, Type::Object(_)) => {
+                    self.any_value(argument)?;
+                }
                 Expression::Member(_) | Expression::Indexed(..)
                     if !by_value && type_ != self.type_of(argument)? =>
                 {
                     return Err(format!(
                         "a parameter of {name} is a reference with another type"
                     ));
+                }
+                Expression::Member(_) if matches!(type_, Type::Object(_)) => {
+                    self.any_value(argument)?;
+                }
+                Expression::Group(inner)
+                    if !by_value
+                        && type_ == Type::Variant
+                        && matches!(self.type_of(inner)?, Type::Object(_)) =>
+                {
+                    return Err("an object cannot be passed in parentheses".into());
                 }
                 Expression::Group(_) if type_ == Type::Variant => self.content(argument)?,
                 _ if by_value && type_ == Type::Variant => self.content(argument)?,
@@ -1233,6 +1751,7 @@ impl Generator<'_> {
                 self.type_of_value(inner)?;
                 *type_
             }
+            Expression::Missing => return Err("an argument is missing".into()),
             // It is only valid where an object is.
             Expression::Nothing => Type::Object(u8::MAX),
             Expression::Member(access) => {

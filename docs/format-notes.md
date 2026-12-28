@@ -1275,7 +1275,7 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | `0x1A` | `u16` sizes of the declarations and of the names |
 | `0x1E` | `u16` positions of `Initialize` and `Terminate` |
 | `0x22` | `u16` position of the last library with `Use` |
-| `0x24` | `u16` positions of the library of the classes, of the last class and of the last constant without a name |
+| `0x24` | `u16` positions of the last library of classes, of the last class and of the last constant without a name |
 | `0x2C` | 7 `u16`: first name of each bucket, or `FFFF` |
 | `0x40`, `0x7C`, `0xB8` | symbols of the script, names from libraries, and classes: `u32` count, `u16` first and last position, then `u16` first and last position for each of 13 buckets |
 | `0x130` | `u16` 1, `u16` 5, `Lotus Product`; `V0.0` at `0x144` |
@@ -1330,12 +1330,13 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 | 3 | variable: `u16` type, `u16` offset |
 | 4 | constant with a name: `u16` type, 4 zero bytes, value (8 bytes), `u32` type, 4 zero bytes. A text has its position in the names as the value, and 0 as the second type. The result of a comparison has `0x800B` there |
 | 6 | state of a loop, which has no name: offset of its 72 bytes in the variables |
-| 7, 8 | function, sub: `0x98` bytes with the type of the result, the number of parameters, the table of the symbols, the size of the variables, the stack that is needed, and the position of the code |
-| `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class, and the library |
+| 7, 8 | function, sub: `0x98` bytes with the type of the result, the number of parameters, the table of the symbols, the size of the variables, the stack that is needed, the position of the code, and at `0x5C` the table of the labels |
+| `0x0D` | label: `u16` place in the code, counted from its beginning, where the mark of its line stands; `u16` `0x19`. The flags are 8 |
+| `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class, the library at `0x7E`, the class before it at `0x84`, also of another library, and its number at `0x88` |
 | `0x11`, `0x12` | property, method: result, number, class; methods also have the types of the parameters |
 | `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0, `u16` `0x19`. No table has the first one of a bucket |
 | `0x19`* | padding of 2 bytes |
-| `0x1A`* | library with the classes: `u16` 0, `u16` name (`%LSXBE`), `u16` `FFFF`, 4 zero bytes |
+| `0x1A`* | library of classes: `u16` position of the one before, `u16` name, `u16` `FFFF`, 4 zero bytes |
 
 Flags of variables: `0x10` public, 2 of a procedure, 1 parameter or result, 4 used without `Dim` but with a suffix.
 Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7 Byte, `0x0D` Boolean, `0x0209` object, with `0x0800` for `ByVal`.
@@ -1344,6 +1345,10 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
   `Dim`, loops, members and items in the order in which they are used, then the constants without a name. A class stands in front of the
   first variable that needs it, and is followed by its method `New` and the classes of its parameters.
 - **Items.** Notes looks for an unknown name behind a `NotesDocument` in the items: `doc.Subject`. Other classes do not have this.
+- **Classes of the client.** The names of the libraries are `%LSXBE` for classes such as `NotesDocument`, `%LSXUI` for those of the client, and `%LSIDE` for `Button`,
+  `Field` and `Navigator`. The second byte of the GUID is `0x14`, `0x15` and `0x16`. Only `NotesUIWorkspace` has a method `New`.
+- **Labels.** They are declared where they stand. The name is already added where the first `GoTo` mentions it.
+- **Members of a variant** are declared like items, as nothing else is known about them. `doc.Subject` and `v.Subject` share one declaration.
 - **Constants with a name.** All are there, also those that nothing uses. In the code, a text is written like one without a name, and the other
   ones with `7E` and their position. `&H8000` to `&HFFFF` are negative values of `Integer`, and larger ones of `Long`; with `&` at the end they are `Long`. `-&H8000` is an
   overflow, but `-(-32768)` is not, as `32768` is a `Long`.
@@ -1398,14 +1403,18 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | Code | Instruction |
 |---|---|
 | `00`, `1C` | `End`, `Exit Sub` |
+| `0A` to `17` | [handling of errors](#labels-and-errors) |
 | `06`, `23` | function of the language with its number, end of a call |
 | `29`, `2B`, `2C` | call a procedure, make an object, call a method; with the position of the declaration and the number of arguments |
 | `2D`, `2E` | read and set a property |
 | `34`, `36` | `For`, `Next` |
 | `38`, `39`, `3A` | jump if false, if true, always; the distance has 16 bits |
+| `3B` to `3E` | `On … GoTo`, `GoSub`, `On … GoSub`, `Return` |
 | `3F` to `43` | `Print` |
-| `47` to `62` | load a variable or its address; the codes differ for variables of the script, of a procedure, and parameters. `4B` loads an object to use its members |
-| `50`, `51`, `53` | read an item, set it, read one of its values |
+| `47` to `62` | load a variable or its address; the codes differ for variables of the script, of a procedure, and parameters. `4B` loads an object to use its members, `4E` a variant for the same, and `4F` an item without arguments |
+| `50`, `51`, `53`, `D9` | read an item, set it, read one of its values, set one |
+| `54` … `27` | call a member of a variant or an unknown one of a document, which has no result |
+| `55` | read an item where a type is needed |
 | `64`, `65`, `66` | value of an array that a method returned or a variant has, its address |
 | `7D`, `7E` | text, constant |
 | `80` to `92` | constants: missing argument, `Nothing`, `True`, `False`, and small numbers with 1, 2 or 4 bytes |
@@ -1416,9 +1425,36 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | `A6` | `Set` |
 | `A8` to `B5`, `BC` to `C6` | operators |
 
+- **Items with a type.** Where a type is needed, as for an argument, an item is `55`, `u16` declaration, `u16` type, `u16` position of a class. With arguments, it is `53`,
+  declaration, arguments, `26`, type and class. The type is that of the parameter, with `0x0800` if a conversion follows. The class is that of the parameter, or
+  of the last parameter in front of it that has one. Where no type is needed, `53` ends with `25`.
+- **Calls without `Call`.** Parentheses then belong to the first argument: `v.Add(x)` passes the value of `x`, `Call v.Add(x)` the variable. `v.Add()` and `v.Add(x, y)` are
+  refused.
 - An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.
 - Values of members are converted twice in some places, for example as arguments: `9B 9B`.
 - The exact rules for types, constants, missing arguments and references are in `types.rs`, `builtins.rs` and `codegen.rs`.
+
+#### Labels and errors
+
+Distances of jumps count from behind their 16 bits. Each `On Error` keeps its state in 24 bytes of the variables of the procedure, whose offset stands in the code.
+The number of the error is an `Integer` constant, and 0 for all errors.
+
+| Code | Statement |
+|---|---|
+| `0A` number | `On Error n GoTo 0`; 24 bytes are reserved for it, too |
+| `0B` number, state, `09 3A` distance | `On Error n GoTo label` |
+| `0C` number, state | `On Error n Resume Next` |
+| `0D`, `0E`, `0F` distance | `Resume Next`, `Resume` or `Resume 0`, `Resume label` |
+| `11`, `12` | `Error n, text`, `Error n` |
+| `13` | `Err = n` |
+| `14`, `15`, `16`, `17` | `Err`, `Erl` (a `Long`), `Error$`, `Error$(n)`; `Error` without `$` is followed by `93` |
+| `3A`, `3C` distance | `GoTo`, `GoSub` |
+| `3B`, `3D`, `u16` number, distances | `On n GoTo …`, `On n GoSub …`; each distance counts from behind itself |
+| `3E` | `Return` |
+
+A statement behind a label in the same line begins with `1B`.
+
+Notes compiles `doc.Words(1) = "x"`, which sets one value of an item, but stops there with "Illegal use of PROPERTY" when the script runs.
 
 **What Notes does with it.** Notes runs the compiled form, also if it belongs to another text than the one that is stored. It refused a library with
 "Error loading USE or USELSX module" whose names were in another order and whose header had a wrong number of parts. For an agent with these faults, it
