@@ -110,7 +110,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 31] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 34] = scripts![
         "empty",
         "assign",
         "operators",
@@ -142,6 +142,9 @@ mod tests {
         "library_collections",
         "agent_collections",
         "classes",
+        "library_animals",
+        "library_shelter",
+        "agent_shelter",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -328,23 +331,38 @@ mod tests {
 
     #[test]
     fn refuses_damaged_libraries() {
-        let (_, source, _) = SCRIPTS.into_iter().find(|s| s.0 == "agent_use").unwrap();
-        let without = compile_script(source, AGENT_MODULE, &References::NONE).unwrap_err();
+        let without = script("agent_use", &References::NONE).unwrap_err();
         assert!(without.message.contains("Chain"), "{without}");
-        // The bytes come from a database, so nothing about them is certain.
-        let tools = library("Tools").unwrap();
+        for (agent, name) in [
+            ("agent_use", "Tools"),
+            ("library_shelter", "Animals"),
+            ("agent_shelter", "Shelter"),
+        ] {
+            damage(agent, name);
+        }
+    }
+
+    fn script(name: &str, references: &References) -> Result<Vec<u8>, CompileError> {
+        let (_, source, _) = SCRIPTS.into_iter().find(|s| s.0 == name).unwrap();
+        compile_script(source, &module(name), references)
+    }
+
+    /// Compiles a script with a library whose bytes are damaged. They come from
+    /// a database, so nothing about them is certain.
+    fn damage(agent: &str, damaged_name: &str) {
+        let tools = library(damaged_name).unwrap();
         for at in 0..tools.len() {
             let mut damaged = tools.clone();
             damaged[at] ^= 0xFF;
             let find = |damaged: &[u8]| {
                 let references = References {
-                    library: &|name| match name.eq_ignore_ascii_case("tools") {
+                    library: &|name| match name.eq_ignore_ascii_case(damaged_name) {
                         true => Some(damaged.to_vec()),
                         false => library(name),
                     },
                     ..References::NONE
                 };
-                let _ = compile_script(source, AGENT_MODULE, &references);
+                let _ = script(agent, &references);
             };
             find(&damaged);
             if at % 7 == 0 {
@@ -440,6 +458,42 @@ mod tests {
                 compile_script(source, AGENT_MODULE, &References::NONE).is_err(),
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn finds_the_classes_of_libraries() {
+        let using = |line: &str| {
+            format!("Use \"Animals\"\nSub Initialize\nDim a As Animal, v\n{line}\nEnd Sub")
+        };
+        for (source, message) in [
+            (using("a.legs = 1"), "LEGS"),
+            (using("a.tail = 1"), "TAIL"),
+            (using("Set a = New Animal"), "number of parameters"),
+            (using("x = a.weights(1, 2)"), "number of dimensions"),
+            ("Dim a As Animal\nUse \"Animals\"".into(), "ANIMAL"),
+            (
+                "Use \"Animals\"\nPublic Class Animal\nEnd Class".into(),
+                "ANIMAL",
+            ),
+            (
+                "Public Type Size\na As Long\nEnd Type\nUse \"Animals\"".into(),
+                "SIZE",
+            ),
+            (
+                "Use \"Animals\"\nClass Cat As Animal\nEnd Class".into(),
+                "Sub New",
+            ),
+        ] {
+            let error = compile_script(&source, AGENT_MODULE, &REFERENCES).expect_err(&source);
+            assert!(error.message.contains(message), "{source}: {error}");
+        }
+        for source in [
+            "Use \"Animals\"\nPrivate Class Animal\nEnd Class",
+            "Use \"Animals\"\nPublic Class Copy\nEnd Class",
+        ] {
+            let result = compile_script(source, AGENT_MODULE, &REFERENCES);
+            assert!(result.is_ok(), "{source}");
         }
     }
 

@@ -45,6 +45,10 @@ impl Type {
         matches!(self, Object(_) | Own(_))
     }
 
+    pub fn has_class(self) -> bool {
+        matches!(self, Object(_) | Own(_) | Record(_))
+    }
+
     pub fn from_number(number: u16) -> Option<Self> {
         let types = [
             Variant, Integer, Long, Single, Double, Currency, String, Byte, Boolean,

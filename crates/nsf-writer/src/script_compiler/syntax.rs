@@ -121,6 +121,8 @@ pub struct Class {
     pub is_public: bool,
     /// Whether its end was read.
     pub is_complete: bool,
+    /// Whether it is one of a library.
+    pub is_linked: bool,
     /// Its place in the declarations, or 0 if it is not there yet.
     pub position: u16,
     pub base: Option<u16>,

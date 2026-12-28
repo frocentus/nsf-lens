@@ -292,6 +292,9 @@ pub fn generate(
             Late::Constant(id, name, value) => {
                 declarations.add_imported_constant(names, (id, &name), &value)
             }
+            Late::Linked(class, member, dimensions) => {
+                libraries.import_member(names, declarations, (class, member), dimensions)
+            }
             Late::Imported(position) => position,
             Late::Item(id, name) => declarations.add_item(id, &name),
             Late::Array(array) => {
@@ -1303,8 +1306,13 @@ impl Generator<'_> {
             Symbol::At(position) => position,
             Symbol::Late(number) => self.late[number],
             Symbol::Member(class, member) => {
-                let symbol = self.member(class, member).symbol;
-                symbol.map_or(0, |symbol| self.symbol(symbol))
+                let own = self.member(class, member);
+                match (own.symbol, &own.name[..]) {
+                    (Some(symbol), _) => self.symbol(symbol),
+                    (None, "NEW") => self.declarations.ends_of_class(class)[0],
+                    (None, "DELETE") => self.declarations.ends_of_class(class)[1],
+                    _ => 0,
+                }
             }
         }
     }
@@ -1761,9 +1769,14 @@ impl Generator<'_> {
     /// The positions of a method, or of both parts of a property.
     fn use_symbols(&self, use_: &Use) -> Result<(u16, u16)> {
         let member = self.member(use_.class, use_.member);
-        let symbol = member.symbol.ok_or("this member cannot be compiled yet")?;
-        let symbol = self.symbol(symbol);
+        let symbol = self.symbol(Symbol::Member(use_.class, use_.member));
+        if symbol == 0 {
+            return Err("this member cannot be compiled yet".into());
+        }
         Ok(match &member.kind {
+            MemberKind::Property(_) if self.classes[usize::from(use_.class)].is_linked => {
+                (symbol, self.declarations.imported_set(symbol))
+            }
             MemberKind::Property(property) => (symbol, property.places[1].1),
             _ => (symbol, 0),
         })

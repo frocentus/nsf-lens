@@ -38,6 +38,8 @@ impl Parser<'_> {
     /// declared.
     pub(super) fn find_classes(&mut self) {
         let mut public = self.public;
+        // Those with a base class that can come from a library.
+        let mut linked = Vec::new();
         for line in self.lines {
             if let [Token::Word(option, _), Token::Word(kind, _), ..] = &line.tokens[..] {
                 public |= option == "OPTION" && kind == "PUBLIC";
@@ -51,7 +53,11 @@ impl Parser<'_> {
                 let number = self.script.classes.len() as u16;
                 let base = match &line.tokens[..] {
                     [.., Token::Word(as_, None), Token::Word(base, None)] if as_ == "AS" => {
-                        self.classes.get(base).copied()
+                        let known = self.classes.get(base).copied();
+                        if known.is_none() {
+                            linked.push((usize::from(number), base.clone()));
+                        }
+                        known
                     }
                     _ => None,
                 };
@@ -61,6 +67,7 @@ impl Parser<'_> {
                     is_record: !is_class,
                     is_public,
                     is_complete: false,
+                    is_linked: false,
                     position: 0,
                     base,
                     members: Vec::new(),
@@ -72,6 +79,11 @@ impl Parser<'_> {
         }
         let count = self.script.classes.len();
         self.script.declarations.expect_classes(count);
+        for (class, base) in linked {
+            if let Ok(Some(Type::Own(base))) = self.linked_type(&base, true) {
+                self.script.classes[class].base = Some(base);
+            }
+        }
         let mut class = 0;
         let mut inside = false;
         let mut in_procedure = false;
@@ -196,18 +208,21 @@ impl Parser<'_> {
         Some((type_, shape))
     }
 
-    fn found_type(&self, name: &str) -> Option<Type> {
+    fn found_type(&mut self, name: &str) -> Option<Type> {
         if let Some(&class) = self.classes.get(name) {
             return Some(match self.script.classes[usize::from(class)].is_record {
                 true => Type::Record(class),
                 false => Type::Own(class),
             });
         }
+        if let Ok(Some(type_)) = self.linked_type(name, true) {
+            return Some(type_);
+        }
         classes::find(name).map_or_else(|| Type::from_name(name), |c| Some(Type::Object(c)))
     }
 
     /// What a function returns, from the line that begins it.
-    pub(super) fn returned(&self, tokens: &[Token]) -> Returned {
+    pub(super) fn returned(&mut self, tokens: &[Token]) -> Returned {
         let type_ = match tokens {
             [.., Token::Word(word, None), Token::Word(name, None)] if word == "AS" => {
                 self.found_type(name)
@@ -231,7 +246,11 @@ impl Parser<'_> {
     /// The own class or `Type` with a name.
     pub(super) fn own_type(&mut self, name: &str) -> Result<Option<Type>> {
         let Some(&number) = self.classes.get(name) else {
-            return Ok(None);
+            let linked = self.linked_type(name, false)?;
+            if linked.is_some() {
+                self.script.names.add(name);
+            }
+            return Ok(linked);
         };
         self.script.names.add(name);
         let class = &self.script.classes[usize::from(number)];
@@ -311,9 +330,21 @@ impl Parser<'_> {
             return Err(format!("{name} is declared twice"));
         }
         if public {
-            self.check_public(&name)?;
+            let linked = self.script.libraries.find_class(&name);
+            if linked.is_some_and(|(.., is_used)| is_used) {
+                return Err(public_twice(&name));
+            }
+            self.public_classes.push(name.clone());
         }
         let id = self.script.names.add(&name);
+        // A base class of a library is declared in front of it.
+        if let [.., Token::Word(as_, None), Token::Word(base, None)] = self.tokens() {
+            if as_ == "AS" && !self.classes.contains_key(base) {
+                if let Some(base) = self.linked_type(base, false)? {
+                    self.class_of(base);
+                }
+            }
+        }
         let flags = if public { PUBLIC } else { 0 };
         let is_record = self.class(number).is_record;
         let declarations = &mut self.script.declarations;
@@ -386,7 +417,7 @@ impl Parser<'_> {
             }
         };
         let (new, delete) = (place(NEW), place(DELETE));
-        let base = base.map_or(0, |base| self.class(base).position);
+        let base = base.map_or(0, |base| self.script.declarations.own_class(base));
         let count = self.new_parameters(number).len() as u16;
         let parts = [base, new, delete, count];
         self.script
@@ -669,7 +700,7 @@ impl Parser<'_> {
 
     /// Compares a method with one of the same name in the base classes.
     pub(super) fn check_method(
-        &self,
+        &mut self,
         class: u16,
         name: &str,
         kind: Procedural,
@@ -686,6 +717,7 @@ impl Parser<'_> {
         let Some((base, member)) = base.and_then(|base| self.find_member(base, name)) else {
             return Ok(());
         };
+        self.use_linked(base, member);
         let same = match &self.class(base).members[member].kind {
             MemberKind::Method {
                 result: other,
@@ -894,6 +926,7 @@ impl Parser<'_> {
         if METHOD_NAMES.contains(&name.as_str()) || !self.is_visible(found, member) {
             return Err(format!("{name} cannot be used here"));
         }
+        self.use_linked(found, member);
         let is_unread = self.is_unread(found, member);
         let (value, type_) = self.own_value(owner, (found, member), &name)?;
         if let (true, Some(Type::Own(of)), Some(Token::Symbol("."))) =
@@ -918,6 +951,9 @@ impl Parser<'_> {
 
     /// Whether the declaration of a member was not read yet.
     fn is_unread(&self, class: u16, member: usize) -> bool {
+        if self.class(class).is_linked {
+            return false;
+        }
         match &self.class(class).members[member].kind {
             MemberKind::Variable { offset, .. } => offset.is_none(),
             MemberKind::Method { parameters, .. } => parameters.is_none(),
@@ -1098,6 +1134,11 @@ impl Parser<'_> {
         }
         if let Some(word) = self.peek_word() {
             self.import(word)?;
+            // If it is one of a library, it is declared at once, but not its
+            // members.
+            if let Some(Known::Variable(variable)) = self.known(word) {
+                self.import_now(*variable);
+            }
         }
         self.bounds_at = bounds;
         let target = self.operand()?;

@@ -13,6 +13,7 @@ use super::object::{Declarations, Names, Place};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
 
+mod linked;
 mod own;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -233,6 +234,8 @@ pub enum Late {
     Import(String, usize),
     /// A constant of the classes of Notes.
     Constant(u16, String, Value),
+    /// A member of a class of a library, with the dimensions of an array.
+    Linked(u16, usize, usize),
     /// One of a library that is there already.
     Imported(u16),
 }
@@ -333,6 +336,8 @@ pub struct Parser<'a> {
     bounds_at: Option<usize>,
     /// Whether the value that is read begins with `Me`.
     is_from_me: bool,
+    /// Variables without a declaration.
+    implied: Vec<Symbol>,
     /// Whether a statement with `Call` was read, in any procedure.
     has_call: bool,
     current: Option<Current>,
@@ -349,6 +354,7 @@ pub struct Parser<'a> {
     arrays: Vec<KnownArray>,
     public: bool,
     public_names: Vec<String>,
+    public_classes: Vec<String>,
     must_declare: bool,
     /// How many blocks and expressions are around the current one.
     nesting: usize,
@@ -422,6 +428,7 @@ impl<'a> Parser<'a> {
             record_flags: HashMap::new(),
             bounds_at: None,
             is_from_me: false,
+            implied: Vec::new(),
             has_call: false,
             current: None,
             counting: Vec::new(),
@@ -433,6 +440,7 @@ impl<'a> Parser<'a> {
             arrays: Vec::new(),
             public: false,
             public_names: Vec::new(),
+            public_classes: Vec::new(),
             must_declare: false,
             nesting: 0,
             used: HashMap::new(),
@@ -448,6 +456,7 @@ impl<'a> Parser<'a> {
     }
 
     fn read_module(&mut self) -> Result<()> {
+        self.prepare_libraries();
         self.find_classes();
         self.find_procedures();
         self.read_marks()?;
@@ -577,8 +586,15 @@ impl<'a> Parser<'a> {
         let libraries = &mut self.script.libraries;
         let index = libraries.add(self.find, name)?;
         libraries.declare(names, &mut self.script.declarations, index);
+        let libraries = &self.script.libraries;
         let mut names = self.public_names.iter();
-        match names.find(|name| self.script.libraries.export(name).is_some()) {
+        let mut classes = self.public_classes.iter();
+        let name = names.find(|name| libraries.export(name).is_some());
+        let is_class = |name: &&String| {
+            let class = libraries.find_class(name);
+            class.is_some_and(|(.., is_used)| is_used)
+        };
+        match name.or_else(|| classes.find(is_class)) {
             Some(name) => Err(public_twice(name)),
             None => Ok(()),
         }
@@ -608,6 +624,13 @@ impl<'a> Parser<'a> {
     }
 
     fn import_name(&mut self, name: &str) -> Result<()> {
+        if let Some(Known::Variable(variable)) = self.known(name) {
+            // It can be a variable of a base class.
+            if let Symbol::Member(class, member) = variable.symbol {
+                self.script.names.add(name);
+                self.use_linked(class, member);
+            }
+        }
         if self.known(name).is_some() || self.procedures.contains_key(name) {
             return Ok(());
         }
@@ -624,6 +647,8 @@ impl<'a> Parser<'a> {
             return Ok(());
         };
         let export = export.clone();
+        let library = self.script.libraries.origin(name).ok_or("")?;
+        let export = self.linked_export(library, &export)?;
         self.script.names.add(name);
         let number = self.script.late.len();
         let symbol = Symbol::Late(number);
@@ -667,7 +692,7 @@ impl<'a> Parser<'a> {
                 let imported = (name.to_string(), number, result, parameters);
                 self.script.imported.push(imported);
             }
-            Export::Other => {
+            Export::Property { .. } | Export::Other => {
                 return Err(format!(
                     "{name} of a library has a type that cannot be compiled yet"
                 ))
@@ -879,7 +904,7 @@ impl<'a> Parser<'a> {
                 known.bounds = bounds;
                 return Ok(());
             }
-            Late::Import(_, dimensions) if count == 1 => {
+            Late::Import(_, dimensions) | Late::Linked(_, _, dimensions) if count == 1 => {
                 *dimensions = 1;
                 return Ok(());
             }
@@ -1025,6 +1050,11 @@ impl<'a> Parser<'a> {
             Type::Object(class) => {
                 let names = &mut self.script.names;
                 self.script.declarations.class(names, class)
+            }
+            Type::Own(class) | Type::Record(class) => {
+                let script = &mut self.script;
+                let (names, declarations) = (&mut script.names, &mut script.declarations);
+                script.libraries.class(names, declarations, class)
             }
             _ => 0,
         }
@@ -2331,6 +2361,23 @@ impl<'a> Parser<'a> {
                 let (name, suffix) = self.name()?;
                 self.import(&name)?;
                 self.script.names.add(&name);
+                // Variables of a base class follow behind the bounds.
+                match self.known(&name) {
+                    Some(Known::Variable(variable)) if variable.storage == Storage::Library => {
+                        let variable = *variable;
+                        if let Shape::Array(index) = variable.shape {
+                            let array = &self.arrays[index];
+                            let is_open = array.is_dynamic && array.dimensions == 0;
+                            // There is room for one dimension; more follow
+                            // behind the bounds.
+                            if is_open && self.count_bounds() == 1 {
+                                self.check_dimensions(index, 1)?;
+                            }
+                        }
+                        self.import_now(variable);
+                    }
+                    _ => {}
+                }
                 (None, name, suffix)
             }
         };
@@ -2385,8 +2432,13 @@ impl<'a> Parser<'a> {
             },
         };
         let type_ = has_type.then_some(type_);
+        if target.is_none() && self.implied.contains(&variable.symbol) {
+            return Err(format!("{name} is used in front of its declaration"));
+        }
         let resized = self.check_resize((&name, suffix), variable, type_, bounds.len());
-        self.import_now(variable);
+        if target.is_none() {
+            self.import_now(variable);
+        }
         self.class_of(type_.unwrap_or(Type::Variant));
         resized?;
         Ok(Resize {
@@ -2400,7 +2452,11 @@ impl<'a> Parser<'a> {
     /// Notes declares a variable of a library that is in a `ReDim` in the same
     /// pass as those with a `Dim`.
     fn import_now(&mut self, variable: Variable) {
-        if let Symbol::Late(late) = variable.symbol {
+        let symbol = match variable.symbol {
+            Symbol::Member(class, member) => self.class(class).members[member].symbol,
+            symbol => Some(symbol),
+        };
+        if let Some(Symbol::Late(late)) = symbol {
             self.declare_now(late);
         }
     }
@@ -2418,9 +2474,30 @@ impl<'a> Parser<'a> {
             Late::Constant(id, name, value) => {
                 declarations.add_imported_constant(names, (*id, name), value)
             }
+            Late::Linked(class, member, dimensions) => {
+                let libraries = &mut script.libraries;
+                libraries.import_member(names, declarations, (*class, *member), *dimensions)
+            }
             _ => return,
         };
         script.late[late] = Late::Imported(position);
+    }
+
+    /// The number of dimensions in the parentheses that follow.
+    fn count_bounds(&self) -> usize {
+        let (mut depth, mut count) = (0, 1);
+        for token in &self.tokens()[self.position..] {
+            match token {
+                Token::Symbol("(") => depth += 1,
+                Token::Symbol(")") => depth -= 1,
+                Token::Symbol(",") if depth == 1 => count += 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        count
     }
 
     fn check_resize(
@@ -2942,7 +3019,9 @@ impl<'a> Parser<'a> {
             None => {
                 let flag = if suffix.is_some() { IMPLICIT } else { 0 };
                 let type_ = suffix.unwrap_or(Type::Variant);
-                self.add_variable(name, type_, Shape::Single, false, Some(flag))
+                let variable = self.add_variable(name, type_, Shape::Single, false, Some(flag))?;
+                self.implied.push(variable.symbol);
+                Ok(variable)
             }
         }
     }
