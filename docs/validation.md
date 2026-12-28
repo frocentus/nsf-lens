@@ -645,9 +645,10 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Errors through a library in Notes:** an agent and a library were compiled without Notes, put into a test copy, signed and run in the same way. An error in a function of the
   library goes to `On Error` of the agent, and `Erl` is the line of the call there. The library also handles an error itself, continues with `Resume`, and raises
   its own error with the number, line and text of the first one. All results are right, and texts in the scripts show that both ran from these bytes.
-- **Classes of the client in the window of Notes:** three agents ran there from the bytes of `compile_script`, as texts in them show. They use the open document, the
+- **Classes of the client in the window of Notes:** five agents ran there from the bytes of `compile_script`, as texts in them show. They use the open document, the
   selected documents of a view, the open database and a dialog, also through a function that returns the document. One of them did not show the text that it had written into
-  two fields before it changed the document behind the window. The compiled form is not the reason: Notes makes the same bytes from this script.
+  two fields before it changed the document behind the window. The compiled form is not the reason: the same script, compiled by Notes, does the same there. With the document changed first, all texts are right. The fifth agent
+  has no open document, so a member of the function result fails: `On Error` gets error 91 with the right line, and the agent goes on.
 - **With and without a window:** 16 of the agents of templates that were compiled again (see below) use classes of the client. They have the marks of Designer (`$DesignerVersion`,
   `$DesignerBuild`), and their stored bytes are the same as those of `compile_script` and of the import from DXL, which runs without a window. The bytes of 5 others are from older versions.
 - Not tested: other versions of Notes, agents on a server, and what Designer does with such an element.
