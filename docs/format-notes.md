@@ -446,7 +446,7 @@ first:
 | Record | Contents after the header |
 |---|---|
 | `84 FF` | `u32` flags, `u16` length, compiled formula |
-| `85 FF` | `u32` flags, `u32` length, LotusScript |
+| `85 FF` | `u32` flags, `u32` length, LotusScript; in `$AssistAction_Ex` its [compiled form](#compiled-lotusscript) |
 | `82 FF` | `u32` 1 = replace, 2 = append; `u16` lengths of field name and value, both texts |
 | `87 FF` | copy to a database: `u32` 0, `u16` lengths of server and file, both texts |
 | `8C FF`, `8D FF`, `8E FF`, `90 FF` | move to, copy to, remove from a folder, run an agent: `u32` 0, `u16` length, `u16` 0, name |
@@ -1245,6 +1245,125 @@ are lists again still have it, and the DXL export then leaves it out.
 
 The headings are in the start of `$ViewFormat`: `04` at +7 for tabs, otherwise `08` at +8 for none, otherwise plain ones. The first column has the date and
 time, and the second one the length in minutes.
+
+## Compiled LotusScript
+
+`compile_script` in `nsf-writer` makes the compiled form of a part of the language. What follows was found by comparing own scripts with
+what the DXL import of Notes 14.5 makes of them. The same source always gives the same bytes. [What is missing](knowledge-gaps.md).
+
+A script library has the object in `$ScriptLib_O`. `$AssistAction_Ex` of an agent has `81 02` and the record `85 FF`: `u16` length, `u32` 0,
+`u32` length of the object, object. Both lengths count the object with a padding to an even length; the padding can have any value. For an agent
+with an object of more than about 65,390 bytes, Notes stores an empty one.
+
+The source is the text with the lines of the parts (`'++LotusScript Development Environment…`). All line numbers count from the first line of this text.
+
+### Header
+
+The header has `0x204` bytes. Positions are those in the declarations or in the code.
+
+| Offset | Contents |
+|---:|---|
+| `0x00` | `01 00 00 02`, `LSOB` |
+| `0x08` | version of the language, two bytes: 3.0; 3.1 with `StrConv`; 4.0 with `Split`, `Join`, `Implode`, `Replace`, `FullTrim`, `StrLeft`, `StrToken`, `ArrayAppend` and similar functions; 5.0 with a conversion to `Boolean` or `Byte` |
+| `0x0A` | `14 08`, `en`, two zero bytes |
+| `0x10` | `u16` 4, `u16` number of symbols |
+| `0x14` | `u16` sizes of the code and of the variables of the script |
+| `0x1A` | `u16` sizes of the declarations and of the names |
+| `0x1E` | `u16` positions of `Initialize` and `Terminate` |
+| `0x24` | `u16` positions of the library of the classes, of the last class and of the last constant without a name |
+| `0x2C` | 7 `u16`: first name of each bucket, or `FFFF` |
+| `0x40`, `0xB8` | symbols of the script, and classes: `u32` count, `u16` first and last position, then `u16` first and last position for each of 13 buckets |
+| `0x130` | `u16` 1, `u16` 5, `Lotus Product`; `V0.0` at `0x144` |
+| `0x158`, `0x15C`, `0x164`, `0x168` | sizes of the variables, the code, the declarations and the names again |
+| `0x174`, `0x17C`, `0x184` | 1; 1 if the script has variables; 1 |
+| `0x190` | number of the parts of the source |
+| `0x194` | `W32?`, `u16` `0x0325`; other values if an older version of Notes compiled the script |
+
+The number of symbols also has the stored constants that Notes only needs to calculate others: `d = 1.5 + 2.5 + 3.25` counts five of them.
+
+### Parts
+
+Parts follow, each with `u16` kind, `u16` length + 4, `u32` offset and contents. A part has at most 4,088 bytes. Larger contents are divided into parts of
+the same kind, and the offset says where each one begins.
+
+| Kind | Contents |
+|---:|---|
+| 8, `0x0D`, `0x0B` | only from version 4.0: `u32` size of the names, of the declarations, and of the variables if there are some. They stand in front of the names, in front of the declarations, and behind the code |
+| 3 | names |
+| 5 | declarations |
+| 4 | code |
+| 2 | end of the code; only the kind and `u16` 0 |
+| `0x11` | parts of the source: `u16` name and `u16` line each. The name is `FFFF` for `(Options)`, 3 for `(Forward)`, 0 for `(Declarations)`, or that of the procedure |
+| `0x0A` | end, like 2 |
+
+**Check value.** The first 4 bytes of the declarations are a CRC-32 (`EDB88320`, start value 0, not inverted at the end) of the bytes `4` to `0x130` of the
+header, the names, the declarations behind this value, and the code. The rest of the header and the table of the parts of the source are not in it.
+
+**Names.** `u16` next one in the bucket, `u16` length, characters as UTF-16, `u16` 0, padding to 4 bytes. References point to the first
+character. Names are in upper case. Texts are in the same table. Each is there once, in the order in which it is read. The first
+ones are the name of the script (that of the library, or `$ASSISTACTION`), `NEW`, `DELETE`, `INITIALIZE`, `TERMINATE`, `OBJECT` and an empty one.
+
+**Hash.** `h = rotate_left(h, 1) ^ character` with 16 bits for all UTF-16 characters. The bucket is `h mod 7` for names and `h mod 13` for symbols.
+
+### Declarations
+
+Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in the bucket, `u16` name, except for those marked with *.
+
+| Kind | Declaration |
+|---:|---|
+| 2* | constant without a name: `u16` position of the one before, 4 zero bytes, value (8 bytes), `u32` type, 4 zero bytes |
+| 3 | variable: `u16` type, `u16` offset |
+| 4 | constant with a name, value at `0x10` |
+| 6 | state of a loop, which has no name: offset of its 72 bytes in the variables |
+| 7, 8 | function, sub: `0x98` bytes with the type of the result, the number of parameters, the table of the symbols, the size of the variables, the stack that is needed, and the position of the code |
+| `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class, and the library |
+| `0x11`, `0x12` | property, method: result, number, class; methods also have the types of the parameters |
+| `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0, `u16` `0x19`. No table has the first one of a bucket |
+| `0x19`* | padding of 2 bytes |
+| `0x1A`* | library with the classes: `u16` 0, `u16` name (`%LSXBE`), `u16` `FFFF`, 4 zero bytes |
+
+Flags of variables: `0x10` public, 2 of a procedure, 1 parameter or result, 4 used without `Dim` but with a suffix.
+Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7 Byte, `0x0D` Boolean, `0x0209` object, with `0x0800` for `ByVal`.
+
+- **Order.** First all variables with `Dim` and all parameters in the order of the source, then for one procedure after the other the variables without
+  `Dim`, loops, members and items in the order in which they are used, then the constants without a name. A class stands in front of the
+  first variable that needs it, and is followed by its method `New` and the classes of its parameters.
+- **Items.** Notes looks for an unknown name behind a `NotesDocument` in the items: `doc.Subject`. Other classes do not have this.
+- **Forward declarations.** `Declare` in `(Forward)`, which Designer writes itself, only adds the names of the parameters. The name of a procedure is added
+  where its part begins, in front of its parameters.
+
+### Code
+
+The code is for a machine with a stack. It begins with `1D 00 00`; the code of the procedures follows. `1A` with the `u16` line begins each statement, and `1D` ends a procedure.
+
+| Code | Instruction |
+|---|---|
+| `00`, `1C` | `End`, `Exit Sub` |
+| `06`, `23` | function of the language with its number, end of a call |
+| `29`, `2B`, `2C` | call a procedure, make an object, call a method; with the position of the declaration and the number of arguments |
+| `2D`, `2E` | read and set a property |
+| `34`, `36` | `For`, `Next` |
+| `38`, `39`, `3A` | jump if false, if true, always; the distance has 16 bits |
+| `3F` to `43` | `Print` |
+| `47` to `62` | load a variable or its address; the codes differ for variables of the script, of a procedure, and parameters. `4B` loads an object to use its members |
+| `50`, `51`, `53` | read an item, set it, read one of its values |
+| `64`, `65`, `66` | value of an array that a method returned or a variant has, its address |
+| `7D`, `7E` | text, constant |
+| `80` to `92` | constants: missing argument, `Nothing`, `True`, `False`, and small numbers with 1, 2 or 4 bytes |
+| `93` to `9B`, `DB` | conversions to Variant, Byte, Integer, Long, Single, Double, Currency, date, String, Boolean |
+| `9C` | the value a variant refers to |
+| `9F`, `A0`, `A1` to `A4` | minus, `Not`; `Abs`, `Int`, `Fix`, `Fraction` |
+| `A5`, `A7` | store, store as a type |
+| `A6` | `Set` |
+| `A8` to `B5`, `BC` to `C6` | operators |
+
+- An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.
+- Values of members are converted twice in some places, for example as arguments: `9B 9B`.
+- The exact rules for types, constants, missing arguments and references are in `types.rs`, `builtins.rs` and `codegen.rs`.
+
+**What Notes does with it.** Notes runs the compiled form, also if it belongs to another text than the one that is stored. It refused a library with
+"Error loading USE or USELSX module" whose names were in another order and whose header had a wrong number of parts. For an agent with these faults, it
+did what the stored text says, without a message. So an agent that runs does not prove that its compiled form is right.
 
 ## Rich text / CD stream
 

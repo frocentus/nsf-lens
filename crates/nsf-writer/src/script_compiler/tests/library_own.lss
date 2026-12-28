@@ -1,0 +1,13 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Origin(doc As NotesDocument, n As Integer) As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim calls As Integer
+'++LotusScript Development Environment:2:1:Origin:1:8
+Function Origin(doc As NotesDocument, n As Integer) As String
+calls = calls + 1
+doc.Calls = calls
+Origin = "from the source" & Cstr(n * 2)
+End Function

@@ -1,0 +1,55 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Sub Terminate
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim total As Long
+Const LIMIT = 3
+Const WIDE& = 70000
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+	Dim n As Integer
+	For n = 1 To LIMIT
+		If n = 2 Then
+			total = total + n
+		Elseif n > 2 And total < WIDE& Then
+			total = total * 2
+		Else
+			total = 1
+		End If
+	Next n
+	For part = 10 To 1 Step -3
+		If part < 5 Then Exit For
+		Print part, ; "x"; Tab(5); total
+	Next
+	While total > 0
+		total = total \ 2
+	Wend
+	Do Until n > 100
+		n = n * 2
+		If n = 64 Then Exit Do Else word$ = word$ & "a"
+	Loop
+	Do
+		n = n - 1
+	Loop While n > 90
+	Select Case n
+	Case 1, 2, 5 To 9
+		Print "small"
+	Case Is >= 80
+		Print "large";
+	Case Else
+		Exit Sub
+	End Select
+	Select Case word$
+	Case "a", "aa"
+		n = 0
+	End Select
+	Msgbox "done", 64, "Test"
+	If Msgbox("again?", 4) = 6 Then End
+End Sub
+'++LotusScript Development Environment:2:2:Terminate:1:2
+Sub Terminate
+	total = 0
+End Sub

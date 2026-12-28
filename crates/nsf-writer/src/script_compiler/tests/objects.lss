@@ -1,0 +1,191 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim g As NotesDocument
+Dim gv
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim s As New NotesSession
+Dim d As NotesDatabase
+Dim doc As NotesDocument, e As NotesDocument
+Dim v, i As Integer, t As String, l As Long, n
+Dim it As NotesItem
+Dim w As NotesView
+Dim dt As NotesDateTime
+Dim k As New NotesDatabase("", "a.nsf")
+i = doc.Form(0) + 1
+v = doc.Form(0) + 1
+v = 1 + doc.Form(0)
+v = "a" & doc.Form(0)
+v = doc.Form(0) & "a"
+v = doc.Form(0) & doc.Form(1)
+v = doc.Form(0) + doc.Form(1)
+v = doc.Form(0) = "x"
+If doc.Form(0) = "x" Then i = 1
+If "x" = doc.Form(0) Then i = 1
+If doc.Form(0) Then i = 1
+i = doc.Form(0)
+l = doc.Form(0)
+v = Cstr(doc.Form(0))
+v = Cint(doc.Form(0))
+v = Not doc.Form(0)
+v = -doc.Form(0)
+Print doc.Form(0)
+Print doc.Form
+v = v(doc.Form(0))
+v = doc.Form(i, 1)
+v = doc.Form(v)
+v = doc.Form + 1
+i = doc.Form
+v = doc.Form & "x"
+If doc.Form Then i = 1
+Call doc.ReplaceItemValue("a", d.Title)
+Call doc.ReplaceItemValue("a", doc.GetItemValue("b"))
+Call doc.ReplaceItemValue("a", doc.GetItemValue("b")(0))
+Call doc.ReplaceItemValue("a", doc.Size)
+Call doc.ReplaceItemValue("a", v(0))
+Call doc.ReplaceItemValue("a", doc)
+Call doc.ReplaceItemValue("a", Now)
+Call doc.ReplaceItemValue("a", (i))
+Call doc.ReplaceItemValue("a", 1 + 1)
+doc.Form = doc.GetItemValue("b")(0)
+doc.Form = i + 1
+doc.Form = (v)
+doc.Form = (t)
+doc.Form = Now
+doc.Form = d.Title
+i = doc.GetItemValue("a")(0)
+Msgbox (v(0))
+Msgbox doc.GetItemValue("a")(0) & "x"
+i = doc.GetItemValue("a")
+v = doc.GetItemValue("a") + 1
+v = doc.GetItemValue("a")(i, 2)
+v = doc.GetItemValue("a")(v)
+v = v(v)
+v = v(v(0))
+v = v(t)
+v(i) = i
+v(0) = v
+v(0) = t
+v = dt.LSLocalTime + 1
+v = doc.Size + 1.5
+l = doc.Size
+l = doc.Size + i
+i = doc.Size
+v = doc.Save(1, 1)
+l = doc.Save(1, 1)
+d.Title = d.Title & "x"
+d.Title = 1
+d.Title = "a" & "b"
+d.Title = (v)
+d.Title = v(0)
+doc.SaveMessageOnSend = Not True
+doc.SaveMessageOnSend = 2.5
+doc.SaveMessageOnSend = 100000
+doc.SaveMessageOnSend = (v)
+doc.SaveMessageOnSend = doc.IsNewNote
+doc.SaveMessageOnSend = v(0)
+doc.UniversalID = t
+i = d.IsOpen
+Set v = v(0)
+Set doc = v(0)
+Set doc = doc.Form(0)
+Set doc = Nothing
+Set v = Nothing
+Set v = New NotesSession
+i = doc Is Nothing And True
+i = v Is Nothing
+i = Not doc Is Nothing
+v = doc Is Nothing
+i = s.CurrentDatabase Is Nothing
+Set doc = s.DocumentContext
+Set doc = s.CurrentAgent
+Set it = doc.GetFirstItem("x")
+v = it.Text
+t = it.Text
+it.Text = "x"
+it.IsSummary = True
+v = it.Values
+v = it.Values(0)
+i = it.Values(0)
+Msgbox it.Values(0)
+v = doc.ColumnValues(0)
+v = doc.ColumnValues(i)
+t = doc.ColumnValues(0) & "x"
+Call it.Remove
+it.Remove
+Call it.AppendToTextList("x")
+Call it.AppendToTextList(v)
+Call it.AppendToTextList(t)
+i = it.Contains("x")
+i = it.Contains(v)
+i = it.Contains(t)
+i = it.Contains((v))
+i = it.Contains(i)
+v = it.Contains(v(0))
+v = it.Contains(d.Title)
+t = it.Abstract(1, 2, 3)
+t = it.Abstract(v, v, v)
+Call doc.PutInFolder("x")
+Call doc.PutInFolder("x", True)
+Call doc.PutInFolder("x", v)
+Call doc.PutInFolder("x", i)
+Call doc.PutInFolder("x", (v))
+Call doc.Send(False, v)
+Call doc.Send(False, t)
+Call doc.Send(v)
+Call doc.CopyAllItems(e, True)
+Call doc.CopyAllItems(e)
+Call doc.CopyAllItems(g)
+Call doc.CopyAllItems(s.DocumentContext)
+Call doc.CopyAllItems(Nothing)
+Set it = New NotesItem(doc, "a", "b")
+Set it = New NotesItem(doc, "a", v, 1)
+Set it = New NotesItem(doc, "a", i)
+Set it = New NotesItem(doc, t, t)
+Set doc = New NotesDocument(d)
+Set doc = New NotesDocument(s.CurrentDatabase)
+Set doc = d.GetDocumentByUNID(t)
+Set doc = d.GetDocumentByID("x")
+Set v = d.Search("a", Nothing, 0)
+Set v = d.Search(t, dt, 0)
+i = doc.HasItem("a")
+If doc.HasItem("a") Then i = 1
+If Not doc.HasItem("a") Then i = 1
+v = Len(d.Title)
+v = Left(d.Title, 2)
+v = Ucase(d.Title)
+v = Cstr(d.Title)
+v = Cstr(doc.IsNewNote)
+v = Cstr(doc.Size)
+v = Format(dt.LSLocalTime, "x")
+v = Trim(doc.GetItemValue("a")(0))
+v = Ubound(doc.GetItemValue("a"))
+v = Ubound(it.Values)
+v = Isarray(doc.GetItemValue("a"))
+v = Isarray(v(0))
+v = Len(v(0))
+v = Cint(v(0))
+v = d.Title = "x"
+v = i + doc.Save(1, 1)
+v = -doc.Size
+v = doc.IsNewNote And True
+v = Isobject(doc)
+v = Typename(doc)
+v = Typename(v(0))
+v = d.Views
+v = doc.GetFirstItem("a").Text
+v = doc.GetFirstItem("a").Values(0)
+Call doc.GetFirstItem("a").Remove
+doc.GetFirstItem("a").IsSummary = True
+Call s.CurrentDatabase.CreateDocument.Save(1, 1)
+v = s.CurrentDatabase.CreateDocument().Form(0)
+s.CurrentDatabase.CreateDocument.Form = 1
+i = v(0)
+t = v(i)
+v(0) = t
+t = Left$(v(0), 2)
+End Sub
