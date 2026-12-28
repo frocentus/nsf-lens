@@ -1347,6 +1347,8 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
 - **Items.** Notes looks for an unknown name behind a `NotesDocument` in the items: `doc.Subject`. Other classes do not have this.
 - **Classes of the client.** The names of the libraries are `%LSXBE` for classes such as `NotesDocument`, `%LSXUI` for those of the client, and `%LSIDE` for `Button`,
   `Field` and `Navigator`. The second byte of the GUID is `0x14`, `0x15` and `0x16`. Only `NotesUIWorkspace` has a method `New`.
+  It makes no difference whether Notes has a window when it compiles: the import from DXL runs without one, and gives the same bytes as those that Designer stored in
+  the templates ([measured](validation.md#compiled-lotusscript)).
 - **Labels.** They are declared where they stand. The name is already added where the first `GoTo` mentions it.
 - **Members of a variant** are declared like items, as nothing else is known about them. `doc.Subject` and `v.Subject` share one declaration.
 - **Constants with a name.** All are there, also those that nothing uses. In the code, a text is written like one without a name, and the other
@@ -1356,7 +1358,9 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
   a file. Its declarations and statements follow like others. Files can include others, 16 levels deep. The same file can be included
   several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file.
 - **Forward declarations.** `Declare` in `(Forward)`, which Designer writes itself, only adds the names of the parameters. The name of a procedure is added
-  where its part begins, in front of its parameters.
+  where its part begins, in front of its parameters. A function without parameters is different: if it returns an object, `Declare` also adds the class.
+- **Functions that return an object.** The call stands where the object would be, both as an argument and in front of a member, without any
+  conversion: `Current(ws).Save` is the call of `Current` and then that of `Save`.
 
 ### Script libraries
 
@@ -1431,7 +1435,7 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 - **Calls without `Call`.** Parentheses then belong to the first argument: `v.Add(x)` passes the value of `x`, `Call v.Add(x)` the variable. `v.Add()` and `v.Add(x, y)` are
   refused.
 - An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.
-- Values of members are converted twice in some places, for example as arguments: `9B 9B`.
+- Values of members are converted twice in some places, for example as arguments: `9B 9B`. In an assignment, this happens only if they are in parentheses, and for an operator such as `+` or `=` never.
 - The exact rules for types, constants, missing arguments and references are in `types.rs`, `builtins.rs` and `codegen.rs`.
 
 #### Labels and errors

@@ -1,0 +1,56 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Use "Failing"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Sub Inner(zero As Integer)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim trace As String
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession
+Dim doc As NotesDocument
+Dim zero As Integer, i As Integer
+On Error Goto failed
+Set doc = Current(session.CurrentDatabase)
+doc.Form = "Result"
+doc.AgentOrigin = "Agent from the source"
+doc.LibraryOrigin = LibraryOrigin()
+i = 5
+i = Plain(1, zero)
+trace = trace & "i " & Cstr(i) & "|"
+trace = trace & "handled " & Cstr(Handled(1, zero)) & "|"
+trace = trace & PassedOn(1, zero)
+trace = trace & "depth " & Cstr(depth) & "|"
+trace = trace & "second " & PassedOn(1, zero) & "|"
+trace = trace & PassedOn(8, 2) & "|"
+On Error Resume Next
+i = Plain(1, zero)
+trace = trace & "after " & Cstr(Err) & " in " & Cstr(Erl) & "|"
+On Error Goto failed
+Call Inner(zero)
+If Current(session.CurrentDatabase).IsNewNote Then trace = trace & "new"
+retry:
+i = Plain(6, zero)
+trace = trace & "|retry " & Cstr(i)
+doc.Trace = trace
+Call doc.Save(True, False)
+Exit Sub
+failed:
+trace = trace & "error " & Cstr(Err) & " in " & Cstr(Erl) & " " & Error$ & "|"
+If Err = 11 And depth > 2 Then
+zero = 2
+Resume
+End If
+Resume Next
+End Sub
+'++LotusScript Development Environment:2:2:Inner:1:8
+Sub Inner(zero As Integer)
+On Error 2000 Goto other
+Dim i As Integer
+i = Plain(1, zero)
+trace = trace & "inner goes on|"
+Exit Sub
+other:
+Resume Next
+End Sub

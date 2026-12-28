@@ -109,7 +109,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 22] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 28] = scripts![
         "empty",
         "assign",
         "operators",
@@ -132,6 +132,12 @@ mod tests {
         "errors",
         "items",
         "client",
+        "library_failing",
+        "agent_failing",
+        "results",
+        "library_windows",
+        "agent_windows",
+        "converted",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -366,6 +372,14 @@ mod tests {
                 "not for this object",
             ),
             ("On Error Goto failed", "FAILED"),
+            (
+                "x = Other().Subject\nEnd Sub\nSub Other",
+                "OTHER has no value",
+            ),
+            (
+                "x = Other.Subject\nEnd Sub\nFunction Other As Integer",
+                "no members",
+            ),
             ("On Error 70000 Resume Next", "number of the error"),
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),

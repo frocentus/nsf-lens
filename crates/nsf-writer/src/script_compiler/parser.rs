@@ -257,8 +257,8 @@ pub struct Parser<'a> {
     position: usize,
     script: Script,
     /// All procedures of the script, also those that are still to come, and
-    /// whether each is a function.
-    procedures: HashMap<String, bool>,
+    /// what each returns.
+    procedures: HashMap<String, Returned>,
     module: HashMap<String, Known>,
     current: Option<Current>,
     /// The variables of the loops around the statement.
@@ -274,6 +274,14 @@ pub struct Parser<'a> {
     last_arguments: Option<(usize, usize)>,
 }
 
+#[derive(Clone, Copy)]
+enum Returned {
+    Nothing,
+    Value(Type),
+    /// A type that this compiler does not know.
+    Unknown,
+}
+
 /// What ends the statements of a block.
 enum End {
     /// `End Sub` and `End Function`
@@ -287,6 +295,24 @@ enum End {
 
 fn public_twice(name: &str) -> String {
     format!("{name} is public in a library, too")
+}
+
+/// What a function returns, from the line that begins it.
+fn returned(tokens: &[Token]) -> Returned {
+    let type_ = match tokens {
+        [.., Token::Word(word, None), Token::Word(name, None)] if word == "AS" => {
+            classes::find(name).map_or_else(|| Type::from_name(name), |c| Some(Type::Object(c)))
+        }
+        _ => tokens.iter().find_map(|token| match token {
+            Token::Word(word, _) if word == "FUNCTION" => None,
+            Token::Word(word, _) if matches!(word.as_str(), "PUBLIC" | "PRIVATE" | "STATIC") => {
+                None
+            }
+            Token::Word(_, suffix) => Some(suffix.unwrap_or(Type::Variant)),
+            _ => None,
+        }),
+    };
+    type_.map_or(Returned::Unknown, Returned::Value)
 }
 
 impl<'a> Parser<'a> {
@@ -409,7 +435,11 @@ impl<'a> Parser<'a> {
                 word = words.next();
             }
             if let (Some(kind @ ("SUB" | "FUNCTION")), Some(name)) = (word, words.next()) {
-                self.procedures.insert(name.to_string(), kind == "FUNCTION");
+                let returned = match kind {
+                    "SUB" => Returned::Nothing,
+                    _ => returned(&line.tokens),
+                };
+                self.procedures.insert(name.to_string(), returned);
             }
         }
     }
@@ -485,7 +515,8 @@ impl<'a> Parser<'a> {
             Export::Procedure {
                 result, parameters, ..
             } => {
-                self.procedures.insert(name.to_string(), result.is_some());
+                let returned = result.map_or(Returned::Nothing, Returned::Value);
+                self.procedures.insert(name.to_string(), returned);
                 let imported = (name.to_string(), number, result, parameters);
                 self.script.imported.push(imported);
             }
@@ -514,8 +545,12 @@ impl<'a> Parser<'a> {
         if !self.procedures.contains_key(&name) || self.rest_has("LIB") {
             return Err("functions of other libraries cannot be compiled yet".into());
         }
-        // Notes only takes the names of the parameters from it.
-        if self.accept("(") && !self.accept(")") {
+        if !self.accept("(") || self.accept(")") {
+            // Only here Notes also takes the class of the result from it.
+            let result = self.type_of(None)?;
+            self.class_of(result);
+        } else {
+            // It takes the names of the parameters from it, but not their types.
             loop {
                 self.accept_word("BYVAL");
                 let (name, _) = self.name()?;
@@ -971,7 +1006,7 @@ impl<'a> Parser<'a> {
                 self.position += 1;
                 self.assignment()?
             }
-            "CALL" if self.calls_object() => {
+            "CALL" if self.calls_object()? => {
                 self.position += 1;
                 match self.operand()? {
                     Expression::Member(access) => self.call_member(*access)?,
@@ -1273,22 +1308,52 @@ impl<'a> Parser<'a> {
         matches!(self.peek(), None | Some(Token::Symbol(":"))) || self.peek_word() == Some("ELSE")
     }
 
-    /// Whether `Call` stands in front of a member of an object.
-    fn calls_object(&self) -> bool {
-        let next = |offset| self.tokens().get(self.position + offset);
-        let Some(Token::Word(word, None)) = next(1) else {
+    /// Whether a function is called here for a member of what it returns.
+    fn is_object_of_call(&self, position: usize) -> bool {
+        let tokens = self.tokens().get(position..).unwrap_or_default();
+        let [Token::Word(name, None), Token::Symbol("("), rest @ ..] = tokens else {
             return false;
         };
+        if self.known(name).is_some() || !self.procedures.contains_key(name) {
+            return false;
+        }
+        let mut open = 1;
+        let end = rest.iter().position(|token| {
+            match token {
+                Token::Symbol("(") => open += 1,
+                Token::Symbol(")") => open -= 1,
+                _ => {}
+            }
+            open == 0
+        });
+        end.is_some_and(|end| rest.get(end + 1) == Some(&Token::Symbol(".")))
+    }
+
+    /// Whether `Call` stands in front of a member of an object.
+    fn calls_object(&mut self) -> Result<bool> {
+        let name = self.tokens().get(self.position + 1).cloned();
+        let Some(Token::Word(word, None)) = name else {
+            return Ok(false);
+        };
+        self.import(&word)?;
+        let next = |offset| self.tokens().get(self.position + offset);
         let is_variant =
-            matches!(self.known(word), Some(Known::Variable(v)) if v.type_ == Type::Variant);
-        next(2) == Some(&Token::Symbol(".")) || is_variant && next(2) == Some(&Token::Symbol("("))
+            matches!(self.known(&word), Some(Known::Variable(v)) if v.type_ == Type::Variant);
+        Ok(self.is_object_of_call(self.position + 1)
+            || next(2) == Some(&Token::Symbol("."))
+            || is_variant && next(2) == Some(&Token::Symbol("(")))
     }
 
     /// Whether a statement begins with a member of an object, or an element.
     fn starts_object(&self, next: Option<&Token>) -> bool {
+        if self.is_object_of_call(self.position) {
+            return true;
+        }
         let known = self.peek_word().and_then(|word| self.known(word));
         let Some(Known::Variable(variable)) = known else {
-            return false;
+            let is_function = |word| self.procedures.contains_key(word);
+            let is_member = next == Some(&Token::Symbol("."));
+            return known.is_none() && is_member && self.peek_word().is_some_and(is_function);
         };
         match next {
             Some(Token::Symbol(".")) => true,
@@ -1836,10 +1901,10 @@ impl<'a> Parser<'a> {
         }
         self.import(&word)?;
         let open = self.peek() == Some(&Token::Symbol("("));
-        if let Some(&function) = self.procedures.get(&word) {
+        if let Some(&returned) = self.procedures.get(&word) {
             let own = self.current.as_ref().is_some_and(|c| c.name == word);
             if !own || open {
-                if !function {
+                if let Returned::Nothing = returned {
                     return Err(format!("{word} has no value"));
                 }
                 self.script.names.add(&word);
@@ -1847,7 +1912,14 @@ impl<'a> Parser<'a> {
                     true => self.arguments(")")?,
                     false => Vec::new(),
                 };
-                return Ok(Expression::Call(word, arguments));
+                let call = Expression::Call(word, arguments);
+                if self.peek() != Some(&Token::Symbol(".")) {
+                    return Ok(call);
+                }
+                return match returned {
+                    Returned::Value(type_) => self.members(call, type_),
+                    _ => Err("the type of this function is not known".into()),
+                };
             }
         }
         if let Some(Known::Variable(variable)) = self.known(&word) {

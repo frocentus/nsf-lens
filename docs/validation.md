@@ -631,9 +631,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 ### Compiled LotusScript
 
-- **Same bytes:** 28,160 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
-  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 2,065 were refused, although Notes compiles them, and
-  13,882 were refused by both. For 9 with a compiled form of 65,391 to 65,403 bytes, the import into Notes stored nothing, so there was nothing to compare. The random ones only use what the compiler is made for, so this says nothing about existing scripts.
+- **Same bytes:** 42,167 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
+  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 2,762 were refused, although Notes compiles them, and
+  16,856 were refused by both. For 9 with a compiled form of 65,391 to 65,403 bytes, the import into Notes stored nothing, so there was nothing to compare. The random ones only use what the compiler is made for, so this says nothing about existing scripts.
 - **Existing scripts:** of 211 agents in 40 templates of Notes, 5 can be compiled without their libraries. The three of version 14.5 have the stored
   bytes. The other two were compiled by an older version, which writes some things in another way; Notes 14.5 makes the same bytes from them as `compile_script`.
 - **In Notes:** three agents and a library were compiled without Notes, put into a test copy, signed and run there (through COM). They calculate, loop, search
@@ -642,10 +642,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Errors and items in Notes:** two more agents were run in the same way. One uses `On Error` with labels, `Resume Next` and numbers, all kinds of `Resume`, `GoSub`,
   `On … GoTo`, `Err`, `Erl` and `Error$`; the other uses items in functions, loops, conditions and arguments, and members of variants. All results are right.
   Notes refused one statement while it ran, `doc.Words(1) = "x"`, although it compiles it to the same bytes.
-- Classes of the client were only compared, not run: this needs the window of the client.
+- **Errors through a library in Notes:** an agent and a library were compiled without Notes, put into a test copy, signed and run in the same way. An error in a function of the
+  library goes to `On Error` of the agent, and `Erl` is the line of the call there. The library also handles an error itself, continues with `Resume`, and raises
+  its own error with the number, line and text of the first one. All results are right, and texts in the scripts show that both ran from these bytes.
+- **Classes of the client** were only compared, not run: this needs the window of the client.
+- **With and without a window:** 16 of the agents of templates that were compiled again (see below) use classes of the client. They have the marks of Designer (`$DesignerVersion`,
+  `$DesignerBuild`), and their stored bytes are the same as those of `compile_script` and of the import from DXL, which runs without a window. The bytes of 5 others are from older versions.
 - Not tested: other versions of Notes, agents on a server, and what Designer does with such an element.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.
+  Another 2,300 agents used libraries that also have classes of the client as parameters and results, and handle errors: 2,078 are the same, 150 were refused by both and 72
+  only by `compile_script`. 219 such libraries, without arrays and lists, are the same, too.
 - **Libraries in Notes:** an agent and two libraries, of which one uses the other, were compiled without Notes, put into a test copy and signed. The agent used a
   variable, a constant and six procedures of them. All results are right, and texts in the scripts show that the bytes of `compile_script` ran in all three.
 - **Changed libraries:** eleven changes in a library were made and compiled, but the agent was not compiled again. It ran with the new library, or stopped with
@@ -674,8 +681,8 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 ### Check of LotusScript
 
-- **Judged by Notes:** 69,073 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 36,182 that Notes
-  accepts has a reported mistake. Of the 32,891 that Notes refuses, 30,079 (91 %) have one.
+- **Judged by Notes:** 87,405 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 51,192 that Notes
+  accepts has a reported mistake. Of the 36,213 that Notes refuses, 33,220 (92 %) have one.
 - **Random damage:** in scripts of templates, single words and characters were removed, changed or added. Notes refused 3,545 of them, and the check 3,505 of these (99 %).
   About 88 % of the messages are in the changed line or next to it. No script that Notes still accepts was reported.
 - **Existing scripts:** 1,154 design files of 33 databases went through `nsf-lens lsp`, with their libraries. No mistake was reported. Half of the answers took less than

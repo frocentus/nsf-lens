@@ -1,0 +1,52 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function LibraryOrigin As String
+Declare Function Plain(a As Integer, b As Integer) As Integer
+Declare Function Handled(a As Integer, b As Integer) As Integer
+Declare Function PassedOn(a As Integer, b As Integer) As String
+Declare Function Current(db As NotesDatabase) As NotesDocument
+Declare Function ShowField(source As NotesUIDocument, ws As NotesUIWorkspace) As NotesUIDocument
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Public depth As Integer
+'++LotusScript Development Environment:2:1:LibraryOrigin:1:8
+Function LibraryOrigin As String
+LibraryOrigin = "Library from the source"
+End Function
+'++LotusScript Development Environment:2:1:Plain:1:8
+Function Plain(a As Integer, b As Integer) As Integer
+Plain = a \ b
+End Function
+'++LotusScript Development Environment:2:1:Handled:1:8
+Function Handled(a As Integer, b As Integer) As Integer
+On Error Goto wrong
+Handled = a \ b
+Exit Function
+wrong:
+Handled = -Err
+Resume Next
+End Function
+'++LotusScript Development Environment:2:1:PassedOn:1:8
+Function PassedOn(a As Integer, b As Integer) As String
+On Error Goto wrong
+PassedOn = "result " & Cstr(a \ b)
+done:
+depth = depth + 1
+Exit Function
+wrong:
+If depth > 0 Then Resume done
+depth = depth + 1
+Error 2000, "line " & Cstr(Erl) & " of the library: " & Error$
+End Function
+'++LotusScript Development Environment:2:1:Current:1:8
+Function Current(db As NotesDatabase) As NotesDocument
+Set Current = db.CreateDocument
+End Function
+'++LotusScript Development Environment:2:1:ShowField:1:8
+Function ShowField(source As NotesUIDocument, ws As NotesUIWorkspace) As NotesUIDocument
+On Error Goto wrong
+Set ShowField = source
+If source Is Nothing Then Set ShowField = ws.CurrentDocument
+wrong:
+End Function

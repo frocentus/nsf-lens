@@ -1,0 +1,29 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim person As New NotesName("a")
+Dim doc As NotesDocument, v, t As String, i As Integer, l As Long, f As Double
+v = 1 = (person.Common)
+v = (person.Common) + 1
+v = t - (person.Common)
+v = i & (doc.Size)
+v = f * (doc.Size)
+v = (doc.Size) \ l
+v = f + ((doc.Size))
+v = l + (doc.IsNewNote)
+v = 5 And (person.Common)
+f = 1.5 + (doc.Size)
+f = (doc.Size)
+If (doc.Size) > f Then i = (person.Common)
+For f = 1 To (doc.Size)
+Next
+v = f = (doc.Total)
+v = f = (doc.Total(1))
+v = f < (doc.GetItemValue("a")(0))
+End Sub

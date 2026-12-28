@@ -958,6 +958,23 @@ impl Generator<'_> {
             let value = self.calculator().settle(value, new, type_)?;
             return self.constant(&value);
         }
+        let pushed = self.operand(expression, type_)?;
+        if pushed.type_ != type_ && type_ != Type::Variant {
+            // Parentheses around what comes from an object, or an element.
+            let inner = without_group(expression);
+            let is_group = matches!(expression, Expression::Group(_));
+            if is_group && (comes_from_object(inner) || matches!(inner, Expression::Element(..))) {
+                self.convert(type_);
+            }
+        }
+        Ok(pushed)
+    }
+
+    /// Writes a value and converts it once if necessary, as for an operator.
+    fn operand(&mut self, expression: &Expression, type_: Type) -> Result<Pushed> {
+        if fold(expression)?.is_some() {
+            return self.converted_once(expression, type_);
+        }
         let pushed = match type_ {
             Type::Variant => self.value(expression)?,
             _ => {
@@ -967,12 +984,6 @@ impl Generator<'_> {
         };
         if pushed.type_ != type_ && type_ != Type::Variant {
             self.convert(type_);
-            // Parentheses around what comes from an object, or an element.
-            let inner = without_group(expression);
-            let is_group = matches!(expression, Expression::Group(_));
-            if is_group && (comes_from_object(inner) || matches!(inner, Expression::Element(..))) {
-                self.convert(type_);
-            }
         }
         Ok(pushed)
     }
@@ -1101,7 +1112,7 @@ impl Generator<'_> {
                         Some(_) => rule.constant,
                         None => type_,
                     };
-                    self.converted_once(side, type_)?;
+                    self.operand(side, type_)?;
                 }
                 self.put(rule.instruction, None, -1);
             }
@@ -1341,14 +1352,15 @@ impl Generator<'_> {
                     false => self.address(variable),
                 }
             }
-            (Type::Object(_), Expression::Nothing | Expression::Member(_)) => {
-                match self.object(argument)? {
-                    Some(found) if found != type_ => {
-                        return Err("the argument is another object".into())
-                    }
-                    _ => {}
+            (
+                Type::Object(_),
+                Expression::Nothing | Expression::Member(_) | Expression::Call(..),
+            ) => match self.object(argument)? {
+                Some(found) if found != type_ => {
+                    return Err("the argument is another object".into())
                 }
-            }
+                _ => {}
+            },
             (Type::Object(_), Expression::Element(..)) if parameter.is_by_value() => {
                 self.value(argument)?;
             }
@@ -1694,6 +1706,15 @@ impl Generator<'_> {
                     ));
                 }
                 Expression::Member(_) if matches!(type_, Type::Object(_)) => {
+                    self.any_value(argument)?;
+                }
+                Expression::Call(..)
+                    if !by_value && matches!(self.type_of(argument)?, Type::Object(_)) =>
+                {
+                    let object = self.type_of(argument)?;
+                    if type_ != Type::Variant && type_ != object {
+                        return Err(format!("a parameter of {name} is another object"));
+                    }
                     self.any_value(argument)?;
                 }
                 Expression::Group(inner)
