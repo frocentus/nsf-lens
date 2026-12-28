@@ -1,0 +1,17 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Use "Tools"
+Use "tools"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim limit As Integer
+limit = 3
+For counter = 1 To limit
+lastName = lastName & counter
+Next
+Call Count
+End Sub

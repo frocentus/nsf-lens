@@ -4,6 +4,9 @@
 use std::collections::HashMap;
 
 use super::classes::{self, Kind, Slot, OBJECT};
+use super::constants::stored;
+use super::libraries::Export;
+use super::types::{Type, Value};
 
 /// Names that are in every script, behind that of the script itself.
 const FIXED_NAMES: [&str; 6] = ["NEW", "DELETE", "INITIALIZE", "TERMINATE", "OBJECT", ""];
@@ -19,25 +22,30 @@ pub const SCOPE_LEN: usize = 8 + 4 * SCOPE_BUCKETS;
 
 /// Offsets in the header.
 const NAME_TABLE: usize = 0x2C;
-const MODULE_SCOPE: usize = 0x40;
-const CLASS_SCOPE: usize = 0xB8;
+pub const LAST_USE: usize = 0x22;
+pub const MODULE_SCOPE: usize = 0x40;
+const IMPORT_SCOPE: usize = 0x7C;
+pub const CLASS_SCOPE: usize = 0xB8;
 const CHECKED_END: usize = 0x130;
-const HEADER_LEN: usize = 0x204;
-/// Notes stores an empty object for an agent that is only a little larger, and
-/// divides those of libraries.
-const MAX_OBJECT: usize = 65_388;
+pub const HEADER_LEN: usize = 0x204;
+/// Notes divides larger declarations, too, but this is not known enough.
+const MAX_DECLARATIONS: usize = 0xFF00;
+/// Scripts with more code have the newer version and a mark for it.
+const OLD_MAX_CODE: usize = 0xFC00;
 /// The most bytes in a part behind the header.
 const PART_LEN: usize = 0xFF8;
 
 /// Kinds of the parts behind the header.
-const CODE_END: u16 = 2;
-const NAMES: u16 = 3;
-const CODE: u16 = 4;
-const DECLARATIONS: u16 = 5;
-const NAMES_SIZE: u16 = 8;
+pub const CODE_END: u16 = 2;
+pub const NAMES: u16 = 3;
+pub const CODE: u16 = 4;
+pub const DECLARATIONS: u16 = 5;
+pub const NAMES_SIZE: u16 = 8;
+pub const NAMES_TABLE: u16 = 9;
 const END: u16 = 0x0A;
 const GLOBALS_SIZE: u16 = 0x0B;
-const DECLARATIONS_SIZE: u16 = 0x0D;
+pub const DECLARATIONS_SIZE: u16 = 0x0D;
+pub const DECLARATIONS_TABLE: u16 = 0x0E;
 const SECTIONS: u16 = 0x11;
 
 /// More does not fit into the numbers of the format.
@@ -50,12 +58,25 @@ fn hash(name: &str) -> u16 {
         .fold(0u16, |hash, unit| hash.rotate_left(1) ^ unit)
 }
 
+/// The most bytes in a block of names. Notes begins another one then.
+const MAX_BLOCK: usize = 0xFF20;
+/// The first means that a part of the source has no own name, and the other one
+/// would look like the end in the links between the names.
+const RESERVED_NUMBERS: [u16; 2] = [0, 3];
+
 /// All names and texts of a script. Each is there only once.
+///
+/// The number of a name is its position. Those behind the first block do not fit
+/// into 16 bits. They get the free numbers from 1, and a table has the block and
+/// the position for each.
 pub struct Names {
-    bytes: Vec<u8>,
-    positions: HashMap<String, u16>,
-    /// The last name of each bucket.
-    last: [Option<u16>; NAME_BUCKETS],
+    blocks: Vec<Vec<u8>>,
+    table: Vec<u32>,
+    /// The numbers of the names in the first block.
+    positions: Vec<u16>,
+    numbers: HashMap<String, u16>,
+    /// The block and position of the last name of each bucket.
+    last: [Option<(usize, usize)>; NAME_BUCKETS],
     first: [u16; NAME_BUCKETS],
     too_large: bool,
 }
@@ -63,8 +84,10 @@ pub struct Names {
 impl Names {
     pub fn new(module: &str) -> Self {
         let mut names = Self {
-            bytes: Vec::new(),
-            positions: HashMap::new(),
+            blocks: vec![Vec::new()],
+            table: Vec::new(),
+            positions: Vec::new(),
+            numbers: HashMap::new(),
             last: [None; NAME_BUCKETS],
             first: [0xFFFF; NAME_BUCKETS],
             too_large: false,
@@ -78,31 +101,62 @@ impl Names {
 
     /// The number of the name in the code and in the declarations.
     pub fn add(&mut self, name: &str) -> u16 {
-        if let Some(&position) = self.positions.get(name) {
-            return position + 4;
+        if let Some(&number) = self.numbers.get(name) {
+            return number;
         }
         let units: Vec<u16> = name.encode_utf16().collect();
         let len = (4 + 2 * units.len() + 2 + 3) & !3;
-        if self.bytes.len() + len > 0xFFF0 {
+        if len > MAX_BLOCK || self.table.len() > 0xF000 {
             self.too_large = true;
             return 0;
         }
-        let position = self.bytes.len() as u16;
-        put(&mut self.bytes, 0xFFFF);
-        put(&mut self.bytes, units.len() as u16);
+        // A short name can still fit into a block that had no room for a long one.
+        let fits = |block: &Vec<u8>| block.len() + len <= MAX_BLOCK;
+        let block = self.blocks.iter().position(fits).unwrap_or_else(|| {
+            self.blocks.push(Vec::new());
+            self.blocks.len() - 1
+        });
+        let position = self.blocks[block].len();
+        let number = match block {
+            0 => {
+                self.positions.push(position as u16 + 4);
+                position as u16 + 4
+            }
+            _ => self.new_number(((block << 16) + position + 4) as u32),
+        };
+        let link = number.wrapping_sub(4);
+
+        let bytes = &mut self.blocks[block];
+        put(bytes, 0xFFFF);
+        put(bytes, units.len() as u16);
         for unit in units {
-            put(&mut self.bytes, unit);
+            put(bytes, unit);
         }
-        self.bytes.resize(usize::from(position) + len, 0);
+        bytes.resize(position + len, 0);
 
         let bucket = usize::from(hash(name)) % NAME_BUCKETS;
         match self.last[bucket] {
-            Some(last) => set(&mut self.bytes, usize::from(last), position),
-            None => self.first[bucket] = position,
+            Some((block, position)) => set(&mut self.blocks[block], position, link),
+            None => self.first[bucket] = link,
         }
-        self.last[bucket] = Some(position);
-        self.positions.insert(name.to_string(), position);
-        position + 4
+        self.last[bucket] = Some((block, position));
+        self.numbers.insert(name.to_string(), number);
+        number
+    }
+
+    /// Adds a name behind the first block to the table.
+    fn new_number(&mut self, position: u32) -> u16 {
+        loop {
+            let number = self.table.len() as u16;
+            if RESERVED_NUMBERS.contains(&number) {
+                self.table.push(position);
+            } else if self.positions.binary_search(&number).is_ok() {
+                self.table.push(number.into());
+            } else {
+                self.table.push(position);
+                return number;
+            }
+        }
     }
 }
 
@@ -155,6 +209,8 @@ pub enum Place {
     Classes,
     /// The members of the class with this number among those that are used.
     Members(usize),
+    /// What comes from script libraries.
+    Imports,
 }
 
 /// The declarations: a list of records, which refer to each other by position.
@@ -166,6 +222,9 @@ pub struct Declarations {
     /// Number and position of the used classes, and their members.
     classes: Vec<(u8, u16, Scope)>,
     class_scope: Scope,
+    /// What comes from script libraries, and the last of these.
+    imports: Scope,
+    last_use: u16,
     /// The last item of each bucket.
     items: [Option<u16>; SCOPE_BUCKETS],
     /// The library with the classes.
@@ -183,8 +242,8 @@ pub struct Declarations {
 }
 
 /// Parts of the record of a procedure.
-const LOCALS: usize = 0x10;
-const PARAMETERS: usize = 0x4C;
+pub const LOCALS: usize = 0x10;
+pub const PARAMETERS: usize = 0x4C;
 const STACK: usize = 0x50;
 const CODE_START: usize = 0x54;
 const LOCALS_SIZE: usize = 0x58;
@@ -198,6 +257,7 @@ const GUID_END: [u8; 15] = [
 /// Parts of the record of a class.
 const MEMBERS: usize = 0x10;
 const CLASS_LEN: usize = 0x90;
+pub const CLASS_LIBRARY: usize = 0x7E;
 /// There is no name.
 const NO_NAME: u16 = 0xFFFF;
 
@@ -209,6 +269,8 @@ impl Declarations {
             procedures: Vec::new(),
             classes: Vec::new(),
             class_scope: Scope::default(),
+            imports: Scope::default(),
+            last_use: 0,
             items: [None; SCOPE_BUCKETS],
             library: 0,
             last_class: 0,
@@ -317,12 +379,108 @@ impl Declarations {
             Place::Module => &mut self.module,
             Place::Locals(procedure) => &mut self.procedures[procedure].1,
             Place::Classes => &mut self.class_scope,
+            Place::Imports => &mut self.imports,
             Place::Members(class) => &mut self.classes[class].2,
         };
         scope.symbols.push((position, hash(name.1)));
         self.start_hidden(kind, flags);
         put(&mut self.bytes, name.0);
         position
+    }
+
+    /// Adds a script library. The one that uses it is there if the script does
+    /// not do so itself: its number, and the position of the library in it.
+    pub fn add_use(&mut self, name: u16, number: u16, through: (u16, u16)) -> u16 {
+        let position = self.position();
+        self.count = self.count.saturating_add(1);
+        for value in [0x18, 0, self.last_use, name, number, 0, through.0, 0] {
+            put(&mut self.bytes, value);
+        }
+        put(&mut self.bytes, through.1);
+        put(&mut self.bytes, 0);
+        self.last_use = position;
+        position
+    }
+
+    /// Adds a variable or a procedure of a library: `from` has the positions of
+    /// the library and of the declaration in it.
+    pub fn add_import(
+        &mut self,
+        names: &mut Names,
+        from: (u16, u16),
+        name: (u16, &str),
+        export: &Export,
+    ) -> u16 {
+        let mut classes = Vec::new();
+        let flags = match export {
+            Export::Procedure {
+                is_static: true, ..
+            } => 0x60,
+            _ => 0x40,
+        };
+        let start = |this: &mut Self, header, kind, type_: Type| {
+            for value in [header, from.0, from.1, 0] {
+                put(&mut this.bytes, value);
+            }
+            let position = this.start(Place::Imports, kind, flags, name);
+            put(&mut this.bytes, type_.number());
+            position
+        };
+        let position = match export {
+            Export::Constant(value) => return self.add_imported_constant(names, name, value),
+            Export::Variable(type_ @ Type::Object(class)) => {
+                let position = start(self, 0x1D, 3, *type_);
+                put(&mut self.bytes, 0);
+                classes.push((self.bytes.len(), *class));
+                put(&mut self.bytes, 0);
+                position
+            }
+            Export::Variable(type_) => start(self, 0x1C, 3, *type_),
+            Export::Procedure {
+                result,
+                parameters,
+                types,
+                ..
+            } => {
+                let kind = if result.is_some() { 7 } else { 8 };
+                let position = start(self, 0x21, kind, result.unwrap_or(Type::Variant));
+                self.bytes.resize(usize::from(position) + PARAMETERS, 0);
+                put(&mut self.bytes, parameters.len() as u16);
+                let objects = types.iter().filter(|(_, class)| class.is_some());
+                let count = types.len() + objects.count();
+                put(&mut self.bytes, count as u16);
+                for (type_, class) in types {
+                    put(&mut self.bytes, *type_);
+                    if let Some(class) = class {
+                        classes.push((self.bytes.len(), *class));
+                        put(&mut self.bytes, 0);
+                    }
+                }
+                if count % 2 != 0 {
+                    put(&mut self.bytes, FILLER);
+                }
+                position
+            }
+            Export::Other => 0,
+        };
+        for (place, class) in classes {
+            let class = self.class(names, class);
+            set(&mut self.bytes, place, class);
+        }
+        position
+    }
+
+    /// Constants of a library are copied. Returns the position of the value.
+    fn add_imported_constant(
+        &mut self,
+        names: &mut Names,
+        name: (u16, &str),
+        value: &Value,
+    ) -> u16 {
+        self.align();
+        let type_ = value.type_().number();
+        let value = stored(names, value);
+        self.add_constant(Place::Module, 0, name, type_, value)
     }
 
     /// Adds the state of a loop, which is not in a scope.
@@ -369,7 +527,7 @@ impl Declarations {
         for (offset, value) in [
             (0x6C, 0x64),
             (0x7C, 2),
-            (0x7E, self.library),
+            (CLASS_LIBRARY, self.library),
             (0x80, new as u16),
             (0x88, 2),
             (0x8A, 1),
@@ -523,7 +681,7 @@ impl Declarations {
     /// If the numbers become too large, they wrap around, so that they still
     /// are inside of the declarations. `write` then returns an error.
     fn position(&mut self) -> u16 {
-        self.too_large |= self.bytes.len() > 0xFF00;
+        self.too_large |= self.bytes.len() > MAX_DECLARATIONS;
         self.bytes.len() as u16
     }
 }
@@ -550,17 +708,30 @@ pub fn write(
         let start = usize::from(*position) + MEMBERS;
         declarations.bytes[start..start + SCOPE_LEN].copy_from_slice(&table);
     }
+    if declarations.bytes.len() > MAX_DECLARATIONS {
+        return Err(TooLarge);
+    }
+    if names.blocks.len() > 1 || code.len() > OLD_MAX_CODE {
+        declarations.need_version((4, 0));
+    }
+    let blocks: Vec<u32> = names.blocks.iter().map(|b| b.len() as u32).collect();
+    let name_bytes = names.blocks.concat();
     let count = u16::try_from(declarations.count).map_err(|_| TooLarge)?;
     let module = declarations.module.finish(&mut declarations.bytes);
     let classes = declarations.class_scope.finish(&mut declarations.bytes);
+    let imports = declarations.imports.finish(&mut declarations.bytes);
 
     let mut out = vec![0; HEADER_LEN];
     out[..0x10].copy_from_slice(b"\x01\0\0\x02LSOB\x03\0\x14\x08en\0\0");
     (out[8], out[9]) = declarations.version;
+    if code.len() > OLD_MAX_CODE {
+        out[0x0B] |= 4;
+    }
     let sizes = [
         code.len() as u16,
         declarations.bytes.len() as u16,
-        names.bytes.len() as u16,
+        // Notes only keeps the lower half here.
+        name_bytes.len() as u16,
     ];
     for (offset, value) in [
         (0x10, 4),
@@ -571,6 +742,7 @@ pub fn write(
         (0x1C, sizes[2]),
         (0x1E, declarations.initialize),
         (0x20, declarations.terminate),
+        (LAST_USE, declarations.last_use),
         (0x24, declarations.library),
         (0x26, declarations.last_class),
         (0x28, declarations.last_constant),
@@ -582,6 +754,7 @@ pub fn write(
     }
     out[MODULE_SCOPE..MODULE_SCOPE + SCOPE_LEN].copy_from_slice(&module);
     out[CLASS_SCOPE..CLASS_SCOPE + SCOPE_LEN].copy_from_slice(&classes);
+    out[IMPORT_SCOPE..IMPORT_SCOPE + SCOPE_LEN].copy_from_slice(&imports);
 
     set(&mut out, 0x130, 1);
     set(&mut out, 0x132, 5);
@@ -592,7 +765,9 @@ pub fn write(
         (0x15C, sizes[0]),
         (0x164, sizes[1]),
         (0x168, sizes[2]),
-        (0x174, 1),
+        (0x16A, (name_bytes.len() >> 16) as u16),
+        (0x170, names.table.len() as u16),
+        (0x174, names.blocks.len() as u16),
         (0x17C, u16::from(globals_size > 0)),
         (0x184, 1),
         (0x190, sections.len() as u16),
@@ -604,7 +779,7 @@ pub fn write(
 
     let check = [
         &out[4..CHECKED_END],
-        &names.bytes,
+        &name_bytes,
         &declarations.bytes[4..],
         code,
     ]
@@ -613,18 +788,25 @@ pub fn write(
     declarations.bytes[..4].copy_from_slice(&check.to_le_bytes());
 
     // Newer scripts have the sizes once more, with 32 bits.
-    let size = |out: &mut Vec<u8>, kind, size: u16| {
+    let numbers = |numbers: &[u32]| -> Vec<u8> {
+        let bytes = numbers.iter().flat_map(|number| number.to_le_bytes());
+        bytes.collect()
+    };
+    let size = |out: &mut Vec<u8>, kind, sizes: &[u32]| {
         if declarations.version.0 > OLDEST.0 {
-            part(out, kind, &u32::from(size).to_le_bytes());
+            part(out, kind, &numbers(sizes));
         }
     };
-    size(&mut out, NAMES_SIZE, sizes[2]);
-    part(&mut out, NAMES, &names.bytes);
-    size(&mut out, DECLARATIONS_SIZE, sizes[1]);
+    size(&mut out, NAMES_SIZE, &blocks);
+    part(&mut out, NAMES_TABLE, &numbers(&names.table));
+    for (index, block) in names.blocks.iter().enumerate() {
+        block_part(&mut out, NAMES, index << 16, block);
+    }
+    size(&mut out, DECLARATIONS_SIZE, &[sizes[1].into()]);
     part(&mut out, DECLARATIONS, &declarations.bytes);
     part(&mut out, CODE, code);
     if globals_size > 0 {
-        size(&mut out, GLOBALS_SIZE, globals_size);
+        size(&mut out, GLOBALS_SIZE, &[globals_size.into()]);
     }
     put(&mut out, CODE_END);
     put(&mut out, 0);
@@ -636,18 +818,19 @@ pub fn write(
     part(&mut out, SECTIONS, &lines);
     put(&mut out, END);
     put(&mut out, 0);
-    if out.len() > MAX_OBJECT {
-        return Err(TooLarge);
-    }
     Ok(out)
 }
 
 /// Larger contents are divided. Each piece has its length and its offset.
 fn part(out: &mut Vec<u8>, kind: u16, contents: &[u8]) {
+    block_part(out, kind, 0, contents);
+}
+
+fn block_part(out: &mut Vec<u8>, kind: u16, start: usize, contents: &[u8]) {
     for (index, piece) in contents.chunks(PART_LEN).enumerate() {
         put(out, kind);
         put(out, piece.len() as u16 + 4);
-        out.extend(((index * PART_LEN) as u32).to_le_bytes());
+        out.extend(((start + index * PART_LEN) as u32).to_le_bytes());
         out.extend(piece);
     }
 }

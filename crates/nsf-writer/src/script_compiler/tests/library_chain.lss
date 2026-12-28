@@ -1,0 +1,13 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Use "tools"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Add(n As Integer)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim total As Double
+'++LotusScript Development Environment:2:2:Add:1:8
+Sub Add(n As Integer)
+total = total + Twice(n)
+Call Count
+End Sub

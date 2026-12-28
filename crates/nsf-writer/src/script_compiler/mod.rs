@@ -4,19 +4,24 @@
 //! the same is an error. The format is described in `docs/format-notes.md`.
 
 mod builtins;
-mod classes;
+pub(crate) mod classes;
 mod codegen;
+mod constants;
 mod lexer;
+mod libraries;
 mod object;
 mod parser;
 mod syntax;
-mod types;
+pub(crate) mod types;
 
 /// Why a script cannot be compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileError {
-    /// The line of the stored source, from 1.
+    /// The line of the stored source, from 1. For an included file, it is the
+    /// line of `%INCLUDE`.
     pub line: usize,
+    /// The name of the included file, and the line in it.
+    pub included: Option<(String, usize)>,
     pub message: String,
 }
 
@@ -24,6 +29,7 @@ impl CompileError {
     fn new(line: usize, message: &str) -> Self {
         Self {
             line,
+            included: None,
             message: message.to_string(),
         }
     }
@@ -31,7 +37,11 @@ impl CompileError {
 
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
+        write!(f, "line {}: ", self.line)?;
+        if let Some((file, line)) = &self.included {
+            write!(f, "{file}, line {line}: ")?;
+        }
+        f.write_str(&self.message)
     }
 }
 
@@ -40,15 +50,40 @@ impl std::error::Error for CompileError {}
 /// The name that Notes gives to the script of an agent.
 pub const AGENT_MODULE: &str = "$ASSISTACTION";
 
+/// What a script needs in addition to its own source. Both functions get the
+/// name as it is written in the script.
+#[derive(Clone, Copy)]
+pub struct References<'a> {
+    /// Returns the compiled form of a script library, which is needed for
+    /// `Use`: the values of all its items `$ScriptLib_O`, one after the other.
+    pub library: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// Returns the text of a file, which is needed for `%INCLUDE`.
+    pub include: &'a dyn Fn(&str) -> Option<String>,
+}
+
+impl References<'_> {
+    /// For scripts that need nothing.
+    pub const NONE: References<'static> = References {
+        library: &|_| None,
+        include: &|_| None,
+    };
+}
+
 /// Compiles the source as it is stored in a design element, with the lines
 /// that begin each of its parts. `module` is the name of the script library in
 /// upper case, or [`AGENT_MODULE`].
-pub fn compile_script(source: &str, module: &str) -> Result<Vec<u8>, CompileError> {
-    let (lines, sections) = lexer::read(source)?;
-    let mut script = parser::Parser::read(&lines, &sections, module)?;
+///
+pub fn compile_script(
+    source: &str,
+    module: &str,
+    references: &References,
+) -> Result<Vec<u8>, CompileError> {
+    let read = lexer::read(source, references.include)?;
+    let error = |(place, message): (lexer::Position, String)| read.error(place, &message);
+    let mut script = parser::Parser::read(&read, module, references.library).map_err(error)?;
     let parts = std::mem::take(&mut script.sections);
     let names = std::mem::take(&mut script.procedure_names);
-    let code = codegen::generate(&mut script, &names)?;
+    let code = codegen::generate(&mut script, &names).map_err(error)?;
     object::write(
         &script.names,
         script.declarations,
@@ -74,7 +109,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 12] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 19] = scripts![
         "empty",
         "assign",
         "operators",
@@ -87,7 +122,16 @@ mod tests {
         "agent_one",
         "agent_two",
         "library_own",
+        "library_tools",
+        "library_chain",
+        "agent_use",
+        "agent_other",
+        "agent_twice",
+        "constants",
+        "agent_include",
     ];
+    /// Its procedures have variables that this compiler does not know itself.
+    const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
 
     fn module(name: &str) -> String {
         match name.strip_prefix("library_") {
@@ -100,23 +144,199 @@ mod tests {
         compile_script(
             &format!("Sub Initialize\n{statements}\nEnd Sub"),
             AGENT_MODULE,
+            &References::NONE,
         )
+    }
+
+    /// The compiled libraries among the scripts.
+    fn library(name: &str) -> Option<Vec<u8>> {
+        if name == "Other" {
+            return Some(OTHER.to_vec());
+        }
+        let name = format!("library_{}", name.to_lowercase());
+        let found = SCRIPTS.iter().find(|(n, ..)| *n == name);
+        found.map(|(.., object)| object.to_vec())
+    }
+
+    /// Own files for `%INCLUDE`.
+    fn include(name: &str) -> Option<String> {
+        let text = match name.strip_prefix("include\\")? {
+            "numbers.lss" => include_str!("tests/include/numbers.lss"),
+            "texts.lss" => include_str!("tests/include/texts.lss"),
+            "statements.lss" => include_str!("tests/include/statements.lss"),
+            "more.lss" => include_str!("tests/include/more.lss"),
+            _ => return None,
+        };
+        Some(text.to_string())
+    }
+
+    const REFERENCES: References<'static> = References {
+        library: &library,
+        include: &include,
+    };
+
+    /// FNV-1a, for objects that are too large for a file in the repository.
+    fn hash(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3)
+        })
+    }
+
+    /// The names of this library need more than one block.
+    #[test]
+    fn makes_large_objects() {
+        const MARK: &str = "'++LotusScript Development Environment:2:";
+        let constants: String = (0..500)
+            .map(|i| {
+                let text = "long text ".repeat(5 + i % 7);
+                format!("Public Const NAME_{i} = \"{text} {i}\"\n")
+            })
+            .collect();
+        let source = format!(
+            "{MARK}5:(Options):0:66\nOption Public\n{MARK}5:(Forward):0:1\n\
+             Declare Function Last(n As Integer) As String\n\n\
+             {MARK}5:(Declarations):0:2\n{constants}{MARK}1:Last:1:8\n\
+             Function Last(n As Integer) As String\nLast = NAME_499 & n & \"x\"\nEnd Function"
+        );
+        let large = compile_script(&source, "BIG", &References::NONE).unwrap();
+        assert_eq!(
+            (large.len(), hash(&large)),
+            (117_694, 0x471B_9982_90B1_C11A)
+        );
+
+        let source = format!(
+            "{MARK}5:(Options):0:66\nUse \"Big\"\n{MARK}5:(Forward):0:1\n\
+             Declare Sub Initialize\n\n{MARK}5:(Declarations):0:2\n\n\
+             {MARK}2:Initialize:1:2\nSub Initialize\n\
+             Print Last(1); NAME_0; NAME_498\nEnd Sub"
+        );
+        let references = References {
+            library: &|_| Some(large.clone()),
+            ..References::NONE
+        };
+        let agent = compile_script(&source, AGENT_MODULE, &references).unwrap();
+        assert_eq!((agent.len(), hash(&agent)), (1_416, 0x6D79_9CF6_D936_27CC));
+    }
+
+    #[test]
+    fn names_the_line_of_included_files() {
+        let compile = |source: &str, text: &str| {
+            let references = References {
+                library: &library,
+                include: &|name| match name {
+                    "outer" => Some("\n%INCLUDE \"inner\"\n".to_string()),
+                    "inner" => Some(text.to_string()),
+                    "endless" => Some("%INCLUDE \"endless\"".to_string()),
+                    _ => None,
+                },
+            };
+            compile_script(source, AGENT_MODULE, &references).map_err(|e| e.to_string())
+        };
+        let outer = "Option Declare\n%INCLUDE \"outer\"";
+        assert!(compile(outer, "Const A = 1").is_ok());
+        for (source, text, error) in [
+            (
+                outer,
+                "Const A = 1\nConst A = 2",
+                "line 2: inner, line 2: A is",
+            ),
+            (
+                outer,
+                "Sub b\n\nx = 1\nEnd Sub",
+                "line 2: inner, line 3: X is",
+            ),
+            // The code is made later than everything else.
+            (
+                "Sub a\n%INCLUDE \"inner\"\nEnd Sub",
+                "x = 1\nx = 1.5 & \"a\"",
+                "line 2: inner, line 2: this constant",
+            ),
+            (outer, "%REM", "line 2: inner, line 1: %REM has no end"),
+            (outer, "Const A = _", "line 2: inner, line 1: the last line"),
+            (
+                outer,
+                "%If WIN32",
+                "line 2: inner, line 1: the directive %IF",
+            ),
+            ("\n%INCLUDE \"c.lss\"", "", "line 2: the file \"c.lss\""),
+            ("%INCLUDE inner", "", "line 1: the name of the file"),
+            ("%INCLUDE \"inner\" x", "", "line 1: the end of this line"),
+            (
+                "%INCLUDE \"endless\"",
+                "",
+                "line 1: endless, line 1: too many",
+            ),
+        ] {
+            let found = compile(source, text).expect_err(source);
+            assert!(found.starts_with(error), "{source}, {text}: {found}");
+        }
+        assert!(compile("%include |inner| 'why", "Const A = 1\r\n\u{1A}").is_ok());
+    }
+
+    #[test]
+    fn refuses_names_that_libraries_have() {
+        for (source, message) in [
+            ("Use \"Tools\"\nPublic counter As Integer", "COUNTER"),
+            ("Public counter As Integer\nUse \"Tools\"", "COUNTER"),
+            ("Use \"Tools\"\nPublic Sub Count\nEnd Sub", "COUNT"),
+            ("Use \" Tools\"", "spaces"),
+        ] {
+            let error = compile_script(source, AGENT_MODULE, &REFERENCES).expect_err(source);
+            assert!(error.message.contains(message), "{source}: {error}");
+        }
+        for source in [
+            "Use \"Tools\"\nDim counter As Integer",
+            "Use \"Tools\"\nUse \"TOOLS\"",
+            "Use \"Tools\"\nSub a\nDim counter As Integer\ncounter = 1\nEnd Sub",
+        ] {
+            assert!(
+                compile_script(source, AGENT_MODULE, &REFERENCES).is_ok(),
+                "{source}"
+            );
+        }
     }
 
     #[test]
     fn makes_the_same_as_notes() {
         for (name, source, expected) in SCRIPTS {
-            let object =
-                compile_script(source, &module(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let object = compile_script(source, &module(name), &REFERENCES)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
             let first = object.iter().zip(expected).position(|(a, b)| a != b);
             assert_eq!(first, None, "{name} differs");
             assert_eq!(object.len(), expected.len(), "{name}");
             // Line ends of another kind make no difference.
             let windows = source.replace("\r\n", "\n").replace('\n', "\r\n");
             assert_eq!(
-                compile_script(&windows, &module(name)).as_deref(),
+                compile_script(&windows, &module(name), &REFERENCES).as_deref(),
                 Ok(expected)
             );
+        }
+    }
+
+    #[test]
+    fn refuses_damaged_libraries() {
+        let (_, source, _) = SCRIPTS.into_iter().find(|s| s.0 == "agent_use").unwrap();
+        let without = compile_script(source, AGENT_MODULE, &References::NONE).unwrap_err();
+        assert!(without.message.contains("Chain"), "{without}");
+        // The bytes come from a database, so nothing about them is certain.
+        let tools = library("Tools").unwrap();
+        for at in 0..tools.len() {
+            let mut damaged = tools.clone();
+            damaged[at] ^= 0xFF;
+            let find = |damaged: &[u8]| {
+                let references = References {
+                    library: &|name| match name.eq_ignore_ascii_case("tools") {
+                        true => Some(damaged.to_vec()),
+                        false => library(name),
+                    },
+                    ..References::NONE
+                };
+                let _ = compile_script(source, AGENT_MODULE, &references);
+            };
+            find(&damaged);
+            if at % 7 == 0 {
+                find(&tools[..at]);
+            }
         }
     }
 
@@ -142,8 +362,11 @@ mod tests {
             ("x = Evaluate(\"@Now\")", "EVALUATE"),
             ("Open \"a\" For Input As 1", "OPEN"),
             ("x = 1.5 & \"a\"", "string"),
+            ("x = -&H8000", "too large"),
+            ("Const A = -&H8000", "too large"),
             ("Forall v In x\nEnd Forall", "FORALL"),
             ("If x Then", ""),
+            ("Select Case 1\nDim a\nCase 1\nEnd Select", "first Case"),
         ] {
             let error = compile(statements).expect_err(statements);
             assert!(error.message.contains(message), "{statements}: {error}");
@@ -155,7 +378,10 @@ mod tests {
             "%INCLUDE \"a\"",
             "Class a\nEnd Class",
         ] {
-            assert!(compile_script(source, AGENT_MODULE).is_err(), "{source}");
+            assert!(
+                compile_script(source, AGENT_MODULE, &References::NONE).is_err(),
+                "{source}"
+            );
         }
     }
 
@@ -173,10 +399,16 @@ mod tests {
         assert!(compile(&"x = 1\n".repeat(20_000)).is_err());
         let globals = |n| {
             let lines: String = (0..n).map(|i| format!("Dim v{i}\n")).collect();
-            compile_script(&lines, AGENT_MODULE).map(|object| object.len())
+            compile_script(&lines, AGENT_MODULE, &References::NONE).map(|object| object.len())
         };
-        assert!(globals(2000).is_ok_and(|size| size < 65_388));
-        assert!(globals(2100).is_err());
+        assert!(globals(2100).is_ok());
+        assert!(globals(3000).is_err());
+        let constants = |n| {
+            let lines: String = (0..n).map(|i| format!("Const v{i} = 5\n")).collect();
+            compile_script(&lines, AGENT_MODULE, &References::NONE).map(|object| object.len())
+        };
+        assert!(constants(2030).is_ok());
+        assert!(constants(2100).is_err());
     }
 
     /// Damaged scripts are errors, or other scripts, but never a panic.
@@ -199,7 +431,7 @@ mod tests {
                         _ => words.swap(from, to),
                     }
                 }
-                let _ = compile_script(&words.concat(), &module(name));
+                let _ = compile_script(&words.concat(), &module(name), &References::NONE);
             }
         }
     }

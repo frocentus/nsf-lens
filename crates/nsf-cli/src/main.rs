@@ -18,6 +18,7 @@ mod design;
 mod eml;
 mod export;
 mod html;
+mod lsp;
 mod mail;
 mod mcp;
 mod overview;
@@ -277,6 +278,15 @@ enum Command {
         write: bool,
         #[command(flatten)]
         reader: Reader,
+    },
+    /// Check LotusScript while it is written in an editor, with the Language
+    /// Server Protocol (LSP) on the standard input and output.
+    ///
+    /// The editor starts this command itself.
+    Lsp {
+        /// Many editors add this. There is no other way to talk to the server.
+        #[arg(long)]
+        stdio: bool,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -914,6 +924,10 @@ fn run(cli: Cli) -> Result<(), String> {
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
             let served = mcp::Server::new(tools).run(input, output);
             served.map_err(|e| e.to_string())
+        }
+        Command::Lsp { stdio: _ } => {
+            let input = std::io::BufReader::new(std::io::stdin());
+            lsp::serve(input, std::io::stdout())
         }
         Command::Design {
             path,

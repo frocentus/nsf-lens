@@ -1,0 +1,7 @@
+If n > SUM Then
+s = TITLE
+%INCLUDE "include\more.lss"
+Else
+
+s = s & "!"
+End If

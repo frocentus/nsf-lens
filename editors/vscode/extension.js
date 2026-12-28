@@ -7,6 +7,7 @@ const path = require('path');
 const vscode = require('vscode');
 const { Design } = require('./design');
 const problems = require('./problems');
+const scripts = require('./scripts');
 const suggestions = require('./suggestions');
 
 const SCHEME = 'nsf';
@@ -21,6 +22,8 @@ function split(uri) {
   const database = vscode.Uri.file(match[1]).fsPath;
   return { database, inside: (match[2] || '').replace(/\/$/, '') };
 }
+
+const program = () => vscode.workspace.getConfiguration('nsfLens').get('program');
 
 class DesignFiles {
   constructor() {
@@ -39,7 +42,6 @@ class DesignFiles {
     }
     let known = this.designs.get(database);
     if (!known) {
-      const program = () => vscode.workspace.getConfiguration('nsfLens').get('program');
       known = {
         design: new Design(program, database),
         time: state.mtimeMs,
@@ -342,6 +344,7 @@ function activate(context) {
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
     ...problems.register((uri, text) => files.check(uri, text)),
+    ...scripts.register(program),
     vscode.commands.registerCommand('nsfLens.open', open),
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),

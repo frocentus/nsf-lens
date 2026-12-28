@@ -3,6 +3,7 @@
 use super::types::{Type, Value};
 use super::CompileError;
 
+const TOO_MANY_LINES: &str = "the script has too many lines";
 /// Begins the line in front of each part of the source.
 const MARK: &str = "'++LotusScript Development Environment:2:";
 
@@ -15,18 +16,53 @@ pub enum Token {
     Symbol(&'static str),
 }
 
+/// Where a statement stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    /// The line of the source, from 1. This is what the compiled form knows. For
+    /// an included file it is the line of `%INCLUDE`.
+    pub number: u16,
+    /// The number of the included file, and the line in it.
+    pub included: Option<(usize, usize)>,
+    /// Whether an included file included another one in front of it. Then the
+    /// compiled form does not have the line again.
+    pub nested: bool,
+}
+
+impl Position {
+    /// The place of errors that belong to no line.
+    pub const START: Position = Position {
+        number: 1,
+        included: None,
+        nested: false,
+    };
+}
+
 /// A line of the source, together with the lines that continue it.
 #[derive(Debug)]
 pub struct Line {
-    /// The number of the last line, from 1.
-    pub number: u16,
+    /// The last line.
+    pub place: Position,
     pub tokens: Vec<Token>,
 }
 
-/// A part of the source, such as `(Options)` or a procedure.
-pub struct Section {
-    pub name: String,
-    pub line: u16,
+/// What gives a name to the script, but is no statement.
+pub enum Mark {
+    /// A part of the source, such as `(Options)` or a procedure.
+    Section(String, u16),
+    /// An included file.
+    Include(String),
+}
+
+/// The lines of the source and of all files that it includes.
+#[derive(Default)]
+pub struct Source {
+    pub lines: Vec<Line>,
+    /// The marks, and the number of lines in front of each.
+    pub marks: Vec<(usize, Mark)>,
+    files: Vec<String>,
+    /// The last line with files that include others.
+    nested: u16,
 }
 
 const SYMBOLS: [&str; 20] = [
@@ -34,56 +70,140 @@ const SYMBOLS: [&str; 20] = [
     ")", ",", ";",
 ];
 
-pub fn read(source: &str) -> Result<(Vec<Line>, Vec<Section>), CompileError> {
-    let mut lines = Vec::new();
-    let mut sections = Vec::new();
-    let mut tokens = Vec::new();
-    let mut remark = false;
-    for (index, text) in source.split('\n').enumerate() {
-        let number = u16::try_from(index + 1)
-            .ok()
-            .filter(|&number| number < 0xFF00)
-            .ok_or_else(|| CompileError::new(index + 1, "the script has too many lines"))?;
-        let error = |message: &str| CompileError::new(index + 1, message);
-        let text = text.strip_suffix('\r').unwrap_or(text);
-        if remark {
-            remark = !is_directive(text, "%END REM");
-            continue;
-        }
-        if tokens.is_empty() {
-            if let Some(mark) = text.strip_prefix(MARK) {
-                let name = mark
-                    .split(':')
-                    .nth(1)
-                    .ok_or_else(|| error("the mark of this part has no name"))?;
-                sections.push(Section {
-                    name: name.to_string(),
-                    line: number,
-                });
-                continue;
-            }
-            if is_directive(text, "%REM") {
-                remark = true;
-                continue;
-            }
-            if text.trim_start().starts_with('%') {
-                return Err(error("directives such as %INCLUDE cannot be compiled yet"));
-            }
-        }
-        let continues = read_line(text, &mut tokens).map_err(|message| error(&message))?;
-        if !continues && !tokens.is_empty() {
-            lines.push(Line {
-                number,
-                tokens: std::mem::take(&mut tokens),
-            });
+/// Notes includes this many files in each other.
+const MAX_INCLUDES: usize = 16;
+/// Files that include others several times can be endless otherwise.
+const MAX_LINES: usize = 0x1_0000;
+
+pub fn read(
+    source: &str,
+    include: &dyn Fn(&str) -> Option<String>,
+) -> Result<Source, CompileError> {
+    let mut result = Source::default();
+    result.read(source, include, None, 0)?;
+    Ok(result)
+}
+
+impl Source {
+    pub fn error(&self, place: Position, message: &str) -> CompileError {
+        let included = place
+            .included
+            .map(|(file, line)| (self.files[file].clone(), line));
+        CompileError {
+            line: usize::from(place.number),
+            included,
+            message: message.to_string(),
         }
     }
-    match tokens.is_empty() {
-        true => Ok((lines, sections)),
-        false => Err(CompileError::new(
-            source.lines().count(),
-            "the last line cannot be continued",
-        )),
+
+    /// Reads the source, or a file that it includes: its number, and the line of
+    /// the source.
+    fn read(
+        &mut self,
+        text: &str,
+        include: &dyn Fn(&str) -> Option<String>,
+        file: Option<(usize, u16)>,
+        depth: usize,
+    ) -> Result<(), CompileError> {
+        let mut tokens = Vec::new();
+        let mut remark = false;
+        let mut place = Position::START;
+        for (index, text) in text.split('\n').enumerate() {
+            place = match file {
+                Some((file, number)) => Position {
+                    number,
+                    included: Some((file, index + 1)),
+                    nested: self.nested == number,
+                },
+                None => Position {
+                    number: u16::try_from(index + 1)
+                        .ok()
+                        .filter(|&number| number < 0xFF00)
+                        .ok_or_else(|| CompileError::new(index + 1, TOO_MANY_LINES))?,
+                    included: None,
+                    nested: false,
+                },
+            };
+            if self.lines.len() + self.marks.len() > MAX_LINES {
+                return Err(self.error(place, TOO_MANY_LINES));
+            }
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            if remark {
+                remark = !is_directive(text, "%END REM");
+                continue;
+            }
+            if tokens.is_empty() {
+                if let (None, Some(mark)) = (file, text.strip_prefix(MARK)) {
+                    let name = mark
+                        .split(':')
+                        .nth(1)
+                        .ok_or_else(|| self.error(place, "the mark of this part has no name"))?;
+                    let mark = Mark::Section(name.to_string(), place.number);
+                    self.marks.push((self.lines.len(), mark));
+                    continue;
+                }
+                if is_directive(text, "%REM") {
+                    remark = true;
+                    continue;
+                }
+                if text.trim_start().starts_with('%') {
+                    let name = read_include(text).map_err(|m| self.error(place, &m))?;
+                    if depth == MAX_INCLUDES {
+                        return Err(self.error(place, "too many files include each other"));
+                    }
+                    let Some(text) = include(&name) else {
+                        let message = format!("the file \"{name}\" for %INCLUDE is missing");
+                        return Err(self.error(place, &message));
+                    };
+                    let mark = Mark::Include(name.clone());
+                    self.marks.push((self.lines.len(), mark));
+                    self.files.push(name);
+                    if file.is_some() {
+                        self.nested = place.number;
+                    }
+                    let file = Some((self.files.len() - 1, place.number));
+                    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                    // Old files can have this character at the end.
+                    let text = text.strip_suffix('\u{1A}').unwrap_or(&text);
+                    self.read(text, include, file, depth + 1)?;
+                    continue;
+                }
+            }
+            let continues =
+                read_line(text, &mut tokens).map_err(|message| self.error(place, &message))?;
+            if !continues && !tokens.is_empty() {
+                self.lines.push(Line {
+                    place,
+                    tokens: std::mem::take(&mut tokens),
+                });
+            }
+        }
+        if remark && file.is_some() {
+            return Err(self.error(place, "%REM has no end"));
+        }
+        match tokens.is_empty() {
+            true => Ok(()),
+            false => Err(self.error(place, "the last line cannot be continued")),
+        }
+    }
+}
+
+/// Returns the name of the file.
+fn read_include(text: &str) -> Result<String, String> {
+    const NAME: &str = "the name of the file for %INCLUDE is missing";
+    let text = text.trim();
+    let len = text.find([' ', '\t']).unwrap_or(text.len());
+    let directive = text[..len].to_ascii_uppercase();
+    if directive != "%INCLUDE" {
+        return Err(format!("the directive {directive} cannot be compiled yet"));
+    }
+    let mut tokens = Vec::new();
+    match (read_line(&text[len..], &mut tokens)?, &mut tokens[..]) {
+        (false, [Token::Text(name)]) if !name.is_empty() => Ok(std::mem::take(name)),
+        (false, [Token::Text(name), _, ..]) if !name.is_empty() => {
+            Err("the end of this line cannot be compiled".into())
+        }
+        _ => Err(NAME.into()),
     }
 }
 
@@ -228,12 +348,16 @@ fn read_radix<'a>(text: &'a str, tokens: &mut Vec<Token>) -> Result<&'a str, Str
     let number = u32::from_str_radix(&digits[..len], radix)
         .map_err(|_| "this number cannot be read".to_string())?;
     let rest = &digits[len..];
-    if rest.starts_with(|c: char| c.is_ascii_alphanumeric() || Type::from_suffix(c).is_some()) {
-        return Err("this number cannot be compiled yet".into());
+    let suffix = rest.chars().next().and_then(Type::from_suffix);
+    let rest = &rest[usize::from(suffix.is_some())..];
+    if rest.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return Err("this number cannot be read".into());
     }
-    tokens.push(Token::Number(match u16::try_from(number) {
-        Ok(number) => Value::Integer(number as i16),
-        Err(_) => Value::Long(number as i32),
+    tokens.push(Token::Number(match (u16::try_from(number), suffix) {
+        (Ok(number), None | Some(Type::Integer)) => Value::Integer(number as i16),
+        (_, None | Some(Type::Long)) => Value::Long(number as i32),
+        (Err(_), Some(Type::Integer)) => return Err("the number is too large".into()),
+        _ => return Err("this number cannot be compiled yet".into()),
     }));
     Ok(rest)
 }

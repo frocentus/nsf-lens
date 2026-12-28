@@ -150,6 +150,7 @@ async function testWriting(files) {
 
   await testSuggestions(root, files);
   await testProblems(document, view);
+  const scripts = await testScripts(root, files);
 
   // A mistake is not saved.
   const good = fs.readFileSync(copy);
@@ -172,7 +173,7 @@ async function testWriting(files) {
   await assert.rejects(async () => vscode.workspace.fs.createDirectory(other));
 
   assert.ok(fs.readFileSync(NSF_LENS_DATABASE).equals(before));
-  return `a working copy was changed, ${fieldsMade} field(s) made of suggestions`;
+  return `a working copy was changed, ${fieldsMade} field(s) made of suggestions, ${scripts} script(s) checked`;
 }
 
 /** A field and its formula, made of suggestions only, can be saved. */
@@ -287,6 +288,56 @@ async function testProblems(document, uri) {
   await vscode.commands.executeCommand('workbench.action.files.revert');
   await shown((found) => found.length === 0);
   assert.ok(document.getText().includes('Form = "Written"'));
+}
+
+/** Mistakes in LotusScript: in a file and in the scripts of the working copy. */
+async function testScripts(root, files) {
+  const shown = async (uri, isExpected) => {
+    let found;
+    for (let i = 0; i < 100; i++) {
+      found = vscode.languages.getDiagnostics(uri);
+      if (isExpected(found)) {
+        return found;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`unexpected mistakes in ${uri}: ${JSON.stringify(found)}`);
+  };
+  const change = async (document, text) => {
+    const edit = new vscode.WorkspaceEdit();
+    const end = document.positionAt(document.getText().length);
+    edit.replace(document.uri, new vscode.Range(new vscode.Position(0, 0), end), text);
+    assert.ok(await vscode.workspace.applyEdit(edit));
+  };
+  const folder = path.dirname(NSF_LENS_RESULT);
+  const uri = vscode.Uri.file(path.join(folder, 'test \u00e4.lss'));
+  const script = 'Option Declare\nUse "Tools"\nSub Initialize\n  Call Twise(1)\nEnd Sub\n';
+  fs.writeFileSync(uri.fsPath, script);
+  fs.writeFileSync(path.join(folder, 'Tools.lss'), 'Option Public\nSub Twice(n As Integer)\nEnd Sub\n');
+  const document = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(document);
+  const [mistake] = await shown(uri, (found) => found.length === 1);
+  assert.strictEqual(document.getText(mistake.range), 'Twise');
+  assert.strictEqual(mistake.severity, vscode.DiagnosticSeverity.Error);
+  await change(document, script.replace('Twise', 'Twice'));
+  await shown(uri, (found) => found.length === 0);
+  await change(document, script.replace('(1)', '(1'));
+  await shown(uri, (found) => found.length > 0);
+  await vscode.commands.executeCommand('workbench.action.files.revert');
+
+  let checked = 0;
+  for (const file of files.filter((f) => /^(agents|script-libraries)\/.*\.lss$/.test(f)).slice(0, 3)) {
+    const inside = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, file));
+    await vscode.window.showTextDocument(inside);
+    const before = inside.getText();
+    await change(inside, `${before}\nSub ZzWrong\n  x = = 1\nEnd Sub\n`);
+    const isIt = (d) => inside.getText(d.range) === '=';
+    await shown(inside.uri, (found) => found.some(isIt));
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+    await shown(inside.uri, (found) => found.length === 0);
+    checked += 1;
+  }
+  return checked;
 }
 
 async function run() {

@@ -1,0 +1,43 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Public Const YES = True
+Const NO = 2 = 3
+Const PRICE = 2.5@
+Const HALF! = 1.5
+Const LONGER& = 5
+Const LIMIT = LONGER * 10 + 1
+Const BIG = LIMIT + 40000
+Const BITS = &HFF And &H1234
+Const MARKED = "<" & "b" + ">"
+Const COPY = MARKED
+Const COUNTED$ = COPY & LIMIT
+Private Const NOTHING_IN_IT = ""
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Const INNER = "inner " & MARKED
+Dim s As String
+Dim b As Boolean
+Dim c As Currency
+Dim v
+s = INNER
+s = MARKED & s & COUNTED
+s = NOTHING_IN_IT
+v = MARKED
+v = YES
+b = NO
+c = PRICE
+v = HALF
+v = LIMIT
+v = BIG - BITS
+If s = COPY Then
+Print COPY; LONGER
+End If
+v = &HFFFF
+v = &H10000
+v = -&H7FFF
+v = &O17 + &B101
+End Sub

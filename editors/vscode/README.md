@@ -45,7 +45,12 @@ In a working copy, mistakes are underlined in red shortly after typing, and the 
 of fields, fields without a place in the text, unknown properties of columns, changes that cannot be written, and so on. Such a text
 would not be saved, either. All wrong formulas are found, but only the first of the other mistakes.
 
-LotusScript and JavaScript are not checked. This needs the program `nsf-lens` from the same release or a newer one.
+**LotusScript** is checked as well: in agents and script libraries, in the scripts of forms, views and similar elements, and in `.lss` files on the disk. This
+also works in databases that are open for reading only. Wrong syntax, unknown names, properties and methods, wrong arguments and more are underlined.
+The names of script libraries with `Use` are known. A blue line is only a hint, for example that a library was not found. Such a script can be saved with
+mistakes, but Notes does not compile it. Notes can find [further ones](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#check-lotusscript-while-typing).
+
+JavaScript is not checked. This needs the program `nsf-lens` from the same release or a newer one.
 
 ## Edit
 
@@ -99,7 +104,7 @@ node test/completion.js
 ```
 
 This starts a second VS Code with its own settings, which compares all files with those that `nsf-lens design`
-writes, and edits a working copy of a copy:
+writes, edits a working copy of a copy, and checks scripts:
 
 ```powershell
 node test/run.js "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe" ..\..\target\release\nsf-lens.exe database.nsf

@@ -1,6 +1,7 @@
 //! The parts of a script after it was read.
 
 use super::builtins::Function;
+use super::lexer::Position;
 use super::types::{Operator, Type, Value};
 
 /// How the code reaches a variable.
@@ -15,6 +16,8 @@ pub enum Storage {
     Reference(u16),
     /// A parameter by value.
     Copy,
+    /// In the memory of a script library.
+    Library,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +40,7 @@ pub enum Symbol {
 pub enum Expression {
     Constant(Value),
     /// A constant with a name, and the position of its value.
-    Named(Value, u16),
+    Named(Value, Symbol),
     Variable(Variable),
     /// In parentheses. A variable is then passed by value.
     Group(Box<Expression>),
@@ -94,15 +97,15 @@ pub enum Case {
     Is(Operator, Expression),
 }
 
-/// The statements behind a line, and the number of the line that ends them.
+/// The statements behind a line, and the line that ends them.
 pub struct Block {
     pub statements: Vec<Statement>,
-    pub end: u16,
+    pub end: Position,
 }
 
 pub struct Statement {
     /// Statements in the same line as the one before have none.
-    pub line: Option<u16>,
+    pub line: Option<Position>,
     pub kind: StatementKind,
 }
 
@@ -133,7 +136,7 @@ pub struct Do {
 pub struct Select {
     pub value: Expression,
     /// The line, conditions and statements of each `Case`.
-    pub cases: Vec<(u16, Vec<Case>, Vec<Statement>)>,
+    pub cases: Vec<(Position, Vec<Case>, Vec<Statement>)>,
     pub otherwise: Vec<Statement>,
 }
 

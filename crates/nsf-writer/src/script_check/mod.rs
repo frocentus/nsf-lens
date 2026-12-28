@@ -1,0 +1,158 @@
+//! Finds mistakes in LotusScript while it is written.
+//!
+//! The compiler next to this module knows a part of the language and refuses the
+//! rest. A user must not be told that right code is wrong, so this check has its
+//! own parser for the whole language. It only reports what Notes would refuse,
+//! too, and is silent where it does not know enough: for example, unknown names
+//! are not reported if a script library cannot be read.
+
+mod expressions;
+mod lexer;
+mod scope;
+mod statements;
+mod words;
+
+use scope::{Checker, Known, Module};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// Notes would refuse the script.
+    Error,
+    /// Something could not be checked.
+    Information,
+}
+
+/// A mistake in a script. Lines count from 0, and so do the places in the line,
+/// in units of UTF-16 as in most editors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+    pub message: String,
+    pub severity: Severity,
+}
+
+/// What a script library or another file could be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Source(String),
+    /// It certainly does not exist, which is a mistake.
+    Missing,
+    /// It could not be looked for.
+    Unknown,
+}
+
+/// Finds the source of other scripts.
+pub trait Sources {
+    /// A script library by the name in `Use`.
+    fn library(&self, name: &str) -> Found;
+    /// A file of `%INCLUDE`.
+    fn include(&self, _name: &str) -> Found {
+        Found::Unknown
+    }
+    /// The script in the part *Globals* of a form, if this one belongs to it.
+    fn globals(&self) -> Option<String> {
+        None
+    }
+}
+
+/// More mistakes than these are not worth showing.
+const MOST: usize = 100;
+
+/// Checks scripts, and remembers the declarations in script libraries.
+#[derive(Debug, Default)]
+pub struct ScriptChecker {
+    known: Known,
+}
+
+impl ScriptChecker {
+    /// The mistakes in a script, in the order of their places.
+    pub fn check_script(&self, source: &str, sources: &dyn Sources) -> Vec<Problem> {
+        self.known.next_round();
+        self.check(source, sources)
+    }
+
+    /// The mistakes in the LotusScript of a design file, such as
+    /// `forms/Order.txt`, where each script is a section of its own.
+    pub fn check_design(&self, text: &str, sources: &dyn Sources) -> Vec<Problem> {
+        self.known.next_round();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut scripts = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let name = heading(lines[at]);
+            at += 1;
+            let from = at;
+            while at < lines.len() && heading(lines[at]).is_none() {
+                at += 1;
+            }
+            let is_script = |n: &&str| n.ends_with("(LotusScript)") || *n == "LotusScript";
+            if let Some(name) = name.filter(is_script) {
+                scripts.push((name, from, lines[from..at].join("\n")));
+            }
+        }
+        let is_globals = |name: &str| name.starts_with("globals (") || name.starts_with("globals,");
+        let globals = scripts.iter().filter(|(name, ..)| is_globals(name));
+        let globals: Vec<&str> = globals.map(|(.., script)| script.as_str()).collect();
+        let part = PartOfDesign {
+            globals: globals.join("\n"),
+            sources,
+        };
+        let mut problems = Vec::new();
+        for (name, from, script) in &scripts {
+            let found = match is_globals(name) {
+                true => self.check(script, sources),
+                false => self.check(script, &part),
+            };
+            problems.extend(found.into_iter().map(|p| Problem {
+                line: p.line + from,
+                ..p
+            }));
+        }
+        problems.truncate(MOST);
+        problems
+    }
+
+    fn check(&self, source: &str, sources: &dyn Sources) -> Vec<Problem> {
+        let read = lexer::read(source);
+        let mut checker = Checker::new(&read.tokens);
+        checker.problems = read.problems;
+        checker.is_complete = !read.has_conditions;
+        checker.own = Module::read(&read.tokens);
+        checker.load(&read.includes, sources, &self.known);
+        checker.check_module();
+        let mut problems = checker.problems;
+        problems.sort_by_key(|p| (p.line, p.start));
+        problems.dedup();
+        problems.truncate(MOST);
+        problems
+    }
+}
+
+fn heading(line: &str) -> Option<&str> {
+    line.trim_end().strip_prefix("---- ")?.strip_suffix(" ----")
+}
+
+/// The sources for a script of a form, which has the part *Globals*, too.
+struct PartOfDesign<'a> {
+    globals: String,
+    sources: &'a dyn Sources,
+}
+
+impl Sources for PartOfDesign<'_> {
+    fn library(&self, name: &str) -> Found {
+        self.sources.library(name)
+    }
+
+    fn include(&self, name: &str) -> Found {
+        self.sources.include(name)
+    }
+
+    fn globals(&self) -> Option<String> {
+        Some(self.globals.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -4,11 +4,12 @@ use std::collections::HashMap;
 
 use super::builtins::{Pass, Returns};
 use super::classes::{self, Slot};
+use super::constants::Calculator;
+use super::lexer::Position;
 use super::object::{self, Declarations, Names};
 use super::parser::{fold, Late, Script, VARIABLE};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
-use super::CompileError;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -62,6 +63,7 @@ mod op {
     pub const NOT: u8 = 0xA0;
     pub const STORE: u8 = 0xA5;
     pub const STORE_AS: u8 = 0xA7;
+    pub const USE: u8 = 0xD2;
 }
 
 /// The number of `MsgBox` as a statement.
@@ -71,7 +73,7 @@ const CALL_STACK: u16 = 7;
 
 /// The type of a procedure, for those who call it.
 struct Signature {
-    symbol: u16,
+    symbol: Symbol,
     result: Option<Type>,
     parameters: Vec<(Type, bool)>,
 }
@@ -109,7 +111,10 @@ struct Generator<'a> {
     code: Vec<u8>,
     depth: u16,
     max_depth: u16,
+    /// The last line in the code.
     line: u16,
+    /// The statement that is being written.
+    place: Position,
     /// The jumps out of the loops around the current statement.
     exits: Vec<(bool, Vec<usize>)>,
     /// The declarations that are created now.
@@ -121,21 +126,30 @@ struct Generator<'a> {
 pub fn generate(
     script: &mut Script,
     names: &[String],
-) -> std::result::Result<Vec<u8>, CompileError> {
-    let signatures = script
+) -> std::result::Result<Vec<u8>, (Position, String)> {
+    let mut signatures: HashMap<_, _> = script
         .procedures
         .iter()
         .zip(names)
         .map(|(procedure, name)| {
             let parameters = procedure.parameters.iter();
             let signature = Signature {
-                symbol: procedure.symbol,
+                symbol: Symbol::At(procedure.symbol),
                 result: procedure.result,
                 parameters: parameters.map(|p| (p.type_, p.by_value)).collect(),
             };
             (name.clone(), signature)
         })
         .collect();
+    for (name, number, result, parameters) in std::mem::take(&mut script.imported) {
+        let signature = Signature {
+            symbol: Symbol::Late(number),
+            result,
+            parameters,
+        };
+        signatures.insert(name, signature);
+    }
+    let libraries = &mut script.libraries;
     let names = &mut script.names;
     let declarations = &mut script.declarations;
     let late = std::mem::take(&mut script.late).into_iter();
@@ -143,6 +157,7 @@ pub fn generate(
         .map(|declaration| match declaration {
             Late::Loop(offset) => declarations.add_loop(offset),
             Late::Member(class, member) => declarations.add_member(names, class, member),
+            Late::Import(name) => libraries.import(names, declarations, &name),
             Late::Item(id, name) => declarations.add_item(id, &name),
             Late::Variable {
                 place,
@@ -156,23 +171,32 @@ pub fn generate(
             }
         })
         .collect();
+    // The code of the script itself, which only loads the libraries.
+    let mut code = Vec::new();
+    for &(line, name) in &script.uses {
+        code.extend([op::JUMP, 0, 0, op::LINE]);
+        object::put(&mut code, line);
+        code.push(op::USE);
+        object::put(&mut code, name);
+    }
+    code.extend([op::END_PROCEDURE, 0, 0]);
     let mut generator = Generator {
         late,
         names: &mut script.names,
         declarations: &mut script.declarations,
         signatures,
-        // The code of the script itself, which has no statements.
-        code: vec![op::END_PROCEDURE, 0, 0],
+        code,
         depth: 0,
         max_depth: 0,
-        line: 1,
+        line: script.uses.last().map_or(0, |&(line, _)| line),
+        place: Position::START,
         exits: Vec::new(),
     };
     for procedure in &script.procedures {
         let start = generator.code.len() as u16;
         generator.max_depth = 0;
         let result = generator.block(&procedure.body);
-        result.map_err(|message| CompileError::new(usize::from(generator.line), &message))?;
+        result.map_err(|message| (generator.place, message))?;
         generator.mark(procedure.body.end);
         generator.code.push(op::END_PROCEDURE);
         let stack = generator.max_depth;
@@ -183,10 +207,17 @@ pub fn generate(
 }
 
 impl Generator<'_> {
-    fn mark(&mut self, line: u16) {
-        self.line = line;
+    /// Begins a statement. All statements of an included file are in one line.
+    fn mark(&mut self, place: Position) {
+        self.place = place;
+        let known = self.line == place.number || place.nested;
+        self.line = place.number;
+        if known {
+            self.code.push(op::NEXT_STATEMENT);
+            return;
+        }
         self.code.push(op::LINE);
-        object::put(&mut self.code, line);
+        object::put(&mut self.code, place.number);
     }
 
     /// Writes an instruction with a number. `change` is the change of the stack.
@@ -396,11 +427,17 @@ impl Generator<'_> {
             return Ok(());
         }
         let pushed = self.converted_once(value, variable.type_)?;
-        let direct = matches!(variable.storage, Storage::Module(_) | Storage::Local(_));
+        let direct = matches!(
+            variable.storage,
+            Storage::Module(_) | Storage::Local(_) | Storage::Library
+        );
         let simple =
             variable.type_.is_direct() || matches!(variable.type_, Type::Boolean | Type::Byte);
-        // A variable that had to be converted is stored in the general way.
-        let same = !pushed.variable || pushed.type_ == variable.type_;
+        // A variable or constant that had to be converted is stored in the
+        // general way.
+        let named =
+            matches!(value, Expression::Named(constant, _) if constant.type_() != variable.type_);
+        let same = !named && (!pushed.variable || pushed.type_ == variable.type_);
         if direct && simple && same {
             self.put(op::STORE_AS, None, -2);
             self.code.push(variable.type_.code());
@@ -606,6 +643,7 @@ impl Generator<'_> {
             Storage::Local(offset) => (1, Some(offset)),
             Storage::Reference(number) => (2, Some(number)),
             Storage::Copy => (2, None),
+            Storage::Library => (0, None),
         };
         match number {
             Some(number) if variable.type_.is_direct() => {
@@ -615,14 +653,14 @@ impl Generator<'_> {
                 self.change_stack(1);
             }
             _ => {
-                let symbol = self.symbol(variable);
+                let symbol = self.symbol(variable.symbol);
                 self.put(instructions[3 + index], Some(symbol), 1);
             }
         }
     }
 
-    fn symbol(&self, variable: &Variable) -> u16 {
-        match variable.symbol {
+    fn symbol(&self, symbol: Symbol) -> u16 {
+        match symbol {
             Symbol::At(position) => position,
             Symbol::Late(number) => self.late[number],
         }
@@ -652,13 +690,18 @@ impl Generator<'_> {
             }
         }
         if fold(expression)?.is_some() {
-            if let Expression::Named(value, _) = expression {
+            // Parentheses around a constant with a name make no difference.
+            let mut inner = expression;
+            while let Expression::Group(next) = inner {
+                inner = next;
+            }
+            if let Expression::Named(value, _) = inner {
                 if value.type_() == type_ || type_ == Type::Variant {
-                    return self.value(expression);
+                    return self.value(inner);
                 }
             }
-            let (value, new) = self.calculate(expression)?;
-            let value = self.settle(value, new, type_)?;
+            let (value, new) = self.calculator().calculate(expression)?;
+            let value = self.calculator().settle(value, new, type_)?;
             return self.constant(&value);
         }
         let pushed = self.value(expression)?;
@@ -668,74 +711,16 @@ impl Generator<'_> {
         Ok(pushed)
     }
 
-    /// The value of an expression of constants, and whether it is a result that
-    /// Notes has not created yet. Everything in it is created on the way.
-    fn calculate(&mut self, expression: &Expression) -> Result<(Value, bool)> {
-        Ok(match expression {
-            Expression::Constant(value) => {
-                self.create(value);
-                (value.clone(), false)
-            }
-            Expression::Named(value, _) => (value.clone(), false),
-            Expression::Group(inner) => {
-                let (value, new) = self.calculate(inner)?;
-                (self.settle(value, new, Type::Variant)?, false)
-            }
-            Expression::Binary(operator, left, right) => {
-                let result = fold(expression)?;
-                let rule = operator.rule(self.type_of(left)?, self.type_of(right)?);
-                for side in [left, right] {
-                    let (value, new) = self.calculate(side)?;
-                    self.settle(value, new, rule.constant)?;
-                }
-                (result.ok_or("")?, true)
-            }
-            Expression::Negate(inner) | Expression::Not(inner) => {
-                let result = fold(expression)?;
-                let (value, new) = self.calculate(inner)?;
-                let not = matches!(expression, Expression::Not(_));
-                let type_ = match value {
-                    Value::String(_) | Value::Double(_) if not => Type::Long,
-                    Value::String(_) => Type::Double,
-                    _ => Type::Variant,
-                };
-                self.settle(value, new, type_)?;
-                (result.ok_or("")?, true)
-            }
-            _ => return Err("this is not constant".into()),
-        })
-    }
-
-    /// Converts a constant. It is created unless it is there already.
-    fn settle(&mut self, value: Value, new: bool, type_: Type) -> Result<Value> {
-        let converted = value.convert(type_)?;
-        if converted.type_() != value.type_() {
-            self.need_version(type_);
-        }
-        if new || converted.type_() != value.type_() {
-            self.create(&converted);
-        }
-        Ok(converted)
-    }
-
-    fn create(&mut self, value: &Value) {
-        if let Value::String(text) = value {
-            self.names.add(text);
-        } else if value.is_stored() {
-            self.declarations.count_value();
+    fn calculator(&mut self) -> Calculator<'_> {
+        Calculator {
+            names: self.names,
+            declarations: self.declarations,
         }
     }
 
     fn convert(&mut self, type_: Type) {
-        self.need_version(type_);
+        self.calculator().need_version(type_);
         self.code.push(type_.conversion());
-    }
-
-    /// Notes 6 added these types.
-    fn need_version(&mut self, type_: Type) {
-        if matches!(type_, Type::Byte | Type::Boolean) {
-            self.declarations.need_version((5, 0));
-        }
     }
 
     fn constant(&mut self, value: &Value) -> Result<Pushed> {
@@ -800,8 +785,12 @@ impl Generator<'_> {
 
     /// Writes a value, which can also be an object.
     fn any_value(&mut self, expression: &Expression) -> Result<Pushed> {
+        if let Expression::Named(value @ Value::String(_), _) = expression {
+            return self.constant(value);
+        }
         if let Expression::Named(value, position) = expression {
-            self.put(op::VALUE, Some(*position), 1);
+            let position = self.symbol(*position);
+            self.put(op::VALUE, Some(position), 1);
             return Ok(Pushed {
                 type_: value.type_(),
                 variable: false,
@@ -972,7 +961,7 @@ impl Generator<'_> {
     fn owner(&mut self, object: &Expression) -> Result<()> {
         match object {
             Expression::Variable(variable) => {
-                let symbol = self.symbol(variable);
+                let symbol = self.symbol(variable.symbol);
                 self.put(op::OBJECT, Some(symbol), 1);
             }
             _ => drop(self.any_value(object)?),
@@ -1088,7 +1077,7 @@ impl Generator<'_> {
         for index in indexes {
             self.value(index)?;
         }
-        let symbol = self.symbol(variable);
+        let symbol = self.symbol(variable.symbol);
         self.put(instruction, Some(symbol), 0);
         self.code.push(indexes.len() as u8);
         self.depth -= indexes.len() as u16;
@@ -1165,7 +1154,7 @@ impl Generator<'_> {
             .signatures
             .get(name)
             .ok_or_else(|| format!("{name} is not known"))?;
-        let (symbol, result) = (signature.symbol, signature.result);
+        let (symbol, result) = (self.symbol(signature.symbol), signature.result);
         let parameters = signature.parameters.clone();
         if parameters.len() != arguments.len() {
             return Err(format!("{name} has another number of parameters"));

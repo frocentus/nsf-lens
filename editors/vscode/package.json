@@ -18,7 +18,7 @@
     "virtualWorkspaces": { "supported": "limited", "description": "The databases themselves have to be local files." },
     "untrustedWorkspaces": { "supported": true }
   },
-  "activationEvents": ["onFileSystem:nsf"],
+  "activationEvents": ["onFileSystem:nsf", "onLanguage:lotusscript"],
   "contributes": {
     "commands": [
       { "command": "nsfLens.open", "title": "Open Notes Database as Folder", "category": "NSF-Lens" },
