@@ -10,6 +10,7 @@ use super::scope::{
     Reported, Result, Role, Shape, Type, Variable,
 };
 use super::words;
+use crate::script_compiler::class_constants;
 
 /// A block that needs an end, and where it begins.
 struct Block {
@@ -1880,7 +1881,7 @@ impl Checker<'_> {
             return self.missing("the name of a Sub, Function or method");
         }
         let count = self.problems.len();
-        let is_known = self.is_known_name(word) || words::is_constant(word);
+        let is_known = self.is_known_name(word) || class_constants::find(word).is_some();
         let value = self.reference()?;
         if self.is("=") {
             return self.fail(self.at, "a value cannot be set after 'Call'");

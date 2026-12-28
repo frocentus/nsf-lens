@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::classes::{self, Kind, Slot, OBJECT};
 use super::constants::stored;
 use super::libraries::Export;
+use super::syntax::Shape;
 use super::types::{Type, Value};
 
 /// Names that are in every script, behind that of the script itself.
@@ -257,6 +258,7 @@ const PROCEDURE_LEN: usize = 0x98;
 const GUID_END: [u8; 14] = [
     0x13, 0x29, 0xED, 0x2E, 0x69, 0x10, 0xBF, 0x5D, 0x00, 0xDD, 0x01, 0x11, 0x86, 0xB7,
 ];
+const ARRAY: u16 = 0x0E;
 /// Parts of the record of a class.
 const MEMBERS: usize = 0x10;
 const CLASS_LEN: usize = 0x90;
@@ -345,6 +347,50 @@ impl Declarations {
         position
     }
 
+    /// The place for the bounds of an array, behind its variable.
+    pub fn add_array_place(&mut self) {
+        put(&mut self.bytes, 0);
+        put(&mut self.bytes, FILLER);
+    }
+
+    /// Adds the bounds of an array to a variable: the type and size of its
+    /// elements, and the first index and the length of each dimension.
+    pub fn add_array(&mut self, variable: u16, size: u16, bounds: &[(i16, u16)]) {
+        let position = self.position();
+        self.count = self.count.saturating_add(1);
+        let start = usize::from(variable);
+        let part = |offset| u16::from_le_bytes([self.bytes[offset], self.bytes[offset + 1]]);
+        let (type_, class) = (part(start + 0x0A), part(start + 0x0E));
+        let dimensions = bounds.len() as u16;
+        for value in [ARRAY, 0, dimensions, size, type_, class, 0, 0] {
+            put(&mut self.bytes, value);
+        }
+        for &(first, count) in bounds {
+            put(&mut self.bytes, first as u16);
+            put(&mut self.bytes, count);
+        }
+        if bounds.is_empty() {
+            self.bytes.extend([0; 4]);
+        }
+        set(&mut self.bytes, start + 0x10, position);
+    }
+
+    /// Sets the class of a variable that is there already.
+    pub fn set_class(&mut self, variable: u16, class: u16) {
+        set(&mut self.bytes, usize::from(variable) + 0x0E, class);
+    }
+
+    /// Adds only the number of dimensions to an array of a library.
+    pub fn add_imported_array(&mut self, variable: u16, dimensions: usize) {
+        let position = self.position();
+        put(&mut self.bytes, ARRAY);
+        put(&mut self.bytes, 0);
+        put(&mut self.bytes, dimensions as u16);
+        let pairs = dimensions.max(1);
+        self.bytes.resize(self.bytes.len() + 10 + 4 * pairs, 0);
+        set(&mut self.bytes, usize::from(variable) + 0x10, position);
+    }
+
     pub fn set_label(&mut self, label: u16, place: u16) {
         set(&mut self.bytes, usize::from(label) + 0x0C, place);
     }
@@ -428,40 +474,56 @@ impl Declarations {
         from: (u16, u16),
         name: (u16, &str),
         export: &Export,
+        dimensions: usize,
     ) -> u16 {
         let mut classes = Vec::new();
-        let flags = match export {
-            Export::Procedure {
-                is_static: true, ..
-            } => 0x60,
-            _ => 0x40,
-        };
-        let start = |this: &mut Self, header, kind, type_: Type| {
+        let start = |this: &mut Self, header, kind, flags, type_: u16| {
             for value in [header, from.0, from.1, 0] {
                 put(&mut this.bytes, value);
             }
             let position = this.start(Place::Imports, kind, flags, name);
-            put(&mut this.bytes, type_.number());
+            put(&mut this.bytes, type_);
             position
         };
         let position = match export {
             Export::Constant(value) => return self.add_imported_constant(names, name, value),
-            Export::Variable(type_ @ Type::Object(class)) => {
-                let position = start(self, 0x1D, 3, *type_);
-                put(&mut self.bytes, 0);
-                classes.push((self.bytes.len(), *class));
-                put(&mut self.bytes, 0);
+            Export::Variable {
+                type_,
+                shape,
+                is_dynamic,
+                ..
+            } => {
+                let header = match (shape, type_) {
+                    (Shape::Array(_), _) => 0x20,
+                    (_, Type::Object(_)) => 0x1D,
+                    _ => 0x1C,
+                };
+                let flags = if *is_dynamic { 0x48 } else { 0x40 };
+                let position = start(self, header, 3, flags, shape.number(*type_));
+                if header != 0x1C {
+                    put(&mut self.bytes, 0);
+                    if let Type::Object(class) = type_ {
+                        classes.push((self.bytes.len(), *class));
+                    }
+                    put(&mut self.bytes, 0);
+                }
+                if header == 0x20 {
+                    self.add_array_place();
+                    set(&mut self.bytes, usize::from(position) + 0x12, 0);
+                    self.add_imported_array(position, dimensions);
+                }
                 position
             }
-            Export::Variable(type_) => start(self, 0x1C, 3, *type_),
             Export::Procedure {
+                is_static,
                 result,
                 parameters,
                 types,
-                ..
             } => {
                 let kind = if result.is_some() { 7 } else { 8 };
-                let position = start(self, 0x21, kind, result.unwrap_or(Type::Variant));
+                let flags = if *is_static { 0x60 } else { 0x40 };
+                let type_ = result.unwrap_or(Type::Variant).number();
+                let position = start(self, 0x21, kind, flags, type_);
                 self.bytes.resize(usize::from(position) + PARAMETERS, 0);
                 put(&mut self.bytes, parameters.len() as u16);
                 let objects = types.iter().filter(|(_, class)| class.is_some());
@@ -489,7 +551,8 @@ impl Declarations {
     }
 
     /// Constants of a library are copied. Returns the position of the value.
-    fn add_imported_constant(
+    /// Adds a constant of a library or of the classes of Notes.
+    pub fn add_imported_constant(
         &mut self,
         names: &mut Names,
         name: (u16, &str),

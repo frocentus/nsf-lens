@@ -1,0 +1,43 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Option Base 1
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Total(values() As Long, weights List As Integer) As Long
+Declare Sub Grow(texts() As String, text As String)
+Declare Function Sorted(Byval values)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Public labels(3) As String
+Public found() As Long
+Public counts List As Integer
+Public docs List As NotesDocument
+Public anything
+'++LotusScript Development Environment:2:1:Total:1:8
+Function Total(values() As Long, weights List As Integer) As Long
+Dim i As Integer
+For i = Lbound(values) To Ubound(values)
+Total = Total + values(i)
+Next
+Forall w In weights
+Total = Total + w
+End Forall
+End Function
+'++LotusScript Development Environment:2:2:Grow:1:8
+Sub Grow(texts() As String, text As String)
+Redim Preserve texts(Ubound(texts) + 1)
+texts(Ubound(texts)) = text
+End Sub
+'++LotusScript Development Environment:2:1:Sorted:1:8
+Function Sorted(Byval values)
+Dim i As Integer, k As Integer, x
+For i = Lbound(values) To Ubound(values) - 1
+For k = i + 1 To Ubound(values)
+If values(k) < values(i) Then
+x = values(i)
+values(i) = values(k)
+values(k) = x
+End If
+Next
+Next
+Sorted = values
+End Function

@@ -9,12 +9,15 @@ use super::object::{
     DECLARATIONS_TABLE, HEADER_LEN, LOCALS, MODULE_SCOPE, NAMES, NAMES_SIZE, NAMES_TABLE,
     PARAMETERS,
 };
+use super::syntax::{Parameter, Shape};
 use super::types::{Type, Value};
 
 const USE: u16 = 0x18;
 const PUBLIC: u16 = 0x10;
 /// All variables of the procedure keep their values.
 const STATIC: u16 = 0x20;
+/// An array without bounds.
+const DYNAMIC: u16 = 8;
 /// Libraries can use each other; Notes has a similar limit.
 const MAX_LIBRARIES: usize = 500;
 
@@ -24,13 +27,18 @@ pub type Find<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
 /// A public declaration of a library.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Export {
-    Variable(Type),
+    Variable {
+        type_: Type,
+        shape: Shape,
+        /// Those of an array, or nothing if they are not known yet.
+        dimensions: usize,
+        is_dynamic: bool,
+    },
     Constant(Value),
     Procedure {
         is_static: bool,
         result: Option<Type>,
-        /// Whether each is passed by value.
-        parameters: Vec<(Type, bool)>,
+        parameters: Vec<Parameter>,
         /// The types of its result, parameters and other names, with the class
         /// of an object. Notes copies all of them.
         types: Vec<(u16, Option<u8>)>,
@@ -175,14 +183,23 @@ impl<'a> Object<'a> {
     }
 
     /// The type of a variable, and whether it is a parameter by value.
-    fn variable(&self, position: usize) -> Option<(Type, bool)> {
+    fn variable(&self, position: usize) -> Option<Parameter> {
         let number = self.u16(position + 10)?;
-        let by_value = number & 0x0800 != 0;
-        let type_ = match number & !0x0800 {
+        let shape = match number & 0x6000 {
+            0 => Shape::Single,
+            0x2000 => Shape::Array(0),
+            0x4000 => Shape::List,
+            _ => return None,
+        };
+        let type_ = match number & !0x6800 {
             classes::OBJECT => Type::Object(self.class_of(position)?),
             number => Type::from_number(number)?,
         };
-        Some((type_, by_value))
+        Some(Parameter {
+            type_,
+            shape,
+            by_value: number & 0x0800 != 0,
+        })
     }
 
     /// The class of an object, or of those in an array or list.
@@ -200,7 +217,7 @@ impl<'a> Object<'a> {
         let type_ = self.u16(position + 10)?;
         match self.u16(position)? {
             // Variables; types with members have a number of this kind.
-            3 if type_ & 0xFF == classes::OBJECT & 0xFF => {
+            3 | 5 if type_ & 0xFF == classes::OBJECT & 0xFF => {
                 Some((type_, Some(self.class_of(position)?)))
             }
             // Constants, and the names of `ForAll`.
@@ -211,14 +228,26 @@ impl<'a> Object<'a> {
 
     fn export(&self, position: usize) -> Option<Export> {
         let flags = self.u16(position + 2)?;
-        if flags & !(PUBLIC | STATIC) != 0 {
+        if flags & !(PUBLIC | STATIC | DYNAMIC) != 0 {
             return None;
         }
         Some(match self.u16(position)? {
-            3 => match self.variable(position)? {
-                (type_, false) => Export::Variable(type_),
-                _ => return None,
-            },
+            3 => {
+                let Parameter { type_, shape, .. } = self.variable(position)?;
+                let dimensions = match shape {
+                    Shape::Array(_) => {
+                        let array = self.declarations.place(self.u16(position + 16)?)?;
+                        usize::from(self.u16(array + 4)?)
+                    }
+                    _ => 0,
+                };
+                Export::Variable {
+                    type_,
+                    shape,
+                    dimensions,
+                    is_dynamic: flags & DYNAMIC != 0,
+                }
+            }
             4 => {
                 let value = self
                     .declarations
@@ -247,7 +276,7 @@ impl<'a> Object<'a> {
                     parameters.push(self.variable(position)?);
                     next = self.u16(position + 4)?;
                 }
-                let result = (kind == 7).then(|| parameters.remove(0).0);
+                let result = (kind == 7).then(|| parameters.remove(0).type_);
                 let mut types = Vec::new();
                 next = first;
                 while next != 0 {
@@ -431,6 +460,7 @@ impl Libraries {
         names: &mut Names,
         declarations: &mut Declarations,
         name: &str,
+        dimensions: usize,
     ) -> u16 {
         let Some((index, position, export)) = self.find(name) else {
             return 0;
@@ -442,6 +472,6 @@ impl Libraries {
         }
         let library = self.linked[index].position.unwrap_or_default();
         let id = names.add(name);
-        declarations.add_import(names, (library, position), (id, name), &export)
+        declarations.add_import(names, (library, position), (id, name), &export, dimensions)
     }
 }

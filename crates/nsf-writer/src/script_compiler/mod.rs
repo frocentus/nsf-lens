@@ -4,6 +4,7 @@
 //! the same is an error. The format is described in `docs/format-notes.md`.
 
 mod builtins;
+pub mod class_constants;
 pub(crate) mod classes;
 mod codegen;
 mod constants;
@@ -109,7 +110,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 28] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 30] = scripts![
         "empty",
         "assign",
         "operators",
@@ -138,6 +139,8 @@ mod tests {
         "library_windows",
         "agent_windows",
         "converted",
+        "library_collections",
+        "agent_collections",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -352,9 +355,35 @@ mod tests {
     #[test]
     fn refuses_what_is_not_known() {
         for (statements, message) in [
-            ("x = unknown", "UNKNOWN is not known"),
-            ("Dim a(5) As Integer", "arrays and lists"),
-            ("Dim a List As String", "arrays and lists"),
+            ("x = unheard", "UNHEARD is not known"),
+            ("Dim a(5) As Integer\nx = a(1, 2)", "number of dimensions"),
+            (
+                "Dim a() As Integer\nReDim a(1)\nReDim a(1, 2)",
+                "number of dimensions",
+            ),
+            ("Dim a(5) As Integer\nReDim a(6)", "bounds of A"),
+            ("Dim a(5 To 4)", "bounds"),
+            ("i = 3\nDim a(i)", "not constant"),
+            ("Dim a(5) As Integer\nx = a & 1", "whole array"),
+            ("Dim a(40000)", ""),
+            ("Dim a(1)(2)", ""),
+            ("Dim a() As Integer\nReDim a(1) As Long", "another type"),
+            ("Dim a() As Integer\nReDim a(UBound(a()))", "ReDim"),
+            ("Dim a List As String\nx = a(1, 2)", "one index"),
+            ("Dim a List As String\nx = UBound(a)", "whole array"),
+            ("Dim a(5)\nx = IsElement(a(1))", "IsElement"),
+            ("x = ListTag(\"a\")", ""),
+            ("Dim i As Integer\nErase i", "erased"),
+            ("Dim x\nForall v In Split(x)\nEnd Forall", "ForAll"),
+            ("x = 1\nForall v In x\nEnd Forall\ny = v", "ForAll"),
+            ("Dim v\nx = 1\nForall v In x\nEnd Forall", "something else"),
+            (
+                "Dim a() As Long, x\nForall v In x\nEnd Forall\nForall v In a\nEnd Forall",
+                "another type",
+            ),
+            ("Exit Forall", ""),
+            ("Names = 1", "NAMES is a constant"),
+            ("x = Names\nDim names", "before its declaration"),
             (
                 "Dim x As NotesRichTextItem\nCall x.AppendText(1)",
                 "APPENDTEXT",
@@ -383,14 +412,12 @@ mod tests {
             ("On Error 70000 Resume Next", "number of the error"),
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),
-            ("ReDim a(5)", "REDIM"),
             ("x = 1: y = 2", "several statements"),
             ("x = Evaluate(\"@Now\")", "EVALUATE"),
             ("Open \"a\" For Input As 1", "OPEN"),
             ("x = 1.5 & \"a\"", "string"),
             ("x = -&H8000", "too large"),
             ("Const A = -&H8000", "too large"),
-            ("Forall v In x\nEnd Forall", "FORALL"),
             ("If x Then", ""),
             ("Select Case 1\nDim a\nCase 1\nEnd Select", "first Case"),
         ] {
@@ -402,6 +429,12 @@ mod tests {
         for source in [
             "Type a\nb As Integer\nEnd Type",
             "%INCLUDE \"a\"",
+            "Dim a()\nOption Base 1",
+            "Option Base 2",
+            "Public names",
+            "Sub a(b(3))\nEnd Sub",
+            "Sub a(ByVal b())\nEnd Sub",
+            "Sub a(b() As Long)\nEnd Sub\nSub c(d List As Long)\nCall a(d)\nEnd Sub",
             "Class a\nEnd Class",
         ] {
             assert!(

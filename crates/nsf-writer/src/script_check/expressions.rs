@@ -8,7 +8,7 @@ use super::scope::{
     Shape, Type, Variable,
 };
 use super::words;
-use crate::script_compiler::classes;
+use crate::script_compiler::{class_constants, classes};
 
 /// What a value is, as far as this matters where it is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -391,7 +391,7 @@ impl Checker<'_> {
         if name == "EMPTY" {
             return Ok(value.with(Variable::new(Type::Variant), Source::Variable));
         }
-        if words::is_constant(name) && !self.has_arguments() {
+        if class_constants::find(name).is_some() && !self.has_arguments() {
             return Ok(value.with(Variable::new(Type::Unknown), Source::Other));
         }
         let is_class = !matches!(self.class_of(name), ClassOf::Missing | ClassOf::Opaque)
@@ -410,7 +410,7 @@ impl Checker<'_> {
                 self.note(at, "there is no function, array or list with this name");
             } else if is_alias {
                 self.note(at, "this name only has a meaning in its 'ForAll'");
-            } else if self.own.needs_declarations && words::is_like_a_constant(name) {
+            } else if self.own.needs_declarations && class_constants::has_similar(name) {
                 self.inform(
                     at,
                     "this name is not declared, unless it is a constant of Notes",
