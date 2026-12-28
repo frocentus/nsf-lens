@@ -16,6 +16,7 @@ const FILES = [
   'completion.js',
   'suggestions.js',
   'problems.js',
+  'scripts.js',
   'formula-help.js',
   'formula-words.json',
   'design.js',

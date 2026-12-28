@@ -22,10 +22,19 @@ pub struct Summary {
 
 /// All design elements, by kind and title.
 pub fn elements(db: &Database) -> Result<Vec<(ResolvedNote, DesignSource)>, String> {
+    elements_of(db, |_| true)
+}
+
+/// The elements in notes of some classes.
+pub fn elements_of(
+    db: &Database,
+    is_wanted: impl Fn(u16) -> bool,
+) -> Result<Vec<(ResolvedNote, DesignSource)>, String> {
     let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
     let live = notes
         .into_iter()
-        .filter(|n| !n.header.is_likely_deletion_stub() && !n.in_trash);
+        .filter(|n| !n.header.is_likely_deletion_stub() && !n.in_trash)
+        .filter(|n| is_wanted(n.header.note_class.0));
     let mut elements: Vec<_> = live
         .filter_map(|note| Some((note, db.design_source(&note)?)))
         .collect();

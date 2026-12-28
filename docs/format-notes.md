@@ -1257,9 +1257,10 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | `0x14` | `u16` sizes of the code and of the variables of the script |
 | `0x1A` | `u16` sizes of the declarations and of the names |
 | `0x1E` | `u16` positions of `Initialize` and `Terminate` |
+| `0x22` | `u16` position of the last library with `Use` |
 | `0x24` | `u16` positions of the library of the classes, of the last class and of the last constant without a name |
 | `0x2C` | 7 `u16`: first name of each bucket, or `FFFF` |
-| `0x40`, `0xB8` | symbols of the script, and classes: `u32` count, `u16` first and last position, then `u16` first and last position for each of 13 buckets |
+| `0x40`, `0x7C`, `0xB8` | symbols of the script, names from libraries, and classes: `u32` count, `u16` first and last position, then `u16` first and last position for each of 13 buckets |
 | `0x130` | `u16` 1, `u16` 5, `Lotus Product`; `V0.0` at `0x144` |
 | `0x158`, `0x15C`, `0x164`, `0x168` | sizes of the variables, the code, the declarations and the names again |
 | `0x174`, `0x17C`, `0x184` | 1; 1 if the script has variables; 1 |
@@ -1318,6 +1319,30 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
 - **Items.** Notes looks for an unknown name behind a `NotesDocument` in the items: `doc.Subject`. Other classes do not have this.
 - **Forward declarations.** `Declare` in `(Forward)`, which Designer writes itself, only adds the names of the parameters. The name of a procedure is added
   where its part begins, in front of its parameters.
+
+### Script libraries
+
+`Use` adds the name as it is written and in upper case to the names, and a library to the declarations. These are 20 bytes, which count as a symbol:
+
+| Offset | Contents |
+|---:|---|
+| 0 | `u16` `0x18`, `u16` 0 |
+| 4 | `u16` position of the library before, `u16` name in upper case |
+| 8 | `u16` number, `u16` 0 |
+| `0x0C` | `u16` number of the library that uses this one, `u16` 0, `u16` position of this one in the declarations there. All are 0 if only the script itself uses it |
+
+- **Numbers.** Notes loads the libraries that a library uses first. Behind each of these, the one that uses it gets the next number if it has none, then the used one.
+  The script itself takes one at its first `Use`.
+- **Libraries of libraries.** Their public names are known, too. Such a library is added in front of the first name that comes from it.
+- **Names.** Each public name is added when it is used first: `u16` `0x1C` (variable), `0x1D` (object) or `0x21` (procedure), `u16` position of the library,
+  `u16` position of the declaration in the library, `u16` 0. A symbol with the flag `0x40` follows, which belongs to the names at `0x7C` in the header.
+  Procedures have `0x50` bytes, with the number of the parameters at `0x4C` and the number of the following `u16` at `0x4E`: the types of the result, of the
+  parameters and of all other names of the procedure in the library, also of its local variables. An object has its class as a second one. An odd number is
+  followed by `0x19`. With `Static` in front of the procedure, the flag `0x20` is added.
+- **Constants** are copied as if they were constants of the script. Nothing refers to their library.
+- **Code.** For all `Use`: `3A 00 00`, `1A` and the line, `D2` and the name as it is written. `1D 00 00` ends them.
+
+So a script depends on the positions in the library, and on the local variables of its procedures. Whether Notes checks this when it runs was not tested.
 
 ### Code
 

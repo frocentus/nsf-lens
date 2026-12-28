@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 
 use super::classes::{self, Kind, Slot, OBJECT};
+use super::libraries::Export;
+use super::types::{Type, Value};
 
 /// Names that are in every script, behind that of the script itself.
 const FIXED_NAMES: [&str; 6] = ["NEW", "DELETE", "INITIALIZE", "TERMINATE", "OBJECT", ""];
@@ -19,10 +21,12 @@ pub const SCOPE_LEN: usize = 8 + 4 * SCOPE_BUCKETS;
 
 /// Offsets in the header.
 const NAME_TABLE: usize = 0x2C;
-const MODULE_SCOPE: usize = 0x40;
+pub const LAST_USE: usize = 0x22;
+pub const MODULE_SCOPE: usize = 0x40;
+const IMPORT_SCOPE: usize = 0x7C;
 const CLASS_SCOPE: usize = 0xB8;
 const CHECKED_END: usize = 0x130;
-const HEADER_LEN: usize = 0x204;
+pub const HEADER_LEN: usize = 0x204;
 /// Notes stores an empty object for an agent that is only a little larger, and
 /// divides those of libraries.
 const MAX_OBJECT: usize = 65_388;
@@ -30,10 +34,10 @@ const MAX_OBJECT: usize = 65_388;
 const PART_LEN: usize = 0xFF8;
 
 /// Kinds of the parts behind the header.
-const CODE_END: u16 = 2;
-const NAMES: u16 = 3;
-const CODE: u16 = 4;
-const DECLARATIONS: u16 = 5;
+pub const CODE_END: u16 = 2;
+pub const NAMES: u16 = 3;
+pub const CODE: u16 = 4;
+pub const DECLARATIONS: u16 = 5;
 const NAMES_SIZE: u16 = 8;
 const END: u16 = 0x0A;
 const GLOBALS_SIZE: u16 = 0x0B;
@@ -155,6 +159,8 @@ pub enum Place {
     Classes,
     /// The members of the class with this number among those that are used.
     Members(usize),
+    /// What comes from script libraries.
+    Imports,
 }
 
 /// The declarations: a list of records, which refer to each other by position.
@@ -166,6 +172,9 @@ pub struct Declarations {
     /// Number and position of the used classes, and their members.
     classes: Vec<(u8, u16, Scope)>,
     class_scope: Scope,
+    /// What comes from script libraries, and the last of these.
+    imports: Scope,
+    last_use: u16,
     /// The last item of each bucket.
     items: [Option<u16>; SCOPE_BUCKETS],
     /// The library with the classes.
@@ -183,8 +192,8 @@ pub struct Declarations {
 }
 
 /// Parts of the record of a procedure.
-const LOCALS: usize = 0x10;
-const PARAMETERS: usize = 0x4C;
+pub const LOCALS: usize = 0x10;
+pub const PARAMETERS: usize = 0x4C;
 const STACK: usize = 0x50;
 const CODE_START: usize = 0x54;
 const LOCALS_SIZE: usize = 0x58;
@@ -198,6 +207,7 @@ const GUID_END: [u8; 15] = [
 /// Parts of the record of a class.
 const MEMBERS: usize = 0x10;
 const CLASS_LEN: usize = 0x90;
+pub const CLASS_LIBRARY: usize = 0x7E;
 /// There is no name.
 const NO_NAME: u16 = 0xFFFF;
 
@@ -209,6 +219,8 @@ impl Declarations {
             procedures: Vec::new(),
             classes: Vec::new(),
             class_scope: Scope::default(),
+            imports: Scope::default(),
+            last_use: 0,
             items: [None; SCOPE_BUCKETS],
             library: 0,
             last_class: 0,
@@ -317,12 +329,103 @@ impl Declarations {
             Place::Module => &mut self.module,
             Place::Locals(procedure) => &mut self.procedures[procedure].1,
             Place::Classes => &mut self.class_scope,
+            Place::Imports => &mut self.imports,
             Place::Members(class) => &mut self.classes[class].2,
         };
         scope.symbols.push((position, hash(name.1)));
         self.start_hidden(kind, flags);
         put(&mut self.bytes, name.0);
         position
+    }
+
+    /// Adds a script library. The one that uses it is there if the script does
+    /// not do so itself: its number, and the position of the library in it.
+    pub fn add_use(&mut self, name: u16, number: u16, through: (u16, u16)) -> u16 {
+        let position = self.position();
+        self.count = self.count.saturating_add(1);
+        for value in [0x18, 0, self.last_use, name, number, 0, through.0, 0] {
+            put(&mut self.bytes, value);
+        }
+        put(&mut self.bytes, through.1);
+        put(&mut self.bytes, 0);
+        self.last_use = position;
+        position
+    }
+
+    /// Adds a variable or a procedure of a library: `from` has the positions of
+    /// the library and of the declaration in it.
+    pub fn add_import(
+        &mut self,
+        names: &mut Names,
+        from: (u16, u16),
+        name: (u16, &str),
+        export: &Export,
+    ) -> u16 {
+        let mut classes = Vec::new();
+        let flags = match export {
+            Export::Procedure {
+                is_static: true, ..
+            } => 0x60,
+            _ => 0x40,
+        };
+        let start = |this: &mut Self, header, kind, type_: Type| {
+            for value in [header, from.0, from.1, 0] {
+                put(&mut this.bytes, value);
+            }
+            let position = this.start(Place::Imports, kind, flags, name);
+            put(&mut this.bytes, type_.number());
+            position
+        };
+        let position = match export {
+            Export::Constant(value) => return self.add_imported_constant(name, value),
+            Export::Variable(type_ @ Type::Object(class)) => {
+                let position = start(self, 0x1D, 3, *type_);
+                put(&mut self.bytes, 0);
+                classes.push((self.bytes.len(), *class));
+                put(&mut self.bytes, 0);
+                position
+            }
+            Export::Variable(type_) => start(self, 0x1C, 3, *type_),
+            Export::Procedure {
+                result,
+                parameters,
+                types,
+                ..
+            } => {
+                let kind = if result.is_some() { 7 } else { 8 };
+                let position = start(self, 0x21, kind, result.unwrap_or(Type::Variant));
+                self.bytes.resize(usize::from(position) + PARAMETERS, 0);
+                put(&mut self.bytes, parameters.len() as u16);
+                let objects = types.iter().filter(|(_, class)| class.is_some());
+                let count = types.len() + objects.count();
+                put(&mut self.bytes, count as u16);
+                for (type_, class) in types {
+                    put(&mut self.bytes, *type_);
+                    if let Some(class) = class {
+                        classes.push((self.bytes.len(), *class));
+                        put(&mut self.bytes, 0);
+                    }
+                }
+                if count % 2 != 0 {
+                    put(&mut self.bytes, FILLER);
+                }
+                position
+            }
+            Export::Other => 0,
+        };
+        for (place, class) in classes {
+            let class = self.class(names, class);
+            set(&mut self.bytes, place, class);
+        }
+        position
+    }
+
+    /// Constants of a library are copied. Returns the position of the value.
+    fn add_imported_constant(&mut self, name: (u16, &str), value: &Value) -> u16 {
+        self.align();
+        let type_ = value.type_();
+        let value = (value.bytes(), u32::from(type_.code()));
+        self.add_constant(Place::Module, 0, name, type_.number(), value)
     }
 
     /// Adds the state of a loop, which is not in a scope.
@@ -369,7 +472,7 @@ impl Declarations {
         for (offset, value) in [
             (0x6C, 0x64),
             (0x7C, 2),
-            (0x7E, self.library),
+            (CLASS_LIBRARY, self.library),
             (0x80, new as u16),
             (0x88, 2),
             (0x8A, 1),
@@ -553,6 +656,7 @@ pub fn write(
     let count = u16::try_from(declarations.count).map_err(|_| TooLarge)?;
     let module = declarations.module.finish(&mut declarations.bytes);
     let classes = declarations.class_scope.finish(&mut declarations.bytes);
+    let imports = declarations.imports.finish(&mut declarations.bytes);
 
     let mut out = vec![0; HEADER_LEN];
     out[..0x10].copy_from_slice(b"\x01\0\0\x02LSOB\x03\0\x14\x08en\0\0");
@@ -571,6 +675,7 @@ pub fn write(
         (0x1C, sizes[2]),
         (0x1E, declarations.initialize),
         (0x20, declarations.terminate),
+        (LAST_USE, declarations.last_use),
         (0x24, declarations.library),
         (0x26, declarations.last_class),
         (0x28, declarations.last_constant),
@@ -582,6 +687,7 @@ pub fn write(
     }
     out[MODULE_SCOPE..MODULE_SCOPE + SCOPE_LEN].copy_from_slice(&module);
     out[CLASS_SCOPE..CLASS_SCOPE + SCOPE_LEN].copy_from_slice(&classes);
+    out[IMPORT_SCOPE..IMPORT_SCOPE + SCOPE_LEN].copy_from_slice(&imports);
 
     set(&mut out, 0x130, 1);
     set(&mut out, 0x132, 5);

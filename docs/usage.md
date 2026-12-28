@@ -332,6 +332,28 @@ In the library, the function is `Database::design_source`.
 The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
 to the disk. Files of working copies can be edited and saved. It starts the server of the next section itself.
 
+### Check LotusScript while typing
+
+```powershell
+nsf-lens lsp
+```
+
+This is a server for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
+input and output; it uses no network and changes nothing. The extension for Visual Studio Code does this itself. In other editors, enter this
+command as the server for `.lss` files, with the language `lotusscript`. Only the extension was tested.
+
+It reports what Notes would refuse to compile, with the place: wrong syntax, missing `End If`, unknown names with `Option Declare`, unknown properties and methods of
+the classes of Notes, a wrong number of arguments, types that do not fit, and much more.
+
+- **`Use`:** The names of script libraries are known, also those of libraries that they use themselves. For a script in a database, they come from the same database;
+  a library that is not there is a mistake. For a file, the server looks for `<name>.lss` in the same directory and in `../script-libraries`, as
+  [`nsf-lens design`](#write-the-design-as-files) writes them. If a library is not found there, a hint says so, and unknown names are not reported.
+- Libraries that are open in the editor count with their unsaved text.
+- Hints also mark names that the server does not know, but that Notes could accept.
+- It does not find [every mistake](knowledge-gaps.md), so Notes can still refuse a script without a message here.
+
+In the library, the type is `ScriptChecker` of `nsf-writer`.
+
 ### Use databases with AI programs
 
 ```powershell

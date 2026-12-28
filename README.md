@@ -24,7 +24,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
 - Browse the design as a folder in Visual Studio Code, and edit it in working copies, with suggestions and
-  underlined mistakes, with an [extension](editors/vscode/README.md)
+  underlined mistakes, also in LotusScript, with an [extension](editors/vscode/README.md)
 - Let AI programs read databases, with a server for the Model Context Protocol (MCP), and change working copies
 
 **Writing** (ODS 55 only, always to a new file)

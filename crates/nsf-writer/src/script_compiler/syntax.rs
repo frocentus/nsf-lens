@@ -15,6 +15,8 @@ pub enum Storage {
     Reference(u16),
     /// A parameter by value.
     Copy,
+    /// In the memory of a script library.
+    Library,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +39,7 @@ pub enum Symbol {
 pub enum Expression {
     Constant(Value),
     /// A constant with a name, and the position of its value.
-    Named(Value, u16),
+    Named(Value, Symbol),
     Variable(Variable),
     /// In parentheses. A variable is then passed by value.
     Group(Box<Expression>),

@@ -35,6 +35,13 @@ impl Type {
         }
     }
 
+    pub fn from_number(number: u16) -> Option<Self> {
+        let types = [
+            Variant, Integer, Long, Single, Double, Currency, String, Byte, Boolean,
+        ];
+        types.into_iter().find(|type_| type_.number() == number)
+    }
+
     /// The number in the code and behind the value of a constant.
     pub fn code(self) -> u8 {
         match self {
@@ -164,6 +171,17 @@ impl Value {
             Value::Boolean(_) | Value::String(_) | Value::Byte(_) => {}
         }
         bytes
+    }
+
+    /// The number with these bytes. Constants with a name are of these types.
+    pub fn from_bytes(type_: Type, bytes: [u8; 8]) -> Option<Self> {
+        let [a, b, c, d, ..] = bytes;
+        Some(match type_ {
+            Integer => Value::Integer(i16::from_le_bytes([a, b])),
+            Long => Value::Long(i32::from_le_bytes([a, b, c, d])),
+            Double => Value::Double(f64::from_le_bytes(bytes)),
+            _ => return None,
+        })
     }
 
     /// Whether the value has no instruction of its own.

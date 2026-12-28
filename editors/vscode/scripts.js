@@ -1,0 +1,187 @@
+'use strict';
+// Underlines mistakes in LotusScript while the user types: in files, in scripts
+// of a database and in the texts of forms and views. `nsf-lens lsp` finds them,
+// with the messages of the Language Server Protocol.
+
+const { spawn } = require('child_process');
+const os = require('os');
+const vscode = require('vscode');
+
+/** A program that ends again and again is not started again. */
+const MOST_STARTS = 5;
+
+const isScript = ({ languageId, uri }) =>
+  languageId === 'lotusscript' || (languageId === 'nsf-design' && uri.scheme === 'nsf');
+
+class Scripts {
+  /** @param {() => string} program */
+  constructor(program) {
+    this.program = program;
+    this.shown = vscode.languages.createDiagnosticCollection('nsf-lens-lotusscript');
+    this.child = undefined;
+    this.starts = 0;
+    /** The documents that the server knows. */
+    this.open = new Map();
+  }
+
+  start() {
+    this.starts += 1;
+    const child = spawn(this.program(), ['lsp'], {
+      cwd: os.homedir(),
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    let rest = Buffer.alloc(0);
+    child.stdout.on('data', (data) => {
+      rest = this.receive(child, Buffer.concat([rest, data]));
+    });
+    child.stdin.on('error', () => {});
+    const end = () => {
+      if (this.child === child) {
+        this.child = undefined;
+        this.shown.clear();
+        this.open.clear();
+      }
+    };
+    // Without the program, the user is told when a database is opened.
+    child.on('error', end);
+    child.on('close', end);
+    this.child = child;
+    const capabilities = { textDocument: { publishDiagnostics: { versionSupport: true } } };
+    this.send({ id: 1, method: 'initialize', params: { processId: process.pid, rootUri: null, capabilities } });
+    this.send({ method: 'initialized', params: {} });
+    vscode.workspace.textDocuments.forEach((document) => this.opened(document));
+  }
+
+  send(message) {
+    const text = JSON.stringify({ jsonrpc: '2.0', ...message });
+    this.child.stdin.write(`Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
+  }
+
+  /** Reads the whole messages; returns the rest. */
+  receive(child, data) {
+    for (;;) {
+      const end = data.indexOf('\r\n\r\n');
+      const length = end < 0 ? null : /content-length: *(\d+)/i.exec(data.toString('latin1', 0, end));
+      if (!length || data.length < end + 4 + Number(length[1])) {
+        return data;
+      }
+      const after = end + 4 + Number(length[1]);
+      const message = JSON.parse(data.toString('utf8', end + 4, after));
+      data = data.subarray(after);
+      if (this.child === child && message.method === 'textDocument/publishDiagnostics') {
+        this.show(message.params);
+      }
+    }
+  }
+
+  show({ uri, version, diagnostics }) {
+    const document = this.open.get(uri);
+    // Another answer follows if the text was changed since then.
+    if (!document || document.isClosed || document.version !== version) {
+      return;
+    }
+    const { Error, Information } = vscode.DiagnosticSeverity;
+    const found = diagnostics.map(({ range: { start, end }, severity, message, source }) => {
+      const range = new vscode.Range(start.line, start.character, end.line, end.character);
+      const kind = severity === 1 ? Error : Information;
+      const diagnostic = new vscode.Diagnostic(range, message, kind);
+      diagnostic.source = source;
+      return diagnostic;
+    });
+    this.shown.set(document.uri, found);
+  }
+
+  opened(document) {
+    if (!isScript(document)) {
+      return;
+    }
+    if (!this.child) {
+      if (this.starts < MOST_STARTS) {
+        // This opens all documents.
+        this.start();
+      }
+      return;
+    }
+    const uri = document.uri.toString();
+    if (this.open.has(uri)) {
+      return;
+    }
+    this.open.set(uri, document);
+    const { languageId, version } = document;
+    const textDocument = { uri, languageId, version, text: document.getText() };
+    this.send({ method: 'textDocument/didOpen', params: { textDocument } });
+  }
+
+  changed(document) {
+    const uri = document.uri.toString();
+    if (!this.child || !this.open.has(uri)) {
+      this.opened(document);
+      return;
+    }
+    const textDocument = { uri, version: document.version };
+    const contentChanges = [{ text: document.getText() }];
+    this.send({ method: 'textDocument/didChange', params: { textDocument, contentChanges } });
+  }
+
+  saved(document) {
+    const uri = document.uri.toString();
+    if (this.child && this.open.has(uri)) {
+      this.send({ method: 'textDocument/didSave', params: { textDocument: { uri } } });
+    }
+  }
+
+  closed(document) {
+    const uri = document.uri.toString();
+    if (this.child && this.open.delete(uri)) {
+      this.send({ method: 'textDocument/didClose', params: { textDocument: { uri } } });
+    }
+    this.shown.delete(document.uri);
+  }
+
+  stop() {
+    const { child } = this;
+    this.child = undefined;
+    this.open.clear();
+    this.shown.clear();
+    if (child) {
+      // It ends with its input.
+      child.stdin.end();
+    }
+  }
+
+  /** The user has chosen another program. */
+  restart() {
+    this.stop();
+    this.starts = 0;
+    vscode.workspace.textDocuments.forEach((document) => this.opened(document));
+  }
+
+  dispose() {
+    this.stop();
+    this.shown.dispose();
+  }
+}
+
+function register(program) {
+  const scripts = new Scripts(program);
+  vscode.workspace.textDocuments.forEach((document) => scripts.opened(document));
+  return [
+    scripts,
+    vscode.workspace.onDidOpenTextDocument((document) => scripts.opened(document)),
+    vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+      if (contentChanges.length > 0) {
+        scripts.changed(document);
+      }
+    }),
+    vscode.workspace.onDidSaveTextDocument((document) => scripts.saved(document)),
+    vscode.workspace.onDidCloseTextDocument((document) => scripts.closed(document)),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('nsfLens.program')) {
+        scripts.restart();
+      }
+    }),
+  ];
+}
+
+module.exports = { register };

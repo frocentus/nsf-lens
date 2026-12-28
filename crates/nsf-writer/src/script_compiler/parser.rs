@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::builtins::{self, Returns};
 use super::classes::{self, Kind};
 use super::lexer::{Line, Section, Token};
+use super::libraries::{Export, Find, Libraries};
 use super::object::{Declarations, Names, Place};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
@@ -189,7 +190,7 @@ const MAX_OPERATORS: usize = 200;
 #[derive(Clone)]
 enum Known {
     Variable(Variable),
-    Constant(Value, u16),
+    Constant(Value, Symbol),
 }
 
 /// A declaration that comes behind those with `Dim`.
@@ -208,6 +209,8 @@ pub enum Late {
     Member(u8, usize),
     /// The name of an item.
     Item(u16, String),
+    /// The name of a declaration in a library.
+    Import(String),
 }
 
 pub struct Script {
@@ -219,7 +222,16 @@ pub struct Script {
     pub late: Vec<Late>,
     /// The names and lines of the parts of the source.
     pub sections: Vec<(u16, u16)>,
+    pub libraries: Libraries,
+    /// The line and name of each `Use`.
+    pub uses: Vec<(u16, u16)>,
+    /// The procedures of libraries that are used.
+    pub imported: Vec<Imported>,
 }
+
+/// Name, number of the declaration, type of the result, and types of the
+/// parameters, with `true` for `ByVal`.
+pub type Imported = (String, usize, Option<Type>, Vec<(Type, bool)>);
 
 /// The procedure that is being read.
 struct Current {
@@ -230,6 +242,7 @@ struct Current {
 }
 
 pub struct Parser<'a> {
+    find: &'a Find<'a>,
     lines: &'a [Line],
     sections: &'a [Section],
     line: usize,
@@ -266,8 +279,10 @@ impl<'a> Parser<'a> {
         lines: &'a [Line],
         sections: &'a [Section],
         module: &str,
+        find: &'a Find<'a>,
     ) -> std::result::Result<Script, CompileError> {
         let mut parser = Self {
+            find,
             lines,
             sections,
             line: 0,
@@ -280,6 +295,9 @@ impl<'a> Parser<'a> {
                 procedure_names: Vec::new(),
                 late: Vec::new(),
                 sections: Vec::new(),
+                libraries: Libraries::default(),
+                uses: Vec::new(),
+                imported: Vec::new(),
             },
             procedures: HashMap::new(),
             module: HashMap::new(),
@@ -317,6 +335,7 @@ impl<'a> Parser<'a> {
             match self.peek_word() {
                 Some("OPTION") => self.read_option()?,
                 Some("DECLARE") => self.skip_forward()?,
+                Some("USE") => self.read_use()?,
                 Some("DIM") => {
                     self.position += 1;
                     self.read_variables(public)?;
@@ -382,6 +401,65 @@ impl<'a> Parser<'a> {
             "DECLARE" | "EXPLICIT" => self.must_declare = true,
             option => return Err(format!("Option {option} cannot be compiled yet")),
         }
+        Ok(())
+    }
+
+    fn read_use(&mut self) -> Result<()> {
+        self.position += 1;
+        let Some(Token::Text(name)) = self.peek() else {
+            return Err("the name of the library is missing".into());
+        };
+        self.position += 1;
+        let names = &mut self.script.names;
+        let line = self.lines[self.line].number;
+        self.script.uses.push((line, names.add(name)));
+        let libraries = &mut self.script.libraries;
+        let index = libraries.add(self.find, name)?;
+        libraries.declare(names, &mut self.script.declarations, index);
+        Ok(())
+    }
+
+    /// Declares a name of a library, if it is one and nothing else is meant.
+    fn import(&mut self, name: &str) -> Result<()> {
+        if self.known(name).is_some() || self.procedures.contains_key(name) {
+            return Ok(());
+        }
+        let Some(export) = self.script.libraries.export(name) else {
+            return Ok(());
+        };
+        let export = export.clone();
+        self.script.names.add(name);
+        let number = self.script.late.len();
+        let symbol = Symbol::Late(number);
+        match export {
+            Export::Variable(type_) => {
+                let storage = Storage::Library;
+                let variable = Variable {
+                    type_,
+                    storage,
+                    symbol,
+                };
+                self.module
+                    .insert(name.to_string(), Known::Variable(variable));
+            }
+            Export::Constant(value) => {
+                self.module
+                    .insert(name.to_string(), Known::Constant(value, symbol));
+            }
+            Export::Procedure {
+                result, parameters, ..
+            } => {
+                self.procedures.insert(name.to_string(), result.is_some());
+                let imported = (name.to_string(), number, result, parameters);
+                self.script.imported.push(imported);
+            }
+            Export::Other => {
+                return Err(format!(
+                    "{name} of a library has a type that cannot be compiled yet"
+                ))
+            }
+        }
+        self.script.late.push(Late::Import(name.to_string()));
         Ok(())
     }
 
@@ -580,7 +658,7 @@ impl<'a> Parser<'a> {
                 type_.number(),
                 (value.bytes(), u32::from(type_.code())),
             );
-            self.remember(&name, Known::Constant(value, position));
+            self.remember(&name, Known::Constant(value, Symbol::At(position)));
             if !self.accept(",") {
                 return Ok(());
             }
@@ -773,6 +851,7 @@ impl<'a> Parser<'a> {
         let Some(word) = self.peek_word().map(str::to_string) else {
             return Err("this statement cannot be compiled yet".into());
         };
+        self.import(&word)?;
         let next = self.tokens().get(self.position + 1).cloned();
         let statement = match word.as_str() {
             "DIM" => {
@@ -797,6 +876,7 @@ impl<'a> Parser<'a> {
             "CALL" => {
                 self.position += 1;
                 let (name, _) = self.name()?;
+                self.import(&name)?;
                 self.script.names.add(&name);
                 let arguments = match self.accept("(") {
                     true => self.arguments(")")?,
@@ -905,6 +985,7 @@ impl<'a> Parser<'a> {
     fn read_set(&mut self) -> Result<StatementKind> {
         self.position += 1;
         let (name, suffix) = self.name()?;
+        self.import(&name)?;
         let variable = self.variable(&name, suffix, true)?;
         self.expect("=")?;
         if self.accept_word("NEW") {
@@ -1437,6 +1518,7 @@ impl<'a> Parser<'a> {
         if RESERVED.contains(&word.as_str()) {
             return Err(format!("{word} cannot be compiled here yet"));
         }
+        self.import(&word)?;
         let open = self.peek() == Some(&Token::Symbol("("));
         if let Some(&function) = self.procedures.get(&word) {
             let own = self.current.as_ref().is_some_and(|c| c.name == word);

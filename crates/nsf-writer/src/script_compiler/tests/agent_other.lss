@@ -1,0 +1,14 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Use "Other"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim db As NotesDatabase
+Dim s As String
+s = Titles(db)
+Call Count(s)
+End Sub

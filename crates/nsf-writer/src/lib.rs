@@ -37,6 +37,7 @@ mod outline;
 mod pages;
 mod record;
 mod richtext;
+mod script_check;
 mod script_compiler;
 mod scripts;
 pub mod template;
@@ -81,6 +82,7 @@ pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
+pub use script_check::{Found, Problem as ScriptProblem, ScriptChecker, Severity, Sources};
 pub use script_compiler::{compile_script, CompileError, AGENT_MODULE};
 pub use scripts::{repair_imported_agents, replace_code};
 pub use template::synthetic_minimal_database;
