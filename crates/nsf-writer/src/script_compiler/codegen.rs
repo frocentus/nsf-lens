@@ -1,0 +1,1274 @@
+//! Writes the instructions. The code is for a machine with a stack.
+
+use std::collections::HashMap;
+
+use super::builtins::{Pass, Returns};
+use super::classes::{self, Slot};
+use super::object::{self, Declarations, Names};
+use super::parser::{fold, Late, Script, VARIABLE};
+use super::syntax::*;
+use super::types::{Operator, Type, Value};
+use super::CompileError;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// Instructions, as far as they are not in the tables of types and operators.
+mod op {
+    pub const PROPERTY: u8 = 0x2D;
+    pub const SET_PROPERTY: u8 = 0x2E;
+    pub const METHOD: u8 = 0x2C;
+    pub const NEW: u8 = 0x2B;
+    pub const DO_NEW: u8 = 0x24;
+    pub const DO_SET: u8 = 0x21;
+    pub const OBJECT: u8 = 0x4B;
+    pub const ITEM: u8 = 0x50;
+    pub const SET_ITEM: u8 = 0x51;
+    pub const INDEXED_ITEM: u8 = 0x53;
+    pub const DO_ITEM: u8 = 0x25;
+    pub const INDEXED: u8 = 0x64;
+    pub const ELEMENT: u8 = 0x65;
+    pub const ELEMENT_ADDRESS: u8 = 0x66;
+    /// Makes a reference to an element. The type follows.
+    pub const REFERENCE: u8 = 0x9D;
+    pub const NOTHING: u8 = 0x81;
+    pub const MISSING_ARGUMENT: u8 = 0x8B;
+    pub const STORE_OBJECT: u8 = 0xA6;
+    pub const IS: u8 = 0xC5;
+    pub const LINE: u8 = 0x1A;
+    pub const NEXT_STATEMENT: u8 = 0x1B;
+    pub const EXIT: u8 = 0x1C;
+    pub const END_PROCEDURE: u8 = 0x1D;
+    pub const END: u8 = 0x00;
+    pub const FUNCTION: u8 = 0x06;
+    pub const DO_CALL: u8 = 0x23;
+    pub const CALL: u8 = 0x29;
+    pub const DROP: u8 = 0x31;
+    pub const COPY: u8 = 0x32;
+    pub const COPY_BELOW: u8 = 0x33;
+    pub const FOR: u8 = 0x34;
+    pub const NEXT: u8 = 0x36;
+    pub const JUMP_IF_FALSE: u8 = 0x38;
+    pub const JUMP_IF_TRUE: u8 = 0x39;
+    pub const JUMP: u8 = 0x3A;
+    pub const PRINT_LINE: u8 = 0x3F;
+    pub const PRINT: u8 = 0x40;
+    pub const TAB: u8 = 0x41;
+    pub const COMMA: u8 = 0x43;
+    pub const TEXT: u8 = 0x7D;
+    pub const VALUE: u8 = 0x7E;
+    pub const MISSING: u8 = 0x80;
+    pub const CONTENT: u8 = 0x9C;
+    pub const NEGATE: u8 = 0x9F;
+    pub const NOT: u8 = 0xA0;
+    pub const STORE: u8 = 0xA5;
+    pub const STORE_AS: u8 = 0xA7;
+}
+
+/// The number of `MsgBox` as a statement.
+const MESSAGE_BOX: u8 = 7;
+/// What a call takes from the stack, in addition to its arguments.
+const CALL_STACK: u16 = 7;
+
+/// The type of a procedure, for those who call it.
+struct Signature {
+    symbol: u16,
+    result: Option<Type>,
+    parameters: Vec<(Type, bool)>,
+}
+
+/// The parameter of an item.
+const VARIANT: Slot = Slot {
+    number: 0,
+    class: None,
+};
+
+/// Whether an object can be stored in a variable.
+fn check_objects(variable: Type, object: Option<Type>) -> Result<()> {
+    match (variable, object) {
+        (Type::Variant | Type::Object(_), None | Some(Type::Variant)) => Ok(()),
+        (Type::Variant, Some(Type::Object(_))) => Ok(()),
+        (Type::Object(_), Some(object)) if object == variable => Ok(()),
+        _ => Err("the variable is not for this object".into()),
+    }
+}
+
+/// What was written for an expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Pushed {
+    type_: Type,
+    /// The value of a variable or a call without any changes.
+    variable: bool,
+    /// The same, but also in parentheses.
+    reference: bool,
+}
+
+struct Generator<'a> {
+    names: &'a mut Names,
+    declarations: &'a mut Declarations,
+    signatures: HashMap<String, Signature>,
+    code: Vec<u8>,
+    depth: u16,
+    max_depth: u16,
+    line: u16,
+    /// The jumps out of the loops around the current statement.
+    exits: Vec<(bool, Vec<usize>)>,
+    /// The declarations that are created now.
+    late: Vec<u16>,
+}
+
+/// Returns the code of the script. The positions of the code are written into
+/// the declarations.
+pub fn generate(
+    script: &mut Script,
+    names: &[String],
+) -> std::result::Result<Vec<u8>, CompileError> {
+    let signatures = script
+        .procedures
+        .iter()
+        .zip(names)
+        .map(|(procedure, name)| {
+            let parameters = procedure.parameters.iter();
+            let signature = Signature {
+                symbol: procedure.symbol,
+                result: procedure.result,
+                parameters: parameters.map(|p| (p.type_, p.by_value)).collect(),
+            };
+            (name.clone(), signature)
+        })
+        .collect();
+    let names = &mut script.names;
+    let declarations = &mut script.declarations;
+    let late = std::mem::take(&mut script.late).into_iter();
+    let late = late
+        .map(|declaration| match declaration {
+            Late::Loop(offset) => declarations.add_loop(offset),
+            Late::Member(class, member) => declarations.add_member(names, class, member),
+            Late::Item(id, name) => declarations.add_item(id, &name),
+            Late::Variable {
+                place,
+                flags,
+                id,
+                name,
+                rest,
+            } => {
+                let name = (id, &name[..]);
+                declarations.add(place, VARIABLE, flags, name, rest)
+            }
+        })
+        .collect();
+    let mut generator = Generator {
+        late,
+        names: &mut script.names,
+        declarations: &mut script.declarations,
+        signatures,
+        // The code of the script itself, which has no statements.
+        code: vec![op::END_PROCEDURE, 0, 0],
+        depth: 0,
+        max_depth: 0,
+        line: 1,
+        exits: Vec::new(),
+    };
+    for procedure in &script.procedures {
+        let start = generator.code.len() as u16;
+        generator.max_depth = 0;
+        let result = generator.block(&procedure.body);
+        result.map_err(|message| CompileError::new(usize::from(generator.line), &message))?;
+        generator.mark(procedure.body.end);
+        generator.code.push(op::END_PROCEDURE);
+        let stack = generator.max_depth;
+        let number = procedure.number;
+        generator.declarations.set_code(number, start, stack);
+    }
+    Ok(generator.code)
+}
+
+impl Generator<'_> {
+    fn mark(&mut self, line: u16) {
+        self.line = line;
+        self.code.push(op::LINE);
+        object::put(&mut self.code, line);
+    }
+
+    /// Writes an instruction with a number. `change` is the change of the stack.
+    fn put(&mut self, instruction: u8, number: Option<u16>, change: i16) {
+        self.code.push(instruction);
+        if let Some(number) = number {
+            object::put(&mut self.code, number);
+        }
+        self.change_stack(change);
+    }
+
+    fn change_stack(&mut self, change: i16) {
+        self.depth = self.depth.saturating_add_signed(change);
+        self.max_depth = self.max_depth.max(self.depth);
+    }
+
+    /// Writes a jump whose target is set later.
+    fn jump(&mut self, instruction: u8) -> usize {
+        let change = -i16::from(instruction != op::JUMP);
+        self.put(instruction, Some(0), change);
+        self.code.len()
+    }
+
+    /// Lets a jump end here.
+    fn land(&mut self, jump: usize) -> Result<()> {
+        self.set_jump(jump, self.code.len())
+    }
+
+    fn set_jump(&mut self, jump: usize, target: usize) -> Result<()> {
+        let distance = i16::try_from(target as i64 - jump as i64)
+            .map_err(|_| "a jump over so much code cannot be compiled yet")?;
+        object::set(&mut self.code, jump - 2, distance as u16);
+        Ok(())
+    }
+
+    fn jump_back(&mut self, instruction: u8, target: usize) -> Result<()> {
+        let jump = self.jump(instruction);
+        self.set_jump(jump, target)
+    }
+
+    fn block(&mut self, block: &Block) -> Result<()> {
+        self.statements(&block.statements)
+    }
+
+    fn statements(&mut self, statements: &[Statement]) -> Result<()> {
+        for (index, statement) in statements.iter().enumerate() {
+            match statement.line {
+                Some(line) => self.mark(line),
+                None if index > 0 => self.code.push(op::NEXT_STATEMENT),
+                None => {}
+            }
+            self.statement(&statement.kind)?;
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, statement: &StatementKind) -> Result<()> {
+        match statement {
+            StatementKind::Let(variable, value) => self.assign(variable, value),
+            StatementKind::Set(variable, value) => {
+                self.address(variable);
+                let type_ = self.object(value)?;
+                check_objects(variable.type_, type_)?;
+                self.put(op::STORE_OBJECT, None, -2);
+                Ok(())
+            }
+            StatementKind::New(variable, class, arguments) => {
+                check_objects(variable.type_, Some(Type::Object(*class)))?;
+                let (_, parameters) = classes::class(*class).new.ok_or("")?;
+                let before = self.depth;
+                self.address(variable);
+                let symbol = self.declarations.class(self.names, *class);
+                self.put(op::NEW, Some(symbol), CALL_STACK as i16 + 2);
+                self.member_arguments(arguments, parameters)?;
+                self.code.extend([op::DO_NEW, op::STORE_OBJECT]);
+                self.depth = before;
+                Ok(())
+            }
+            StatementKind::LetMember(access, value) => {
+                let before = self.depth;
+                self.owner(&access.object)?;
+                let member = &classes::class(access.class).members[access.member];
+                let type_ = member.result.type_().ok_or("")?;
+                let symbol = self.late[access.symbol];
+                self.put(op::SET_PROPERTY, Some(symbol), CALL_STACK as i16);
+                self.refuse_item(value)?;
+                self.converted_once(value, type_)?;
+                self.code.push(op::DO_SET);
+                self.depth = before;
+                Ok(())
+            }
+            StatementKind::LetItem(item, value) => {
+                let before = self.depth;
+                self.owner(&item.object)?;
+                let symbol = self.late[item.symbol];
+                self.put(op::SET_ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                self.depth = before + 1;
+                self.value(value)?;
+                self.code.push(op::STORE);
+                self.depth = before;
+                Ok(())
+            }
+            StatementKind::LetElement(variable, indexes, value) => {
+                let before = self.depth;
+                self.element(op::ELEMENT_ADDRESS, variable, indexes)?;
+                self.code.push(1);
+                self.value(value)?;
+                self.code.push(op::STORE);
+                self.depth = before;
+                Ok(())
+            }
+            StatementKind::CallMember(access) => {
+                if self.access_member(access)?.is_some() {
+                    self.put(op::DROP, None, -1);
+                }
+                Ok(())
+            }
+            StatementKind::Call(name, arguments) => {
+                if self.call(name, arguments)?.is_some() {
+                    self.put(op::DROP, None, -1);
+                }
+                Ok(())
+            }
+            StatementKind::If(statement) => self.if_(statement),
+            StatementKind::ShortIf(condition, then, otherwise) => {
+                self.value(condition)?;
+                let skip = self.jump(op::JUMP_IF_FALSE);
+                self.statements(then)?;
+                let Some(otherwise) = otherwise else {
+                    return self.land(skip);
+                };
+                self.code.push(op::NEXT_STATEMENT);
+                let end = self.jump(op::JUMP);
+                self.land(skip)?;
+                self.statements(otherwise)?;
+                self.land(end)
+            }
+            StatementKind::For(statement) => self.for_(statement),
+            StatementKind::Do(statement) => self.do_(statement),
+            StatementKind::Select(statement) => self.select(statement),
+            StatementKind::ExitFor | StatementKind::ExitDo => {
+                let for_ = matches!(statement, StatementKind::ExitFor);
+                let jump = self.jump(op::JUMP);
+                self.exits
+                    .iter_mut()
+                    .rev()
+                    .find(|(is_for, _)| *is_for == for_)
+                    .ok_or("there is no loop here")?
+                    .1
+                    .push(jump);
+                Ok(())
+            }
+            StatementKind::ExitProcedure => {
+                self.code.push(op::EXIT);
+                Ok(())
+            }
+            StatementKind::End => {
+                self.code.push(op::END);
+                Ok(())
+            }
+            StatementKind::Print(items, open) => {
+                for item in items {
+                    match item {
+                        PrintItem::Value(value) => {
+                            self.value(value)?;
+                        }
+                        PrintItem::Tab(value) => {
+                            self.converted(value, Type::Integer)?;
+                            self.put(op::TAB, None, 0);
+                        }
+                        PrintItem::Comma => self.put(op::COMMA, None, 1),
+                    }
+                }
+                let instruction = if *open { op::PRINT } else { op::PRINT_LINE };
+                self.put(instruction, None, -(items.len() as i16));
+                self.code.push(items.len() as u8);
+                Ok(())
+            }
+            StatementKind::MessageBox(arguments) => {
+                for (index, argument) in arguments.iter().enumerate() {
+                    match argument {
+                        None => self.put(op::MISSING, None, 1),
+                        Some(argument) if index == 1 => {
+                            self.converted(argument, Type::Integer)?;
+                        }
+                        Some(argument) => {
+                            self.content(argument)?;
+                            self.convert(Type::String);
+                        }
+                    }
+                }
+                self.code.extend([op::FUNCTION, MESSAGE_BOX]);
+                self.change_stack(-3);
+                Ok(())
+            }
+        }
+    }
+
+    fn assign(&mut self, variable: &Variable, value: &Expression) -> Result<()> {
+        self.address(variable);
+        if let Expression::Item(_) = value {
+            if let Type::Object(_) = variable.type_ {
+                return Err("Set is missing".into());
+            }
+            self.value(value)?;
+            self.put(op::STORE, None, -2);
+            return Ok(());
+        }
+        let pushed = self.converted_once(value, variable.type_)?;
+        let direct = matches!(variable.storage, Storage::Module(_) | Storage::Local(_));
+        let simple =
+            variable.type_.is_direct() || matches!(variable.type_, Type::Boolean | Type::Byte);
+        // A variable that had to be converted is stored in the general way.
+        let same = !pushed.variable || pushed.type_ == variable.type_;
+        if direct && simple && same {
+            self.put(op::STORE_AS, None, -2);
+            self.code.push(variable.type_.code());
+        } else {
+            self.put(op::STORE, None, -2);
+        }
+        Ok(())
+    }
+
+    fn if_(&mut self, statement: &If) -> Result<()> {
+        let mut ends = Vec::new();
+        self.value(&statement.condition)?;
+        let mut next = Some(self.jump(op::JUMP_IF_FALSE));
+        self.block(&statement.then)?;
+        let mut line = statement.then.end;
+        for (condition, block) in &statement.else_ifs {
+            self.code.push(op::NEXT_STATEMENT);
+            ends.push(self.jump(op::JUMP));
+            if let Some(next) = next {
+                self.land(next)?;
+            }
+            self.mark(line);
+            self.value(condition)?;
+            next = Some(self.jump(op::JUMP_IF_FALSE));
+            self.block(block)?;
+            line = block.end;
+        }
+        if let Some(block) = &statement.otherwise {
+            self.mark(line);
+            ends.push(self.jump(op::JUMP));
+            if let Some(next) = next.take() {
+                self.land(next)?;
+            }
+            self.block(block)?;
+            line = block.end;
+        }
+        if let Some(next) = next {
+            self.land(next)?;
+        }
+        self.mark(line);
+        for end in ends {
+            self.land(end)?;
+        }
+        Ok(())
+    }
+
+    fn for_(&mut self, statement: &For) -> Result<()> {
+        let type_ = statement.variable.type_;
+        let state = self.late[statement.number];
+        self.address(&statement.variable);
+        self.converted(&statement.from, type_)?;
+        self.converted(&statement.to, type_)?;
+        match &statement.step {
+            Some(step) => {
+                self.converted(step, type_)?;
+            }
+            None if type_ == Type::Variant => {
+                self.constant(&Value::Integer(1))?;
+            }
+            None => {
+                self.code.extend([0x8D, type_.code()]);
+                self.change_stack(1);
+            }
+        }
+        self.put(0x5E, Some(state), 1);
+        self.put(op::FOR, Some(0), -5);
+        let start = self.code.len();
+        self.exits.push((true, Vec::new()));
+        self.block(&statement.body)?;
+        self.mark(statement.body.end);
+        self.put(0x5E, Some(state), 1);
+        self.put(op::NEXT, Some(0), -1);
+        self.set_jump(self.code.len(), start)?;
+        self.land(start)?;
+        self.end_loop()
+    }
+
+    fn end_loop(&mut self) -> Result<()> {
+        for exit in self.exits.pop().unwrap_or_default().1 {
+            self.land(exit)?;
+        }
+        Ok(())
+    }
+
+    fn do_(&mut self, statement: &Do) -> Result<()> {
+        let start = self.code.len();
+        self.code.push(op::NEXT_STATEMENT);
+        let mut end = None;
+        if let Some(head) = &statement.head {
+            end = Some(self.condition(head, false)?);
+        }
+        self.exits.push((false, Vec::new()));
+        self.block(&statement.body)?;
+        self.mark(statement.body.end);
+        match &statement.tail {
+            Some(tail) => {
+                let jump = self.condition(tail, true)?;
+                self.set_jump(jump, start)?;
+            }
+            None => self.jump_back(op::JUMP, start)?,
+        }
+        if let Some(end) = end {
+            self.land(end)?;
+        }
+        self.end_loop()
+    }
+
+    /// Jumps if the loop has to be repeated, or if it has to end.
+    fn condition(&mut self, condition: &Condition, repeat: bool) -> Result<usize> {
+        let (value, while_) = match condition {
+            Condition::While(value) => (value, true),
+            Condition::Until(value) => (value, false),
+        };
+        self.value(value)?;
+        Ok(self.jump(match while_ == repeat {
+            true => op::JUMP_IF_TRUE,
+            false => op::JUMP_IF_FALSE,
+        }))
+    }
+
+    fn select(&mut self, statement: &Select) -> Result<()> {
+        // The value is calculated behind the cases, but its type is needed now.
+        let type_ = self.type_of(&statement.value)?;
+        self.code.push(op::NEXT_STATEMENT);
+        let to_value = self.jump(op::JUMP);
+        let start = self.code.len();
+        self.change_stack(1);
+        let mut ends = Vec::new();
+        for (line, conditions, statements) in &statement.cases {
+            self.mark(*line);
+            let mut found = Vec::new();
+            for condition in &conditions[..conditions.len() - 1] {
+                self.case(condition, type_)?;
+                found.push(self.jump(op::JUMP_IF_TRUE));
+            }
+            self.case(&conditions[conditions.len() - 1], type_)?;
+            let next = self.jump(op::JUMP_IF_FALSE);
+            for jump in found {
+                self.land(jump)?;
+            }
+            self.put(op::DROP, None, -1);
+            self.statements(statements)?;
+            self.code.push(op::NEXT_STATEMENT);
+            ends.push(self.jump(op::JUMP));
+            self.land(next)?;
+            self.change_stack(1);
+        }
+        self.put(op::DROP, None, -1);
+        self.statements(&statement.otherwise)?;
+        self.code.push(op::NEXT_STATEMENT);
+        ends.push(self.jump(op::JUMP));
+        self.land(to_value)?;
+        self.code.push(op::NEXT_STATEMENT);
+        self.value(&statement.value)?;
+        self.jump_back(op::JUMP, start)?;
+        self.change_stack(-1);
+        for end in ends {
+            self.land(end)?;
+        }
+        Ok(())
+    }
+
+    fn case(&mut self, case: &Case, type_: Type) -> Result<()> {
+        let (first, operator) = match case {
+            Case::Equal(value) => (value, Operator::Equal),
+            Case::Range(value, _) => (value, Operator::GreaterOrEqual),
+            Case::Is(operator, value) => (value, *operator),
+        };
+        self.put(op::COPY, None, 1);
+        self.compare(first, type_, operator)?;
+        if let Case::Range(_, last) = case {
+            self.put(op::COPY_BELOW, None, 1);
+            self.compare(last, type_, Operator::LessOrEqual)?;
+            self.put(0xC4, None, -1);
+        }
+        Ok(())
+    }
+
+    fn compare(&mut self, value: &Expression, type_: Type, operator: Operator) -> Result<()> {
+        self.converted(value, type_)?;
+        // Two fractions are compared here as other numbers are.
+        let instruction = operator.rule(type_, type_).instruction;
+        let fraction = matches!(type_, Type::Single | Type::Double | Type::Currency);
+        let plain = operator.rule(Type::Integer, Type::Integer).instruction;
+        self.put(if fraction { plain } else { instruction }, None, -1);
+        Ok(())
+    }
+
+    /// Writes the address of a variable.
+    fn address(&mut self, variable: &Variable) {
+        self.access(variable, [0x60, 0x62, 0x61, 0x5B, 0x5E, 0x5D]);
+    }
+
+    fn load(&mut self, variable: &Variable) {
+        self.access(variable, [0x56, 0x58, 0x57, 0x47, 0x4A, 0x49]);
+    }
+
+    /// The instructions for variables with a direct type, and those for the
+    /// others: of the script, of the procedure, and parameters.
+    fn access(&mut self, variable: &Variable, instructions: [u8; 6]) {
+        let (index, number) = match variable.storage {
+            Storage::Module(offset) => (0, Some(offset)),
+            Storage::Local(offset) => (1, Some(offset)),
+            Storage::Reference(number) => (2, Some(number)),
+            Storage::Copy => (2, None),
+        };
+        match number {
+            Some(number) if variable.type_.is_direct() => {
+                self.code
+                    .extend([instructions[index], variable.type_.code()]);
+                object::put(&mut self.code, number);
+                self.change_stack(1);
+            }
+            _ => {
+                let symbol = self.symbol(variable);
+                self.put(instructions[3 + index], Some(symbol), 1);
+            }
+        }
+    }
+
+    fn symbol(&self, variable: &Variable) -> u16 {
+        match variable.symbol {
+            Symbol::At(position) => position,
+            Symbol::Late(number) => self.late[number],
+        }
+    }
+
+    /// Writes a value and converts it if necessary. Notes converts what comes
+    /// from an object twice here.
+    fn converted(&mut self, expression: &Expression, type_: Type) -> Result<Pushed> {
+        let pushed = self.converted_once(expression, type_)?;
+        if let Expression::Member(_) | Expression::Indexed(..) = expression {
+            if pushed.type_ != type_ && type_ != Type::Variant {
+                self.convert(type_);
+            }
+        }
+        Ok(pushed)
+    }
+
+    fn converted_once(&mut self, expression: &Expression, type_: Type) -> Result<Pushed> {
+        if let Type::Object(_) = type_ {
+            return Err("an object cannot be used here".into());
+        }
+        if type_ != Type::Variant {
+            self.refuse_item(expression)?;
+            if matches!(expression, Expression::Group(inner) if matches!(**inner, Expression::Element(..)))
+            {
+                return Err("parentheses around an element cannot be compiled here yet".into());
+            }
+        }
+        if fold(expression)?.is_some() {
+            if let Expression::Named(value, _) = expression {
+                if value.type_() == type_ || type_ == Type::Variant {
+                    return self.value(expression);
+                }
+            }
+            let (value, new) = self.calculate(expression)?;
+            let value = self.settle(value, new, type_)?;
+            return self.constant(&value);
+        }
+        let pushed = self.value(expression)?;
+        if pushed.type_ != type_ && type_ != Type::Variant {
+            self.convert(type_);
+        }
+        Ok(pushed)
+    }
+
+    /// The value of an expression of constants, and whether it is a result that
+    /// Notes has not created yet. Everything in it is created on the way.
+    fn calculate(&mut self, expression: &Expression) -> Result<(Value, bool)> {
+        Ok(match expression {
+            Expression::Constant(value) => {
+                self.create(value);
+                (value.clone(), false)
+            }
+            Expression::Named(value, _) => (value.clone(), false),
+            Expression::Group(inner) => {
+                let (value, new) = self.calculate(inner)?;
+                (self.settle(value, new, Type::Variant)?, false)
+            }
+            Expression::Binary(operator, left, right) => {
+                let result = fold(expression)?;
+                let rule = operator.rule(self.type_of(left)?, self.type_of(right)?);
+                for side in [left, right] {
+                    let (value, new) = self.calculate(side)?;
+                    self.settle(value, new, rule.constant)?;
+                }
+                (result.ok_or("")?, true)
+            }
+            Expression::Negate(inner) | Expression::Not(inner) => {
+                let result = fold(expression)?;
+                let (value, new) = self.calculate(inner)?;
+                let not = matches!(expression, Expression::Not(_));
+                let type_ = match value {
+                    Value::String(_) | Value::Double(_) if not => Type::Long,
+                    Value::String(_) => Type::Double,
+                    _ => Type::Variant,
+                };
+                self.settle(value, new, type_)?;
+                (result.ok_or("")?, true)
+            }
+            _ => return Err("this is not constant".into()),
+        })
+    }
+
+    /// Converts a constant. It is created unless it is there already.
+    fn settle(&mut self, value: Value, new: bool, type_: Type) -> Result<Value> {
+        let converted = value.convert(type_)?;
+        if converted.type_() != value.type_() {
+            self.need_version(type_);
+        }
+        if new || converted.type_() != value.type_() {
+            self.create(&converted);
+        }
+        Ok(converted)
+    }
+
+    fn create(&mut self, value: &Value) {
+        if let Value::String(text) = value {
+            self.names.add(text);
+        } else if value.is_stored() {
+            self.declarations.count_value();
+        }
+    }
+
+    fn convert(&mut self, type_: Type) {
+        self.need_version(type_);
+        self.code.push(type_.conversion());
+    }
+
+    /// Notes 6 added these types.
+    fn need_version(&mut self, type_: Type) {
+        if matches!(type_, Type::Byte | Type::Boolean) {
+            self.declarations.need_version((5, 0));
+        }
+    }
+
+    fn constant(&mut self, value: &Value) -> Result<Pushed> {
+        let small = |value: i32| i8::try_from(value).ok();
+        match value {
+            Value::Integer(-1) => self.code.push(0x84),
+            Value::Integer(0) => self.code.push(0x85),
+            Value::Integer(1) => self.code.push(0x86),
+            Value::Integer(value) => match small(i32::from(*value)) {
+                Some(value) => self.code.extend([0x8E, value as u8]),
+                None => {
+                    self.code.push(0x90);
+                    object::put(&mut self.code, *value as u16);
+                }
+            },
+            Value::Long(-1) => self.code.push(0x87),
+            Value::Long(0) => self.code.push(0x88),
+            Value::Long(1) => self.code.push(0x89),
+            Value::Long(value) => match (small(*value), i16::try_from(*value)) {
+                (Some(value), _) => self.code.extend([0x8F, value as u8, 3]),
+                (None, Ok(value)) => {
+                    self.code.push(0x91);
+                    object::put(&mut self.code, value as u16);
+                    self.code.push(3);
+                }
+                _ => self.stored_constant(Value::Long(*value)),
+            },
+            Value::Boolean(true) => self.code.push(0x82),
+            Value::Boolean(false) => self.code.push(0x83),
+            Value::Byte(value) => self.code.extend([0x8F, *value, Type::Byte.code()]),
+            Value::String(text) => {
+                let name = self.names.add(text);
+                self.code.push(op::TEXT);
+                object::put(&mut self.code, name);
+            }
+            Value::Single(_) | Value::Double(_) | Value::Currency(_) | Value::Compared(_) => {
+                self.stored_constant(value.clone());
+            }
+        }
+        self.change_stack(1);
+        Ok(Pushed {
+            type_: value.type_(),
+            variable: false,
+            reference: false,
+        })
+    }
+
+    fn stored_constant(&mut self, value: Value) {
+        let position = self
+            .declarations
+            .add_value((value.bytes(), value.stored_type()));
+        self.code.push(op::VALUE);
+        object::put(&mut self.code, position);
+    }
+
+    fn value(&mut self, expression: &Expression) -> Result<Pushed> {
+        match self.type_of(expression)? {
+            Type::Object(_) => Err("an object cannot be used here".into()),
+            _ => self.any_value(expression),
+        }
+    }
+
+    /// Writes a value, which can also be an object.
+    fn any_value(&mut self, expression: &Expression) -> Result<Pushed> {
+        if let Expression::Named(value, position) = expression {
+            self.put(op::VALUE, Some(*position), 1);
+            return Ok(Pushed {
+                type_: value.type_(),
+                variable: false,
+                reference: false,
+            });
+        }
+        if fold(expression)?.is_some() {
+            return self.converted(expression, Type::Variant);
+        }
+        let mut result = Pushed {
+            type_: self.type_of(expression)?,
+            variable: false,
+            reference: false,
+        };
+        match expression {
+            Expression::Constant(_) | Expression::Named(..) => {}
+            Expression::Variable(variable) => {
+                self.load(variable);
+                result.variable = true;
+                // The procedure has its own copy.
+                result.reference = variable.storage != Storage::Copy;
+            }
+            Expression::Group(inner) => result.reference = self.value(inner)?.reference,
+            Expression::Binary(operator, left, right) => {
+                let rule = operator.rule(self.type_of(left)?, self.type_of(right)?);
+                let variant = rule.result == Type::Variant;
+                let sides = [
+                    (left, rule.left, right, true),
+                    (right, rule.right, left, false),
+                ];
+                for (side, type_, other, first) in sides {
+                    let type_ = match fold(side)? {
+                        Some(value) if variant || operator.is_whole() => {
+                            value.next_to(self.type_of(other)?, *operator, first)?
+                        }
+                        Some(_) => rule.constant,
+                        None => type_,
+                    };
+                    self.converted_once(side, type_)?;
+                }
+                self.put(rule.instruction, None, -1);
+            }
+            Expression::Negate(inner) => {
+                self.value(inner)?;
+                self.code.push(op::NEGATE);
+            }
+            Expression::Not(inner) => {
+                self.value(inner)?;
+                self.code.push(op::NOT);
+            }
+            Expression::Convert(type_, inner) => {
+                self.value(inner)?;
+                self.convert(*type_);
+            }
+            Expression::Builtin(function, arguments, type_) => {
+                if let ("STR", Some(Some(argument))) = (function.name, arguments.first()) {
+                    if self.type_of(argument)? == Type::String {
+                        return Err("STR needs a number".into());
+                    }
+                }
+                let last = |index| arguments.get(index).is_some_and(Option::is_some);
+                if function.name == "INPUTBOX" && last(3) != last(4) {
+                    return Err("INPUTBOX needs both positions".into());
+                }
+                let before = self.depth;
+                for (index, (pass, default)) in function.arguments.iter().enumerate() {
+                    match arguments.get(index).and_then(Option::as_ref) {
+                        Some(argument) => self.argument(argument, *pass)?,
+                        None if default.is_empty() => {
+                            return Err(format!("{} needs more arguments", function.name))
+                        }
+                        None => {
+                            self.code.extend(*default);
+                            self.change_stack(1);
+                        }
+                    }
+                }
+                self.code.extend(function.instructions);
+                // Later functions have higher numbers.
+                match function.instructions {
+                    [.., op::FUNCTION, 0x73..=0xFF] => self.declarations.need_version((4, 0)),
+                    [op::FUNCTION, 0x71, ..] => self.declarations.need_version((3, 1)),
+                    _ => {}
+                }
+                if matches!(function.returns, Returns::Text | Returns::OnlyText)
+                    && function.instructions.len() > 1
+                {
+                    self.convert(type_.unwrap_or(Type::Variant));
+                }
+                self.depth = before;
+                self.change_stack(1);
+            }
+            Expression::Call(name, arguments) => {
+                self.call(name, arguments)?;
+                result.variable = true;
+                result.reference = true;
+            }
+            Expression::Nothing => self.put(op::NOTHING, None, 1),
+            Expression::Member(access) => {
+                self.access_member(access)?;
+                result.variable = true;
+                result.reference = true;
+            }
+            Expression::Item(item) => {
+                let before = self.depth;
+                self.owner(&item.object)?;
+                let symbol = self.late[item.symbol];
+                if item.arguments.is_empty() {
+                    self.put(op::ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                } else {
+                    self.put(op::INDEXED_ITEM, Some(symbol), CALL_STACK as i16 + 1);
+                    for argument in &item.arguments {
+                        self.member_argument(argument, VARIANT)?;
+                    }
+                    self.code.push(op::DO_ITEM);
+                }
+                self.depth = before + 1;
+                result.variable = true;
+                result.reference = true;
+            }
+            Expression::Element(variable, indexes) => {
+                let before = self.depth;
+                self.element(op::ELEMENT, variable, indexes)?;
+                self.depth = before;
+                self.change_stack(1);
+                result.variable = true;
+            }
+            Expression::Indexed(array, indexes) => {
+                let before = self.depth;
+                self.value(array)?;
+                for index in indexes {
+                    self.value(index)?;
+                }
+                self.code.extend([op::INDEXED, indexes.len() as u8]);
+                self.depth = before + 1;
+                result.variable = true;
+                result.reference = true;
+            }
+            Expression::Is(left, right) => {
+                self.object(left)?;
+                self.object(right)?;
+                self.put(op::IS, None, -1);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Writes an object, `Nothing` or a variant that can have an object, and
+    /// returns its type. There is none for `Nothing`.
+    fn object(&mut self, expression: &Expression) -> Result<Option<Type>> {
+        let type_ = match expression {
+            Expression::Nothing => None,
+            Expression::Variable(_)
+            | Expression::Call(..)
+            | Expression::Member(_)
+            | Expression::Item(_)
+            | Expression::Element(..) => Some(self.type_of(expression)?),
+            _ => return Err("this is no object, or cannot be compiled as one yet".into()),
+        };
+        if !matches!(type_, None | Some(Type::Object(_) | Type::Variant)) {
+            return Err("this is no object".into());
+        }
+        self.any_value(expression)?;
+        Ok(type_)
+    }
+
+    /// Writes the object whose member follows.
+    fn owner(&mut self, object: &Expression) -> Result<()> {
+        match object {
+            Expression::Variable(variable) => {
+                let symbol = self.symbol(variable);
+                self.put(op::OBJECT, Some(symbol), 1);
+            }
+            _ => drop(self.any_value(object)?),
+        }
+        Ok(())
+    }
+
+    /// Reads a property or calls a method. Returns the type of the result.
+    fn access_member(&mut self, access: &Access) -> Result<Option<Type>> {
+        let member = &classes::class(access.class).members[access.member];
+        let result = member.result.type_();
+        let before = self.depth;
+        self.owner(&access.object)?;
+        let symbol = self.late[access.symbol];
+        if member.kind == classes::Kind::Method {
+            let change = CALL_STACK + u16::from(result.is_some());
+            self.put(op::METHOD, Some(symbol), change as i16);
+            self.member_arguments(&access.arguments, member.parameters)?;
+        } else {
+            self.put(op::PROPERTY, Some(symbol), CALL_STACK as i16);
+        }
+        self.code.push(op::DO_CALL);
+        self.depth = before + u16::from(result.is_some());
+        Ok(result)
+    }
+
+    fn member_arguments(&mut self, arguments: &[Expression], parameters: &[Slot]) -> Result<()> {
+        if arguments.len() > parameters.len() {
+            return Err("there are too many arguments".into());
+        }
+        for (index, &parameter) in parameters.iter().enumerate() {
+            match arguments.get(index) {
+                Some(argument) => self.member_argument(argument, parameter)?,
+                None if parameter.is_optional() => {
+                    let type_ = match parameter.type_() {
+                        Some(Type::Integer) => Type::Integer.code(),
+                        Some(Type::String) => Type::String.code(),
+                        _ => 0,
+                    };
+                    self.put(op::MISSING_ARGUMENT, None, 1);
+                    self.code.push(type_);
+                }
+                None => return Err("an argument is missing".into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn member_argument(&mut self, argument: &Expression, parameter: Slot) -> Result<()> {
+        let type_ = parameter.type_().ok_or("")?;
+        self.refuse_item(argument)?;
+        match (type_, argument) {
+            (Type::Object(_), Expression::Variable(variable)) if variable.type_ == type_ => {
+                match parameter.is_by_value() {
+                    true => self.load(variable),
+                    false => self.address(variable),
+                }
+            }
+            (Type::Object(_), Expression::Nothing | Expression::Member(_)) => {
+                match self.object(argument)? {
+                    Some(found) if found != type_ => {
+                        return Err("the argument is another object".into())
+                    }
+                    _ => {}
+                }
+            }
+            (Type::Object(_), _) => return Err("this argument cannot be compiled yet".into()),
+            (Type::Variant, Expression::Nothing) => {
+                return Err("this argument cannot be compiled yet".into())
+            }
+            (Type::Variant, _) if parameter.is_by_value() => self.content(argument)?,
+            (Type::Variant, Expression::Element(variable, indexes)) => {
+                self.element_reference(variable, indexes, type_)?;
+            }
+            (Type::Variant, Expression::Variable(variable)) => self.address(variable),
+            (Type::Variant, Expression::Group(_)) if !parameter.is_optional() => {
+                self.content(argument)?;
+            }
+            (Type::Variant, _) => drop(self.value(argument)?),
+            _ => drop(self.converted(argument, type_)?),
+        }
+        Ok(())
+    }
+
+    /// Notes writes items in another way where their type is given.
+    fn refuse_item(&self, expression: &Expression) -> Result<()> {
+        match expression {
+            Expression::Item(_) => Err("an item cannot be compiled here yet".into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn element_reference(
+        &mut self,
+        variable: &Variable,
+        indexes: &[Expression],
+        type_: Type,
+    ) -> Result<()> {
+        if let Type::Object(_) = type_ {
+            return Err("an element cannot be compiled as an object here yet".into());
+        }
+        self.element(op::ELEMENT_ADDRESS, variable, indexes)?;
+        self.code.extend([0, op::REFERENCE, type_.code(), 0]);
+        Ok(())
+    }
+
+    fn element(
+        &mut self,
+        instruction: u8,
+        variable: &Variable,
+        indexes: &[Expression],
+    ) -> Result<()> {
+        for index in indexes {
+            self.value(index)?;
+        }
+        let symbol = self.symbol(variable);
+        self.put(instruction, Some(symbol), 0);
+        self.code.push(indexes.len() as u8);
+        self.depth -= indexes.len() as u16;
+        self.change_stack(1);
+        Ok(())
+    }
+
+    /// The argument of a function of the language.
+    fn argument(&mut self, argument: &Expression, pass: Pass) -> Result<()> {
+        self.refuse_item(argument)?;
+        if let Expression::Element(variable, indexes) = argument {
+            if let Pass::Reference | Pass::Address = pass {
+                return self.element_reference(variable, indexes, Type::Variant);
+            }
+        }
+        match (pass, argument) {
+            (Pass::Reference | Pass::Address, Expression::Variable(variable)) => {
+                self.address(variable)
+            }
+            (Pass::Address, Expression::Group(_))
+                if !matches!(self.type_of(argument)?, Type::String | Type::Variant) =>
+            {
+                return Err("a number in parentheses has no length".into());
+            }
+            (
+                Pass::Reference,
+                Expression::Call(..) | Expression::Member(_) | Expression::Indexed(..),
+            )
+            | (Pass::Plain | Pass::Address, _) => {
+                self.value(argument)?;
+            }
+            (Pass::Reference | Pass::Date, _) => self.content(argument)?,
+            (Pass::As(type_), _) => {
+                self.converted(argument, type_)?;
+            }
+            (Pass::Text, _) => {
+                self.value(argument)?;
+                self.convert(Type::Variant);
+            }
+            (Pass::Message | Pass::Title, _) => {
+                match pass {
+                    Pass::Message => self.content(argument)?,
+                    _ => drop(self.value(argument)?),
+                }
+                self.convert(Type::String);
+            }
+            (Pass::Array, _) => {
+                let value = matches!(
+                    argument,
+                    Expression::Variable(_) | Expression::Call(..) | Expression::Member(_)
+                );
+                if !value || self.value(argument)?.type_ != Type::Variant {
+                    return Err("this is not an array".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a value. A variant that could be a reference is replaced with
+    /// what it refers to.
+    fn content(&mut self, expression: &Expression) -> Result<()> {
+        self.refuse_item(expression)?;
+        let pushed = self.value(expression)?;
+        if pushed.reference && pushed.type_ == Type::Variant {
+            self.code.push(op::CONTENT);
+        }
+        Ok(())
+    }
+
+    /// Calls a procedure of the script and returns the type of its result.
+    fn call(&mut self, name: &str, arguments: &[Expression]) -> Result<Option<Type>> {
+        let signature = self
+            .signatures
+            .get(name)
+            .ok_or_else(|| format!("{name} is not known"))?;
+        let (symbol, result) = (signature.symbol, signature.result);
+        let parameters = signature.parameters.clone();
+        if parameters.len() != arguments.len() {
+            return Err(format!("{name} has another number of parameters"));
+        }
+        let before = self.depth;
+        self.put(op::CALL, Some(symbol), CALL_STACK as i16);
+        if result.is_some() {
+            self.change_stack(1);
+        }
+        for (argument, (type_, by_value)) in arguments.iter().zip(parameters) {
+            self.refuse_item(argument)?;
+            match argument {
+                Expression::Element(variable, indexes) if !by_value => {
+                    self.element_reference(variable, indexes, type_)?;
+                }
+                Expression::Variable(variable) if !by_value => {
+                    if variable.type_ != type_ && type_ != Type::Variant {
+                        return Err(format!(
+                            "a parameter of {name} is a reference with another type"
+                        ));
+                    }
+                    self.address(variable);
+                }
+                Expression::Member(_) | Expression::Indexed(..)
+                    if !by_value && type_ != self.type_of(argument)? =>
+                {
+                    return Err(format!(
+                        "a parameter of {name} is a reference with another type"
+                    ));
+                }
+                Expression::Group(_) if type_ == Type::Variant => self.content(argument)?,
+                _ if by_value && type_ == Type::Variant => self.content(argument)?,
+                _ => {
+                    self.converted(argument, type_)?;
+                }
+            }
+        }
+        self.code.push(op::DO_CALL);
+        self.depth = before + u16::from(result.is_some());
+        Ok(result)
+    }
+
+    /// The type of a value that is no object.
+    fn type_of_value(&self, expression: &Expression) -> Result<Type> {
+        match self.type_of(expression)? {
+            Type::Object(_) => Err("an object cannot be used here".into()),
+            type_ => Ok(type_),
+        }
+    }
+
+    fn type_of(&self, expression: &Expression) -> Result<Type> {
+        if let Some(value) = fold(expression)? {
+            return Ok(value.type_());
+        }
+        Ok(match expression {
+            Expression::Constant(value) | Expression::Named(value, _) => value.type_(),
+            Expression::Variable(variable) => variable.type_,
+            Expression::Group(inner) => self.type_of(inner)?,
+            Expression::Binary(operator, left, right) => {
+                operator
+                    .rule(self.type_of_value(left)?, self.type_of_value(right)?)
+                    .result
+            }
+            Expression::Negate(inner) | Expression::Not(inner) => {
+                let not = matches!(expression, Expression::Not(_));
+                match self.type_of_value(inner)? {
+                    type_ @ (Type::Integer | Type::Long | Type::Variant) => type_,
+                    type_ @ (Type::Boolean | Type::Byte) if not => type_,
+                    _ if not => Type::Long,
+                    Type::Boolean | Type::Byte => Type::Integer,
+                    Type::String => Type::Double,
+                    type_ => type_,
+                }
+            }
+            Expression::Convert(type_, inner) => {
+                self.type_of_value(inner)?;
+                *type_
+            }
+            // It is only valid where an object is.
+            Expression::Nothing => Type::Object(u8::MAX),
+            Expression::Member(access) => {
+                let member = &classes::class(access.class).members[access.member];
+                let type_ = member.result.type_();
+                type_.ok_or_else(|| format!("{} has no value", member.name))?
+            }
+            Expression::Item(_) | Expression::Element(..) | Expression::Indexed(..) => {
+                Type::Variant
+            }
+            Expression::Is(..) => Type::Boolean,
+            Expression::Builtin(_, _, Some(type_)) => *type_,
+            Expression::Builtin(_, arguments, None) => {
+                let argument = arguments.first().and_then(Option::as_ref);
+                match self.type_of(argument.ok_or("an argument is missing")?)? {
+                    Type::String => Type::Double,
+                    Type::Boolean => Type::Integer,
+                    type_ => type_,
+                }
+            }
+            Expression::Call(name, _) => self
+                .signatures
+                .get(name)
+                .and_then(|signature| signature.result)
+                .ok_or_else(|| format!("{name} has no value"))?,
+        })
+    }
+}

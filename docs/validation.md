@@ -623,6 +623,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - An agent and the library that it uses, both edited, and an edited agent with a formula run in Notes (through COM) with
   their new code.
 
+### Compiled LotusScript
+
+- **Same bytes:** 18,475 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
+  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 1,696 were refused, although Notes compiles them, and
+  5,979 were refused by both. The random ones only use what the compiler is made for, so this says nothing about existing scripts.
+- **Existing scripts:** of 211 agents in 40 templates of Notes, 5 can be compiled; 120 are refused first because of `Use`. The three of version 14.5 have the stored
+  bytes. The other two were compiled by an older version, which writes some things in another way; Notes 14.5 makes the same bytes from them as `compile_script`.
+- **In Notes:** three agents and a library were compiled without Notes, put into a test copy, signed and run there (through COM). They calculate, loop, search
+  documents, read and set items, call themselves and save documents. All results are right. One agent and the library gave the result of their
+  compiled form and not of the other text that was stored with it, so Notes ran these bytes.
+- Not tested: other versions of Notes, agents on a server, and what Designer does with such an element.
+
 ### New design elements
 
 - `write_design new=add` created 12 elements in a database made by Notes: 3 images, a style sheet, a theme, 2 other files, 3

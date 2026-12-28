@@ -1,0 +1,47 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Option Declare
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Private Sub Change(number As Integer, Byval text As String, other)
+Declare Function Twice(Byval n As Integer) As Long
+Declare Function Join2$(a As String, b, Byval c)
+Declare Public Function Power(x As Double, n As Integer) As Double
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim shown As Integer
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+	Dim a As Integer, b As String, v As Variant
+	a = 5
+	Call Change(a, b, v)
+	Change a, b, (v)
+	Change (a), "x", a + 1
+	v = Twice(a) + Twice(3)
+	b = Join2(b, v, a)
+	shown = shown + Power(2, 8)
+End Sub
+'++LotusScript Development Environment:2:2:Change:1:8
+Private Sub Change(number As Integer, Byval text As String, other)
+	number = number + 1
+	text = text & "!"
+	other = text
+End Sub
+'++LotusScript Development Environment:2:1:Twice:1:8
+Function Twice(Byval n As Integer) As Long
+	Twice = n * 2
+	If n = 0 Then Exit Function
+	n = 0
+End Function
+'++LotusScript Development Environment:2:1:Join2$:1:8
+Function Join2$(a As String, b, Byval c)
+	Join2$ = a & b & c
+End Function
+'++LotusScript Development Environment:2:1:Power:1:8
+Public Function Power(x As Double, n As Integer) As Double
+	If n = 0 Then
+		Power = 1
+	Else
+		Power = x * Power(x, n - 1)
+	End If
+End Function

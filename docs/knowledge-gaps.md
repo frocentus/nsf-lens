@@ -156,7 +156,16 @@ These functions are missing. What the existing ones refuse is listed under
 - In the styles of forms: add a formula that hides paragraphs; show text effects and highlighted text. In
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
-- Compile LotusScript without Notes; create new XPages, custom controls and Java files.
+- Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
+  ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
+  - labels, `GoTo`, `On Error` and `Resume`; own arrays, lists, `ReDim` and `ForAll`; own types and classes; strings with a fixed length and
+    constants with a text; functions of other libraries and programs (`Use`, `Declare … Lib`), `%INCLUDE` and other directives; files; `Evaluate`
+  - members of classes other than `NotesSession`, `NotesDatabase`, `NotesDocument`, `NotesItem`, `NotesView`, `NotesDocumentCollection`,
+    `NotesDateTime`, `NotesName` and `NotesAgent`; classes of the client such as `NotesUIDocument`; members of an object in a variant
+  - several statements in one line; some calculations with constants, such as numbers that become a text, as they depend on the settings of
+    Windows; jumps over more than 32,000 bytes of code
+  - scripts of forms, views and databases, whose compiled form was not examined
+- Create new XPages, custom controls and Java files.
 - In columns of views: that a click opens another view, own images for twisties and icons, the format of names, the profile document with the colors of
   users, and colors of texts outside of the 240 of Notes. New shared columns cannot be added to a view. Whether Designer keeps the names of the fonts was not
   tested.

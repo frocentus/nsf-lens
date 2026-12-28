@@ -1,0 +1,57 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+	Dim session As New NotesSession
+	Dim db As NotesDatabase
+	Dim doc As NotesDocument
+	Dim all As NotesDocumentCollection
+	Dim found As NotesDocument
+	Dim v As Variant, n As Integer, words As String
+	Set db = session.CurrentDatabase
+	Set all = db.AllDocuments
+	Set found = all.GetFirstDocument
+	While Not found Is Nothing
+		n = n + 1
+		If found.HasItem("Even") Then
+			v = found.GetItemValue("Even")
+			words = Ucase$(Left$(v(0), 5)) & Len(v(0))
+			found.Seen = "by two"
+			Call found.Save(True, True)
+		End If
+		Set found = all.GetNextDocument(found)
+	Wend
+	Set doc = db.CreateDocument
+	doc.Form = "Result"
+	doc.Agent = "two"
+	doc.Words = words
+	doc.Count = n
+	Select Case n
+	Case 0
+		doc.Size1 = "none"
+	Case 1 To 5, Is > 100
+		doc.Size1 = "few"
+	Case Else
+		doc.Size1 = "many"
+	End Select
+	Do
+		n = n + 3
+		If n > 20 Then Exit Do
+	Loop Until n = 1000
+	doc.Last = n
+	words = "Script"
+	doc.Place = Instr("LotusScript", words)
+	doc.Mixed = Mid$(words, 2, 3) & Trim$("  " & words & " ") & Hex$(n * 5) & Chr$(n + 42)
+	doc.Logic = (n > 5 And Not n = 7) Or False
+	doc.Same = Abs(n - 25.5) + Int(-n / 2) + 2 ^ 3
+	doc.IsNew = doc.IsNewNote
+	v = doc.Words
+	doc.Copy = v(0)
+	doc.Again = doc.Words(0)
+	Call doc.Save(True, False)
+End Sub
