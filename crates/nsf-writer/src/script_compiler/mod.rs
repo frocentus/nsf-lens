@@ -110,7 +110,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 30] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 31] = scripts![
         "empty",
         "assign",
         "operators",
@@ -141,6 +141,7 @@ mod tests {
         "converted",
         "library_collections",
         "agent_collections",
+        "classes",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -427,7 +428,6 @@ mod tests {
         let lines = compile("x = 1\n\nx = y").expect_err("y is not known");
         assert_eq!(lines.line, 4);
         for source in [
-            "Type a\nb As Integer\nEnd Type",
             "%INCLUDE \"a\"",
             "Dim a()\nOption Base 1",
             "Option Base 2",
@@ -435,12 +435,57 @@ mod tests {
             "Sub a(b(3))\nEnd Sub",
             "Sub a(ByVal b())\nEnd Sub",
             "Sub a(b() As Long)\nEnd Sub\nSub c(d List As Long)\nCall a(d)\nEnd Sub",
-            "Class a\nEnd Class",
         ] {
             assert!(
                 compile_script(source, AGENT_MODULE, &References::NONE).is_err(),
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_wrong_in_classes() {
+        let animal = "Class Animal\nPrivate legs As Integer\nPublic other As Animal\n\
+            Sub New(legs As Integer)\nEnd Sub\nProperty Get Size As Integer\nEnd Property\n\
+            Sub Run(far As Integer)\nEnd Sub\nEnd Class\n";
+        let using =
+            |line: &str| format!("{animal}Sub Initialize\nDim a As Animal, v\n{line}\nEnd Sub");
+        let derived = |body: &str| format!("{animal}Class Dog As Animal\n{body}\nEnd Class");
+        let own = |body: &str| format!("Class a\n{body}\nEnd Class");
+        for (source, message) in [
+            (using("a.legs = 1"), "LEGS"),
+            (using("a.Size = 1"), "SIZE"),
+            (using("a.tail = 1"), "TAIL"),
+            (using("Set a = New Animal"), "number of parameters"),
+            (using("a = v"), "an object"),
+            (using("x = Me.Size"), "Me is only"),
+            (derived("Sub Run(near As String)\nEnd Sub"), "RUN"),
+            (derived("Public legs As Integer"), "LEGS"),
+            (derived("Sub Jump\nAnimal..legs = 1\nEnd Sub"), "no method"),
+            (own("Dim b As Integer"), "AS is missing"),
+            (own("Private Sub New\nEnd Sub"), "NEW"),
+            (own("Sub b\nx = Me.c\nEnd Sub"), "C"),
+            (own("Sub b\nEnd Sub\nSub b\nEnd Sub"), "B"),
+            (own("Class b\nEnd Class"), ""),
+            (own("x = 1"), ""),
+            ("Class a As a\nEnd Class".into(), "A"),
+            (
+                "Class a As NotesDocument\nEnd Class".into(),
+                "NOTESDOCUMENT",
+            ),
+            ("Class a".into(), "the end of"),
+            ("End Class".into(), ""),
+            ("Type a\nb() As Integer\nEnd Type".into(), ""),
+            ("Type a\nb As String * 5\nEnd Type".into(), "fixed length"),
+            ("Type a\nEnd Type".into(), ""),
+            (
+                "Sub b\nDim c As a\nEnd Sub\nType a\nb As Integer\nEnd Type".into(),
+                "A",
+            ),
+        ] {
+            let result = compile_script(&source, AGENT_MODULE, &References::NONE);
+            let error = result.expect_err(&source);
+            assert!(error.message.contains(message), "{source}: {error}");
         }
     }
 

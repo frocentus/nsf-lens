@@ -13,6 +13,8 @@ use super::object::{Declarations, Names, Place};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
 
+mod own;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Words that cannot be the name of a variable or a procedure.
@@ -174,8 +176,7 @@ const CONVERSIONS: [(&str, Type); 9] = [
 
 /// Number in the declarations, and flags.
 const VARIABLE: u16 = 3;
-const FUNCTION: u16 = 7;
-const SUB: u16 = 8;
+const PROCEDURE: u16 = 7;
 const PARAMETER: u16 = 1;
 const LOCAL: u16 = 2;
 /// A variable that is used without `Dim`, but with a suffix.
@@ -185,6 +186,11 @@ const DYNAMIC: u16 = 8;
 /// The name of a `ForAll`.
 const ELEMENT: u16 = 5;
 const PUBLIC: u16 = 0x10;
+/// A member of an own class.
+const MEMBER: u16 = 3;
+/// What is in a `Type`: texts, or the values of another one.
+const HAS_TEXT: u16 = 4;
+const HAS_RECORDS: u16 = 8;
 /// The variables of a procedure cannot need more bytes.
 const MAX_LOCALS: u16 = 0x7FFF;
 const BY_VALUE: u16 = 0x0800;
@@ -234,7 +240,8 @@ pub enum Late {
 pub struct Array {
     /// The declaration of the variable.
     pub variable: Symbol,
-    pub type_: Type,
+    /// The bytes of an element.
+    pub size: u16,
     /// The first index of each dimension, and the number of them. There is
     /// nothing if it is not known how many dimensions there are.
     pub bounds: Vec<(i16, u16)>,
@@ -256,7 +263,8 @@ pub struct Script {
     pub imported: Vec<Imported>,
     /// The late declarations of objects in a `ForAll`, whose classes can follow
     /// them.
-    pub elements: Vec<(usize, u8)>,
+    pub elements: Vec<(usize, Type)>,
+    pub classes: Vec<Class>,
 }
 
 /// Name, number of the declaration, type of the result, and types of the
@@ -267,12 +275,36 @@ pub type Imported = (String, usize, Option<Type>, Vec<Parameter>);
 struct Current {
     number: usize,
     name: String,
+    kind: Procedural,
+    /// The class that it is a method of.
+    class: Option<u16>,
+    /// The places of its parameters.
+    parameters: Vec<u16>,
     known: HashMap<String, Known>,
     /// The names of the script that it has used. It cannot declare them itself
     /// any more.
     used: HashSet<String>,
     size: u32,
     labels: Vec<Label>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Procedural {
+    Sub,
+    Function,
+    Get,
+    Set,
+}
+
+impl Procedural {
+    /// The word behind `End`.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Sub => "SUB",
+            Self::Function => "FUNCTION",
+            Self::Get | Self::Set => "PROPERTY",
+        }
+    }
 }
 
 struct Label {
@@ -293,6 +325,16 @@ pub struct Parser<'a> {
     /// what each returns.
     procedures: HashMap<String, Returned>,
     module: HashMap<String, Known>,
+    /// The own classes, and their variables that are declared already.
+    classes: HashMap<String, u16>,
+    fields: HashMap<(u16, String), Known>,
+    record_flags: HashMap<u16, u16>,
+    /// Where the bounds of a `ReDim` begin, which are no indexes.
+    bounds_at: Option<usize>,
+    /// Whether the value that is read begins with `Me`.
+    is_from_me: bool,
+    /// Whether a statement with `Call` was read, in any procedure.
+    has_call: bool,
     current: Option<Current>,
     /// The variables of the loops around the statement.
     counting: Vec<Variable>,
@@ -333,7 +375,7 @@ enum Returned {
 
 /// What ends the statements of a block.
 enum End {
-    /// `End Sub` and `End Function`
+    /// `End Sub`, `End Function` and `End Property`
     Procedure,
     If,
     Next,
@@ -345,24 +387,6 @@ enum End {
 
 fn public_twice(name: &str) -> String {
     format!("{name} is public in a library, too")
-}
-
-/// What a function returns, from the line that begins it.
-fn returned(tokens: &[Token]) -> Returned {
-    let type_ = match tokens {
-        [.., Token::Word(word, None), Token::Word(name, None)] if word == "AS" => {
-            classes::find(name).map_or_else(|| Type::from_name(name), |c| Some(Type::Object(c)))
-        }
-        _ => tokens.iter().find_map(|token| match token {
-            Token::Word(word, _) if word == "FUNCTION" => None,
-            Token::Word(word, _) if matches!(word.as_str(), "PUBLIC" | "PRIVATE" | "STATIC") => {
-                None
-            }
-            Token::Word(_, suffix) => Some(suffix.unwrap_or(Type::Variant)),
-            _ => None,
-        }),
-    };
-    type_.map_or(Returned::Unknown, Returned::Value)
 }
 
 impl<'a> Parser<'a> {
@@ -389,9 +413,16 @@ impl<'a> Parser<'a> {
                 uses: Vec::new(),
                 imported: Vec::new(),
                 elements: Vec::new(),
+                classes: Vec::new(),
             },
             procedures: HashMap::new(),
             module: HashMap::new(),
+            classes: HashMap::new(),
+            fields: HashMap::new(),
+            record_flags: HashMap::new(),
+            bounds_at: None,
+            is_from_me: false,
+            has_call: false,
             current: None,
             counting: Vec::new(),
             base: 0,
@@ -417,6 +448,7 @@ impl<'a> Parser<'a> {
     }
 
     fn read_module(&mut self) -> Result<()> {
+        self.find_classes();
         self.find_procedures();
         self.read_marks()?;
         while self.line < self.lines.len() {
@@ -439,7 +471,9 @@ impl<'a> Parser<'a> {
                     self.read_variables(public)?;
                 }
                 Some("CONST") => self.read_constants(public)?,
-                Some("SUB" | "FUNCTION") => self.read_procedure(public)?,
+                Some("SUB" | "FUNCTION") => self.read_procedure(public, None)?,
+                Some("CLASS") => self.read_class(public)?,
+                Some("TYPE") => self.read_record(public)?,
                 Some(word) if !RESERVED.contains(&word) && self.position > 0 => {
                     self.read_variables(public)?;
                 }
@@ -482,7 +516,14 @@ impl<'a> Parser<'a> {
 
     /// Notes knows the procedures that follow, too.
     fn find_procedures(&mut self) {
+        let mut in_class = false;
         for line in self.lines {
+            if class_line(&line.tokens).is_some() {
+                in_class = true;
+            } else if in_class {
+                in_class = !ends_class(&line.tokens);
+                continue;
+            }
             let mut words = line.tokens.iter().map(|token| match token {
                 Token::Word(word, _) => word.as_str(),
                 _ => "",
@@ -494,7 +535,7 @@ impl<'a> Parser<'a> {
             if let (Some(kind @ ("SUB" | "FUNCTION")), Some(name)) = (word, words.next()) {
                 let returned = match kind {
                     "SUB" => Returned::Nothing,
-                    _ => returned(&line.tokens),
+                    _ => self.returned(&line.tokens),
                 };
                 self.procedures.insert(name.to_string(), returned);
             }
@@ -770,36 +811,60 @@ impl<'a> Parser<'a> {
             Some((dimensions, _)) => vec![(0, 0); dimensions],
             None => bounds,
         };
-        let size = bounds
-            .iter()
-            .try_fold(u32::from(type_.size()), |size, (_, count)| {
-                size.checked_mul((*count).into())
-            });
+        let (size, layout) = self.array_layout(type_, &bounds, is_dynamic)?;
         self.arrays.push(KnownArray {
             late: usize::MAX,
             dimensions: bounds.len(),
             is_dynamic,
         });
-        let layout = match is_dynamic {
-            true => (4, 4),
-            false => (size.ok_or("the array is too large")?, type_.alignment()),
-        };
         let shape = Shape::Array(index);
         let flags = if is_dynamic { DYNAMIC } else { 0 } | dimensions.map_or(0, |(_, flag)| flag);
         let variable = self.add_symbol(name, type_, shape, layout, (public, flags), false)?;
         self.arrays[index].late = self.script.late.len();
         self.script.late.push(Late::Array(Array {
             variable: variable.symbol,
-            type_,
+            size,
             bounds,
         }));
         Ok(variable)
+    }
+
+    /// The bytes and the alignment of a value.
+    fn layout(&self, type_: Type) -> (u32, u16) {
+        match type_ {
+            Type::Record(class) => {
+                let class = &self.script.classes[usize::from(class)];
+                (class.size, class.alignment)
+            }
+            _ => (type_.size().into(), type_.alignment()),
+        }
+    }
+
+    /// The size of an element, and the size and the alignment of the array.
+    fn array_layout(
+        &self,
+        type_: Type,
+        bounds: &[(i16, u16)],
+        is_dynamic: bool,
+    ) -> Result<(u16, (u32, u16))> {
+        let (element, alignment) = self.layout(type_);
+        let size = bounds.iter().try_fold(element, |size, (_, count)| {
+            size.checked_mul((*count).into())
+        });
+        let layout = match is_dynamic {
+            true => (4, 4),
+            false => (size.ok_or("the array is too large")?, alignment),
+        };
+        Ok((small(element).ok_or("the array is too large")?, layout))
     }
 
     /// Checks the number of indexes. The first statement with a dynamic array
     /// decides how many there are.
     fn check_dimensions(&mut self, index: usize, count: usize) -> Result<()> {
         let array = &mut self.arrays[index];
+        if array.dimensions != count && array.late == usize::MAX {
+            return Err("this array cannot be used before its declaration yet".into());
+        }
         if array.dimensions == count {
             return Ok(());
         }
@@ -820,12 +885,12 @@ impl<'a> Parser<'a> {
             }
             Late::Array(known) => Array {
                 variable: known.variable,
-                type_: known.type_,
+                size: known.size,
                 bounds,
             },
             _ => Array {
                 variable: Symbol::Late(array.late),
-                type_: Type::Variant,
+                size: 0,
                 bounds,
             },
         };
@@ -845,6 +910,9 @@ impl<'a> Parser<'a> {
         if word == "STRING" && self.peek() == Some(&Token::Symbol("*")) {
             return Err("strings with a fixed length cannot be compiled yet".into());
         }
+        if let Some(type_) = self.own_type(&word)? {
+            return Ok(type_);
+        }
         if let Some(class) = classes::find(&word) {
             return Ok(Type::Object(class));
         }
@@ -861,7 +929,7 @@ impl<'a> Parser<'a> {
         implicit: Option<u16>,
     ) -> Result<Variable> {
         let layout = match shape {
-            Shape::Single => (type_.size().into(), type_.alignment()),
+            Shape::Single => self.layout(type_),
             _ => (4, 4),
         };
         let flags = (public, implicit.unwrap_or(0));
@@ -879,7 +947,17 @@ impl<'a> Parser<'a> {
         (public, flags): (bool, u16),
         is_late: bool,
     ) -> Result<Variable> {
+        if public {
+            self.check_public_type(type_)?;
+        }
         let more_flags = flags;
+        // Notes gives the values of a `Type` twice the space.
+        let is_record = matches!(type_, Type::Record(_)) && shape != Shape::List;
+        let size = if is_record {
+            size.saturating_mul(2)
+        } else {
+            size
+        };
         self.check_new(name)?;
         if public && self.current.is_none() {
             self.check_public(name)?;
@@ -925,6 +1003,9 @@ impl<'a> Parser<'a> {
             let symbol = declarations.add(place, VARIABLE, flags, (id, name), rest);
             if let Shape::Array(_) = shape {
                 declarations.add_array_place();
+            }
+            if let Type::Own(class) | Type::Record(class) = type_ {
+                declarations.use_class(symbol, class);
             }
             Symbol::At(symbol)
         };
@@ -1028,10 +1109,24 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn read_procedure(&mut self, public: bool) -> Result<()> {
-        let function = self.word()? == "FUNCTION";
-        let (name, suffix) = self.name()?;
-        if public {
+    /// Reads a procedure of the script, or one of a class.
+    fn read_procedure(&mut self, public: bool, class: Option<u16>) -> Result<()> {
+        let kind = match self.word()?.as_str() {
+            "SUB" => Procedural::Sub,
+            "FUNCTION" => Procedural::Function,
+            _ => match self.word()?.as_str() {
+                "GET" => Procedural::Get,
+                "SET" => Procedural::Set,
+                word => return Err(format!("{word} is not expected here")),
+            },
+        };
+        let function = matches!(kind, Procedural::Function | Procedural::Get);
+        let property = matches!(kind, Procedural::Get | Procedural::Set);
+        let (name, suffix) = match class {
+            Some(_) => self.member_name()?,
+            None => self.name()?,
+        };
+        if public && class.is_none() {
             self.check_public(&name)?;
         }
         let id = self.script.names.add(&name);
@@ -1058,7 +1153,8 @@ impl<'a> Parser<'a> {
                     Shape::Single
                 };
                 let type_ = self.type_of(suffix)?;
-                if by_value && (shape != Shape::Single || matches!(type_, Type::Object(_))) {
+                let is_object = type_.is_object() || matches!(type_, Type::Record(_));
+                if by_value && (shape != Shape::Single || is_object) {
                     return Err("this cannot be passed by value".into());
                 }
                 self.class_of(type_);
@@ -1074,7 +1170,7 @@ impl<'a> Parser<'a> {
             }
             self.expect(")")?;
         }
-        let result = match function {
+        let result = match function || property {
             true => Some(self.type_of(suffix)?),
             false if suffix.is_some() => return Err("a Sub has no type".into()),
             false => None,
@@ -1086,28 +1182,79 @@ impl<'a> Parser<'a> {
             classes.push(self.class_of(parameter.type_));
         }
 
-        let public = public && !matches!(name.as_str(), "INITIALIZE" | "TERMINATE");
+        if let Some(Type::Record(_)) = result {
+            return Err("a function cannot return a Type".into());
+        }
+        if let (true, Some(type_)) = (public, result) {
+            // The parameters may have private classes.
+            if class.map_or(true, |class| self.class(class).is_public) {
+                self.check_public_type(type_)?;
+            }
+        }
+        if class.is_some() && !public && matches!(&name[..], "NEW" | "DELETE") {
+            return Err(format!("{name} cannot be private"));
+        }
+        if parameters.len() > 250 {
+            return Err("this procedure has too many parameters".into());
+        }
+        let list: Vec<Parameter> = parameters.iter().map(|(_, _, p)| *p).collect();
+        let place = match class {
+            Some(class) => {
+                self.check_method(class, &name, kind, result, &list)?;
+                Place::Own(class.into())
+            }
+            None => Place::Module,
+        };
+        let public =
+            public && (class.is_some() || !matches!(&name[..], "INITIALIZE" | "TERMINATE"));
+        let flags = if class.is_some() { MEMBER } else { 0 } | if public { PUBLIC } else { 0 };
+        let (number, symbol) = match (property, class) {
+            (true, Some(class)) => {
+                self.add_property(class, (id, &name), kind, flags, result, list.clone())?
+            }
+            _ => {
+                let number = PROCEDURE + u16::from(!function);
+                let result = result.map_or(0, Type::number);
+                let declarations = &mut self.script.declarations;
+                declarations.add_procedure(place, number, flags, (id, &name), result)
+            }
+        };
         let declarations = &mut self.script.declarations;
-        let (number, symbol) = declarations.add_procedure(
-            if function { FUNCTION } else { SUB },
-            if public { PUBLIC } else { 0 },
-            (id, &name),
-            result.map_or(0, Type::number),
-        );
-        match name.as_str() {
-            "INITIALIZE" => declarations.initialize = symbol,
-            "TERMINATE" => declarations.terminate = symbol,
+        match (class, name.as_str()) {
+            (None, "INITIALIZE") => declarations.initialize = symbol,
+            (None, "TERMINATE") => declarations.terminate = symbol,
             _ => {}
         }
-        if self.script.procedure_names.contains(&name) || parameters.len() > 255 {
-            return Err("this procedure cannot be compiled".into());
+        let name_in_list = match class {
+            Some(class) => format!("{class}.{name}.{}", kind as u8),
+            None => name.clone(),
+        };
+        if self.script.procedure_names.contains(&name_in_list) {
+            return Err(format!("{name} is declared twice"));
         }
+        if let (Some(class), false) = (class, property) {
+            let member = self.member_mut(class, &name)?;
+            member.symbol = Some(Symbol::At(symbol));
+            member.is_private = !public;
+            member.kind = MemberKind::Method {
+                result,
+                parameters: Some(list.clone()),
+            };
+        }
+        let declarations = &mut self.script.declarations;
         let mut known = HashMap::new();
         let place = Place::Locals(number);
         if let Some(type_) = result {
-            let rest = [type_.number(), 0, result_class];
+            let flag = if property { BY_VALUE } else { 0 };
+            let rest = [type_.number() | flag, 0, result_class];
             let symbol = declarations.add(place, VARIABLE, PARAMETER, (id, &name), rest);
-            let storage = Storage::Reference(0);
+            if let Type::Own(class) = type_ {
+                declarations.use_class(symbol, class);
+            }
+            let storage = match property {
+                true => Storage::Copy,
+                false => Storage::Reference(0),
+            };
             let variable = Variable {
                 type_,
                 shape: Shape::Single,
@@ -1116,23 +1263,31 @@ impl<'a> Parser<'a> {
             };
             known.insert(name.clone(), Known::Variable(variable));
         }
-        let mut list = Vec::new();
+        let mut places = Vec::new();
         for (index, (name, id, parameter)) in parameters.into_iter().enumerate() {
             let class = classes[index];
-            let index = index as u16 + u16::from(function);
+            let index = index as u16 + u16::from(result.is_some());
             let type_ = parameter.type_;
             let flag = if parameter.by_value { BY_VALUE } else { 0 };
             let rest = [parameter.shape.number(type_) | flag, index, class];
             let symbol = declarations.add(place, VARIABLE, PARAMETER, (id, &name), rest);
+            if let Type::Own(class) | Type::Record(class) = type_ {
+                declarations.use_class(symbol, class);
+            }
             if let Shape::Array(array) = parameter.shape {
                 declarations.add_array_place();
                 self.arrays[array].late = self.script.late.len();
+                let size = match type_ {
+                    Type::Record(class) => self.script.classes[usize::from(class)].size,
+                    _ => type_.size().into(),
+                };
                 self.script.late.push(Late::Array(Array {
                     variable: Symbol::At(symbol),
-                    type_,
+                    size: small(size).ok_or("the array is too large")?,
                     bounds: Vec::new(),
                 }));
             }
+            places.push(symbol);
             let storage = match parameter.by_value {
                 true => Storage::Copy,
                 false => Storage::Reference(index),
@@ -1146,22 +1301,33 @@ impl<'a> Parser<'a> {
             if known.insert(name.clone(), variable).is_some() {
                 return Err(format!("{name} is declared twice"));
             }
-            list.push(parameter);
         }
-        declarations.set_parameters(number, list.len() as u16);
+        let count = list.len() + usize::from(kind == Procedural::Set);
+        declarations.set_parameters(number, count as u16);
 
         self.current = Some(Current {
             number,
             name: name.clone(),
+            kind,
+            class,
+            parameters: places,
             known,
             used: HashSet::new(),
             size: 0,
             labels: Vec::new(),
         });
+        let first = match (class, name.as_str()) {
+            (Some(class), "NEW") => self.read_base_call(class)?,
+            _ => None,
+        };
+        let last = match (class, name.as_str()) {
+            (Some(class), "DELETE") => self.base_use(class, "DELETE", Vec::new()),
+            _ => None,
+        };
         self.next_line()?;
         let body = self.block(&End::Procedure)?;
         self.position += 1;
-        if self.word()? != if function { "FUNCTION" } else { "SUB" } {
+        if self.word()? != kind.word() {
             return Err("the end does not match the procedure".into());
         }
         let current = self.current.take().ok_or("")?;
@@ -1174,14 +1340,16 @@ impl<'a> Parser<'a> {
         let labels = current.labels.iter();
         let labels = labels.filter_map(|label| label.symbol).collect();
         self.script.declarations.set_locals_size(number, size);
-        self.script.procedure_names.push(name);
+        self.script.procedure_names.push(name_in_list);
         self.script.procedures.push(Procedure {
+            first,
+            last,
             number,
             symbol,
             result,
             parameters: list,
             labels,
-            body,
+            body: Some(body),
         });
         Ok(())
     }
@@ -1275,7 +1443,9 @@ impl<'a> Parser<'a> {
         let first = words.next();
         let second = words.next();
         match end {
-            End::Procedure => first == Some("END") && matches!(second, Some("SUB" | "FUNCTION")),
+            End::Procedure => {
+                first == Some("END") && matches!(second, Some("SUB" | "FUNCTION" | "PROPERTY"))
+            }
             End::If => {
                 matches!(first, Some("ELSE" | "ELSEIF" | "ENDIF"))
                     || first == Some("END") && second == Some("IF")
@@ -1297,6 +1467,9 @@ impl<'a> Parser<'a> {
             return Err("this statement cannot be compiled yet".into());
         };
         self.import(&word)?;
+        if let Some(recursion) = self.read_recursion(&word)? {
+            return Ok(Some(recursion));
+        }
         let next = self.tokens().get(self.position + 1).cloned();
         let statement = match word.as_str() {
             "DIM" => {
@@ -1318,6 +1491,7 @@ impl<'a> Parser<'a> {
                     Expression::Item(item) => StatementKind::CallItem(*item),
                     // The name of a function is its result in it as well.
                     Expression::Call(name, arguments) => StatementKind::Call(name, arguments),
+                    Expression::Use(use_) => self.use_method(*use_)?,
                     _ => return Err("this cannot be called yet".into()),
                 }
             }
@@ -1333,6 +1507,19 @@ impl<'a> Parser<'a> {
                 self.call(name, arguments)?
             }
             "SET" => self.read_set()?,
+            "ME" => self.object_statement()?,
+            "DELETE" => {
+                self.position += 1;
+                if let Some(word) = self.peek_word() {
+                    self.import(word)?;
+                }
+                match self.operand()? {
+                    object @ (Expression::Variable(_) | Expression::Element(..)) => {
+                        StatementKind::Delete(object)
+                    }
+                    _ => return Err("this cannot be deleted, or not yet".into()),
+                }
+            }
             "IF" => self.read_if()?,
             "FOR" => self.read_for()?,
             "FORALL" => self.read_for_all()?,
@@ -1360,7 +1547,7 @@ impl<'a> Parser<'a> {
                     "FOR" => StatementKind::Exit(Loop::For),
                     "FORALL" => StatementKind::Exit(Loop::ForAll),
                     "DO" => StatementKind::Exit(Loop::Do),
-                    "SUB" | "FUNCTION" => StatementKind::ExitProcedure,
+                    "SUB" | "FUNCTION" | "PROPERTY" => StatementKind::ExitProcedure,
                     what => return Err(format!("Exit {what} cannot be compiled yet")),
                 }
             }
@@ -1451,7 +1638,9 @@ impl<'a> Parser<'a> {
             _ if RESERVED.contains(&word.as_str()) => {
                 return Err(format!("the statement {word} cannot be compiled yet"))
             }
-            _ if next == Some(Token::Symbol("=")) => self.assignment()?,
+            _ if next == Some(Token::Symbol("=")) && !self.is_use(&word, false) => {
+                self.assignment()?
+            }
             _ if self.starts_object(next.as_ref()) => self.object_statement()?,
             _ => {
                 self.position += 1;
@@ -1463,9 +1652,10 @@ impl<'a> Parser<'a> {
                     None => Vec::new(),
                     _ => self.arguments("")?,
                 };
-                self.call(word, arguments)?
+                self.call(word.clone(), arguments)?
             }
         };
+        self.has_call |= word == "CALL";
         Ok(Some(statement))
     }
 
@@ -1553,14 +1743,14 @@ impl<'a> Parser<'a> {
                 let (name, suffix) = self.name()?;
                 self.expect_word("AS")?;
                 self.expect_word("NEW")?;
-                let class = self.new_class()?;
+                self.script.names.add(&name);
+                let type_ = self.new_class()?;
                 if suffix.is_some() {
                     return Err("the name already has a type".into());
                 }
-                let type_ = Type::Object(class);
                 let variable = self.add_variable(&name, type_, Shape::Single, false, None)?;
                 let arguments = self.new_arguments()?;
-                let object = Expression::New(class, arguments);
+                let object = Expression::New(type_, arguments);
                 objects.push(StatementKind::Set(variable.into(), object));
             }
             if !self.accept(",") {
@@ -1569,11 +1759,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn new_class(&mut self) -> Result<u8> {
+    fn new_class(&mut self) -> Result<Type> {
         let word = self.word()?;
+        match self.own_type(&word)? {
+            Some(type_ @ Type::Own(_)) => return Ok(type_),
+            Some(_) => return Err(format!("{word} is no class")),
+            None => {}
+        }
         let class = classes::find(&word).ok_or_else(|| format!("the class {word} is not known"))?;
         match classes::class(class).new {
-            Some(_) => Ok(class),
+            Some(_) => Ok(Type::Object(class)),
             None => Err(format!("objects of {word} cannot be created")),
         }
     }
@@ -1609,7 +1804,7 @@ impl<'a> Parser<'a> {
             return self.expression();
         }
         let class = self.new_class()?;
-        self.class_of(Type::Object(class));
+        self.class_of(class);
         Ok(Expression::New(class, self.new_arguments()?))
     }
 
@@ -1632,6 +1827,10 @@ impl<'a> Parser<'a> {
                 Ok(StatementKind::SetElement(variable, indexes, value))
             }
             Expression::Variable(target) => Ok(StatementKind::Set(target, value)),
+            Expression::Use(use_) => {
+                let use_ = self.set_property(*use_)?;
+                Ok(StatementKind::SetProperty(use_, value))
+            }
             _ => Err("this cannot be set yet".into()),
         }
     }
@@ -1647,7 +1846,11 @@ impl<'a> Parser<'a> {
         let [Token::Word(name, None), Token::Symbol("("), rest @ ..] = tokens else {
             return false;
         };
-        if self.known(name).is_some() || !self.procedures.contains_key(name) {
+        let is_own = self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.name == *name && current.kind == Procedural::Function);
+        if !is_own && self.known(name).is_some() || !self.procedures.contains_key(name) {
             return false;
         }
         let mut open = 1;
@@ -1675,6 +1878,7 @@ impl<'a> Parser<'a> {
             _ => false,
         };
         Ok(self.is_object_of_call(self.position + 1)
+            || self.is_use(&word, next(2) == Some(&Token::Symbol("(")))
             || next(2) == Some(&Token::Symbol("."))
             || is_variant && next(2) == Some(&Token::Symbol("(")))
     }
@@ -1682,6 +1886,12 @@ impl<'a> Parser<'a> {
     /// Whether a statement begins with a member of an object, or an element.
     fn starts_object(&self, next: Option<&Token>) -> bool {
         if self.is_object_of_call(self.position) {
+            return true;
+        }
+        let open = next == Some(&Token::Symbol("("));
+        if self.peek_word().is_some_and(|word| {
+            word == "ME" || self.is_use(word, open) || self.is_base(word, self.position + 1)
+        }) {
             return true;
         }
         let known = self.peek_word().and_then(|word| self.known(word));
@@ -1703,6 +1913,7 @@ impl<'a> Parser<'a> {
     /// `Call`.
     fn object_statement(&mut self) -> Result<StatementKind> {
         self.last_arguments = None;
+        let is_from_me = self.peek_word() == Some("ME");
         let target = self.operand()?;
         if self.accept("=") {
             let value = self.expression()?;
@@ -1719,6 +1930,10 @@ impl<'a> Parser<'a> {
                     Ok(StatementKind::LetElement(variable, indexes, value))
                 }
                 Expression::Variable(target) => Ok(StatementKind::Let(target, value)),
+                Expression::Use(use_) => {
+                    let use_ = self.set_property(*use_)?;
+                    Ok(StatementKind::LetProperty(use_, value))
+                }
                 _ => Err("this cannot be set yet".into()),
             };
         }
@@ -1729,10 +1944,12 @@ impl<'a> Parser<'a> {
                 self.position = start;
             }
         }
+        self.is_from_me = is_from_me;
         let arguments = match self.is_at_end() {
             true => Vec::new(),
             false => self.method_arguments("")?,
         };
+        self.is_from_me = false;
         match target {
             Expression::Member(mut access) => {
                 access.arguments = arguments;
@@ -1741,6 +1958,10 @@ impl<'a> Parser<'a> {
             Expression::Item(mut item) => {
                 item.arguments = arguments;
                 Ok(StatementKind::CallItem(*item))
+            }
+            Expression::Use(mut use_) => {
+                use_.arguments = arguments;
+                self.use_method(*use_)
             }
             _ => Err("this statement cannot be compiled yet".into()),
         }
@@ -1757,7 +1978,8 @@ impl<'a> Parser<'a> {
     /// Reads the members behind an object or a value.
     fn members(&mut self, mut object: Expression, mut type_: Type) -> Result<Expression> {
         loop {
-            if type_ == Type::Variant && self.accept("(") {
+            let has_indexes = self.bounds_at != Some(self.position);
+            if type_ == Type::Variant && has_indexes && self.accept("(") {
                 let indexes = self.arguments(")")?;
                 if indexes.is_empty() || indexes.len() > 8 {
                     return Err("this index cannot be compiled".into());
@@ -1767,7 +1989,7 @@ impl<'a> Parser<'a> {
                         if target.indexes.is_empty()
                             && !matches!(target.storage, Storage::Element(_)) =>
                     {
-                        Expression::Element(target.variable, indexes)
+                        Expression::Element(target, indexes)
                     }
                     Expression::Variable(target) if !target.indexes.is_empty() => {
                         return Err("an element cannot have an index of its own".into());
@@ -1784,6 +2006,19 @@ impl<'a> Parser<'a> {
             }
             if !self.accept(".") {
                 return Ok(object);
+            }
+            if let Type::Own(class) | Type::Record(class) = type_ {
+                let owner = match object {
+                    Expression::Me(_) => Owner::Me,
+                    object => Owner::Object(object),
+                };
+                let (member, result) = self.own_member(owner, class)?;
+                object = member;
+                match result {
+                    Some(result) => type_ = result,
+                    None => return Ok(object),
+                }
+                continue;
             }
             let class = match type_ {
                 Type::Object(class) => Some(class),
@@ -1967,7 +2202,7 @@ impl<'a> Parser<'a> {
         current.size = offset + 72;
         let offset = small(offset).ok_or("too many variables")?;
         Ok(StatementKind::For(For {
-            variable,
+            variable: variable.into(),
             from,
             to,
             step,
@@ -2009,7 +2244,8 @@ impl<'a> Parser<'a> {
         let values = self.operand()?;
         let type_ = match &values {
             Expression::Whole(variable) => variable.type_,
-            Expression::Variable(_)
+            Expression::Use(_)
+            | Expression::Variable(_)
             | Expression::Element(..)
             | Expression::Item(_)
             | Expression::Indexed(..)
@@ -2065,8 +2301,8 @@ impl<'a> Parser<'a> {
             name: name.to_string(),
             rest: [type_.number() | flag, offset, 0],
         };
-        if let Type::Object(class) = type_ {
-            self.script.elements.push((late, class));
+        if matches!(type_, Type::Object(_) | Type::Own(_) | Type::Record(_)) {
+            self.script.elements.push((late, type_));
         }
         Ok(Variable {
             type_,
@@ -2089,9 +2325,32 @@ impl<'a> Parser<'a> {
     }
 
     fn read_resize(&mut self, preserve: bool) -> Result<Resize> {
-        let (name, suffix) = self.name()?;
-        self.import(&name)?;
-        self.script.names.add(&name);
+        let (target, name, suffix) = match self.resized_member()? {
+            Some(target) => (Some(target), String::new(), None),
+            None => {
+                let (name, suffix) = self.name()?;
+                self.import(&name)?;
+                self.script.names.add(&name);
+                (None, name, suffix)
+            }
+        };
+        let is_result = |current: &Current| {
+            let variable = match &target {
+                Some(target) => Some(target.variable.symbol),
+                None => match self.known(&name) {
+                    Some(Known::Variable(variable)) => Some(variable.symbol),
+                    _ => None,
+                },
+            };
+            let result = match current.known.get(&current.name) {
+                Some(Known::Variable(result)) => Some(result.symbol),
+                _ => None,
+            };
+            result.is_some() && variable == result
+        };
+        if self.current.as_ref().is_some_and(is_result) || self.is_use(&name, true) {
+            return Err("the result of a function cannot be in ReDim".into());
+        }
         self.expect("(")?;
         let mut bounds = Vec::new();
         self.in_bounds = true;
@@ -2113,14 +2372,17 @@ impl<'a> Parser<'a> {
         let has_type = self.peek_word() == Some("AS");
         let type_ = self.type_of(suffix)?;
         let has_type = has_type || suffix.is_some();
-        let variable = match self.known(&name) {
-            Some(Known::Variable(variable)) => *variable,
-            Some(_) => return Err(format!("{name} is not an array")),
-            None => {
-                let flag = if suffix.is_some() { IMPLICIT } else { 0 };
-                let dimensions = Some((bounds.len(), flag));
-                self.add_array(&name, type_, Vec::new(), false, dimensions)?
-            }
+        let variable = match (&target, self.known(&name)) {
+            (Some(target), _) => target.variable,
+            (_, known) => match known {
+                Some(Known::Variable(variable)) => *variable,
+                Some(_) => return Err(format!("{name} is not an array")),
+                None => {
+                    let flag = if suffix.is_some() { IMPLICIT } else { 0 };
+                    let dimensions = Some((bounds.len(), flag));
+                    self.add_array(&name, type_, Vec::new(), false, dimensions)?
+                }
+            },
         };
         let type_ = has_type.then_some(type_);
         let resized = self.check_resize((&name, suffix), variable, type_, bounds.len());
@@ -2128,7 +2390,7 @@ impl<'a> Parser<'a> {
         self.class_of(type_.unwrap_or(Type::Variant));
         resized?;
         Ok(Resize {
-            variable,
+            variable: target.unwrap_or_else(|| variable.into()),
             preserve,
             bounds,
             type_,
@@ -2421,6 +2683,15 @@ impl<'a> Parser<'a> {
     }
 
     fn operand(&mut self) -> Result<Expression> {
+        // This is so for all that is in the arguments, too.
+        let is_me = self.is_from_me || self.peek_word() == Some("ME");
+        let before = std::mem::replace(&mut self.is_from_me, is_me);
+        let operand = self.read_operand();
+        self.is_from_me = before;
+        operand
+    }
+
+    fn read_operand(&mut self) -> Result<Expression> {
         let token = self.peek().cloned().ok_or("a value is missing")?;
         self.position += 1;
         let (word, suffix) = match token {
@@ -2441,7 +2712,30 @@ impl<'a> Parser<'a> {
             "TRUE" => return Ok(Expression::Constant(Value::Boolean(true))),
             "FALSE" => return Ok(Expression::Constant(Value::Boolean(false))),
             "NOTHING" => return Ok(Expression::Nothing),
+            "ME" => {
+                let class = self.current.as_ref().and_then(|current| current.class);
+                let class = class.ok_or("Me is only valid in a class")?;
+                return self.members(Expression::Me(class), Type::Own(class));
+            }
             _ => {}
+        }
+        if self.is_base(&word, self.position) {
+            self.position += 2;
+            let base = self.current_base().ok_or("")?;
+            let (object, type_) = self.own_member(Owner::Base, base)?;
+            return match type_ {
+                Some(type_) => self.members(object, type_),
+                None => Ok(object),
+            };
+        }
+        if self.is_use(&word, self.peek() == Some(&Token::Symbol("("))) {
+            self.position -= 1;
+            let class = self.current.as_ref().and_then(|current| current.class);
+            let (object, type_) = self.own_member(Owner::Me, class.ok_or("")?)?;
+            return match type_ {
+                Some(type_) => self.members(object, type_),
+                None => Ok(object),
+            };
         }
         if let Some((_, type_)) = CONVERSIONS.iter().find(|(name, _)| *name == word) {
             self.expect("(")?;
@@ -2497,7 +2791,7 @@ impl<'a> Parser<'a> {
         let open = self.peek() == Some(&Token::Symbol("("));
         if let Some(&returned) = self.procedures.get(&word) {
             let own = self.current.as_ref().is_some_and(|c| c.name == word);
-            if !own || open {
+            if !own || open || self.is_behind_call(&word) {
                 if let Returned::Nothing = returned {
                     return Err(format!("{word} has no value"));
                 }
@@ -2523,7 +2817,7 @@ impl<'a> Parser<'a> {
                 if suffix.is_some_and(|suffix| suffix != variable.type_) {
                     return Err(format!("{word} is declared with another type"));
                 }
-                let has_indexes = self.accept("(");
+                let has_indexes = self.bounds_at != Some(self.position) && self.accept("(");
                 let indexes = match has_indexes {
                     true => self.arguments(")")?,
                     false => Vec::new(),
@@ -2532,17 +2826,19 @@ impl<'a> Parser<'a> {
                     if has_indexes && self.in_bounds {
                         return Err(format!("{word}() cannot be used in ReDim"));
                     }
-                    return Ok(Expression::Whole(variable));
+                    return Ok(Expression::Whole(variable.into()));
                 }
                 match variable.shape {
                     Shape::Array(index) => self.check_dimensions(index, indexes.len())?,
                     _ if indexes.len() > 1 => return Err("a list has one index".into()),
                     _ => {}
                 }
-                return self.members(
-                    Expression::Variable(Target { variable, indexes }),
-                    variable.type_,
-                );
+                let target = Target {
+                    owner: None,
+                    variable,
+                    indexes,
+                };
+                return self.members(Expression::Variable(target), variable.type_);
             }
             let member = self.peek() == Some(&Token::Symbol("."));
             if member || open && variable.type_ == Type::Variant {
@@ -2613,7 +2909,10 @@ impl<'a> Parser<'a> {
     fn known(&self, name: &str) -> Option<&Known> {
         self.current
             .as_ref()
-            .and_then(|current| current.known.get(name))
+            .and_then(|current| {
+                let known = current.known.get(name);
+                known.or_else(|| self.field(current.class?, name))
+            })
             .or_else(|| self.module.get(name))
     }
 
@@ -2724,6 +3023,27 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The name of the class or `Type` that begins in a line, and whether it is a
+/// class.
+fn class_line(tokens: &[Token]) -> Option<(&str, bool)> {
+    let tokens = match tokens {
+        [Token::Word(word, _), rest @ ..] if word == "PUBLIC" || word == "PRIVATE" => rest,
+        _ => tokens,
+    };
+    match tokens {
+        [Token::Word(word, None), Token::Word(name, None), ..] if word == "CLASS" => {
+            Some((name, true))
+        }
+        [Token::Word(word, None), Token::Word(name, None)] if word == "TYPE" => Some((name, false)),
+        _ => None,
+    }
+}
+
+fn ends_class(tokens: &[Token]) -> bool {
+    matches!(tokens, [Token::Word(end, _), Token::Word(what, _), ..]
+        if end == "END" && matches!(what.as_str(), "CLASS" | "TYPE"))
+}
+
 fn small(value: u32) -> Option<u16> {
     u16::try_from(value).ok()
 }
@@ -2779,6 +3099,8 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
         | Expression::Whole(_)
         | Expression::IsElement(_)
         | Expression::ListTag(_)
+        | Expression::Me(_)
+        | Expression::Use(_)
         | Expression::Call(..) => None,
     })
 }

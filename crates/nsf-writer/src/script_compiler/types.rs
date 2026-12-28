@@ -12,8 +12,12 @@ pub enum Type {
     String,
     Byte,
     Boolean,
-    /// An object of the class with this number.
+    /// An object of the class of Notes with this number.
     Object(u8),
+    /// An object of the class of the script or of a library with this number.
+    Own(u16),
+    /// The values of a `Type`, whose number is among those of the classes.
+    Record(u16),
 }
 
 use Type::*;
@@ -32,7 +36,13 @@ impl Type {
             Byte => 7,
             Boolean => 0x0D,
             Object(_) => super::classes::OBJECT,
+            Own(_) => 0x0409,
+            Record(_) => 0x0109,
         }
+    }
+
+    pub fn is_object(self) -> bool {
+        matches!(self, Object(_) | Own(_))
     }
 
     pub fn from_number(number: u16) -> Option<Self> {
@@ -54,15 +64,17 @@ impl Type {
             String => 8,
             Byte => 0x11,
             Boolean => 0x0B,
-            Object(_) => 9,
+            Object(_) | Own(_) | Record(_) => 9,
         }
     }
 
+    /// The bytes of a value. Those of a `Type` are in its declaration.
     pub fn size(self) -> u16 {
         match self {
             Variant => 24,
             Double | Currency | String => 8,
-            Long | Single | Object(_) => 4,
+            Long | Single | Object(_) | Own(_) => 4,
+            Record(_) => 0,
             Integer | Boolean => 2,
             Byte => 1,
         }
@@ -95,7 +107,7 @@ impl Type {
             String => 0x9B,
             Boolean => 0xDB,
             // Objects are never converted.
-            Object(_) => 0,
+            Object(_) | Own(_) | Record(_) => 0,
         }
     }
 
