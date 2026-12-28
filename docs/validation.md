@@ -609,6 +609,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   all of these elements, except for shared actions that use code of a form: of those, the same 127 have compiled code as before.
   `nfixup` reports nothing.
 
+### Shared fields and default elements
+
+- 270 new shared fields with random types, kinds, properties and choices were created in three databases with three different seeds, and present
+  ones were changed. All have the wanted texts when read again, apart from usual controls and options that the program adds. In the DXL export of Notes, 3,129
+  properties are the same; 6 are number formats whose currency or separators the export leaves out. `nfixup` reports nothing.
+- Four shared fields that Notes made from DXL were created again under another name. Their fields have the same bytes, apart from the name.
+- Notes calculated documents with changed and new shared fields that forms refer to: default values, a computed field and a validation that refuses a value.
+- Another form and another view became the default ones. Notes uses this form for documents without one, and `IsDefaultView` names the view. This
+  stays so after Notes has saved the former ones again.
+
 ### Shared columns
 
 - In the 7 templates with shared columns or copies of them, the names of all 51 columns in views fit an element. The order of

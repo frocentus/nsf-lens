@@ -436,6 +436,7 @@ impl Database {
                 unique_keys: item("$Collation").is_some_and(unique),
                 logs_updates: text("$LogViewUpdates") == "1",
                 public_access: text("$PublicAccess") == "1",
+                is_default: self.is_default(note),
             }
         });
         let format = view_format(format.data())?;

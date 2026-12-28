@@ -103,7 +103,10 @@ const WRITING_TOOLS: [Tool; 5] = [
                       section text can be changed, added and removed, with fields such as \
                       [Total] that also have a line such as `Total: number, computed` in the \
                       section fields, and sections such as `---- field Total, default value \
-                      (formula) ----`. Fields marked as shared are changed in their own file. \
+                      (formula) ----`. Fields marked as shared are changed in their own file, \
+                      shared-fields/….txt; `Total: shared` adds one to a form. \
+                      `default form: yes` and `default view: yes` in the sections form and \
+                      view make an element the default one. \
                       The sections view, form, subform and page have the properties of the \
                       element; one that is missing has its usual value. \
                       The section buttons has the look of the buttons, such as `Send: 3cm \
@@ -126,9 +129,8 @@ const WRITING_TOOLS: [Tool; 5] = [
                       same number of cells, and `|>` or `|v` merges a cell with the one at its \
                       right or below it, which has the contents. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
-                      sheet, image, theme, file, view, folder, shared column, agent or script \
-                      library is \
-                      created instead. Formulas are compiled, so mistakes are reported.",
+                      sheet, image, theme, file, view, folder, shared column, shared field, agent \
+                      or script library is created instead. Formulas are compiled, so mistakes are reported.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],
     },
     Tool {
@@ -958,7 +960,8 @@ impl Open {
         }
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
-             views/….txt, folders/….txt, shared-columns/….txt, agents/….lss or .formula, and \
+             views/….txt, folders/….txt, shared-columns/….txt, shared-fields/….txt, \
+             agents/….lss or .formula, and \
              script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)

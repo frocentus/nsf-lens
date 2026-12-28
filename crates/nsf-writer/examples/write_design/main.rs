@@ -15,8 +15,8 @@
 //! - `build=<Notes folder>`: compile them with this installed Notes client.
 //! - `new=add`: create elements for new files: images, style sheets, themes, other
 //!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
-//!   `.formula`), which the user starts in the menu, views, folders and
-//!   shared columns.
+//!   `.formula`), which the user starts in the menu, views, folders,
+//!   shared columns and shared fields.
 //! - `missing=delete`: delete the elements whose files are missing.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
@@ -321,8 +321,8 @@ fn write(
             println!("LotusScript has to be compiled, for instance by sign_design compile=new");
         }
     }
-    // Views can use new shared columns.
-    let is_first = |a: &&Added| a.kind == NewKind::SharedColumn;
+    // Views can use new shared columns, and forms new shared fields.
+    let is_first = |a: &&Added| matches!(a.kind, NewKind::SharedColumn | NewKind::SharedField);
     let (first, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_first);
     if !first.is_empty() {
         image = create(image, db, &first, options)?;

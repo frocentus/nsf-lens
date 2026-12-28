@@ -31,7 +31,8 @@ use crate::attach::{put_object, store_object, OBJECT_CLASS};
 use crate::create::{new_universal_id, take_data_id};
 use crate::delete::{object_ids, release_container, release_file, LOG_DELETED};
 use crate::edit::{
-    check_version, mark_time, next_time, put_time, put_u16, put_u32, refuse, u16_of, u32_of, Image,
+    check_version, mark_time, next_time, put_time, put_u16, put_u32, refuse, store_in, u16_of,
+    u32_of, Image,
 };
 use crate::index::{invalidate_names, IdIndex};
 use crate::names::type_word;
@@ -182,7 +183,7 @@ fn is_deleted(note: &ResolvedNote) -> bool {
 }
 
 fn element(db: &Database, bdb: &Bdb, note: &ResolvedNote) -> Option<DesignElement> {
-    let class = note.header.note_class;
+    let class = NoteClass(class_of(db, note));
     let base = class.0 & !CLASS_DEFAULT;
     let known = [
         NoteClass::FORM,
@@ -503,8 +504,7 @@ fn transfer<'t>(
         let mut class = copy.class;
         let id = take_data_id(&mut image)?;
         if class & CLASS_DEFAULT != 0 {
-            let place = (class & !CLASS_DEFAULT).trailing_zeros() as usize - 1;
-            let place = HEADER_DEFAULTS + 4 * place;
+            let place = default_place(class);
             // Notes leaves the ID of a deleted element there.
             let current = u32_of(&image.bytes, place);
             if current == 0 || here.notes.get(&current).is_some_and(is_deleted) {
@@ -528,6 +528,92 @@ fn transfer<'t>(
         image: image.finish()?,
         elements: done,
     })
+}
+
+/// Where the header of the file has the ID of the default element of a class.
+fn default_place(class: u16) -> usize {
+    let number = (class & !CLASS_DEFAULT).trailing_zeros() as usize - 1;
+    HEADER_DEFAULTS + 4 * number
+}
+
+/// Make a form or view the default one of the database, or no longer. In the end,
+/// [`clear_marks`] has to follow.
+pub(crate) fn set_default(image: &mut Image<'_>, record: &mut Record, class: u16, on: bool) {
+    let place = default_place(class);
+    let id = record.id();
+    record.mark_default(on);
+    match on {
+        true => put_u32(&mut image.bytes, place, id),
+        // Another one can have become it in the meantime.
+        false if u32_of(&image.bytes, place) == id => put_u32(&mut image.bytes, place, 0),
+        false => {}
+    }
+}
+
+/// Take the mark of the default element from all notes of this class that are not it.
+///
+/// Notes leaves it in the former one, and only goes by the header of the file. But when it
+/// saves that note again, the mark makes it the default one once more.
+pub(crate) fn clear_marks(bytes: Vec<u8>, class: u16) -> Result<Vec<u8>> {
+    let db = Database::open(&bytes)?;
+    let notes = db.enumerate_notes()?.notes;
+    let is_marked = |n: &&ResolvedNote| {
+        n.header.note_class.0 == class | CLASS_DEFAULT && !is_deleted(n) && !db.is_default(n)
+    };
+    let marked: Vec<&ResolvedNote> = notes.iter().filter(is_marked).collect();
+    if marked.is_empty() {
+        return Ok(bytes);
+    }
+    // This is no new version of these notes.
+    let mut image = Image::new(&db, None)?;
+    for note in marked {
+        let mut record = Record::read(&db, note, "design")?;
+        record.mark_default(false);
+        store_in(&mut image, note, record)?;
+    }
+    image.finish()
+}
+
+/// Add a design note that is made here, and make it the default one of its class.
+pub(crate) fn insert_default_note(
+    image: &mut Image<'_>,
+    class: u16,
+    items: &[OwnItem<'_>],
+    created: Timedate,
+) -> Result<u32> {
+    let id = insert_own_note(image, class | CLASS_DEFAULT, items, created)?;
+    put_u32(&mut image.bytes, default_place(class), id);
+    Ok(id)
+}
+
+/// Whether these options make an element the default one.
+pub(crate) fn has_default(option: &str, options: &[(String, String)]) -> bool {
+    options.iter().any(|o| o.0 == option && o.1 == "yes")
+}
+
+/// Whether at most one element is to become the default one. `new` are the changed options
+/// of each.
+pub(crate) fn check_defaults<'a>(
+    option: &str,
+    new: impl Iterator<Item = &'a [(String, String)]>,
+) -> Result<()> {
+    match new.filter(|options| has_default(option, options)).count() {
+        0 | 1 => Ok(()),
+        _ => Err(refuse(
+            option,
+            "only one can be it, but several get this option",
+        )),
+    }
+}
+
+/// The class of an element. That of others than the default one is without a mark, which
+/// Notes leaves in those that were it once.
+fn class_of(db: &Database, note: &ResolvedNote) -> u16 {
+    let class = note.header.note_class.0;
+    match db.is_default(note) {
+        true => class,
+        false => class & !CLASS_DEFAULT,
+    }
 }
 
 /// Note in the database that its design has changed.
@@ -1032,7 +1118,7 @@ impl<'a> Copy<'a> {
             });
         }
         Ok(Self {
-            class: header.note_class.0,
+            class: class_of(db, note),
             flags: header.status_flags & KEPT_FLAGS,
             title,
             originator,
@@ -1093,6 +1179,9 @@ mod tests {
                 record.add_raw(name, SUMMARY, 0, 3, value).unwrap();
             }
             insert(&mut image, &mut index, id, &originator, record).unwrap();
+            if class & CLASS_DEFAULT != 0 {
+                put_u32(&mut image.bytes, default_place(*class), id);
+            }
         }
         Database::open(&image.finish().unwrap()).unwrap()
     }

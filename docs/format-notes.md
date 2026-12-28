@@ -352,7 +352,9 @@ Forms, views and other design elements are notes like documents, with these diff
 
 - The ID comes from the range of the objects (`0x18` and `0x1C` in the file header), and the note is not in
   `data_note_identifier_table`. The log of changed notes has kind `10` for a new one and `12` for a changed one.
-- The note class has the bit `0x8000` for the default element of its class.
+- The note class has the bit `0x8000` for the default element of its class. What counts is the file header: from `0x14C`, it has the note ID of the default
+  element of each class (`u32`), at the number of the bit of the class minus 1: at `0x150` for forms and `0x154` for views. When another form becomes the default one, Notes changes the header and sets the bit
+  there, but the former one keeps its bit. If Notes saves the former one later, this bit makes it the default form again. NSF-Lens therefore clears it.
 - `$TITLE` holds the title and, after `|`, the aliases. `$Flags` says what the element is; `F` marks a folder, `U` a
   subform, `s` and `h` script libraries among the elements of class filter.
 - `$FormatNote` and other values of type 4 refer to notes by universal ID: `u16` count, then 16 bytes each.
@@ -569,7 +571,10 @@ Each cell of a table begins with a paragraph of its own. The definitions of a st
 of any paragraph.
 
 A form can have a copy of a shared field, or only its name (type 0). Notes calculates with the shared field in both cases: another
-default value in the copy has no effect.
+default value in the copy has no effect. In a reference with only the name, all other values of the field record are 0 except for the flag `0x0800`, and a record `FE FF`
+with 80 zero bytes follows. `$Fields` of the form does not list it.
+
+A shared field is a note of the class field with `$TITLE`, `$Info`, `$Flags` (empty), `$Fields` with its name, and `$Body` with the field in a single paragraph.
 
 Designer also stores an item for each stored field, with its name and type but without a value; the import from DXL does not. LotusScript
 of a field is in `$$<field>`.

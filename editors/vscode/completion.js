@@ -280,6 +280,7 @@ const VIEW = {
   'view switcher': ['', YES_NO, 'no'],
   navigator: ['', YES_NO, 'no'],
   'colored icons': ['icons have the color of the scheme', YES_NO, 'no'],
+  'default view': ['the database opens with it, instead of the one that was it before', YES_NO, 'no'],
   'show in menu': ['it is in the menu View', YES_NO, 'no'],
   'default design': ['new views and folders look like it', YES_NO, 'no'],
   'public access': ['for people with access to public documents', YES_NO, 'no'],
@@ -351,6 +352,12 @@ const PRINT_FONTS = { 'sans-serif 9': '', 'serif 9': '', 'monospace 9': '' };
 /** The properties of forms, subforms and pages; the last part says which ones have them. */
 const FORM_LINES = {
   type: ['', { document: '', response: '', 'response to response': '' }, 'document', 'forms'],
+  'default form': [
+    'for documents without a form of their own, instead of the one that was it before',
+    YES_NO,
+    'no',
+    'forms',
+  ],
   background: ['the color of the window', BACK_COLORS, 'white', 'forms pages'],
   'background image': [
     'an image of the database, such as "back.gif"',
@@ -1146,6 +1153,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const before = lines[line].slice(0, character);
   const after = lines[line].slice(character);
   const isForm = language !== 'nsf-formula' && ['forms', 'subforms'].includes(kind);
+  const isSharedField = language !== 'nsf-formula' && kind === 'shared-fields';
   const isView = language !== 'nsf-formula' && ['views', 'folders', 'shared-columns'].includes(kind);
   const hasStyles = isForm || (language !== 'nsf-formula' && kind === 'pages');
   const fields = language === 'nsf-formula' ? [] : fieldsOf(lines);
@@ -1156,7 +1164,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const hasActions = language !== 'nsf-formula' && WITH_ACTIONS.includes(kind);
 
   const isHeading = (formula ? /^--/ : /^-/).test(before) && !HEADING.test(lines[line]);
-  if ((isForm || hasActions) && isHeading) {
+  if ((isForm || hasActions || isSharedField) && isHeading) {
     return headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind });
   }
   if (formula) {
@@ -1194,8 +1202,8 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'tables') {
     return inTables({ lines, line, before, after, sections, section, invoked });
   }
-  if (isForm && section.name === 'fields') {
-    return inFields({ lines, line, before, after, sections, fields, invoked, names });
+  if ((isForm || isSharedField) && section.name === 'fields') {
+    return inFields({ lines, line, before, after, sections, fields, invoked, names, isForm });
   }
   if (section.name === 'view' && isView) {
     const options = { ...VIEW };
@@ -1253,7 +1261,8 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   // Behind a formula or script, a list would be a part of it.
   const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript)\)$/.test(s.name));
   const items = [];
-  if (isForm && !names.has('fields') && !isLate) {
+  const hasFields = isForm || kind === 'shared-fields';
+  if (hasFields && !names.has('fields') && !isLate) {
     items.push(item('fields', 'the types of the fields'));
   }
   if (hasStyles && !names.has('buttons') && !isLate) {
@@ -1279,7 +1288,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
       items.push(item(heading, detail));
     }
   }
-  if (!names.has('actions') && kind !== 'shared-actions') {
+  if (!names.has('actions') && WITH_ACTIONS.includes(kind) && kind !== 'shared-actions') {
     items.push(item('actions', 'the bar with the actions'));
   }
   if (kind === 'views' && !names.has('calendar')) {
@@ -1299,7 +1308,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
       items.push(item(`action ${title} (LotusScript)`, 'a script for the click'));
     }
   }
-  for (const { name, kind } of isForm ? fields : []) {
+  for (const { name, kind } of hasFields ? fields : []) {
     const [type, editing] = kind.split(', ');
     const possible = TYPES.includes(type) && !kind.endsWith(', shared');
     const all = editing === 'editable' && type !== 'rich text';
@@ -1677,7 +1686,10 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
   };
   const line = (name, kind) => listed('fields', `${name}: ${kind}`);
   const isName = /^[\p{L}_$][\p{L}\d_$.]*$/u;
-  const added = (isForm ? names.fields : []).filter((f) => !isListed(f.name) && !isPresent(f.name));
+  const isNewHere = (f) => !isListed(f.name) && !isPresent(f.name);
+  const shared = (isForm ? names.sharedFields || [] : []).filter(isNewHere);
+  const isShared = (name) => shared.some((f) => same(f.name, name));
+  const added = (isForm ? names.fields : []).filter((f) => isNewHere(f) && !isShared(f.name));
   const items = [
     ...buttons
       .filter((b) => !isPresent(b.name))
@@ -1685,6 +1697,13 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
     ...(isForm ? fields : [])
       .filter((f) => !isPresent(f.name))
       .map((f) => ({ label: f.name, detail: f.kind, kind: 'field' })),
+    ...shared.map(({ name }) => ({
+      label: name,
+      detail: 'new here: shared field',
+      kind: 'field',
+      later: true,
+      also: line(name, 'shared'),
+    })),
     ...added.map((f) => {
       const [type] = f.kind.split(', ');
       // One with choices would need its list.
@@ -1977,23 +1996,28 @@ function inCells({ lines, line, before, section, invoked }) {
 }
 
 /** In the list of fields: names, types and kinds. */
-function inFields({ lines, line, before, after, sections, fields, invoked, names }) {
+function inFields({ lines, line, before, after, sections, fields, invoked, names, isForm }) {
   const match = /^(\S.*?): (.*)$/.exec(before);
   if (match) {
-    const [, , value] = match;
+    const [, name, value] = match;
     const comma = value.indexOf(', ');
     const typed = comma < 0 ? value : value.slice(comma + 2);
     if (comma < 0) {
       const rest = /^[^,]*/.exec(after)[0].length;
       const hasKind = after.slice(rest).startsWith(', ');
-      return TYPES.map((label) => ({
-        label,
-        insert: hasKind ? label : `${label}, `,
-        again: !hasKind,
-        kind: 'type',
-        before: typed.length,
-        after: rest,
-      }));
+      const range = { kind: 'type', before: typed.length, after: rest };
+      const isShared = isForm && !hasKind && (names.sharedFields || []).some((f) => f.name === name);
+      return [
+        ...(isShared
+          ? [{ label: 'shared', detail: 'the shared field with this name', insert: 'shared', ...range }]
+          : []),
+        ...TYPES.map((label) => ({
+          label,
+          insert: hasKind ? label : `${label}, `,
+          again: !hasKind,
+          ...range,
+        })),
+      ];
     }
     if (typed.includes(', ')) {
       return [];

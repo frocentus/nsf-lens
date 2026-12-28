@@ -6,7 +6,7 @@ use crate::text_styles::{color_number, color_text, parse_color};
 
 /// All options with what they are if the text does not name them. The text always
 /// has the marked ones.
-const OPTIONS: [(&str, &str, bool); 37] = [
+const OPTIONS: [(&str, &str, bool); 38] = [
     (HIERARCHY, "no", true),
     ("background", "white", true),
     ("alternate rows", "none", true),
@@ -35,6 +35,7 @@ const OPTIONS: [(&str, &str, bool); 37] = [
     ("view switcher", "no", false),
     ("navigator", "no", false),
     ("colored icons", "no", false),
+    (DEFAULT, "no", false),
     ("show in menu", "no", false),
     ("default design", "no", false),
     ("public access", "no", false),
@@ -46,6 +47,7 @@ const OPTIONS: [(&str, &str, bool); 37] = [
     ("log updates", "no", false),
 ];
 const HEADINGS: &str = "headings";
+const DEFAULT: &str = "default view";
 /// In `$Flags`.
 const CALENDAR: char = 'c';
 const HIERARCHY: &str = "responses in a hierarchy";
@@ -172,6 +174,9 @@ pub struct ViewOptions {
     pub unique_keys: bool,
     pub logs_updates: bool,
     pub public_access: bool,
+    /// Whether Notes opens the database with this one. The database knows it, not the
+    /// view: see [`crate::Database::is_default`].
+    pub is_default: bool,
 }
 
 pub(crate) fn yes_or_no(value: bool) -> String {
@@ -198,6 +203,8 @@ pub(crate) fn one_of<'a>(names: impl Iterator<Item = &'a str>) -> String {
 impl ViewOptions {
     /// What the text shows for values that no version of Notes is known to write.
     pub const UNKNOWN: &'static str = "unknown";
+    /// Tells whether this is the default view of the database.
+    pub const DEFAULT: &'static str = DEFAULT;
 
     /// The names of all options with their values if nothing else is given.
     pub fn defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -325,6 +332,7 @@ impl ViewOptions {
                 sizes.collect::<Vec<_>>().join(" ")
             }
             "space below headings" => format!("{}px", self.pixels(BELOW_HEADINGS)?),
+            DEFAULT => yes_or_no(self.is_default),
             "show in menu" => yes_or_no(!self.flags.contains('Y')),
             "default design" => yes_or_no(self.flags.contains('d')),
             "public access" => yes_or_no(self.public_access),
@@ -497,6 +505,7 @@ impl ViewOptions {
                 }
             }
             "space below headings" => self.put_pixels(BELOW_HEADINGS, pixels(value)?)?,
+            DEFAULT => self.is_default = is_yes(value)?,
             "show in menu" => {
                 let hidden = !is_yes(value)?;
                 self.set_flag('Y', hidden);

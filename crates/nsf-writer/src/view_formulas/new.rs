@@ -224,6 +224,11 @@ impl NewView {
     }
 
     /// The items of the view, except for its name.
+    /// The options that are given or usual.
+    pub(crate) fn options(&self) -> &[(String, String)] {
+        &self.options
+    }
+
     pub(crate) fn items(
         &self,
         kind: DesignKind,

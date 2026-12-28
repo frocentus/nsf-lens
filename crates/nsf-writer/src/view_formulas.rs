@@ -5,11 +5,14 @@
 use std::collections::HashSet;
 
 use nsf_core::{
-    encode_lmbcs, Database, DesignKind, DesignSource, Expr, FontStyle, Formula, Locale, NoteItem,
-    ResolvedNote, Result, Statement, StatementKind, Timedate, ITEM_SUMMARY, STYLE_NAMES,
+    encode_lmbcs, Database, DesignKind, DesignSource, Expr, FontStyle, Formula, Locale, NoteClass,
+    NoteItem, ResolvedNote, Result, Statement, StatementKind, Timedate, ViewOptions, ITEM_SUMMARY,
+    STYLE_NAMES,
 };
 
-use crate::design::{add_own_items, design_changed, OwnItem};
+use crate::design::{
+    add_own_items, check_defaults, clear_marks, design_changed, has_default, set_default, OwnItem,
+};
 use crate::edit::{
     check_version, encode_value, next_time, put_u16, refuse, store_in, u16_of, FieldValue, Image,
 };
@@ -330,6 +333,7 @@ pub fn replace_view_formulas(
     changed: Timedate,
 ) -> Result<Vec<u8>> {
     check_version(db, "view")?;
+    check_defaults(ViewOptions::DEFAULT, views.iter().map(|v| &v.1.options[..]))?;
     let notes = db.enumerate_notes()?.notes;
     let mut seen = HashSet::new();
     let mut found: Vec<(&ResolvedNote, ViewFormulas, Vec<usize>)> = Vec::new();
@@ -430,7 +434,11 @@ pub fn replace_view_formulas(
         replace(db, &mut image, note, formulas, shared, &taking)?;
     }
     design_changed(&mut image, changed)?;
-    image.finish()
+    let bytes = image.finish()?;
+    match (found.iter()).any(|f| has_default(ViewOptions::DEFAULT, &f.1.options)) {
+        true => clear_marks(bytes, NoteClass::VIEW),
+        false => Ok(bytes),
+    }
 }
 
 /// A column of a view or folder that comes from a shared one.
@@ -776,6 +784,9 @@ fn replace(
     if let Some((before, after)) = &option_items {
         let present: Vec<&str> = items.iter().filter_map(name).collect();
         new.extend(options::store(&mut record, &present, before, after)?);
+        if before.is_default != after.is_default {
+            set_default(image, &mut record, NoteClass::VIEW, after.is_default);
+        }
     }
     if let Some(data) = new_calendar {
         match item(calendar::ITEM).and_then(name) {

@@ -31,6 +31,7 @@ pub(crate) const ORIGINATOR_LEN: usize = 28;
 const SEQUENCE: usize = 26;
 const SEQUENCE_TIME: usize = 30;
 const NOTE_FLAGS: usize = 38;
+const CLASS: usize = 40;
 /// The record holds the non-summary values itself.
 const FLAG_INSIDE: u16 = 0x2000;
 /// The responses are listed in an object of their own. Notes moves them there
@@ -154,7 +155,7 @@ impl Record {
         put_u32(&mut header, ID, id);
         header[ORIGINATOR..ORIGINATOR + 16].copy_from_slice(unid);
         put_u32(&mut header, SEQUENCE, 1);
-        put_u16(&mut header, 40, 1, "note class")?;
+        put_u16(&mut header, CLASS, 1, "note class")?;
         // Sequence, access and creation time.
         for at in [SEQUENCE_TIME, ACCESSED, 72] {
             put_time(&mut header, at, created);
@@ -188,7 +189,7 @@ impl Record {
         let header = &mut record.header;
         header[ORIGINATOR..ORIGINATOR + ORIGINATOR_LEN].copy_from_slice(originator);
         put_u16(header, NOTE_FLAGS, usize::from(flags), "flags")?;
-        put_u16(header, 40, usize::from(class), "note class")?;
+        put_u16(header, CLASS, usize::from(class), "note class")?;
         record.non_summary_changed = true;
         Ok(record)
     }
@@ -364,6 +365,15 @@ impl Record {
         put_time(&mut self.header, SEQUENCE_TIME, time);
         put_time(&mut self.header, MODIFIED, tick(time));
         self.sequence = Some(sequence as u8);
+    }
+
+    pub(crate) fn id(&self) -> u32 {
+        u32_of(&self.header, ID)
+    }
+
+    /// Mark the note as the default one of its class, or no longer.
+    pub(crate) fn mark_default(&mut self, on: bool) {
+        self.header[CLASS + 1] = self.header[CLASS + 1] & 0x7F | if on { 0x80 } else { 0 };
     }
 
     /// The version of this note as items have it.
