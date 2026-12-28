@@ -1,0 +1,3 @@
+Const NAME_OF_TOOL = "Lens"
+Const EMPTY_TEXT = ""
+Const SAME_TEXT$ = NAME_OF_TOOL

@@ -102,6 +102,19 @@ impl Checker<'_> {
         }
     }
 
+    /// A public name must not be public in a library, too.
+    fn is_in_library(&mut self, name: &str, at: usize) {
+        let own = self.own.names.get(name);
+        let is_public = own.is_some_and(|own| self.own.is_visible(own.is_public));
+        if self.is_quiet || self.is_part || self.class.is_some() || !is_public {
+            return;
+        }
+        if let Some(library) = self.in_libraries.get(name) {
+            let message = format!("this name is public in the script library \"{library}\", too");
+            self.note(at, &message);
+        }
+    }
+
     fn declare_name(
         &mut self,
         names: &mut HashMap<String, Role>,
@@ -119,6 +132,7 @@ impl Checker<'_> {
         if names.get(name).is_some_and(|known| !is_other_half(known)) {
             self.note(at, TWICE);
         }
+        self.is_in_library(name, at);
         names.insert(name.to_string(), role);
     }
 
@@ -240,6 +254,11 @@ impl Checker<'_> {
 
     fn add(&mut self, name: &str, is_public: Option<bool>, meaning: Meaning) {
         if self.is_quiet {
+            // `Option Public` does not mean these.
+            let is_public = match name {
+                "INITIALIZE" | "TERMINATE" => Some(false),
+                _ => is_public,
+            };
             let known = self.own.names.get(name).map(|n| n.meaning.clone());
             let meaning = joined(known, meaning);
             self.own

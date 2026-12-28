@@ -1252,8 +1252,12 @@ time, and the second one the length in minutes.
 what the DXL import of Notes 14.5 makes of them. The same source always gives the same bytes. [What is missing](knowledge-gaps.md).
 
 A script library has the object in `$ScriptLib_O`. `$AssistAction_Ex` of an agent has `81 02` and the record `85 FF`: `u16` length, `u32` 0,
-`u32` length of the object, object. Both lengths count the object with a padding to an even length; the padding can have any value. For an agent
-with an object of more than about 65,390 bytes, Notes stores an empty one.
+`u32` length of the object, object. Both lengths count the object with a padding to an even length; the padding can have any value.
+
+An object of a library that is larger than 61,310 bytes is divided over several items with this name. For an agent whose object does not fit
+into one item (about 65,390 bytes), `$AssistAction_Ex` has an empty object, and the items `$AgentHScript_O` have the real one, divided in the same way
+and without the record. If the source is too long, too, it is in the items `$AgentHScript`, and `$AssistAction` is empty. In between, for objects of 65,391 to 65,403 bytes, the
+import wrote neither item and gave no message.
 
 The source is the text with the lines of the parts (`'++LotusScript Development Environment…`). All line numbers count from the first line of this text.
 
@@ -1264,8 +1268,8 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | Offset | Contents |
 |---:|---|
 | `0x00` | `01 00 00 02`, `LSOB` |
-| `0x08` | version of the language, two bytes: 3.0; 3.1 with `StrConv`; 4.0 with `Split`, `Join`, `Implode`, `Replace`, `FullTrim`, `StrLeft`, `StrToken`, `ArrayAppend` and similar functions; 5.0 with a conversion to `Boolean` or `Byte` |
-| `0x0A` | `14 08`, `en`, two zero bytes |
+| `0x08` | version of the language, two bytes: 3.0; 3.1 with `StrConv`; 4.0 with `Split`, `Join`, `Implode`, `Replace`, `FullTrim`, `StrLeft`, `StrToken`, `ArrayAppend` and similar functions; 5.0 with a conversion to `Boolean` or `Byte`. At least 4.0 with more than 64,512 bytes of code or more than one block of names |
+| `0x0A` | `14 08`, `en`, two zero bytes; `14 0C` with more than 64,512 bytes of code |
 | `0x10` | `u16` 4, `u16` number of symbols |
 | `0x14` | `u16` sizes of the code and of the variables of the script |
 | `0x1A` | `u16` sizes of the declarations and of the names |
@@ -1275,12 +1279,14 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | `0x2C` | 7 `u16`: first name of each bucket, or `FFFF` |
 | `0x40`, `0x7C`, `0xB8` | symbols of the script, names from libraries, and classes: `u32` count, `u16` first and last position, then `u16` first and last position for each of 13 buckets |
 | `0x130` | `u16` 1, `u16` 5, `Lotus Product`; `V0.0` at `0x144` |
-| `0x158`, `0x15C`, `0x164`, `0x168` | sizes of the variables, the code, the declarations and the names again |
-| `0x174`, `0x17C`, `0x184` | 1; 1 if the script has variables; 1 |
+| `0x158`, `0x15C`, `0x164`, `0x168` | `u32` sizes of the variables, the code, the declarations and the names again; those above only have the lower 16 bits |
+| `0x170`, `0x174` | length of the table of the names, and number of their blocks |
+| `0x17C`, `0x184` | 1 if the script has variables; 1 |
 | `0x190` | number of the parts of the source |
 | `0x194` | `W32?`, `u16` `0x0325`; other values if an older version of Notes compiled the script |
 
-The number of symbols also has the stored constants that Notes only needs to calculate others: `d = 1.5 + 2.5 + 3.25` counts five of them.
+The number of symbols also has the stored constants that Notes only needs to calculate others: `d = 1.5 + 2.5 + 3.25` counts five of them. This is the same in
+the values of constants with a name.
 
 ### Parts
 
@@ -1289,7 +1295,8 @@ the same kind, and the offset says where each one begins.
 
 | Kind | Contents |
 |---:|---|
-| 8, `0x0D`, `0x0B` | only from version 4.0: `u32` size of the names, of the declarations, and of the variables if there are some. They stand in front of the names, in front of the declarations, and behind the code |
+| 8, `0x0D`, `0x0B` | only from version 4.0: `u32` size of the names, of the declarations, and of the variables if there are some. They stand in front of the names, in front of the declarations, and behind the code. With several blocks, one size for each |
+| 9, `0x0E` | table of the names, and of the declarations, only with several blocks |
 | 3 | names |
 | 5 | declarations |
 | 4 | code |
@@ -1304,6 +1311,13 @@ header, the names, the declarations behind this value, and the code. The rest of
 character. Names are in upper case. Texts are in the same table. Each is there once, in the order in which it is read. The first
 ones are the name of the script (that of the library, or `$ASSISTACTION`), `NEW`, `DELETE`, `INITIALIZE`, `TERMINATE`, `OBJECT` and an empty one.
 
+**Blocks.** A block of names has at most `0xFF20` bytes. A name goes into the first block that has room for it, so a short one can still follow in an earlier
+block. Behind the first block, positions do not fit into 16 bits. Such a name gets the next free number from 1 instead, and the table
+(kind 9) has a `u32` for each number: block × 65,536 + position. Numbers that are the position of a name in the first block are left out and
+have this position in the table, 0 and 3 are left out, too, and have the position of the name that follows. The links in the buckets are 4 less than the number. In the parts
+of kind 3, the offset of each block begins at block × 65,536. Declarations of more than `0xFF00` bytes are divided in a similar way with the
+table `0x0E`; `compile_script` can read this in libraries, but does not write it.
+
 **Hash.** `h = rotate_left(h, 1) ^ character` with 16 bits for all UTF-16 characters. The bucket is `h mod 7` for names and `h mod 13` for symbols.
 
 ### Declarations
@@ -1314,7 +1328,7 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 |---:|---|
 | 2* | constant without a name: `u16` position of the one before, 4 zero bytes, value (8 bytes), `u32` type, 4 zero bytes |
 | 3 | variable: `u16` type, `u16` offset |
-| 4 | constant with a name, value at `0x10` |
+| 4 | constant with a name: `u16` type, 4 zero bytes, value (8 bytes), `u32` type, 4 zero bytes. A text has its position in the names as the value, and 0 as the second type. The result of a comparison has `0x800B` there |
 | 6 | state of a loop, which has no name: offset of its 72 bytes in the variables |
 | 7, 8 | function, sub: `0x98` bytes with the type of the result, the number of parameters, the table of the symbols, the size of the variables, the stack that is needed, and the position of the code |
 | `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class, and the library |
@@ -1330,6 +1344,12 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
   `Dim`, loops, members and items in the order in which they are used, then the constants without a name. A class stands in front of the
   first variable that needs it, and is followed by its method `New` and the classes of its parameters.
 - **Items.** Notes looks for an unknown name behind a `NotesDocument` in the items: `doc.Subject`. Other classes do not have this.
+- **Constants with a name.** All are there, also those that nothing uses. In the code, a text is written like one without a name, and the other
+  ones with `7E` and their position. `&H8000` to `&HFFFF` are negative values of `Integer`, and larger ones of `Long`; with `&` at the end they are `Long`. `-&H8000` is an
+  overflow, but `-(-32768)` is not, as `32768` is a `Long`.
+- **Included files.** The name behind `%INCLUDE` is added to the names as it is written, at its place in the source. Nothing else tells that there was
+  a file. Its declarations and statements follow like others. Files can include others, 16 levels deep. The same file can be included
+  several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file.
 - **Forward declarations.** `Declare` in `(Forward)`, which Designer writes itself, only adds the names of the parameters. The name of a procedure is added
   where its part begins, in front of its parameters.
 
@@ -1355,11 +1375,25 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
 - **Constants** are copied as if they were constants of the script. Nothing refers to their library.
 - **Code.** For all `Use`: `3A 00 00`, `1A` and the line, `D2` and the name as it is written. `1D 00 00` ends them.
 
-So a script depends on the positions in the library, and on the local variables of its procedures. Whether Notes checks this when it runs was not tested.
+- **The same name twice.** Notes refuses a script if two of its libraries have the same public name, or if a library has one of its own public names. Classes and types
+  are apart from the other names. Private names and names in procedures can be the same, and then hide those of the library. `Initialize` and `Terminate`
+  are never public. The same library twice is loaded twice in the code, but is declared once.
+
+**If the library changes.** Nothing in the script tells which version of the library it was compiled with. Notes connects both by the names when
+the script runs, and compares the types; the positions do not have to be right any more. This was tested with an agent that was not compiled again:
+
+| Change in the library | What the agent does |
+|---|---|
+| other statements in a procedure, other local variables, new declarations | runs with the new library |
+| another value of a constant | keeps the old value until it is compiled again |
+| other parameters of a procedure, or another type of a variable | "Type mismatch on external name" |
+| a name that is private now, or not there any more | "Cannot find external name" |
 
 ### Code
 
-The code is for a machine with a stack. It begins with `1D 00 00`; the code of the procedures follows. `1A` with the `u16` line begins each statement, and `1D` ends a procedure.
+The code is for a machine with a stack. It begins with `1D 00 00`; the code of the procedures follows. `1A` with the `u16` line begins each statement, and `1D` ends a procedure. `1B` is
+there instead of it if the line is the same as before. All statements of an included file are in the line of `%INCLUDE`. If this file includes others, the
+statements behind the first of these `%INCLUDE` always have `1B`.
 
 | Code | Instruction |
 |---|---|

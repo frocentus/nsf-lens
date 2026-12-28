@@ -167,8 +167,10 @@ impl Value {
             Value::Single(value) => bytes[..4].copy_from_slice(&value.to_le_bytes()),
             Value::Double(value) => bytes = value.to_le_bytes(),
             Value::Currency(value) => bytes = value.to_le_bytes(),
-            Value::Compared(value) => bytes[..2].fill(if *value { 0xFF } else { 0 }),
-            Value::Boolean(_) | Value::String(_) | Value::Byte(_) => {}
+            Value::Boolean(value) | Value::Compared(value) => {
+                bytes[..2].fill(if *value { 0xFF } else { 0 })
+            }
+            Value::String(_) | Value::Byte(_) => {}
         }
         bytes
     }
@@ -180,6 +182,9 @@ impl Value {
             Integer => Value::Integer(i16::from_le_bytes([a, b])),
             Long => Value::Long(i32::from_le_bytes([a, b, c, d])),
             Double => Value::Double(f64::from_le_bytes(bytes)),
+            Single => Value::Single(f32::from_le_bytes([a, b, c, d])),
+            Currency => Value::Currency(i64::from_le_bytes(bytes)),
+            Boolean => Value::Boolean(bytes != [0; 8]),
             _ => return None,
         })
     }
@@ -288,8 +293,9 @@ impl Value {
             Long => Value::Long(whole(-2_147_483_648.0, 2_147_483_647.0)? as i32),
             Double => Value::Double(number),
             Single if (number as f32).is_finite() => Value::Single(number as f32),
-            Currency if number.fract() == 0.0 && number.abs() < 1e11 => {
-                Value::Currency(number as i64 * 10_000)
+            // It has four decimals. How Notes rounds more is not known.
+            Currency if number.abs() < 1e11 && has_four_decimals(number) => {
+                Value::Currency((number * 10_000.0).round() as i64)
             }
             Boolean => Value::Boolean(number != 0.0),
             Byte if self.type_() == Boolean => Value::Byte(if number != 0.0 { 0xFF } else { 0 }),
@@ -297,6 +303,11 @@ impl Value {
             _ => return Err("this constant cannot be converted to the other type yet"),
         })
     }
+}
+
+fn has_four_decimals(value: f64) -> bool {
+    let value = value * 10_000.0;
+    (value - value.round()).abs() <= value.abs() * 1e-15
 }
 
 fn round_half_even(value: f64) -> f64 {

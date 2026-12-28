@@ -184,7 +184,7 @@ impl Module {
         checker.own
     }
 
-    fn is_visible(&self, is_public: Option<bool>) -> bool {
+    pub fn is_visible(&self, is_public: Option<bool>) -> bool {
         self.is_open || is_public.unwrap_or(self.is_public)
     }
 }
@@ -273,6 +273,8 @@ pub struct Checker<'a> {
     /// The own classes and types whose declaration has been read.
     pub declared: HashSet<String>,
     pub others: Vec<Rc<OtherScript>>,
+    /// The public names of the libraries, with the one that has each.
+    pub in_libraries: HashMap<String, String>,
     pub body: Option<Body>,
     /// The class whose lines are read.
     pub class: Option<String>,
@@ -301,6 +303,7 @@ impl<'a> Checker<'a> {
             own: Module::default(),
             declared: HashSet::new(),
             others: Vec::new(),
+            in_libraries: HashMap::new(),
             body: None,
             class: None,
             with: Vec::new(),
@@ -325,11 +328,15 @@ impl<'a> Checker<'a> {
             self.others.push(script);
         }
         self.include(includes, sources, known, Some(()));
+        let mut used = None;
         while let Some((name, place)) = waiting.pop() {
+            let is_here = place.end != 0;
+            if is_here {
+                used = Some(place.clone());
+            }
             if !done.insert(name.to_uppercase()) {
                 continue;
             }
-            let is_here = place.end != 0;
             match sources.library(&name) {
                 Found::Source(source) => {
                     let script = known.read(source, false);
@@ -337,6 +344,7 @@ impl<'a> Checker<'a> {
                     self.include(&script.includes, sources, known, None);
                     let uses = script.module.uses.iter().rev();
                     waiting.extend(uses.map(|(name, place)| (name.clone(), far(place))));
+                    self.add_library(&name, &script.module, used.as_ref());
                     self.others.push(script);
                 }
                 Found::Missing => {
@@ -357,6 +365,22 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// Notes refuses two libraries with the same public name.
+    fn add_library(&mut self, library: &str, module: &Module, place: Option<&Token>) {
+        let mut twice: Vec<(&String, String)> = Vec::new();
+        for (name, named) in &module.names {
+            if module.is_visible(named.is_public) {
+                let known = self.in_libraries.insert(name.clone(), library.to_string());
+                twice.extend(known.map(|other| (name, other)));
+            }
+        }
+        if let (Some((name, other)), Some(place)) = (twice.iter().min(), place) {
+            let message =
+                format!("{name} is public in the script libraries \"{other}\" and \"{library}\"");
+            self.report(place, &message, Severity::Error);
         }
     }
 

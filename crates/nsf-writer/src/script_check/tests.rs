@@ -262,6 +262,38 @@ fn reads_script_libraries() {
 }
 
 #[test]
+fn finds_public_names_of_two_scripts() {
+    let libraries = Libraries(&[
+        (
+            "A",
+            "Option Public\nDim counter As Integer\nSub Initialize\nEnd Sub\n",
+        ),
+        (
+            "B",
+            "Option Public\nSub Counter\nEnd Sub\nSub Initialize\nEnd Sub\n",
+        ),
+        ("C", "Private Sub Counter\nEnd Sub\n"),
+    ]);
+    let check = |source: &str| shown(source, &check_script(source, &libraries));
+    let found = check("Use \"A\"\nUse \"B\"\n");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "\"B\"");
+    assert!(found[0].1.contains("\"A\" and \"B\""), "{found:?}");
+    let found = check("Use \"A\"\nPublic Counter As Long\n");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "Counter");
+    // Private names, those of procedures, and the same library again are right.
+    for source in [
+        "Use \"A\"\nUse \"C\"\n",
+        "Use \"A\"\nUse \"a\"\n",
+        "Use \"A\"\nDim counter As Long\n",
+        "Option Public\nUse \"A\"\nSub Initialize\n    Dim counter As Long\nEnd Sub\n",
+    ] {
+        assert_eq!(check(source), [], "{source}");
+    }
+}
+
+#[test]
 fn reads_the_scripts_of_a_form() {
     let text = "title: Order\n\n---- text ----\nmissing = 1\n\n---- globals (LotusScript) ----\n\
                 Option Declare\nDim total As Double\n\n---- field A, default value (formula) ----\n\

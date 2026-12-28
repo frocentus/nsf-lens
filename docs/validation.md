@@ -641,11 +641,34 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   compiled form and not of the other text that was stored with it, so Notes ran these bytes.
 - Not tested: other versions of Notes, agents on a server, and what Designer does with such an element.
 
-- **`Use`:** 4,100 random agents used 41 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
-  kinds. All are the same as those of Notes.
-- **Existing scripts with their libraries:** of the 211 agents, 12 can be compiled with the stored libraries. 9 have the stored bytes; the other 3 were compiled by an
-  older version, and Notes 14.5 makes the same bytes from them as `compile_script`. The others are refused, most of them because of constants with a text, large
-  libraries, labels and classes of the client.
+- **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
+  kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.
+- **Libraries in Notes:** an agent and two libraries, of which one uses the other, were compiled without Notes, put into a test copy and signed. The agent used a
+  variable, a constant and six procedures of them. All results are right, and texts in the scripts show that the bytes of `compile_script` ran in all three.
+- **Changed libraries:** eleven changes in a library were made and compiled, but the agent was not compiled again. It ran with the new library, or stopped with
+  a message. The [format](format-notes.md#script-libraries) has the results.
+- **Constants:** of 3,750 random scripts with texts, hexadecimal numbers and calculations in constants, 1,281 are the same as those of Notes, 809 were refused by both, and 1,660
+  only by `compile_script`, mostly because of calculations with constants that it does not know yet.
+- **Included files:** of 3,750 random scripts whose lines were moved into files, also nested ones, 1,689 are the same, 1,133 were refused by both, and 928 only by
+  `compile_script`.
+- **Files of Notes:** scripts that include `lsconst.lss`, `lserr.lss`, `lsprcval.lss`, `lsxbeerr.lss`, `lsxuierr.lss` and `orgconst.lss` are the same as those of Notes, with each of these files
+  alone and with several together. The largest one has 123,491 bytes. `lsxsd.lss` is refused at its first `%If`.
+- **Large scripts:** 48 random ones with up to 320 KB are the same, and others at the limits of 64 KB.
+- **Existing scripts with their libraries:** of the 211 agents, 20 can be compiled with the stored libraries and the files of Notes. 15 have the stored bytes; the other 5 were
+  compiled by an older version, and Notes 14.5 makes the same bytes from them as `compile_script`. The other 191 are refused. All their reasons were counted, by a search
+  in the source for what is not supported. An agent can have several:
+
+  | Reason | Agents | Only this one was found |
+  |---|---:|---:|
+  | labels, `GoTo`, `On Error`, `Resume` | 100 | 15 |
+  | classes of the client | 79 | 24 |
+  | arrays, lists, `ReDim` | 76 | 3 |
+  | other classes of Notes | 53 | 3 |
+  | `ForAll` | 41 | 5 |
+  | `Evaluate` | 35 | 2 |
+  | own classes and types | 18 | 0 |
+  | `Option Compare`, `Option Base` | 18 | 2 |
+  | texts with several lines | 6 | 0 |
 
 ### Check of LotusScript
 

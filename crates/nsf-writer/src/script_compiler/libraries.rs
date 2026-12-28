@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use super::classes;
 use super::object::{
-    Declarations, Names, CLASS_LIBRARY, DECLARATIONS, HEADER_LEN, LOCALS, MODULE_SCOPE, NAMES,
+    Declarations, Names, CLASS_LIBRARY, CLASS_SCOPE, DECLARATIONS, DECLARATIONS_SIZE,
+    DECLARATIONS_TABLE, HEADER_LEN, LOCALS, MODULE_SCOPE, NAMES, NAMES_SIZE, NAMES_TABLE,
     PARAMETERS,
 };
 use super::types::{Type, Value};
@@ -44,14 +45,45 @@ pub struct Library {
     pub uses: Vec<(String, u16)>,
     /// The public declarations with their positions.
     pub exports: HashMap<String, (u16, Export)>,
+    /// The names of its public classes and types.
+    classes: Vec<String>,
 }
 
 /// The parts of a compiled script, all of which can be damaged.
 struct Object<'a> {
     header: &'a [u8],
-    names: Vec<u8>,
-    declarations: Vec<u8>,
+    names: Blocks,
+    declarations: Blocks,
     code: Vec<u8>,
+}
+
+/// The contents of a part, which can be larger than the numbers in it allow.
+#[derive(Default)]
+struct Blocks {
+    bytes: Vec<u8>,
+    /// The size of each block.
+    sizes: Vec<u8>,
+    /// The block and the position for each of the first numbers.
+    table: Vec<u8>,
+}
+
+impl Blocks {
+    /// The place in the bytes that a number means.
+    fn place(&self, number: u16) -> Option<usize> {
+        let Some(position) = read_u32(&self.table, usize::from(number)) else {
+            return Some(number.into());
+        };
+        let mut start = position & 0xFFFF;
+        for block in 0..position >> 16 {
+            start += read_u32(&self.sizes, block)?;
+        }
+        Some(start)
+    }
+}
+
+fn read_u32(numbers: &[u8], index: usize) -> Option<usize> {
+    let bytes = numbers.get(4 * index..4 * index + 4)?;
+    usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()
 }
 
 fn read_u16(bytes: &[u8], position: usize) -> Option<u16> {
@@ -65,14 +97,19 @@ impl<'a> Object<'a> {
         if &header[4..8] != b"LSOB" {
             return None;
         }
-        let (mut names, mut declarations, mut code) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut names, mut declarations) = (Blocks::default(), Blocks::default());
+        let mut code = Vec::new();
         let mut position = HEADER_LEN;
         while let (Some(kind), Some(len)) =
             (read_u16(object, position), read_u16(object, position + 2))
         {
             let into = match kind {
-                NAMES => Some(&mut names),
-                DECLARATIONS => Some(&mut declarations),
+                NAMES => Some(&mut names.bytes),
+                NAMES_SIZE => Some(&mut names.sizes),
+                NAMES_TABLE => Some(&mut names.table),
+                DECLARATIONS => Some(&mut declarations.bytes),
+                DECLARATIONS_SIZE => Some(&mut declarations.sizes),
+                DECLARATIONS_TABLE => Some(&mut declarations.table),
                 super::object::CODE => Some(&mut code),
                 super::object::CODE_END => break,
                 _ => None,
@@ -105,19 +142,36 @@ impl<'a> Object<'a> {
     }
 
     fn u16(&self, position: usize) -> Option<u16> {
-        read_u16(&self.declarations, position)
+        read_u16(&self.declarations.bytes, position)
     }
 
     fn name(&self, id: u16) -> Option<String> {
-        let start = usize::from(id);
-        let len = usize::from(read_u16(&self.names, start.checked_sub(2)?)?);
+        let start = self.names.place(id)?;
+        let len = usize::from(read_u16(&self.names.bytes, start.checked_sub(2)?)?);
         let units: Vec<u16> = self
             .names
+            .bytes
             .get(start..start + 2 * len)?
             .chunks_exact(2)
             .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
             .collect();
         String::from_utf16(&units).ok()
+    }
+
+    /// The public names of a scope with their positions.
+    fn public_names(&self, scope: usize) -> Option<Vec<(String, u16)>> {
+        let mut names = Vec::new();
+        let mut position = read_u16(self.header, scope + 4)?;
+        let mut count = self.declarations.bytes.len() / 12;
+        while position != 0 {
+            let start = self.declarations.place(position)?;
+            count = count.checked_sub(1)?;
+            if self.u16(start + 2)? & PUBLIC != 0 {
+                names.push((self.name(self.u16(start + 8)?)?, position));
+            }
+            position = self.u16(start + 4)?;
+        }
+        Some(names)
     }
 
     /// The type of a variable, and whether it is a parameter by value.
@@ -133,7 +187,7 @@ impl<'a> Object<'a> {
 
     /// The class of an object, or of those in an array or list.
     fn class_of(&self, position: usize) -> Option<u8> {
-        let class = usize::from(self.u16(position + 14)?);
+        let class = self.declarations.place(self.u16(position + 14)?)?;
         // Own classes and types of the library have no library with classes.
         if self.u16(class)? != 0x10 || self.u16(class + CLASS_LIBRARY)? == 0 {
             return None;
@@ -166,9 +220,17 @@ impl<'a> Object<'a> {
                 _ => return None,
             },
             4 => {
-                let value = self.declarations.get(position + 0x10..position + 0x18)?;
-                let type_ = Type::from_number(self.u16(position + 10)?)?;
-                Export::Constant(Value::from_bytes(type_, value.try_into().ok()?)?)
+                let value = self
+                    .declarations
+                    .bytes
+                    .get(position + 0x10..position + 0x18)?;
+                let value = value.try_into().ok()?;
+                let compared = self.u16(position + 0x18)? == 0x800B;
+                Export::Constant(match Type::from_number(self.u16(position + 10)?)? {
+                    Type::String => Value::String(self.name(self.u16(position + 0x10)?)?),
+                    Type::Boolean if compared => Value::Compared(value != [0; 8]),
+                    type_ => Value::from_bytes(type_, value)?,
+                })
             }
             kind @ (7 | 8) => {
                 let mut parameters = Vec::new();
@@ -178,7 +240,7 @@ impl<'a> Object<'a> {
                 let first = self.u16(position + LOCALS + 4)?;
                 let mut next = first;
                 while parameters.len() < count {
-                    let position = usize::from(next);
+                    let position = self.declarations.place(next)?;
                     if next == 0 || self.u16(position)? != 3 {
                         return None;
                     }
@@ -189,11 +251,11 @@ impl<'a> Object<'a> {
                 let mut types = Vec::new();
                 next = first;
                 while next != 0 {
-                    if types.len() > self.declarations.len() / 12 {
+                    if types.len() > self.declarations.bytes.len() / 12 {
                         return None;
                     }
-                    types.push(self.local(next.into())?);
-                    next = self.u16(usize::from(next) + 4)?;
+                    types.push(self.local(self.declarations.place(next)?)?);
+                    next = self.u16(self.declarations.place(next)? + 4)?;
                 }
                 Export::Procedure {
                     is_static: flags & STATIC != 0,
@@ -214,10 +276,11 @@ impl Library {
         let mut library = Self {
             uses: Vec::new(),
             exports: HashMap::new(),
+            classes: Vec::new(),
         };
         let mut position = read_u16(object.header, super::object::LAST_USE)?;
         while position != 0 {
-            let start = usize::from(position);
+            let start = object.declarations.place(position)?;
             let name = object.name(object.u16(start + 6)?)?;
             if object.u16(start)? != USE || library.uses.len() > MAX_LIBRARIES {
                 return None;
@@ -230,18 +293,16 @@ impl Library {
         }
         library.uses.reverse();
 
-        let mut position = read_u16(object.header, MODULE_SCOPE + 4)?;
-        let mut count = object.declarations.len() / 12;
-        while position != 0 {
-            let start = usize::from(position);
-            count = count.checked_sub(1)?;
-            if object.u16(start + 2)? & PUBLIC != 0 {
-                let name = object.name(object.u16(start + 8)?)?;
-                let export = object.export(start).unwrap_or(Export::Other);
-                library.exports.insert(name, (position, export));
-            }
-            position = object.u16(start + 4)?;
+        for (name, position) in object.public_names(MODULE_SCOPE)? {
+            let export = object
+                .declarations
+                .place(position)
+                .and_then(|position| object.export(position))
+                .unwrap_or(Export::Other);
+            library.exports.insert(name, (position, export));
         }
+        let classes = object.public_names(CLASS_SCOPE)?;
+        library.classes = classes.into_iter().map(|(name, _)| name).collect();
         Some(library)
     }
 }
@@ -301,6 +362,7 @@ impl Libraries {
         let object = find(name).ok_or_else(|| format!("there is no library \"{name}\""))?;
         let library = Library::read(&object)
             .ok_or_else(|| format!("the compiled form of the library \"{name}\" cannot be read"))?;
+        self.check_names(&upper, &library)?;
         let uses = library.uses.clone();
         let index = self.linked.len();
         self.linked.push(Linked {
@@ -319,6 +381,24 @@ impl Libraries {
         Ok(index)
     }
 
+    /// Notes refuses two public declarations with the same name. Classes and
+    /// types can be called like a declaration of another kind.
+    fn check_names(&self, name: &str, library: &Library) -> Result<(), String> {
+        for other in &self.linked {
+            let names = library.exports.keys();
+            let same = names.filter(|n| other.library.exports.contains_key(*n));
+            let classes = library.classes.iter();
+            let same_classes = classes.filter(|n| other.library.classes.contains(n));
+            if let Some(twice) = same.chain(same_classes).min() {
+                let library = &other.name;
+                return Err(format!(
+                    "{twice} is public in the libraries {library} and {name}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn find(&self, name: &str) -> Option<(usize, u16, &Export)> {
         self.linked.iter().enumerate().find_map(|(index, linked)| {
             let (position, export) = linked.library.exports.get(name)?;
@@ -333,6 +413,9 @@ impl Libraries {
 
     /// Adds a library to the declarations of the script.
     pub fn declare(&mut self, names: &mut Names, declarations: &mut Declarations, index: usize) {
+        if self.linked[index].position.is_some() {
+            return;
+        }
         let linked = &self.linked[index];
         let through = linked.through.map_or((0, 0), |(user, position)| {
             (self.linked[user].number, position)
@@ -354,8 +437,7 @@ impl Libraries {
         };
         let export = export.clone();
         // Constants are copied, so nothing refers to their library.
-        let constant = matches!(export, Export::Constant(_));
-        if self.linked[index].position.is_none() && !constant {
+        if !matches!(export, Export::Constant(_)) {
             self.declare(names, declarations, index);
         }
         let library = self.linked[index].position.unwrap_or_default();

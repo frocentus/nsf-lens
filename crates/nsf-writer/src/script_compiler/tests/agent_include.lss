@@ -1,0 +1,17 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+%INCLUDE "include\numbers.lss"
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim n As Integer
+Dim d As Double
+Dim s As String
+n = NEGATIVE
+%INCLUDE "include\statements.lss" ' twice is allowed here
+%INCLUDE "include\statements.lss"
+Print s; WIDE; EMPTY_TEXT
+End Sub

@@ -1,0 +1,9 @@
+' Constants of an included file. They include others.
+Public Const FIRST_NUMBER = 1
+Const SMALL = &H7F, NEGATIVE = &H8000, WHITE = &HFFFFFF, WIDE = &HFFFF&
+%INCLUDE "include\texts.lss"
+%REM
+Const NEVER = 1
+%END REM
+Const SUM = FIRST_NUMBER + SMALL * 2
+Const TITLE = "Report " & NAME_OF_TOOL

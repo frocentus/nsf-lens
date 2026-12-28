@@ -158,14 +158,15 @@ These functions are missing. What the existing ones refuse is listed under
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
   ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
-  - labels, `GoTo`, `On Error` and `Resume`; own arrays, lists, `ReDim` and `ForAll`; own types and classes; strings with a fixed length and
-    constants with a text; functions of other programs (`Declare … Lib`), `%INCLUDE` and other directives; files; `Evaluate`
+  - labels, `GoTo`, `On Error` and `Resume`; own arrays, lists, `ReDim` and `ForAll`; own types and classes; strings with a fixed length;
+    functions of other programs (`Declare … Lib`), `%If` and other directives except `%INCLUDE`; files; `Evaluate`; `Option Compare` and `Option Base`
   - members of classes other than `NotesSession`, `NotesDatabase`, `NotesDocument`, `NotesItem`, `NotesView`, `NotesDocumentCollection`,
     `NotesDateTime`, `NotesName` and `NotesAgent`; classes of the client such as `NotesUIDocument`; members of an object in a variant
   - several statements in one line; some calculations with constants, such as numbers that become a text, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
-  - from script libraries: arrays, lists, texts as constants, classes, types, properties, and procedures with such classes and types or with classes of the
-    client; libraries with more than 64 KB of names or declarations, whose form is not known
+  - from script libraries: arrays, lists, classes, types, properties, and procedures with such classes and types or with classes of the
+    client; spaces around the name behind `Use`
+  - more than 64 KB of code, declarations or variables in one script
   - scripts of forms, views and databases, whose compiled form was not examined
 - Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 95 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:
