@@ -71,6 +71,8 @@ const COLUMN_HAS_NUMBER: usize = 0x0080;
 const COLUMN_HAS_NAMES: usize = 0x0800;
 const COLUMN_TITLE_HIDDEN: usize = 0x1000;
 const COLUMN_SHARED: usize = 0x2000;
+/// Only the formula comes from the shared column.
+const COLUMN_SHARED_FORMULA: usize = 0x4000;
 const COLUMN_HAS_MORE: usize = 0x8000;
 /// Only Notes 5 hides the column.
 const COLUMN_HIDDEN_IN_5: usize = 0x0400;
@@ -131,6 +133,43 @@ pub struct ColumnSort {
     pub category: bool,
 }
 
+/// The shared column that a column of a view was made from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SharedUse {
+    /// Its title or alias.
+    pub name: String,
+    /// The view has its own title, width and look for the column.
+    pub formula_only: bool,
+}
+
+impl SharedUse {
+    const START: &'static str = "shared column ";
+    const FORMULA_START: &'static str = "formula of shared column ";
+
+    /// Reads it as it is shown, such as `shared column Total` or `formula of shared
+    /// column Total`. The name can contain anything.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (name, formula_only) = match text.strip_prefix(Self::START) {
+            Some(name) => (name, false),
+            None => (text.strip_prefix(Self::FORMULA_START)?, true),
+        };
+        Some(Self {
+            name: name.to_owned(),
+            formula_only,
+        })
+    }
+}
+
+impl std::fmt::Display for SharedUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let start = match self.formula_only {
+            true => Self::FORMULA_START,
+            false => Self::START,
+        };
+        write!(f, "{start}{}", self.name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ViewColumn {
     /// Field name, or a name such as `$3` for a formula.
@@ -160,9 +199,9 @@ pub struct ViewColumn {
     /// The value of a column that is the same for all documents.
     #[serde(skip)]
     pub constant: Option<ViewValue>,
-    /// The name or alias of the shared column that it was made from.
+    /// The shared column that it was made from.
     #[serde(skip)]
-    pub shared: Option<String>,
+    pub shared: Option<SharedUse>,
     /// Its look, and how numbers and dates are shown.
     #[serde(skip)]
     pub look: ColumnLook,
@@ -665,7 +704,10 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
             if let Some(title) = parts.title {
                 column.title = decode_lmbcs(title);
             }
-            column.shared = parts.shared.map(decode_lmbcs);
+            column.shared = parts.shared.map(|name| SharedUse {
+                name: decode_lmbcs(name),
+                formula_only: flags & COLUMN_SHARED_FORMULA != 0,
+            });
             let first = u16_at(&column.look.column, 2);
             if first & COLUMN_HAS_SECOND != 0 && word(COLUMN_SECOND) < count {
                 let descending = first & COLUMN_SECOND_DESCENDING != 0;

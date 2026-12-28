@@ -11,13 +11,12 @@ use super::columns::{
 use super::looks::{LookLines, Styles};
 use super::new::{ABOUT_COLUMN, COLUMN as PLAIN_COLUMN};
 use super::{
-    constant, field, same_name, Column, ColumnChange, Format, Part, Place, ViewFormulas, COLUMN_2,
-    COLUMN_2_SIGNATURE, FLAGS_3, HIDE_SIZE, IMAGE_SIZE, ROW_FUNCTIONS,
+    constant, field, same_name, Column, ColumnChange, Format, Part, Place, SharedColumns, Taking,
+    ViewFormulas, COLUMN_2, COLUMN_2_SIGNATURE, FLAGS_3, HAS_HIDE_FORMULA, HIDE_SIZE, IMAGE_SIZE,
+    ROW_FUNCTIONS,
 };
 use crate::edit::{put_u16, u16_of};
 
-/// A formula hides the column.
-const HAS_HIDE_FORMULA: usize = 0x0008;
 /// The font of the values, and that of the title in the 46 bytes of a column.
 const FONT: std::ops::Range<usize> = 14..18;
 const TITLE_FONT: std::ops::Range<usize> = 2..6;
@@ -34,7 +33,8 @@ pub enum ColumnPlace {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewColumn {
     /// Name, title and properties, as in the text of a view: `Total "Total"
-    /// (width 12, right, sum)`. A column with a formula needs no name.
+    /// (width 12, right, sum)`. A column with a formula needs no name. `(shared column
+    /// Total)` is enough for a copy of a shared column.
     pub heading: String,
     /// Empty if the column shows the field with its name.
     pub formula: String,
@@ -120,7 +120,7 @@ pub(super) struct Rest {
 pub(super) struct MoreAboutColumn {
     pub about: Vec<u8>,
     /// The formula that hides it, and the image for its categories.
-    hides: Vec<u8>,
+    pub hides: Vec<u8>,
     pub optional: [Vec<u8>; OPTIONAL.len()],
 }
 
@@ -211,6 +211,7 @@ impl Format {
     pub(super) fn arrange(
         &mut self,
         order: &[ColumnPlace],
+        shared: &SharedColumns,
         locale: &Locale,
         created: Timedate,
     ) -> Result<(), String> {
@@ -286,8 +287,15 @@ impl Format {
             self.columns[*at].name = encode_lmbcs(heading.name);
             headings.push(heading);
         }
+        let taking = Taking {
+            all: shared,
+            locale,
+            now: created,
+            taken,
+            is_new: true,
+        };
         for ((at, new), heading) in new.iter().zip(&headings) {
-            (self.fill_new(*at, new, heading, locale, taken, created)).map_err(at_column(*at))?;
+            (self.fill_new(*at, new, heading, &taking)).map_err(at_column(*at))?;
         }
         Ok(())
     }
@@ -298,12 +306,11 @@ impl Format {
         at: usize,
         new: &NewColumn,
         heading: &Heading<'_>,
-        locale: &Locale,
-        taken: usize,
-        created: Timedate,
+        taking: &Taking<'_>,
     ) -> Result<(), String> {
-        if heading.shared.is_some() {
-            return Err("a new column cannot be a shared one; add it in Designer".into());
+        let (locale, created, taken) = (taking.locale, taking.now, taking.taken);
+        if heading.whole().is_some() {
+            return self.take_shared(at, new, taking).map(|_| ());
         }
         if new.heading.contains('\u{FFFD}') {
             return Err("the line has a character that the text cannot show".into());
@@ -324,6 +331,10 @@ impl Format {
         }
         for change in changes {
             self.change(at, &change)?;
+        }
+        if heading.shared.is_some() {
+            self.take_shared(at, new, taking)?;
+            return self.hide_new(at, new, locale, created);
         }
         let name = self.columns[at].name.clone();
         let mut others = (self.columns.iter().enumerate())
@@ -362,6 +373,17 @@ impl Format {
             let compiled = formula.compile_column(&name, locale, created);
             column.formula = compiled.map_err(|e| e.to_string())?;
         }
+        self.hide_new(at, new, locale, created)
+    }
+
+    /// The formula that hides a new column.
+    fn hide_new(
+        &mut self,
+        at: usize,
+        new: &NewColumn,
+        locale: &Locale,
+        created: Timedate,
+    ) -> Result<(), String> {
         if !new.hidden_when.is_empty() {
             let fail = |e: nsf_core::Error| format!("hidden when: {e}");
             let formula = Formula::parse(&new.hidden_when, locale);
@@ -480,6 +502,42 @@ pub(super) fn check_numbers(parts: &[Part]) -> Result<(), String> {
     Ok(())
 }
 
+/// What the lines say about a column.
+fn new_column(column: &Lines<'_>, styles: &Styles) -> Result<NewColumn, String> {
+    let fail = |detail: &str| Err(format!("line {}: {detail}", column.part.number));
+    let text = |part: Option<&Part>| match part {
+        Some(part) => Ok(part.checked_text()?.to_owned()),
+        None => Ok::<_, String>(String::new()),
+    };
+    if column.hidden.is_some_and(|h| h.text.is_empty()) {
+        return fail("the formula that hides the column is missing");
+    }
+    let is_short = Heading::parse(column.heading).is_ok_and(|h| h.is_short);
+    let has_more = !column.part.text.is_empty() || column.hidden.is_some();
+    if is_short && (has_more || column.look != LookLines::default()) {
+        return fail(ONLY_ONE_LINE);
+    }
+    if is_short {
+        return Ok(NewColumn {
+            heading: column.heading.to_owned(),
+            ..NewColumn::default()
+        });
+    }
+    let [font, title_font] = styles.fonts_of(column.part, &column.look)?;
+    Ok(NewColumn {
+        font,
+        title_font,
+        numbers: column.look.numbers().to_owned(),
+        dates: column.look.dates().to_owned(),
+        heading: column.heading.to_owned(),
+        formula: text(Some(column.part))?,
+        hidden_when: text(column.hidden)?,
+    })
+}
+
+pub(super) const ONLY_ONE_LINE: &str =
+    "the formula and the look come from the shared column; remove the lines below this one";
+
 /// Compares the columns of two texts, and returns the lines that belong to none.
 ///
 /// A column is known by its name, and the order is that of the lines. Several
@@ -508,14 +566,30 @@ pub(super) fn compare_columns<'a>(
             found[at] = Some(left.remove(i));
         }
     }
+    // The line of a shared column that is still the short one, with which it was added.
+    for (at, column) in new.iter().enumerate() {
+        let heading = Heading::parse(column.heading).ok();
+        let Some(short) = heading.filter(|h| h.is_short && found[at].is_none()) else {
+            continue;
+        };
+        let same = |i: &usize| {
+            let heading = Heading::parse(old[*i].heading);
+            heading.is_ok_and(|h| {
+                h.shared == short.shared && (short.name.is_empty() || h.name == short.name)
+            })
+        };
+        if let Some(place) = left.iter().position(same) {
+            found[at] = Some(left.remove(place));
+        }
+    }
     let mut seen = HashSet::new();
     for at in 0..new.len() {
         if found[at].is_some() {
             continue;
         }
-        let key = |lines: &Lines<'_>| -> Result<(String, Option<String>), String> {
+        let key = |lines: &Lines<'_>| -> Result<_, String> {
             let heading = Heading::parse(lines.heading).map_err(|e| at_line(lines, &e))?;
-            Ok((heading.name.to_owned(), heading.shared.map(str::to_owned)))
+            Ok((heading.name.to_owned(), heading.shared))
         };
         let name = key(&new[at])?;
         if !seen.insert(name.clone()) {
@@ -547,18 +621,39 @@ pub(super) fn compare_columns<'a>(
         }
     }
 
+    // A column that becomes a shared one, or no longer is one.
+    for (at, column) in new.iter().enumerate() {
+        let is_name = |lines: &Lines<'_>, name: &str| {
+            Heading::parse(lines.heading).is_ok_and(|h| h.name == name)
+        };
+        let heading = Heading::parse(column.heading).ok();
+        let Some(wanted) = heading.filter(|h| found[at].is_none() && !h.name.is_empty()) else {
+            continue;
+        };
+        let mut same = left.iter().filter(|i| is_name(&old[**i], wanted.name));
+        let first = same.next().copied();
+        let mut others = new.iter().zip(&found).enumerate();
+        let is_single = same.next().is_none()
+            && !others.any(|(i, (c, f))| i != at && f.is_none() && is_name(c, wanted.name));
+        if let Some(only) = first.filter(|_| is_single) {
+            left.retain(|i| *i != only);
+            found[at] = Some(only);
+        }
+    }
+
     // A column that got a free name before, in a text that does not have it yet.
     for (at, column) in new.iter().enumerate() {
         let heading = Heading::parse(column.heading);
         let Some(wanted) = heading
             .ok()
-            .filter(|h| found[at].is_none() && h.name.is_empty())
+            .filter(|h| found[at].is_none() && h.name.is_empty() && !h.is_short)
         else {
             continue;
         };
         let same = |i: &usize| {
             let heading = Heading::parse(old[*i].heading);
-            heading.is_ok_and(|h| h.title == wanted.title) && !old[*i].part.text.is_empty()
+            heading.is_ok_and(|h| h.title == wanted.title && h.shared == wanted.shared)
+                && !old[*i].part.text.is_empty()
         };
         if let Some(place) = left.iter().position(same) {
             found[at] = Some(left.remove(place));
@@ -573,7 +668,11 @@ pub(super) fn compare_columns<'a>(
                     Heading::parse(old[*i].heading),
                     Heading::parse(column.heading),
                 );
-                let same = a.is_ok_and(|a| b.is_ok_and(|b| all_changes(&a) == all_changes(&b)));
+                let same = a.is_ok_and(|a| {
+                    b.is_ok_and(|b| {
+                        all_changes(&a) == all_changes(&b) && a.shared == b.shared && !b.is_short
+                    })
+                });
                 let same = same && old[*i].look == column.look;
                 if same && old[*i].has_same_formulas(column) {
                     let detail = "the name of a column cannot be changed; to show another field, \
@@ -584,6 +683,20 @@ pub(super) fn compare_columns<'a>(
             continue;
         };
         let before = &old[old_at];
+        let was = Heading::parse(before.heading).map_err(|e| at_line(before, &e))?;
+        let is = Heading::parse(column.heading).map_err(|e| at_line(column, &e))?;
+        if was.shared != is.shared {
+            let given = Box::new(new_column(column, &new_styles)?);
+            changes
+                .properties
+                .push((old_at, ColumnChange::Shared(given)));
+        } else if is.is_short {
+            new_column(column, &new_styles)?;
+        }
+        // Everything else comes from the shared column.
+        if is.is_short || was.shared != is.shared && is.whole().is_some() {
+            continue;
+        }
         if before.heading != column.heading {
             let new = heading_changes(before.heading, column.heading);
             let new = new.map_err(|e| at_line(column, &e))?;
@@ -614,8 +727,13 @@ pub(super) fn compare_columns<'a>(
         changes
             .properties
             .extend(looks.into_iter().map(|c| (old_at, c)));
-        if let Some(text) = column.part.changed_text(before.part)? {
-            changes.columns.push((old_at, text));
+        // Without a formula, it is that of the shared column.
+        let takes_formula =
+            is.shared.is_some() && (was.shared != is.shared || column.part.text.is_empty());
+        if !takes_formula {
+            if let Some(text) = column.part.changed_text(before.part)? {
+                changes.columns.push((old_at, text));
+            }
         }
         match (before.hidden, column.hidden) {
             (Some(before), Some(hidden)) => {
@@ -657,28 +775,7 @@ pub(super) fn compare_columns<'a>(
     for (column, found) in new.iter().zip(found) {
         order.push(match found {
             Some(old) => ColumnPlace::Present(old),
-            None => {
-                let text = |part: Option<&Part>| match part {
-                    Some(part) => Ok(part.checked_text()?.to_owned()),
-                    None => Ok::<_, String>(String::new()),
-                };
-                if column.hidden.is_some_and(|h| h.text.is_empty()) {
-                    return Err(at_line(
-                        column,
-                        "the formula that hides the column is missing",
-                    ));
-                }
-                let [font, title_font] = new_styles.fonts_of(column.part, &column.look)?;
-                ColumnPlace::New(NewColumn {
-                    font,
-                    title_font,
-                    numbers: column.look.numbers().to_owned(),
-                    dates: column.look.dates().to_owned(),
-                    heading: column.heading.to_owned(),
-                    formula: text(Some(column.part))?,
-                    hidden_when: text(column.hidden)?,
-                })
-            }
+            None => ColumnPlace::New(new_column(column, &new_styles)?),
         });
     }
     changes.order = Some(order);

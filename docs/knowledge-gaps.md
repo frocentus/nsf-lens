@@ -133,7 +133,7 @@ These functions are missing. What the existing ones refuse is listed under
 - In documents, write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- Create forms without a source, and views with shared columns.
+- Create forms without a source.
 - Add JavaScript and images by a formula to actions; add, remove and move shared actions in their own element; replace the copies of a shared action after it
   was changed; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
@@ -175,7 +175,7 @@ These functions are missing. What the existing ones refuse is listed under
   - constants that become too large in a calculation, and limits for the size of a script
 - Create new XPages, custom controls and Java files.
 - In columns of views: that a click opens another view, own images for twisties and icons, the format of names, the profile document with the colors of
-  users, and colors of texts outside of the 240 of Notes. New shared columns cannot be added to a view. Whether Designer keeps the names of the fonts was not
+  users, and colors of texts outside of the 240 of Notes. Whether Designer keeps the names of the fonts was not
   tested.
 - Formulas with
   functions about the place of a row such as `@DocNumber` are refused.

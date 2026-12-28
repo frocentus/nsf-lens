@@ -155,7 +155,7 @@ pub fn check_new_element(
     let lines: Vec<&str> = contents.lines().collect();
     let blocks = match new.kind {
         NewKind::FormulaAgent => vec![whole(&lines)],
-        NewKind::View | NewKind::Folder => blocks(&lines),
+        NewKind::View | NewKind::Folder | NewKind::SharedColumn => blocks(&lines),
         _ => Vec::new(),
     };
     let mut problems: Vec<_> = blocks

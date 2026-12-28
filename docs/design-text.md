@@ -27,7 +27,7 @@ does not show stays as it is.
 | Page | `.txt` | properties, text, actions, formulas, scripts | no |
 | Shared field | `.txt` | formulas, scripts | no |
 | View, folder | `.txt` | options, calendar, columns, selection, actions, formulas, scripts | yes |
-| Shared column | `.txt` | the column | no |
+| Shared column | `.txt` | the column | yes |
 | Shared actions | `.txt` | their properties, formulas, scripts | no |
 | Frameset | `.txt` | formulas | no |
 | Outline | `.txt` | formulas | no |
@@ -426,12 +426,14 @@ column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
   titles; a column with another one has a line `font:` or `title font:` with its name. Views have no paragraph styles.
 - A column has its programmatic name, its title in quotation marks, and [its properties](usage.md#formulas-and-columns-of-views) in parentheses. A column without a formula shows
   the field with this name, or a constant (`constant:`).
+- `shared column Total` in the parentheses, always as the last property: the column is [a copy of this shared column](usage.md#shared-columns). With
+  `formula of shared column Total`, only its formula is; title, width and look belong to the view.
 - The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column. Lines with 2 spaces have
   [the fonts and the formats of numbers and dates](usage.md#fonts-numbers-and-dates-of-columns).
 - Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
   `globals` and `LotusScript` are their scripts.
 
-What can be edited: [options](usage.md#options-of-views), [calendars](usage.md#calendars), [formulas and columns](usage.md#formulas-and-columns-of-views), [actions](usage.md#actions-of-forms-and-views) and [how to create views](usage.md#new-views-and-folders).
+What can be edited: [options](usage.md#options-of-views), [calendars](usage.md#calendars), [formulas and columns](usage.md#formulas-and-columns-of-views), [shared columns](usage.md#shared-columns), [actions](usage.md#actions-of-forms-and-views) and [how to create views](usage.md#new-views-and-folders).
 
 ## Actions
 

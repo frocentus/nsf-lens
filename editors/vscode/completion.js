@@ -1146,7 +1146,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const before = lines[line].slice(0, character);
   const after = lines[line].slice(character);
   const isForm = language !== 'nsf-formula' && ['forms', 'subforms'].includes(kind);
-  const isView = language !== 'nsf-formula' && ['views', 'folders'].includes(kind);
+  const isView = language !== 'nsf-formula' && ['views', 'folders', 'shared-columns'].includes(kind);
   const hasStyles = isForm || (language !== 'nsf-formula' && kind === 'pages');
   const fields = language === 'nsf-formula' ? [] : fieldsOf(lines);
   const sections = language === 'nsf-formula' ? [] : sectionsOf(lines);
@@ -1215,7 +1215,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inActions({ lines, line, before, after, section, invoked, kind });
   }
   if (section.name === 'columns' && isView) {
-    return inColumns({ lines, line, before, after, section, invoked });
+    // A shared column cannot come from another one.
+    const shared = kind === 'shared-columns' ? [] : names.sharedColumns || [];
+    return inColumns({ lines, line, before, after, section, invoked, shared });
   }
   return [];
 }
@@ -2128,7 +2130,23 @@ function belowField({ lines, line, before, after, names }) {
 }
 
 /** New columns, and the properties of a column. */
-function inColumns({ lines, line, before, after, section, invoked }) {
+function inColumns({ lines, line, before, after, section, invoked, shared }) {
+  const copy = /^column \d+: [^\s"(]* ?\((s[^,]*)?$/.exec(before);
+  const copies = shared.map(({ name }) => [`shared column ${name}`, 'a copy of this column']);
+  if (copy && /^[^,]*$/.test(after)) {
+    const typed = copy[1] || '';
+    const found = copies.map(([label, detail]) => ({
+      label,
+      detail,
+      insert: after.endsWith(')') ? label : `${label})`,
+      kind: 'type',
+      before: typed.length,
+      after: after.replace(/\)$/, '').length,
+    }));
+    const isEmpty = typed === '' && /^\)?$/.test(after);
+    const width = { label: 'width 10', detail: 'in characters', insert: 'width 10' };
+    return isEmpty ? [{ ...width, kind: 'type', before: 0, after: 0 }, ...found] : found;
+  }
   const inside = /^column \d+: .*\((width [\d.]*(?:, .*)?|w?i?d?t?h?)$/.exec(before);
   if (inside) {
     const parts = inside[1].split(', ');
@@ -2153,11 +2171,15 @@ function inColumns({ lines, line, before, after, section, invoked }) {
       [`then by ${name} ascending`, 'after a click, for rows with the same value'],
       [`then by ${name} descending`, 'after a click, for rows with the same value'],
     ]);
+    // The name of a shared column can contain anything, so it is always the last one.
+    const isLast = others.every((name) => name === '');
+    const formulas = isLast && !used.some((name) => /shared column /.test(name)) ? shared : [];
     const hasSecond = !isClicked || used.some((name) => name.startsWith('then by '));
     return COLUMN.filter((group) => !Object.keys(group).some((name) => used.includes(name)))
       .flatMap((group) => Object.entries(group))
       .filter(([name]) => !FOR_SORTING.includes(name) || isSorted)
       .concat(hasSecond ? [] : second)
+      .concat(formulas.map(({ name }) => [`formula of shared column ${name}`, 'only its formula']))
       .map(([label, detail]) => ({
         label,
         detail,
@@ -2198,6 +2220,14 @@ function inColumns({ lines, line, before, after, section, invoked }) {
     return [];
   }
   const count = lines.slice(section.first, line).filter((l) => /^column \d+:/.test(l)).length;
+  const added = copies.map(([name, detail]) => ({
+    label: `column ${count + 1}: (${name})`,
+    detail,
+    insert: `column ${count + 1}: (${name})`,
+    kind: 'heading',
+    before: before.length,
+    after: 0,
+  }));
   return [
     {
       label: 'column',
@@ -2208,6 +2238,7 @@ function inColumns({ lines, line, before, after, section, invoked }) {
       before: before.length,
       after: 0,
     },
+    ...added,
   ];
 }
 

@@ -30,6 +30,7 @@ const NAMED = {
   framesets: 'framesets',
   images: 'images',
   pages: 'pages',
+  'shared-columns': 'sharedColumns',
   subforms: 'subforms',
   views: 'views',
 };
@@ -53,7 +54,7 @@ const WORKING_COPY = '.work.nsf';
 
 /** New elements can be created in these; the first ones can have folders. */
 const WITH_FOLDERS = ['files', 'images', 'style-sheets', 'themes'];
-const NEW = [...WITH_FOLDERS, 'agents', 'folders', 'script-libraries', 'views'];
+const NEW = [...WITH_FOLDERS, 'agents', 'folders', 'script-libraries', 'shared-columns', 'views'];
 
 class Design {
   constructor(program, database) {
@@ -117,7 +118,7 @@ class Design {
       lines.push(...(await this.search(', computed', ALL, kind)));
     }
     names.fields = fieldsIn(lines);
-    for (const folder of ['forms', 'views', 'folders']) {
+    for (const folder of ['forms', 'views', 'folders', 'shared-columns']) {
       for (const { text, line } of await this.search('alias: ', ALL, folder)) {
         // Only at the top; the same text can be in a script.
         if (text.startsWith('alias: ') && line < 20) {

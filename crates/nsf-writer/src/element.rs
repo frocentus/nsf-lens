@@ -179,8 +179,11 @@ fn replace_same_tables(
     let needs_compiler = changes.form.removes_script(source) || changes.form.adds_script();
     let mut bytes = None;
     if !formulas.is_empty() {
+        // A new title is nothing for those that only use the formula.
+        let has_formula = !formulas.columns.is_empty();
         let new = replace_view_formulas(db, &[(note_id, formulas)], locale, changed)?;
-        let views = views_with_shared_column(db, note_id)?.len();
+        let views = views_with_shared_column(db, note_id)?.into_iter();
+        let views = views.filter(|u| has_formula || !u.formula_only).count();
         if views > 0 {
             notes.push(format!(
                 "{views} column(s) with this shared column were changed too"
@@ -259,9 +262,10 @@ impl NewKind {
             "style-sheets" => NewKind::StyleSheet,
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
-            "views" | "folders" if !name.contains('/') => {
+            "views" | "folders" | "shared-columns" if !name.contains('/') => {
                 let kind = match folder {
                     "views" => NewKind::View,
+                    "shared-columns" => NewKind::SharedColumn,
                     _ => NewKind::Folder,
                 };
                 return Some((kind, name.strip_suffix(".txt")?.to_owned()));

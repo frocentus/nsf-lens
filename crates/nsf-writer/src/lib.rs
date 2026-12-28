@@ -90,7 +90,7 @@ pub use trash::{move_to_trash, restore_document};
 pub use update::{update_documents, Updated};
 pub use view_formulas::{
     replace_view_formulas, views_with_shared_column, CalendarChange, ColumnChange, ColumnPlace,
-    NewColumn, ViewFormulas,
+    NewColumn, SharedColumnUse, ViewFormulas,
 };
 pub use view_index::{create_view_indexes, update_view_index, CreatedIndexes};
 

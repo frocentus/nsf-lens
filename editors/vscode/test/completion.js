@@ -18,6 +18,7 @@ const names = {
   agents: [{ name: '(Clean)' }],
   subforms: [{ name: 'Address' }],
   images: [{ name: 'logo.gif' }, { name: 'back.png' }],
+  sharedColumns: [{ name: 'Total' }, { name: 'c.Total', kind: 'alias' }],
 };
 
 function at(text, kind = 'forms', more = {}) {
@@ -241,6 +242,30 @@ const tests = {
     assert.ok(column.snippet.startsWith('column 2: '));
     assert.ok(labels(view('column 1: A (width 5)\n    Sta▮'), 'views').includes('Status'));
     assert.deepStrictEqual(labels(view('column 1: A (width 5)\n    constant: S▮'), 'views'), []);
+  },
+  'shared columns'() {
+    const view = (line) => `---- columns ----\ncolumn 1: A "A" (width 5)\n${line}`;
+    const lines = labels(view('col▮'), 'views');
+    assert.deepStrictEqual(lines, [
+      'column',
+      'column 2: (shared column Total)',
+      'column 2: (shared column c.Total)',
+    ]);
+    assert.ok(choose(lines[1], view('col▮'), 'views').endsWith('\ncolumn 2: (shared column Total)'));
+    const inside = labels(view('column 2: (▮)'), 'views');
+    assert.deepStrictEqual(inside, ['width 10', 'shared column Total', 'shared column c.Total']);
+    for (const place of ['(▮)', '(shared column T▮)', '(sh▮', 'B (▮)']) {
+      const chosen = choose('shared column Total', view(`column 2: ${place}`), 'views');
+      assert.ok(chosen.endsWith('(shared column Total)'), chosen);
+    }
+    const formula = 'formula of shared column Total';
+    const at = (rest) => labels(view(`column 2: "B" (width 5, ${rest})`), 'folders');
+    assert.ok(at('▮').includes(formula) && !at('▮').includes('shared column Total'));
+    assert.ok(!at('▮, right').includes(formula));
+    const own = (line) => labels(view(line), 'shared-columns');
+    assert.deepStrictEqual(own('column 2: (▮)'), ['width 10']);
+    assert.ok(own('column 2: B (width 5, ▮)').includes('right'));
+    assert.ok(!own('column 2: B (width 5, ▮)').includes(formula));
   },
   'looks of columns'() {
     const view = (line) =>

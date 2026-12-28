@@ -98,7 +98,8 @@ const WRITING_TOOLS: [Tool; 5] = [
                       the whole text back. In the texts of forms, views and similar elements, \
                       the formulas and scripts below their headings can be changed. In \
                       views, columns can also be changed, added, removed and moved, with their \
-                      lines; a new one can come without a name. In forms, the lines of the \
+                      lines; a new one can come without a name, and `column 3: (shared column \
+                      Total)` is a copy of a shared one. In forms, the lines of the \
                       section text can be changed, added and removed, with fields such as \
                       [Total] that also have a line such as `Total: number, computed` in the \
                       section fields, and sections such as `---- field Total, default value \
@@ -125,7 +126,8 @@ const WRITING_TOOLS: [Tool; 5] = [
                       same number of cells, and `|>` or `|v` merges a cell with the one at its \
                       right or below it, which has the contents. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
-                      sheet, image, theme, file, view, folder, agent or script library is \
+                      sheet, image, theme, file, view, folder, shared column, agent or script \
+                      library is \
                       created instead. Formulas are compiled, so mistakes are reported.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],
     },
@@ -956,8 +958,8 @@ impl Open {
         }
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
-             views/….txt, folders/….txt, agents/….lss or .formula, and script-libraries/….lss, \
-             .js or .jss",
+             views/….txt, folders/….txt, shared-columns/….txt, agents/….lss or .formula, and \
+             script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)
     }

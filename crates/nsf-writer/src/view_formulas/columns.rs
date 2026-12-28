@@ -1,7 +1,10 @@
 //! Title, width, sorting and other properties of the columns of a view.
 
-use nsf_core::{encode_lmbcs, ColumnAlignment, ColumnLook, ColumnSort, FontStyle, ViewTotal};
+use nsf_core::{
+    encode_lmbcs, ColumnAlignment, ColumnLook, ColumnSort, FontStyle, SharedUse, ViewTotal,
+};
 
+use super::layout::NewColumn;
 use super::{
     Format, COLUMN_2, COLUMN_FLAGS_2, SEPARATE_VALUES, SORTING_COLUMN, SORTING_HEAD, TOTAL,
 };
@@ -72,6 +75,10 @@ pub enum ColumnChange {
     Numbers(String),
     /// How dates and times look; empty if this is left to the user.
     Dates(String),
+    /// It becomes a copy of a shared column, takes only the formula from one, or belongs to
+    /// the view alone, as this line and those below it say. For a copy, no other changes
+    /// are possible.
+    Shared(Box<NewColumn>),
 }
 
 impl ColumnChange {
@@ -79,7 +86,11 @@ impl ColumnChange {
     pub(super) fn sorts(&self) -> bool {
         matches!(
             self,
-            Self::Sort(_) | Self::Click { .. } | Self::SeparateValues(_) | Self::Second(_)
+            Self::Sort(_)
+                | Self::Click { .. }
+                | Self::SeparateValues(_)
+                | Self::Second(_)
+                | Self::Shared(_)
         ) || matches!(self, Self::Word { group, .. } if ColumnLook::concerns_sorting(*group))
     }
 }
@@ -100,11 +111,19 @@ pub(super) struct Heading<'a> {
     total: Option<ViewTotal>,
     second: Option<(&'a str, bool)>,
     words: Vec<Option<&'static str>>,
-    pub shared: Option<&'a str>,
+    pub shared: Option<SharedUse>,
+    /// Only the shared column is given, and maybe a name.
+    pub is_short: bool,
 }
+
+/// In place of the properties of a column.
+const SHORT: &str = "(shared column ";
 
 impl<'a> Heading<'a> {
     pub(super) fn parse(text: &'a str) -> Result<Self, String> {
+        if let Some(short) = Self::parse_short(text) {
+            return short;
+        }
         let start = " (width ";
         let missing = || "the properties of a column start with its width, as in (width 10)";
         let (label, properties) = match text.rfind(start) {
@@ -135,26 +154,15 @@ impl<'a> Heading<'a> {
         let eighths = eighths.filter(|w| w.fract() == 0.0);
         let width = eighths.ok_or("the width is a number such as 10 or 7.5, in steps of 0.125")?;
         let mut out = Self {
-            name,
-            title,
             width: width as u16,
-            sort: None,
-            ascending: false,
-            descending: false,
-            hidden: false,
-            responses_only: false,
-            separate_values: false,
-            alignment: ColumnAlignment::Left,
-            total: None,
-            second: None,
-            words: vec![None; ColumnLook::groups().count()],
-            shared: None,
+            title,
+            ..Self::plain(name)
         };
         let mut category = false;
         while !rest.is_empty() {
             // The name of a shared column can contain anything.
-            if let Some(name) = rest.strip_prefix("shared column ") {
-                out.shared = Some(name);
+            if let Some(shared) = SharedUse::parse(rest) {
+                out.shared = Some(shared);
                 break;
             }
             let (property, more) = rest.split_once(", ").unwrap_or((rest, ""));
@@ -241,6 +249,55 @@ impl<'a> Heading<'a> {
     }
 }
 
+impl<'a> Heading<'a> {
+    fn plain(name: &'a str) -> Self {
+        Self {
+            name,
+            title: "",
+            width: 0,
+            sort: None,
+            ascending: false,
+            descending: false,
+            hidden: false,
+            responses_only: false,
+            separate_values: false,
+            alignment: ColumnAlignment::Left,
+            total: None,
+            second: None,
+            words: vec![None; ColumnLook::groups().count()],
+            shared: None,
+            is_short: false,
+        }
+    }
+
+    /// `(shared column Total)`, with a name in front of it or not. Everything else
+    /// comes from the shared column.
+    fn parse_short(text: &'a str) -> Option<Result<Self, String>> {
+        let at = text.find(SHORT)?;
+        let name = text[..at].trim();
+        if text[..at].contains(" (width ") || text.starts_with("(width ") {
+            return None;
+        }
+        if name.contains([' ', '"']) {
+            let detail = "the title and all properties come from the shared column; write only \
+                          '(shared column Name)'";
+            return Some(Err(detail.into()));
+        }
+        let shared = text[at + 1..].strip_suffix(')').and_then(SharedUse::parse);
+        let missing = "the line ends with the name of the shared column and a parenthesis";
+        Some(shared.ok_or_else(|| missing.into()).map(|shared| Self {
+            shared: Some(shared),
+            is_short: true,
+            ..Self::plain(name)
+        }))
+    }
+
+    /// The shared column that the whole column comes from, not only its formula.
+    pub(super) fn whole(&self) -> Option<&SharedUse> {
+        self.shared.as_ref().filter(|s| !s.formula_only)
+    }
+}
+
 impl Heading<'_> {
     fn sorts(&self) -> bool {
         self.sort.is_some() || self.ascending || self.descending
@@ -252,13 +309,18 @@ pub(super) fn heading_changes(old: &str, new: &str) -> Result<Vec<ColumnChange>,
     let (old, new) = (Heading::parse(old)?, Heading::parse(new)?);
     // Without a name, it keeps the present one.
     let same_name = new.name.is_empty() || old.name == new.name;
-    if !same_name || old.shared != new.shared {
+    if !same_name {
         return Err("the name of a column cannot be changed".into());
     }
     if new.title != old.title && new.title.contains('\u{FFFD}') {
         return Err("the title has a character that the text cannot show".into());
     }
-    let pairs = all_changes(&old).into_iter().zip(all_changes(&new));
+    Ok(differences(&old, &new))
+}
+
+/// What is different in the second one, without the name.
+pub(super) fn differences(old: &Heading<'_>, new: &Heading<'_>) -> Vec<ColumnChange> {
+    let pairs = all_changes(old).into_iter().zip(all_changes(new));
     // The text of a column that sorted nothing did not have all words.
     let is_new = |change: &ColumnChange| {
         let ColumnChange::Word { group, .. } = change else {
@@ -268,7 +330,7 @@ pub(super) fn heading_changes(old: &str, new: &str) -> Result<Vec<ColumnChange>,
         new.sorts() && !old.sorts() && words.any(ColumnLook::is_about_sorting)
     };
     let changed = pairs.filter(|(o, n)| o != n || is_new(n));
-    Ok(changed.map(|(_, n)| n).collect())
+    changed.map(|(_, n)| n).collect()
 }
 
 /// All properties of a column.
@@ -403,7 +465,7 @@ impl Format {
                     Some(ViewTotal::AveragePerDocument) => 5 << 2,
                 };
             }
-            // Done above.
+            // Done above, or before all others.
             _ => {}
         }
         column.data[FLAGS..FLAGS + 2].copy_from_slice(&(flags as u16).to_le_bytes());

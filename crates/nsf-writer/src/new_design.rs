@@ -1,5 +1,6 @@
 //! Add design elements that are files, scripts or simple texts: images, style
-//! sheets, themes and other files, script libraries, agents, views and folders.
+//! sheets, themes and other files, script libraries, agents, views, folders
+//! and shared columns.
 
 use std::collections::HashSet;
 
@@ -18,7 +19,7 @@ use crate::scripts::{
     ACTION_START, CLIENT_LIBRARY, SCRIPT_LIBRARY, SERVER_LIBRARY, TYPE_ACTION,
     TYPE_ACTION_COMPILED,
 };
-use crate::view_formulas::NewView;
+use crate::view_formulas::{NewView, SharedColumns};
 
 const TYPE_RICH_TEXT: u16 = 0x0001;
 const TYPE_NUMBER: u16 = 0x0300;
@@ -59,6 +60,8 @@ pub enum NewKind {
     /// aliases, comment, selection and columns.
     View,
     Folder,
+    /// The same with a single column and without a selection.
+    SharedColumn,
 }
 
 impl NewKind {
@@ -74,6 +77,7 @@ impl NewKind {
             NewKind::LotusScriptAgent | NewKind::FormulaAgent => DesignKind::Agent,
             NewKind::View => DesignKind::View,
             NewKind::Folder => DesignKind::Folder,
+            NewKind::SharedColumn => DesignKind::SharedColumn,
         }
     }
 
@@ -91,6 +95,7 @@ impl NewKind {
             NewKind::FormulaAgent => "f3",
             NewKind::View => "Y",
             NewKind::Folder => "F3Y",
+            NewKind::SharedColumn => "^Y",
         }
     }
 }
@@ -107,7 +112,8 @@ pub struct NewDesign<'a> {
 
 /// Add design elements. Also returns their note IDs.
 ///
-/// Numbers and dates in formulas follow `locale`. LotusScript is not compiled:
+/// New views can have shared columns, also new ones. Numbers and dates in formulas follow
+/// `locale`. LotusScript is not compiled:
 /// only Notes can do that, and it has to before the code runs. The elements are
 /// not signed.
 ///
@@ -137,7 +143,7 @@ pub fn create_design(
     for element in elements {
         let kind = element.kind.design_kind();
         let view = match kind {
-            DesignKind::View | DesignKind::Folder => {
+            DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => {
                 let text = source(element)?;
                 Some(NewView::parse(element.title, &text)?)
             }
@@ -166,6 +172,17 @@ pub fn create_design(
         return Ok((reencode_nibble_layer(db, None)?, Vec::new()));
     }
 
+    // Views can use shared columns that are new, too.
+    let mut columns = SharedColumns::default();
+    if views.iter().flatten().any(NewView::needs_shared) {
+        columns = SharedColumns::read(db, &notes)?;
+        for (element, view) in elements.iter().zip(&views) {
+            if let (NewKind::SharedColumn, Some(view)) = (element.kind, view) {
+                columns.add(view, locale, created)?;
+            }
+        }
+    }
+
     let mut created = next_time(db, created)?;
     let mut image = Image::new(db, Some(created))?;
     let mut ids = Vec::new();
@@ -175,15 +192,15 @@ pub fn create_design(
         }
         let class = match element.kind.design_kind() {
             DesignKind::ScriptLibrary | DesignKind::Agent => NoteClass::FILTER,
-            DesignKind::View | DesignKind::Folder => NoteClass::VIEW,
+            DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => NoteClass::VIEW,
             _ => NoteClass::FORM,
         };
         let mut items = match view {
             Some(view) => {
-                let is_folder = element.kind == NewKind::Folder;
+                let kind = element.kind.design_kind();
                 let names = [&view.title].into_iter().chain(&view.aliases);
                 let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
-                let mut items = view.items(is_folder, &shared, locale, created)?;
+                let mut items = view.items(kind, &shared, &columns, locale, created)?;
                 items.push(text("$TITLE", &title));
                 items
             }
@@ -310,7 +327,7 @@ fn items<'a>(
             out.push(number("$Restricted", 1.0));
             out.push(text("$FlagsExt", ""));
         }
-        NewKind::View | NewKind::Folder => {}
+        NewKind::View | NewKind::Folder | NewKind::SharedColumn => {}
     }
     match kind.design_kind() {
         DesignKind::Agent => {}

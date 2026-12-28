@@ -24,10 +24,13 @@ mod layout;
 mod looks;
 mod new;
 mod options;
+mod shared;
 
 pub use columns::ColumnChange;
 pub use layout::{ColumnPlace, NewColumn};
 pub(crate) use new::NewView;
+pub(crate) use shared::SharedColumns;
+use shared::{needs_shared, Taking};
 
 const VIEW_FORMAT: &str = "$ViewFormat";
 const FORMULA: &str = "$Formula";
@@ -72,7 +75,11 @@ const FLAGS_3: usize = 24;
 /// The color of the row, which each person can change. Notes calculates it only
 /// when it shows the row.
 const OWN_COLOR: usize = 0x200;
+/// A formula hides the column.
+const HAS_HIDE_FORMULA: usize = 0x0008;
+/// The column is a copy of a shared one, or only its formula is.
 const SHARED: usize = 0x2000;
+const SHARED_FORMULA: usize = 0x4000;
 const HIDE_SIZE: usize = 26;
 const IMAGE_SIZE: usize = 28;
 
@@ -177,6 +184,22 @@ impl ViewFormulas {
 
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Does the view get columns from shared ones?
+    fn needs_shared(&self) -> bool {
+        let changed = self
+            .properties
+            .iter()
+            .filter_map(|(_, change)| match change {
+                ColumnChange::Shared(new) => Some(&new.heading[..]),
+                _ => None,
+            });
+        let new = self.order.iter().flatten().filter_map(|place| match place {
+            ColumnPlace::New(new) => Some(&new.heading[..]),
+            ColumnPlace::Present(_) => None,
+        });
+        needs_shared(changed.chain(new))
     }
 }
 
@@ -293,7 +316,9 @@ fn parts(text: &str) -> Vec<Part> {
 /// index is then out of date, and Notes builds it anew.
 ///
 /// If a shared column gets other formulas or properties, all views and folders that use it get
-/// them as well, as each has a copy. [`views_with_shared_column`] lists them.
+/// them as well, as each has a copy. [`views_with_shared_column`] lists them. Those that only
+/// use its formula get no other properties. A view that gets a shared column in the same call
+/// gets the changed one.
 ///
 /// Returns an error, and never a partial result, if one of the formulas cannot
 /// be compiled or a view has contents that are not understood. Only ODS 55 can be
@@ -322,6 +347,24 @@ pub fn replace_view_formulas(
     if found.is_empty() {
         return reencode_nibble_layer(db, None);
     }
+    let needs = found.iter().any(|(_, formulas, _)| formulas.needs_shared());
+    if needs {
+        // First the shared columns, then what is made from them.
+        let is_shared = |id: u32| {
+            let note = found.iter().find(|f| f.0.rrv_identifier == id);
+            let source = note.and_then(|f| db.design_source(f.0));
+            source.is_some_and(|s| s.kind == DesignKind::SharedColumn)
+        };
+        let (first, then): (Vec<_>, Vec<_>) = views.iter().cloned().partition(|v| is_shared(v.0));
+        if !first.is_empty() {
+            let image = replace_view_formulas(db, &first, locale, changed)?;
+            return replace_view_formulas(&Database::open(&image)?, &then, locale, changed);
+        }
+    }
+    let columns = match needs {
+        true => SharedColumns::read(db, &notes)?,
+        false => SharedColumns::default(),
+    };
     let given: Vec<_> = found.iter().map(|f| (f.0, f.1.clone())).collect();
     for (note, formulas) in given {
         let source = db.design_source(note);
@@ -334,7 +377,11 @@ pub fn replace_view_formulas(
             let formula = formula.transpose()?;
             Ok(formula.map_or(String::new(), |f| f.source(locale)))
         };
-        for (id, column) in uses_of(db, &notes, &source)? {
+        for usage in uses_of(db, &notes, &source)? {
+            let (id, column) = (usage.note_id, usage.column);
+            if usage.formula_only && formulas.columns.is_empty() {
+                continue;
+            }
             let at = match found.iter().position(|f| f.0.rrv_identifier == id) {
                 Some(at) => at,
                 None => {
@@ -345,7 +392,9 @@ pub fn replace_view_formulas(
                 }
             };
             // A view can hide the column in its own way.
-            let hidden = match hides(note, 0)? == hides(found[at].0, column)? {
+            let is_same =
+                || Ok::<_, nsf_core::Error>(hides(note, 0)? == hides(found[at].0, column)?);
+            let hidden = match !usage.formula_only && is_same()? {
                 true => &formulas.hidden[..],
                 false => &[],
             };
@@ -357,7 +406,7 @@ pub fn replace_view_formulas(
             new.1.columns.extend(texts);
             let texts = hidden.iter().map(|(_, text)| (column, text.clone()));
             new.1.hidden.extend(texts);
-            let properties = formulas.properties.iter();
+            let properties = formulas.properties.iter().filter(|_| !usage.formula_only);
             let properties = properties.map(|(_, change)| (column, change.clone()));
             new.1.properties.extend(properties);
             new.2.push(column);
@@ -371,15 +420,33 @@ pub fn replace_view_formulas(
         if n > 0 {
             changed = image.tick().unwrap_or(changed);
         }
-        replace(db, &mut image, note, formulas, shared, locale, changed)?;
+        let taking = Taking {
+            all: &columns,
+            locale,
+            now: changed,
+            taken: 0,
+            is_new: false,
+        };
+        replace(db, &mut image, note, formulas, shared, &taking)?;
     }
     design_changed(&mut image, changed)?;
     image.finish()
 }
 
-/// The views and folders that use a shared column, with the numbers of these
-/// columns, from 0. Returns nothing if the note is no shared column.
-pub fn views_with_shared_column(db: &Database, note_id: u32) -> Result<Vec<(u32, usize)>> {
+/// A column of a view or folder that comes from a shared one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedColumnUse {
+    /// The view or folder.
+    pub note_id: u32,
+    /// The number of the column, from 0.
+    pub column: usize,
+    /// Only the formula comes from the shared column.
+    pub formula_only: bool,
+}
+
+/// The views and folders that use a shared column. Returns nothing if the note is no
+/// shared column.
+pub fn views_with_shared_column(db: &Database, note_id: u32) -> Result<Vec<SharedColumnUse>> {
     let notes = db.enumerate_notes()?.notes;
     let note = (notes.iter()).find(|n| n.rrv_identifier == note_id && !n.in_trash);
     let source = note.and_then(|n| db.design_source(n));
@@ -393,7 +460,7 @@ fn uses_of(
     db: &Database,
     notes: &[ResolvedNote],
     column: &DesignSource,
-) -> Result<Vec<(u32, usize)>> {
+) -> Result<Vec<SharedColumnUse>> {
     let is_name = |name: &String| *name == column.title || column.aliases.contains(name);
     let mut uses = Vec::new();
     for note in notes {
@@ -403,9 +470,15 @@ fn uses_of(
             continue;
         }
         let columns = db.view_design(note)?.map_or(Vec::new(), |d| d.columns);
-        let columns = columns.iter().enumerate();
-        let shared = columns.filter(|(_, c)| c.shared.as_ref().is_some_and(is_name));
-        uses.extend(shared.map(|(i, _)| (note.rrv_identifier, i)));
+        for (i, column) in columns.iter().enumerate() {
+            if let Some(shared) = column.shared.as_ref().filter(|s| is_name(&s.name)) {
+                uses.push(SharedColumnUse {
+                    note_id: note.rrv_identifier,
+                    column: i,
+                    formula_only: shared.formula_only,
+                });
+            }
+        }
     }
     Ok(uses)
 }
@@ -417,9 +490,9 @@ fn replace(
     note: &ResolvedNote,
     formulas: &ViewFormulas,
     shared: &[usize],
-    locale: &Locale,
-    changed: Timedate,
+    taking: &Taking<'_>,
 ) -> Result<()> {
+    let (locale, changed) = (taking.locale, taking.now);
     let source = db.design_source(note);
     let kinds = [
         DesignKind::View,
@@ -472,6 +545,17 @@ fn replace(
         selection = compiled("selection", formula.compile(locale, changed))?[2..].to_vec();
     }
     let mut renamed = Vec::new();
+    for (index, change) in &formulas.properties {
+        let ColumnChange::Shared(new) = change else {
+            continue;
+        };
+        if source.kind == DesignKind::SharedColumn {
+            return Err(fail("a shared column cannot come from another one".into()));
+        }
+        let result = format.take_shared(*index, new, taking);
+        let result = result.map_err(|e| fail(format!("column {}: {e}", index + 1)))?;
+        renamed.extend(result);
+    }
     let mut given = HashSet::new();
     for (index, text) in &formulas.columns {
         let place = format!("column {}", index + 1);
@@ -526,7 +610,10 @@ fn replace(
 
     for (index, change) in &formulas.properties {
         let place = format!("column {}", index + 1);
-        let is_copy = format.flags_3(*index).unwrap_or(0) & SHARED != 0;
+        if matches!(change, ColumnChange::Shared(_)) {
+            continue;
+        }
+        let is_copy = format.flags_3(*index).unwrap_or(0) & (SHARED | SHARED_FORMULA) == SHARED;
         if is_copy && !shared.contains(index) {
             return Err(fail(format!("{place} {IS_SHARED}")));
         }
@@ -537,7 +624,8 @@ fn replace(
         if source.kind == DesignKind::SharedColumn {
             return Err(fail("a shared column is always a single one".into()));
         }
-        format.arrange(order, locale, changed).map_err(fail)?;
+        let arranged = format.arrange(order, taking.all, locale, changed);
+        arranged.map_err(fail)?;
     }
 
     let mut new_calendar = None;
@@ -622,7 +710,7 @@ fn replace(
     let has_total = formulas
         .properties
         .iter()
-        .any(|(_, c)| matches!(c, ColumnChange::Total(_)));
+        .any(|(_, c)| matches!(c, ColumnChange::Total(_) | ColumnChange::Shared(_)));
     let stored_totals = item(TOTALS).map(|i| i.data());
     let new_totals = match stored_totals == totals.as_deref() {
         true => format.totals(),
@@ -724,7 +812,9 @@ const TYPE_TEXT: u16 = 0x0500;
 const TYPE_TEXT_LIST: u16 = 0x0501;
 const TYPE_SORTING: u16 = 0x0002;
 const ITEM_SIGN: u16 = 0x0001;
-const IS_SHARED: &str = "is a shared column, which has to be changed itself";
+const IS_SHARED: &str =
+    "is a shared column, which has to be changed itself; without 'shared column' \
+                         in its line, it belongs to the view alone";
 
 /// The field that the formula shows, if it does nothing else.
 fn field(formula: &Formula) -> Option<&str> {
@@ -877,7 +967,7 @@ fn without_remarks(statements: &[(u16, &[u8])]) -> Vec<Vec<u8>> {
 }
 
 /// A column in `$ViewFormat`.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Column {
     /// The sizes of the texts in it are set when it is written.
     data: Vec<u8>,
@@ -1357,6 +1447,7 @@ mod tests {
         let (raw, other) = add(&raw, "C", "", &format(0));
         let db = Database::open(&raw).unwrap();
         let uses = views_with_shared_column(&db, element).unwrap();
+        let uses: Vec<_> = uses.iter().map(|u| (u.note_id, u.column)).collect();
         assert_eq!(uses, [(same, 1), (folder, 1)]);
         assert_eq!(views_with_shared_column(&db, same).unwrap(), []);
 
@@ -1538,7 +1629,7 @@ mod tests {
             ("(width 10)", "(width 10, category)"),
             ("(width 10)", "(width 10, wide)"),
             ("(width 10)", "(width 10, ascending, descending)"),
-            ("(width 10)", "(width 10, shared column X)"),
+            ("(width 10)", "(shared column X)"),
             ("    B", "B"),
             ("    SELECT @All\n", ""),
             ("SELECT @All", "a\u{FFFD}"),
@@ -1634,7 +1725,9 @@ mod tests {
                     column 2: (width 5, click ascending)\n    x := Num; x + 1\n  hidden when:\n    \
                     Num = 1\ncolumn 3: Num (width 5, sum)\n";
         let view = NewView::parse("a", text).unwrap();
-        let mut format = view.format(&Locale::us(), TIME).unwrap();
+        let mut format = view
+            .format(false, &SharedColumns::default(), &Locale::us(), TIME)
+            .unwrap();
         format.head[LAST_NAME] = 7;
         // The second column has all parts, the third one the name of an image.
         let about = usize::from(format.rest[0]) + COLUMN_2;
@@ -1715,7 +1808,8 @@ mod tests {
         };
         assert_eq!(hidden(2).as_deref(), Some("Num = 2"));
         assert_eq!(hidden(4).as_deref(), Some("Num = 1"));
-        assert_eq!(design.columns[4].shared.as_deref(), Some("s"));
+        let shared = design.columns[4].shared.as_ref();
+        assert_eq!(shared.map(|s| &s.name[..]), Some("s"));
         assert_eq!(design.columns[3].shared, None);
         // The image of the third column is in front of that of the second one now.
         let is_there = |part: &[u8]| after.rest.windows(part.len()).any(|w| w == part);
@@ -1777,13 +1871,18 @@ mod tests {
         let mut format = arranged();
         format.head[LAST_NAME] = 0;
         let order = [Present(0), new_column("(width 1)", "1 + 2", "")];
-        format.arrange(&order, &Locale::us(), TIME).unwrap();
+        let shared = SharedColumns::default();
+        format
+            .arrange(&order, &shared, &Locale::us(), TIME)
+            .unwrap();
         assert_eq!(format.columns[1].name, b"$2");
 
         // Something unknown at the end.
         let mut format = arranged();
         format.rest.push(1);
-        assert!(format.arrange(&[Present(0)], &Locale::us(), TIME).is_err());
+        assert!(format
+            .arrange(&[Present(0)], &shared, &Locale::us(), TIME)
+            .is_err());
     }
 
     fn hidden_of(design: &ViewDesign) -> usize {

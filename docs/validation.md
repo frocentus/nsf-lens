@@ -615,6 +615,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   the parts of `$ViewFormat` was checked with 402 of 404 formats, which are read to their last byte.
 - All shared columns of 2 templates got other formulas. Notes exports them and all views that use them with the new
   formulas to DXL, and nothing else is different. `nfixup` reports nothing.
+- **New ones:** Notes made 10 shared columns and 43 views from DXL, with copies, columns with only the formula, and the same columns without a shared one. All of
+  them were created again from their texts. The items have the same bytes, except for flags without an effect, times, and one name that two columns of a view shared.
+- 11 of 17 views with shared columns in three templates were created again in their databases, and their texts are the same. The other 6 have
+  functions such as `@DocNumber`.
+- **Random changes:** in 290 runs, views of three templates and of these tests got new copies, their own columns became copies and copies their own columns,
+  and shared columns were created and changed. 278 are as wanted when read again. 12 were refused: 10 had a column whose name another one has, and 2 a sorting
+  with an unknown layout.
+- In 5 of these databases, the DXL export of Notes names the same 125 columns of 284 views as copies, with the same shared column. `nfixup` reports nothing.
+- In a demo, Notes calculates the same rows, values and totals in a new view and two changed ones as `nsf-lens view`. How they look in the windows of Notes and
+  Designer was not checked yet.
 
 ### Scripts and agents
 

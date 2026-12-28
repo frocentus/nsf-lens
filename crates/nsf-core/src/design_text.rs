@@ -171,8 +171,7 @@ fn heading_of_column(column: &ViewColumn, all: &[ViewColumn]) -> String {
             properties.push(word);
         }
     }
-    let shared = column.shared.as_deref().map(printable);
-    let shared = shared.map(|name| format!("shared column {name}"));
+    let shared = column.shared.as_ref().map(|s| printable(&s.to_string()));
     properties.extend(shared.as_deref());
     format!("{line} ({})", properties.join(", "))
 }

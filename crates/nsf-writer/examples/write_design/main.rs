@@ -15,7 +15,8 @@
 //! - `build=<Notes folder>`: compile them with this installed Notes client.
 //! - `new=add`: create elements for new files: images, style sheets, themes, other
 //!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
-//!   `.formula`), which the user starts in the menu, and views and folders.
+//!   `.formula`), which the user starts in the menu, views, folders and
+//!   shared columns.
 //! - `missing=delete`: delete the elements whose files are missing.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
@@ -320,6 +321,12 @@ fn write(
             println!("LotusScript has to be compiled, for instance by sign_design compile=new");
         }
     }
+    // Views can use new shared columns.
+    let is_first = |a: &&Added| a.kind == NewKind::SharedColumn;
+    let (first, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_first);
+    if !first.is_empty() {
+        image = create(image, db, &first, options)?;
+    }
     if texts.iter().any(|c| !c.changes.view.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.view.clone()))).collect();
         let before = Database::open(&image)?;
@@ -403,22 +410,7 @@ fn write(
         println!("{} element(s) deleted", deleted.len());
     }
     if !added.is_empty() {
-        let new: Vec<_> = (added.iter())
-            .map(|a| NewDesign {
-                kind: a.kind,
-                title: &a.title,
-                contents: &a.contents,
-            })
-            .collect();
-        let (new_image, ids) =
-            create_design(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
-        image = new_image;
-        for (id, element) in ids.into_iter().zip(added) {
-            if let Some(user) = &options.user {
-                image = record_author(&Database::open(&image)?, id, user, Some(db))?;
-            }
-            println!("{id:X} {} is new", element.title);
-        }
+        image = create(image, db, &added, options)?;
         if added.iter().any(|a| {
             matches!(
                 a.kind,
@@ -430,6 +422,30 @@ fn write(
     }
     if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
         println!("the classes are still the old ones: build the project in Designer");
+    }
+    Ok(image)
+}
+
+/// Add new elements to a database that was made from `source`.
+fn create(
+    image: Vec<u8>,
+    source: &Database,
+    added: &[&Added],
+    options: &Options,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let new: Vec<_> = (added.iter())
+        .map(|a| NewDesign {
+            kind: a.kind,
+            title: &a.title,
+            contents: &a.contents,
+        })
+        .collect();
+    let (mut image, ids) = create_design(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+    for (id, element) in ids.into_iter().zip(added) {
+        if let Some(user) = &options.user {
+            image = record_author(&Database::open(&image)?, id, user, Some(source))?;
+        }
+        println!("{id:X} {} is new", element.title);
     }
     Ok(image)
 }
@@ -465,8 +481,13 @@ fn report_names(
     let mut changed: Vec<(u32, String)> = Vec::new();
     for view in views.iter().filter(|v| !v.changes.view.is_empty()) {
         changed.push((view.id, view.source.title.clone()));
+        let has_formula = !view.changes.view.columns.is_empty();
         // The views that use a shared column are changed as well.
-        for (id, column) in views_with_shared_column(before, view.id)? {
+        for usage in views_with_shared_column(before, view.id)? {
+            if usage.formula_only && !has_formula {
+                continue;
+            }
+            let (id, column) = (usage.note_id, usage.column);
             let title = title_of(id)?.unwrap_or_default();
             let same = formula(before, id, column)? == formula(before, view.id, 0)?;
             let note = if same {

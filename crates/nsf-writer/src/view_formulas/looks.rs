@@ -21,10 +21,11 @@ const TITLE_HIDDEN: usize = 0x1000;
 const DATES: usize = 0;
 const NUMBERS: usize = 1;
 const TITLE: usize = 3;
+pub(super) const SHARED_NAME: usize = 4;
 const MORE: usize = 5;
 /// The fonts of the values and the title, in the two parts of a column.
-const FACE: usize = 14;
-const TITLE_FACE: usize = 2;
+pub(super) const FACE: usize = 14;
+pub(super) const TITLE_FACE: usize = 2;
 
 /// Lines below a column that are about its look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,12 +286,25 @@ impl Format {
 
     /// `others` are numbers that something else than a column has.
     pub(super) fn face_with(&mut self, font: &FontStyle, others: &[u8]) -> Result<u8, String> {
-        if let Some(number) = font.known_face() {
-            return Ok(number);
+        match font.known_face() {
+            Some(number) => Ok(number),
+            None => self.face_named(&font.face, others),
         }
+    }
+
+    /// The number that a typeface of another view or shared column has here.
+    pub(super) fn face_from(&mut self, number: u8, faces: &[String]) -> Result<u8, String> {
+        let mut all = faces.chunks_exact(3);
+        match all.find(|f| f[0].parse() == Ok(number)) {
+            Some(face) if number >= FIRST_FACE => self.face_named(&face[2], &[]),
+            _ => Ok(number),
+        }
+    }
+
+    fn face_named(&mut self, name: &str, others: &[u8]) -> Result<u8, String> {
         // For each one its number, its family and its name.
         let mut present = self.faces.chunks_exact(3);
-        let present = present.find(|f| f[2] == font.face);
+        let present = present.find(|f| f[2] == name);
         if let Some(number) = present.and_then(|f| f[0].parse().ok()) {
             return Ok(number);
         }
@@ -302,8 +316,8 @@ impl Format {
         taken.extend(more.filter_map(|about| about.get(TITLE_FACE)));
         let number = (FIRST_FACE..=u8::MAX).find(|n| !taken.contains(n));
         let number = number.ok_or("the view has too many typefaces")?;
-        let family = crate::form_lines::font_family(&font.face);
-        let entry = [number.to_string(), family.to_string(), font.face.clone()];
+        let family = crate::form_lines::font_family(name);
+        let entry = [number.to_string(), family.to_string(), name.to_owned()];
         self.faces.extend(entry);
         Ok(number)
     }
@@ -337,7 +351,7 @@ impl Format {
 }
 
 /// A text behind its size.
-fn sized(text: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn sized(text: &[u8]) -> Result<Vec<u8>, String> {
     let size = u16::try_from(text.len()).map_err(|_| "the title is too long")?;
     Ok([&size.to_le_bytes()[..], text].concat())
 }

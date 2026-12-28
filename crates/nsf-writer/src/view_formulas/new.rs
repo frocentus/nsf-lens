@@ -1,12 +1,15 @@
 //! Views and folders that are made from their text.
 
 use nsf_core::{
-    encode_lmbcs, Action, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY, STYLE_NAMES,
+    encode_lmbcs, Action, DesignKind, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY,
+    STYLE_NAMES,
 };
 
 use super::calendar::{self, CalendarLines};
-use super::layout::{ColumnPlace, NewColumn};
+use super::columns::Heading;
+use super::layout::{ColumnPlace, NewColumn, ONLY_ONE_LINE};
 use super::looks::{LookLines, Styles, HEADING};
+use super::shared::{needs_shared, SharedColumns};
 use super::{
     options, parts, text_list, uses_time, CalendarChange, Combined, Format, Part, Place, FONTS,
     FORMULA, ITEM_SIGN, SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME,
@@ -43,6 +46,12 @@ const MORE_ABOUT_VIEW: [u8; 74] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 0, 0, 0,
     0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 1, 0,
 ];
+/// The start and the look of the view that a shared column is stored in.
+const HEAD_SHARED: [u8; 10] = [1, 0, 0, 0, 0, 0, 8, 0, 0, 0];
+const ABOUT_SHARED: [u8; 38] = [
+    0x26, 0, 1, 0, 0, 0, 1, 1, 0, 9, 1, 0, 0, 0x0A, 1, 1, 0x0E, 0x0A, 0, 0, 1, 0, 0xAD, 0x2B, 1, 0,
+    1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 /// What Notes writes for the bar with the actions: white, with transparent buttons.
 const ACTION_BAR: [u8; 28] = [
     0xBD, 0x1C, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 9, 0, 0, 0, 0,
@@ -70,8 +79,9 @@ pub(crate) struct NewView {
     pub aliases: Vec<String>,
     comment: String,
     options: Vec<(String, String)>,
+    has_options: bool,
     selection: Option<String>,
-    columns: Vec<NewColumn>,
+    pub columns: Vec<NewColumn>,
     /// The names of the fonts, if the text has some.
     styles: Vec<String>,
     calendar: Option<CalendarChange>,
@@ -87,6 +97,7 @@ impl NewView {
             aliases: Vec::new(),
             comment: String::new(),
             options: Vec::new(),
+            has_options: false,
             selection: None,
             columns: Vec::new(),
             styles: Vec::new(),
@@ -103,6 +114,7 @@ impl NewView {
         let options = options::parse(&given).map_err(|detail| refuse(name, detail))?;
         // What is not named is like in a new view of Designer.
         out.options = options;
+        out.has_options = !given.is_empty();
         let fail_all = |detail: String| refuse(name, detail);
         let mut lines: Vec<&Part> = all.iter().collect();
         let styles = Styles::take(&mut lines).map_err(fail_all)?;
@@ -187,6 +199,13 @@ impl NewView {
             }
         }
         for (column, (part, look)) in out.columns.iter_mut().zip(&looks) {
+            if Heading::parse(&column.heading).is_ok_and(|h| h.is_short) {
+                let has_more = !column.formula.is_empty() || !column.hidden_when.is_empty();
+                if has_more || *look != LookLines::default() {
+                    return Err(fail_all(format!("line {}: {ONLY_ONE_LINE}", part.number)));
+                }
+                continue;
+            }
             let fonts = styles.fonts_of(part, look).map_err(fail_all)?;
             [column.font, column.title_font] = fonts;
             column.numbers = look.numbers().to_owned();
@@ -199,14 +218,23 @@ impl NewView {
         Ok(out)
     }
 
+    /// Has it columns that come from shared ones?
+    pub(crate) fn needs_shared(&self) -> bool {
+        needs_shared(self.columns.iter().map(|c| &c.heading[..]))
+    }
+
     /// The items of the view, except for its name.
     pub(crate) fn items(
         &self,
-        is_folder: bool,
+        kind: DesignKind,
         shared: &[Action],
+        columns: &SharedColumns,
         locale: &Locale,
         created: Timedate,
     ) -> Result<Vec<OwnItem<'static>>> {
+        let is_shared = kind == DesignKind::SharedColumn;
+        // Neither of them has a selection.
+        let is_folder = kind == DesignKind::Folder || is_shared;
         let fail = |detail: String| refuse(&self.title, detail);
         let compile = |place: &str, text: &str| {
             let formula = Formula::parse(text, locale);
@@ -214,7 +242,7 @@ impl NewView {
         };
         let selection = match &self.selection {
             Some(text) if is_folder && text.trim() != "SELECT @All" => {
-                return Err(fail("a folder has no selection".into()));
+                return Err(fail("a folder or shared column has no selection".into()));
             }
             // Notes writes it like this.
             _ if is_folder => "@All",
@@ -223,9 +251,12 @@ impl NewView {
         };
         let selection = compile("selection", selection)?.compile(locale, created)?;
 
-        let mut format = self.format(locale, created)?;
+        let mut format = self.format(is_shared, columns, locale, created)?;
         let mut plain = plain_options();
-        if is_folder {
+        if is_shared {
+            (plain.head, plain.view) = (HEAD_SHARED.to_vec(), ABOUT_SHARED.to_vec());
+            plain.flags = "^Y".into();
+        } else if is_folder {
             plain.flags = "F3Y".into();
         }
         if self.calendar.is_some() {
@@ -234,11 +265,19 @@ impl NewView {
             }
             plain.set_calendar(true);
         }
-        let mut options = options::changed(&plain, &self.options).map_err(fail)?;
+        let new = match is_shared {
+            true => &[][..],
+            false => &self.options,
+        };
+        let mut options = options::changed(&plain, new).map_err(fail)?;
         let calendar = self.calendar.as_ref();
         let calendar = calendar.map(|c| c.apply(None, &mut options, &mut format));
         let calendar = calendar.transpose().map_err(fail)?.flatten();
-        let added = options::names(&plain, &options, vec![b"$Conflict".to_vec()]).map_err(fail)?;
+        let mut added = vec![b"$Conflict".to_vec()];
+        if is_shared {
+            added.push(b"$REF".to_vec());
+        }
+        let added = options::names(&plain, &options, added).map_err(fail)?;
         let put = format.put_options(&options);
         put.ok_or_else(|| fail("the options do not fit".into()))?;
         let empty = Combined {
@@ -258,7 +297,6 @@ impl NewView {
         let text = |name, value: &str| (name, TYPE_TEXT, signed, encode_lmbcs(value));
         let mut items = vec![
             text("$FormulaClass", "1"),
-            ("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, actions),
             text("$Index", &options.index),
             (
                 "$Flags",
@@ -277,6 +315,9 @@ impl NewView {
                 b"8.5.3".to_vec(),
             ),
         ];
+        if !is_shared {
+            items.push(("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, actions));
+        }
         if let Some(calendar) = calendar {
             items.push((calendar::ITEM, calendar::TYPE, signed, calendar));
         }
@@ -317,16 +358,44 @@ impl NewView {
         Ok(items)
     }
 
-    pub(super) fn format(&self, locale: &Locale, created: Timedate) -> Result<Format> {
+    /// A shared column is alone in a view of its own, and nothing else is given there.
+    fn check_shared(&self) -> std::result::Result<(), &'static str> {
+        if self.columns.len() != 1 {
+            return Err("a shared column is always a single one");
+        }
+        if self.needs_shared() {
+            return Err("a shared column cannot come from another one");
+        }
+        if self.actions.is_some() || self.calendar.is_some() || self.has_options {
+            return Err("a shared column has no options, calendar or actions");
+        }
+        Ok(())
+    }
+
+    /// `is_shared` if this is a shared column. `shared` are those that columns can come from.
+    pub(super) fn format(
+        &self,
+        is_shared: bool,
+        shared: &SharedColumns,
+        locale: &Locale,
+        created: Timedate,
+    ) -> Result<Format> {
+        if is_shared {
+            self.check_shared().map_err(|e| refuse(&self.title, e))?;
+        }
+        let (head, about) = match is_shared {
+            true => (HEAD_SHARED, ABOUT_SHARED),
+            false => (HEAD_FLAT, ABOUT_VIEW),
+        };
         let mut format = Format {
-            head: HEAD_FLAT.to_vec(),
+            head: head.to_vec(),
             columns: Vec::new(),
-            rest: [&ABOUT_VIEW[..], &MORE_ABOUT_VIEW].concat(),
+            rest: [&about[..], &MORE_ABOUT_VIEW].concat(),
             faces: Vec::new(),
         };
         let columns = self.columns.iter().cloned().map(ColumnPlace::New);
         let columns: Vec<_> = columns.collect();
-        let arranged = format.arrange(&columns, locale, created);
+        let arranged = format.arrange(&columns, shared, locale, created);
         arranged.map_err(|e| refuse(&self.title, e))?;
         Ok(format)
     }
@@ -426,7 +495,11 @@ mod tests {
             inner_1: 2_470_000,
         };
         let view = NewView::parse("a", text).unwrap();
-        let rest = view.format(&Locale::us(), time).unwrap().rest;
+        let shared = SharedColumns::default();
+        let rest = view
+            .format(false, &shared, &Locale::us(), time)
+            .unwrap()
+            .rest;
         let more = &rest[ABOUT_VIEW.len() + 2 * COLUMN_2..];
         assert_eq!((rest[2], rest[26]), (1, 1));
         assert_eq!((&more[..2], &more[8..11]), (&[0x42, 0][..], &[0xFF; 3][..]));
@@ -440,7 +513,10 @@ mod tests {
             inner_1: 2_470_000,
         };
         let view = NewView::parse("a", text).unwrap();
-        let items = view.items(true, &[], &Locale::us(), time).unwrap();
+        let shared = SharedColumns::default();
+        let items = view
+            .items(DesignKind::Folder, &[], &shared, &Locale::us(), time)
+            .unwrap();
         let actions = items.iter().find(|i| i.0 == "$V5ACTIONS").unwrap();
         assert_eq!((actions.1, actions.2), (TYPE_RICH_TEXT, ITEM_SIGN));
 

@@ -561,7 +561,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
   [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
-  libraries, agents, [views and folders](#new-views-and-folders), in the folders with these names. The name of the file is the name of the element; the ending tells the
+  libraries, agents, [views and folders](#new-views-and-folders), and [shared columns](#shared-columns), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. This can be changed in Designer. Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
@@ -609,7 +609,9 @@ column 3: Total "Total" (width 12, right, sum)
   true for [the fonts](#fonts-numbers-and-dates-of-columns) in the section `styles`.
 - With a section `actions`, it has [these actions](#actions-of-forms-and-views). Without it, it has those of Notes for its menu, as the views of the
   Notes templates: categorize, edit, send and forward a document, move it to a folder, and remove it from a folder.
-- An existing view cannot be copied together with its shared columns or scripts for the whole view this way: these are refused.
+- `(shared column Total)` instead of all properties inserts [a shared column](#shared-columns).
+- An existing view cannot be copied together with its scripts for the whole view this way: these are refused. Its shared columns have to be in the
+  database, or be created in the same step.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
 #### Formulas and scripts of forms
@@ -1201,13 +1203,46 @@ column 2: Status "Status" (width 12.5, ascending, category)
 - **A column that showed a field gets another name** if its new formula calculates something, for example `$5`. If it shows
   another field, it gets the name of that field. The program tells the new name. Formulas and scripts that use the
   name, such as `@DbLookup`, have to be changed by hand. The sortings of the view are adjusted.
-- Functions such as `@DocNumber` are refused. A name cannot be changed, a new column cannot be a shared one, and `hidden when:`
-  cannot be added to a present column.
-- A shared column (`shared column Total` behind its line) can only be edited in its own file in `shared-columns`. All views and
-  folders that use it have a copy, which gets the same formula and properties. The program lists them, and tells if one of them had
-  another formula before.
+- Functions such as `@DocNumber` are refused. A name cannot be changed, and `hidden when:` cannot be added to a present column.
+- [Shared columns](#shared-columns) are edited in their own files.
 - Notes builds the index of the view anew when it is opened. Until then, `nsf-lens view` shows the old rows with a note;
   `--calculate` shows the new ones.
+
+#### Shared columns
+
+Each file in `shared-columns` is a column that several views use. With `new=add`, a new file becomes a new one:
+
+```text
+title: Total
+alias: col.Total
+
+---- columns ----
+column 1: "Total" (width 10, right, sum)
+    Price * Quantity
+```
+
+A view or folder gets it with one line:
+
+```text
+column 3: (shared column Total)
+```
+
+- Title, width, formula, fonts and all other properties come from the shared column, which is named by its title or alias. The next export shows them.
+  Notes stores a copy in the view, and so does the program.
+- The name of the column comes from the shared one, too. If another column has it, or if it is the name of a field that the column does not
+  show, the column gets a free name such as `$5`. A name in front, as in `$3 (shared column Total)`, is possible.
+- `column 3: "Net" (width 8, formula of shared column Total)` takes only the formula. Everything else belongs to the view, and can be changed there.
+- **Make a present column a shared one:** write `(shared column Total)` in place of its title and properties, and remove the lines below. It keeps its
+  name, except if this was the name of a field that it no longer shows.
+- **Make a shared column one of the view alone:** remove `shared column Total` from its line. It keeps its formula and look, and can be edited from then on.
+- To share a column that only a view has, create a file with its lines, then insert it in the view.
+- A copy cannot be edited in the view. **A change of the shared column goes to all views and folders that use it.** The program lists them, and tells if one
+  of them had another formula before. Those with only its formula get a new formula, but no other properties. A view that hides its copy in another
+  way keeps that.
+- A shared column has a single column, no selection, options or actions, and cannot come from another shared one. If its file is deleted, views keep
+  their copies.
+- In a new view, all properties can be given together with `shared column Total`, as in an exported file. The column is then as the lines say, as
+  copies in templates often differ a little from the shared column.
 
 #### Fonts, numbers and dates of columns
 

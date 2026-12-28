@@ -139,8 +139,8 @@ pub use text_styles::{
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
 pub use view::{
-    ColumnAlignment, ColumnSort, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow, ViewTotal,
-    ViewValue,
+    ColumnAlignment, ColumnSort, SharedUse, ViewColumn, ViewDesign, ViewEntry, ViewIndex, ViewRow,
+    ViewTotal, ViewValue,
 };
 pub use view_columns::ColumnLook;
 pub use view_options::ViewOptions;
