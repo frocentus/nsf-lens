@@ -15,7 +15,9 @@ use crate::form_lines::{
     compare, is_code_of_piece, take_new_sections, take_styles, take_tables, FormChanges,
     StyleChanges, TableChange,
 };
-use crate::form_options::{take_options, NewOptions};
+use crate::form_options::{
+    check_image_formula, take_image_formula, take_options, NewOptions, IMAGE_FORMULA,
+};
 use crate::lotusscript::{designer_source, with_click};
 use crate::outline::replace_formula;
 use crate::record::Record;
@@ -119,6 +121,7 @@ pub fn design_text_changes(
     };
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
+    let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
     if let Some(name) = late_section(&edited) {
         if late_section(&source.text(view)).is_none() {
@@ -151,7 +154,9 @@ pub fn design_text_changes(
             // That of a field, button or computed text can be removed.
             let is_piece = is_code_of_piece(&code.place);
             let mut kinds = ["field ", "button "].iter();
-            let can_be_removed = is_piece || kinds.any(|p| code.place.starts_with(p));
+            let can_be_removed = is_piece
+                || kinds.any(|p| code.place.starts_with(p))
+                || code.heading() == IMAGE_FORMULA;
             if view.is_some() || !can_be_removed {
                 return fail(format!("the line '{heading}' is missing"));
             }
@@ -168,7 +173,13 @@ pub fn design_text_changes(
     let new_head = &edited[..head_end.unwrap_or(edited.len())];
     let (new_head, tables) = take_tables(source, new_head).map_err(error)?;
     let (new_head, styles) = take_styles(source, &new_head).map_err(error)?;
-    let (new_head, options) = take_options(source, &new_head).map_err(error)?;
+    let options = take_options(source, &new_head, image_formula.as_deref());
+    let (new_head, options) = options.map_err(error)?;
+    let of_image = source.codes.iter().map(|c| c.heading() == IMAGE_FORMULA);
+    let of_image: Vec<bool> = of_image.collect();
+    let mut present = of_image.iter().zip(&parts);
+    let has_formula = image_formula.is_some() || present.any(|(is, text)| *is && text.is_some());
+    check_image_formula(source, &options, has_formula).map_err(error)?;
     let new_head = &new_head[..];
 
     let mut out = TextChanges {
@@ -184,7 +195,7 @@ pub fn design_text_changes(
         let codes = source.codes.iter().zip(&parts).enumerate();
         let missing = codes
             .clone()
-            .filter(|(i, (_, text))| text.is_none() && !is_done(*i));
+            .filter(|(i, (_, text))| text.is_none() && !is_done(*i) && !of_image[*i]);
         let missing: Vec<usize> = missing.map(|(i, _)| i).collect();
         let changed = codes
             .filter(|(_, (code, text))| text.is_some_and(|text| !same_text(&code.source, text)));

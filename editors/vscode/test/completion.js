@@ -218,6 +218,14 @@ const tests = {
     ]);
     assert.deepStrictEqual(labels(form('hidden in: web, ▮')), ['Notes', 'mobile']);
     assert.ok(labels(form('visited links: ▮')).includes('dark red'));
+    assert.ok(all.includes('launch') && all.includes('print footer font'));
+    assert.ok(page.includes('open in frame') && !page.includes('launch'));
+    assert.ok(labels(form('launch: ▮')).includes('first OLE object'));
+    assert.ok(labels(form('background image: ▮')).includes('by a formula'));
+    const computed = form('background image: by a formula').trimEnd();
+    const heading = 'background, name of a resource (formula)';
+    assert.ok(labels(`${computed}\n\n--▮`).includes(heading));
+    assert.ok(!labels(`${form('launch: URL')}\n--▮`).includes(heading));
   },
   columns() {
     const view = (line) => `---- columns ----\nselection:\n    SELECT @All\n${line}`;

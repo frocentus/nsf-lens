@@ -427,8 +427,8 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   which the writer does not write.
 - 1,312 of 1,336 forms, subforms and pages in 26 templates got 4,391 lines, most with a field of one of six types, and a formula.
   The text read from them was the expected one, all old records were still there, in the same order, and no new line was in a table.
-  The others were refused, as everything in them is enclosed, in mails for example by records `E6 FF` and `E7 FF`, whose purpose is
-  not known. Lines in tables were not possible at that time; see [tables of forms](#tables-of-forms).
+  The others were refused, as everything in them is enclosed, in mails for example by records `E6 FF` and `E7 FF`, which separate
+  the header area from the rest. Lines in tables were not possible at that time; see [tables of forms](#tables-of-forms).
 - The DXL export of Notes had all 3,992 lines in 25 of these templates. In the other one, it cannot export 6 elements in the
   original either.
 - Notes calculated a document with a form that got five formulas for two new and two present fields: default values, translation and
@@ -471,7 +471,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Writing:** in three rounds, about 1,700 elements of the test database and six templates got random properties. Read again, all 38,000 properties are
   as written, and the rest of the text is the same as before. The DXL exports of these files have the same 40,800 properties. `nfixup` reports nothing.
 - All values that the extension suggests, 260 with those for each kind of element, were written and read again, except for eight about images in pages without one.
-- How Notes and Designer show the changed forms was not checked in their windows yet.
+- **Images in the background, launching, frames and printing:** Designer set each of them in a form, and the new items have the same bytes. 1,072 forms and
+  pages of 26 templates got random values and were read again as written. In the DXL export of Notes, 475 of them have the expected image: 142 with a
+  name and 83 with a formula. `nfixup` reports nothing.
+- In the window of Notes, a form showed the image that a formula selects, opened in its frame, launched an attachment, and had its header and footer in the
+  print preview. Notes puts the ban on printing into new documents. How it then refuses to print or copy, and how Designer shows the changed forms, was not checked yet.
+- The number of paragraphs in the header area is the same as in the records in 14 of 17 forms of templates. The others have more or fewer, so only the difference
+  is written when lines are removed.
 
 ### Properties of fields
 

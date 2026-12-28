@@ -17,6 +17,7 @@ use crate::codes::design_text_changes;
 use crate::edit::find_note;
 use crate::element::replace_element_file;
 use crate::form_lines::{begins_table, can_be_new, can_have_styles, has_other_tables};
+use crate::form_options::IMAGE_FORMULA;
 use crate::view_formulas::ROW_FUNCTIONS;
 use crate::{create_design, NewDesign, NewKind, NAME_INDEX};
 
@@ -110,6 +111,7 @@ pub fn check_element_file(
     let is_known = |line: &str| {
         old_lines.contains(&line.trim_end())
             || heading(line).is_some_and(|h| can_be_new(&source, h))
+            || heading(line) == Some(IMAGE_FORMULA) && source.options.is_some()
             || heading(line) == Some("styles") && can_have_styles(&source)
             || heading(line) == Some("calendar") && source.kind == DesignKind::View
             || heading(line).is_some_and(|h| is_of_actions(&source, contents, h))

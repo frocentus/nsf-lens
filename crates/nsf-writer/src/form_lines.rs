@@ -251,6 +251,11 @@ const FORMULAS: [(&str, FieldFormula); 4] = [
 ];
 
 const PARAGRAPH: u16 = 0x81;
+const TABLE_BEGIN: u16 = 0xA3;
+const TABLE_END: u16 = 0xA5;
+const REGION_END: u16 = 0xFFE7;
+/// How many paragraphs belong to the header.
+const HEADER_SIZE: &str = "$HeaderArea";
 const STYLE: u16 = 0x83;
 const BEGIN: u16 = 0xDD;
 const END: u16 = 0xDE;
@@ -403,6 +408,18 @@ pub fn change_forms(
             record.replace_at(item, title, parts)?;
         }
         // Now the numbers of the items no longer matter.
+        let old_bodies: Vec<&[u8]> = bodies.iter().map(|b| b.1).collect();
+        let new_parts: Vec<&[u8]> = new_bodies.iter().map(|b| b.1).collect();
+        let sizes = (header_size(&old_bodies), header_size(&new_parts));
+        let stored = items.iter().find(|i| named(i, HEADER_SIZE));
+        if let (Some(item), true) = (stored, sizes.0 != sizes.1) {
+            let name = name_of(item).unwrap_or(HEADER_SIZE);
+            record.replace_data(name, |data| {
+                let size = f64::from_le_bytes(data.try_into().ok()?);
+                let new = size + sizes.1 as f64 - sizes.0 as f64;
+                Some(new.max(0.0).to_le_bytes().to_vec())
+            })?;
+        }
         faces.store(&mut record, &mut image, title)?;
         if let Some((name, list)) = list {
             let texts: Vec<&str> = list.iter().map(String::as_str).collect();
@@ -1074,7 +1091,27 @@ fn put_size(title: &str, body: &mut [u8], number: usize, size: usize) -> Result<
     Ok(())
 }
 
-fn compile_text(
+/// The number of paragraphs and tables in the header of a form, which stays at its place
+/// when people scroll. It is 0 without one. Notes also counts those of subforms.
+fn header_size(bodies: &[&[u8]]) -> usize {
+    let (mut size, mut tables) = (0, 0_usize);
+    let records = bodies.iter().flat_map(|b| walk_cd(b).records);
+    for record in records {
+        match record.signature {
+            PARAGRAPH if tables == 0 => size += 1,
+            TABLE_BEGIN => {
+                size += usize::from(tables == 0);
+                tables += 1;
+            }
+            TABLE_END => tables = tables.saturating_sub(1),
+            REGION_END => return size,
+            _ => {}
+        }
+    }
+    0
+}
+
+pub(crate) fn compile_text(
     text: &str,
     locale: &Locale,
     changed: Timedate,
@@ -1744,6 +1781,58 @@ pub(crate) mod tests {
         assert!(removed.notes().is_empty() && !removed.removes_script(&source));
         source.codes[0].language = CodeLanguage::LotusScript;
         assert!(removed.removes_script(&source));
+    }
+
+    #[test]
+    fn the_header_knows_its_size() {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let line = |line: &str| {
+            let text = [&[1, 0, 0, 10], line.as_bytes()].concat();
+            let text = long("", TEXT, &text).unwrap();
+            [short(PARAGRAPH, &[]), short(STYLE, &[1, 0]), text].concat()
+        };
+        let begin =
+            |n: u8| long("", 0xFFE6, &[&[0, 0, 1, 0, n, 0][..], &[0; 36]].concat()).unwrap();
+        let end = |n: u8| long("", REGION_END, &[&[n, 0][..], &[0; 36]].concat()).unwrap();
+        let body = [
+            begin(1),
+            line("One"),
+            line("Two"),
+            end(1),
+            begin(2),
+            line("Three"),
+            line("Four"),
+            end(2),
+        ];
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Body", 1, 0, body.concat()),
+            // As if one of them was a subform with two paragraphs.
+            (HEADER_SIZE, 0x300, 0, 3f64.to_le_bytes().to_vec()),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        let raw = image.finish().unwrap();
+        let text = plain(&source(&raw, id));
+        // Without any line, an empty one stays.
+        for (removed, expected) in [("Two\n", 2.0), ("Four\n", 3.0), ("One\nTwo\n", 2.0)] {
+            assert_eq!(text.matches(removed).count(), 1, "{text}");
+            let new = change(&raw, id, &text.replace(removed, "")).unwrap();
+            let db = Database::open(&new).unwrap();
+            let note = find_note(&db, id, "").unwrap();
+            let names = db.bucket_descriptor_block().unwrap().unwrap();
+            let items = db.note_items(&note);
+            let size = items
+                .iter()
+                .find(|i| names.name(i.name_id) == Some(HEADER_SIZE));
+            assert_eq!(
+                size.unwrap().data(),
+                f64::to_le_bytes(expected),
+                "{removed}"
+            );
+        }
+        assert!(change(&raw, id, &text.replace("Two\n", "Two\nNew\n")).is_err());
     }
 
     #[test]

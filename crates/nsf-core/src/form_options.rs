@@ -2,7 +2,11 @@
 //! properties of a form.
 
 use crate::color_by_number;
-use crate::text_styles::{color_number, color_text, parse_color};
+use crate::form_items::{
+    computed_image_item, frame_item, frame_text, image_item, image_text, launch_item, launch_text,
+    print_font, print_font_text, print_item, print_text, COMPUTED, NONE, NOTHING, PRINT_FONT,
+};
+use crate::text_styles::{color_number, color_text, parse_color, FontStyle};
 use crate::view_options::{is_yes, one_of, value_name, value_of, yes_or_no};
 use crate::{DesignKind, ViewOptions};
 
@@ -15,12 +19,15 @@ const ALL: u8 = FORM | SUBFORM | PAGE;
 
 /// All options with what they are if the text does not name them, whether the text
 /// always has them, and the elements that have them.
-const OPTIONS: [(&str, &str, bool, u8); 34] = [
+const OPTIONS: [(&str, &str, bool, u8); 46] = [
     ("type", "document", true, FORM),
     (BACKGROUND, "white", true, WINDOW),
+    (IMAGE, NONE, false, WINDOW),
     (REPEAT, "tiled", false, WINDOW),
     (OVERRIDE, "yes", false, FORM),
     (IN_DESIGNER, "yes", false, WINDOW),
+    (FEW_COLORS, "yes", false, WINDOW),
+    (THEME, "as the database", false, WINDOW),
     (MENU, "yes", false, FORM),
     ("search builder", "yes", false, FORM),
     ("insert dialog", "yes", true, SUBFORM),
@@ -29,6 +36,8 @@ const OPTIONS: [(&str, &str, bool, u8); 34] = [
     ("inherit values", "no", false, FORM),
     (INHERIT, "no", false, FORM),
     ("open in edit mode", "no", false, FORM),
+    (FRAME, NONE, false, WINDOW),
+    (LAUNCH, NOTHING, false, FORM),
     ("context pane", "none", false, FORM),
     ("focus on opening", "yes", false, WINDOW),
     ("focus with F6", "yes", false, WINDOW),
@@ -44,6 +53,13 @@ const OPTIONS: [(&str, &str, bool, u8); 34] = [
     ("automatic versions", "yes", false, FORM),
     (CONFLICTS, "create", false, FORM),
     (PUBLIC, "no", false, ALL),
+    (COPYING, "yes", false, FORM),
+    ("form for printing", "no", false, FORM),
+    (PRINTED[0], NONE, false, FORM),
+    (PRINTED_FONTS[0], PRINT_FONT, false, FORM),
+    (PRINTED[1], NONE, false, FORM),
+    (PRINTED_FONTS[1], PRINT_FONT, false, FORM),
+    (FIRST_PAGE, "yes", false, FORM),
     ("render HTML in Notes", "no", false, ALL),
     ("treat as HTML", "no", false, WINDOW),
     ("HTML for all fields", "no", false, FORM),
@@ -52,9 +68,21 @@ const OPTIONS: [(&str, &str, bool, u8); 34] = [
     (LINKS[2], "purple", false, WINDOW),
 ];
 const BACKGROUND: &str = "background";
+const IMAGE: &str = "background image";
 const REPEAT: &str = "background repeat";
 const OVERRIDE: &str = "background override";
 const IN_DESIGNER: &str = "background in Designer";
+const FEW_COLORS: &str = "background with 16 colors";
+const THEME: &str = "system theme";
+const FRAME: &str = "open in frame";
+const LAUNCH: &str = "launch";
+const COPYING: &str = "printing and copying";
+/// What is printed above and below each page.
+const PRINTED: [&str; 2] = ["print header", "print footer"];
+const PRINTED_FONTS: [&str; 2] = ["print header font", "print footer font"];
+const FIRST_PAGE: &str = "print header on first page";
+/// Options that only mean something if the background has an image.
+const OF_IMAGE: [&str; 3] = [REPEAT, IN_DESIGNER, FEW_COLORS];
 const MENU: &str = "create menu";
 const HIDDEN: &str = "hidden in";
 const INHERIT: &str = "inherit document";
@@ -65,7 +93,7 @@ const PUBLIC: &str = "public access";
 const LINKS: [&str; 3] = ["unvisited links", "active links", "visited links"];
 
 /// Options that are a bit in `$Info`, and whether the bit means "no".
-const SWITCHES: [(&str, usize, u8, bool); 15] = [
+const SWITCHES: [(&str, usize, u8, bool); 16] = [
     ("inherit values", 4, 0x01, false),
     ("mail dialog on closing", 4, 0x02, false),
     ("automatic refresh", 4, 0x10, false),
@@ -74,7 +102,8 @@ const SWITCHES: [(&str, usize, u8, bool); 15] = [
     ("automatic versions", 8, 0x40, true),
     ("anonymous", 9, 0x01, false),
     ("field exchange", 9, 0x08, true),
-    (IN_DESIGNER, 9, 0x80, true),
+    (IN_DESIGNER, HIDDEN_IMAGE.0, HIDDEN_IMAGE.1, true),
+    (FEW_COLORS, HIDDEN_WITH_FEW.0, HIDDEN_WITH_FEW.1, true),
     ("focus on opening", 20, 0x02, true),
     ("sign documents", 20, 0x04, false),
     ("focus with F6", 20, 0x08, true),
@@ -110,14 +139,31 @@ const VERSION_NAMES: [(&str, [u8; 2]); 4] = [
     ("prior become responses", [0x80, 0]),
     ("new become siblings", [0, 0x80]),
 ];
+/// Bits that hide the image in Designer, and with 16 colors.
+const HIDDEN_IMAGE: (usize, u8) = (9, 0x80);
+const HIDDEN_WITH_FEW: (usize, u8) = (5, 0x20);
+/// The setting for themes is in two bytes too.
+const THEME_BITS: [(usize, u8); 2] = [(20, 0x80), (21, 0x01)];
+const THEME_NAMES: [(&str, [u8; 2]); 3] = [
+    ("as the database", [0, 0]),
+    ("yes", [0x80, 0]),
+    ("no", [0, 0x01]),
+];
+/// When something is launched: for new documents, editing and reading.
+const LAUNCH_BITS: (usize, u8) = (5, 0x07);
+/// `$KeepPrivate`.
+const COPYING_NAMES: [(&str, u8); 2] = [("no", b'1'), ("only send again", b'2')];
+/// The letter in `$HFFlags` for no header on the first page.
+const NOT_ON_FIRST: char = '1';
 /// What a new document gets of the selected one, in `$Info`.
 const INHERITS: (usize, u8) = (8, 0x07);
 const INHERIT_NAMES: [(&str, u8); 3] = [("link", 1), ("rich text", 3), ("collapsed", 7)];
 /// Letters in `$Flags`, or for `true` in `$WebFlags`, and whether they mean "no".
-const LETTERS: [(&str, bool, char, bool); 5] = [
+const LETTERS: [(&str, bool, char, bool); 6] = [
     ("search builder", false, 'D', true),
     ("insert dialog", false, 'A', false),
     ("new form dialog", false, 'N', false),
+    ("form for printing", false, '?', false),
     ("treat as HTML", true, 'H', false),
     ("HTML for all fields", true, 'F', false),
 ];
@@ -174,7 +220,16 @@ pub struct FormOptions {
     pub public_access: bool,
     /// The contents of the record with the colors of links in `$HTMLCode`, or nothing.
     pub links: Vec<u8>,
-    pub has_image: bool,
+    /// The items `$BackgroundR5`, and whether there is an image for version 4.
+    pub image: Vec<u8>,
+    pub has_old_image: bool,
+    /// The items `$AutoLaunch` and `$FrameInfo`.
+    pub launch: Vec<u8>,
+    pub frame: Vec<String>,
+    /// The items `$Header`, `$Footer`, `$HFFlags` and `$KeepPrivate`.
+    pub printed: [Vec<u8>; 2],
+    pub print_flags: String,
+    pub keep_private: String,
 }
 
 fn color_at(bytes: &[u8]) -> Option<String> {
@@ -231,8 +286,45 @@ impl FormOptions {
             no_override: false,
             public_access: false,
             links: Vec::new(),
-            has_image: false,
+            image: Vec::new(),
+            has_old_image: false,
+            launch: Vec::new(),
+            frame: Vec::new(),
+            printed: [Vec::new(), Vec::new()],
+            print_flags: String::new(),
+            keep_private: String::new(),
         })
+    }
+
+    /// The name of the image in the background, where [`FormOptions::COMPUTED`] stands
+    /// for a formula.
+    pub const IMAGE: &'static str = IMAGE;
+    pub const COMPUTED: &'static str = COMPUTED;
+
+    /// Let a compiled formula select the image in the background.
+    ///
+    /// Returns what is wrong if this element cannot have one.
+    pub fn set_image_formula(&mut self, formula: &[u8]) -> Result<(), String> {
+        if self.get(IMAGE).is_none() {
+            return Err(format!("'{IMAGE}' is no option of a {}", self.heading()));
+        }
+        self.put_image(computed_image_item(formula)?);
+        Ok(())
+    }
+
+    fn put_image(&mut self, item: Vec<u8>) {
+        if !self.has_image() || item.is_empty() {
+            // What a form without an image has here means nothing.
+            self.repeat.clear();
+            self.put(HIDDEN_IMAGE.0, HIDDEN_IMAGE.1, 0);
+            self.put(HIDDEN_WITH_FEW.0, HIDDEN_WITH_FEW.1, 0);
+        }
+        self.image = item;
+        self.has_old_image = false;
+    }
+
+    fn has_image(&self) -> bool {
+        !self.image.is_empty() || self.has_old_image
     }
 
     /// The name of the section with the options.
@@ -273,7 +365,7 @@ impl FormOptions {
 
     /// `None` if it is as usual.
     fn stored(&self, name: &str) -> Option<String> {
-        if [REPEAT, IN_DESIGNER].contains(&name) && !self.has_image {
+        if OF_IMAGE.contains(&name) && !self.has_image() {
             return None;
         }
         if let Some((_, at, bit, inverted)) = SWITCHES.iter().find(|s| s.0 == name) {
@@ -298,8 +390,25 @@ impl FormOptions {
             [letter] => Some(value_name(names, *letter)),
             _ => Some(UNKNOWN.to_owned()),
         };
+        if let Some(i) = PRINTED.iter().position(|p| *p == name) {
+            let item = &self.printed[i];
+            return (!item.is_empty()).then(|| print_text(item));
+        }
+        if let Some(i) = PRINTED_FONTS.iter().position(|p| *p == name) {
+            return print_font_text(&self.printed[i]);
+        }
         match name {
             BACKGROUND => color_at(&self.info[BACKGROUND_COLOR..]),
+            IMAGE => self.has_image().then(|| image_text(&self.image)),
+            FRAME => (!self.frame.is_empty()).then(|| frame_text(&self.frame)),
+            LAUNCH => (!self.launch.is_empty()).then(|| launch_text(&self.launch)),
+            COPYING => letter(&COPYING_NAMES, &self.keep_private),
+            FIRST_PAGE => Some(yes_or_no(!self.print_flags.contains(NOT_ON_FIRST))),
+            THEME => {
+                let bits = THEME_BITS.map(|(at, mask)| self.info[at] & mask);
+                let found = THEME_NAMES.iter().find(|t| t.1 == bits);
+                Some(found.map_or(UNKNOWN, |t| t.0).to_owned())
+            }
             REPEAT => letter(&REPEAT_NAMES, &self.repeat),
             CONFLICTS => letter(&CONFLICT_NAMES, &self.conflicts),
             OVERRIDE => Some(yes_or_no(!self.no_override)),
@@ -356,8 +465,10 @@ impl FormOptions {
         if present == value {
             return Ok(());
         }
-        if [REPEAT, IN_DESIGNER].contains(&name) && !self.has_image {
-            return Err("there is no image in the background; add one in Designer first".into());
+        if OF_IMAGE.contains(&name) && !self.has_image() {
+            return Err(format!(
+                "there is no image in the background; add one with '{IMAGE}'"
+            ));
         }
         let set_letter = |letters: &mut String, letter: char, on: bool| {
             letters.retain(|l| l != letter);
@@ -403,7 +514,47 @@ impl FormOptions {
                 letter
             })
         };
+        if let Some(i) = PRINTED.iter().position(|p| *p == name) {
+            self.printed[i] = print_item(value, &self.printed[i])?;
+            return Ok(());
+        }
+        if let Some(i) = PRINTED_FONTS.iter().position(|p| *p == name) {
+            if self.printed[i].is_empty() {
+                return Err(format!("there is no '{}'", PRINTED[i]));
+            }
+            return print_font(&FontStyle::parse(value)?, &mut self.printed[i]);
+        }
         match name {
+            IMAGE => {
+                let item = image_item(value)?;
+                self.put_image(item);
+            }
+            FRAME => self.frame = frame_item(value)?,
+            LAUNCH => {
+                let (item, when) = launch_item(value)?;
+                self.launch = item;
+                self.put(LAUNCH_BITS.0, LAUNCH_BITS.1, when);
+            }
+            COPYING if value == "yes" => self.keep_private.clear(),
+            COPYING => {
+                let names = COPYING_NAMES.iter();
+                let found = names.clone().find(|c| c.0 == value);
+                let all = ["yes"].into_iter().chain(names.map(|c| c.0));
+                let (_, letter) = found.ok_or_else(|| one_of(all))?;
+                self.keep_private = char::from(*letter).to_string();
+            }
+            FIRST_PAGE => {
+                let on = is_yes(value)?;
+                self.print_flags.retain(|l| l != NOT_ON_FIRST);
+                self.print_flags.extend((!on).then_some(NOT_ON_FIRST));
+            }
+            THEME => {
+                let found = THEME_NAMES.iter().find(|t| t.0 == value);
+                let (_, bits) = found.ok_or_else(|| one_of(THEME_NAMES.iter().map(|t| t.0)))?;
+                for ((at, mask), bits) in THEME_BITS.into_iter().zip(bits) {
+                    self.put(at, mask, *bits);
+                }
+            }
             BACKGROUND => {
                 let (number, color) = stored_color(value)?;
                 for at in [OLD_BACKGROUND, BACKGROUND_COLOR] {
@@ -582,15 +733,87 @@ mod tests {
         assert_eq!(FormOptions::new(DesignKind::View, &INFO), None);
         assert_eq!(FormOptions::new(DesignKind::Form, &INFO[..20]), None);
         let mut page = plain(DesignKind::Page);
+        assert!(page.set("launch", "URL").is_err());
         let error = page.set("type", "response").unwrap_err();
         assert_eq!(error, "'type' is no option of a page");
         assert!(page.set("background repeat", "once").is_err());
-        page.has_image = true;
+        page.set("background image", "\"a.gif\"").unwrap();
         page.set("background repeat", "once").unwrap();
         assert_eq!(
             page.text(),
-            "background: white\nbackground repeat: once\nbackground in Designer: no\n"
+            "background: white\nbackground image: \"a.gif\"\nbackground repeat: once\n"
         );
+    }
+
+    #[test]
+    fn items_are_those_of_designer() {
+        let mut form = plain(DesignKind::Form);
+        for (name, value) in [
+            ("background image", "\"bild.gif\""),
+            ("system theme", "no"),
+            ("open in frame", "\"Content\" in \"Main|m\""),
+            ("launch", "first attachment"),
+            ("printing and copying", "no"),
+            ("form for printing", "yes"),
+            ("print header", "\"Nur Kopf\""),
+            ("print header font", "Curlz MT 9"),
+            ("print footer", "\"Seite &P\""),
+            ("print footer font", "monospace 8, bold"),
+            ("print header on first page", "no"),
+        ] {
+            form.set(name, value).unwrap();
+            assert_eq!(form.get(name).as_deref(), Some(value));
+        }
+        assert_eq!((form.info[5], form.info[9], form.info[21]), (4, 0, 1));
+        assert_eq!(form.frame, ["Main|m", "Content"]);
+        assert_eq!((&form.keep_private[..], &form.print_flags[..]), ("1", "1"));
+        assert_eq!(form.flags, "?");
+        let hex = |data: &[u8]| -> String { data.iter().map(|b| format!("{b:02X}")).collect() };
+        let zeros = |n: usize| "00".repeat(n);
+        assert_eq!(
+            hex(&form.image),
+            [
+                "DD0601009900",
+                "99001C000000",
+                &zeros(18),
+                "01000000",
+                "7D001C000000",
+                &zeros(22),
+                "F6FF2A0000000000030013000800",
+                &zeros(20),
+                "62696C642E676966",
+                "DE0601009900",
+            ]
+            .concat()
+        );
+        let launch = "BFFF320008000000040000000400000000000000020000".to_owned() + &zeros(27);
+        assert_eq!(hex(&form.launch), launch);
+        let name = "Default Monospace";
+        let footer = [
+            "8EFF340000",
+            &hex(name.as_bytes()),
+            &zeros(32 - name.len()),
+            "000100080800",
+            &hex(b"Seite &P"),
+            "00",
+        ];
+        assert_eq!(hex(&form.printed[1]), footer.concat());
+        assert_eq!(form.printed[0].len(), 52);
+        assert_eq!(form.printed[0][37..41], [0, 0, 0, 9]);
+
+        form.set("launch", "first OLE object").unwrap();
+        assert_eq!((form.info[5], form.launch[4], form.launch[8]), (7, 2, 0x27));
+        // The font stays with another text.
+        form.set("print footer", "\"&P\"").unwrap();
+        let font = form.get("print footer font").unwrap();
+        assert_eq!(font, "monospace 8, bold");
+        for name in ["background image", "print header", "print footer", "launch"] {
+            let usual = plain(DesignKind::Form).get(name).unwrap();
+            form.set(name, &usual).unwrap();
+        }
+        assert_eq!(form.info[5], 0);
+        assert!(form.image.is_empty() && form.launch.is_empty());
+        assert_eq!(form.printed, [vec![], vec![]]);
     }
 
     #[test]
@@ -606,6 +829,17 @@ mod tests {
             ("hidden in", "web, print"),
             ("versions", "some"),
             ("conflicts", "unknown"),
+            ("background image", "logo.gif"),
+            ("background image", "embedded"),
+            ("background with 16 colors", "no"),
+            ("open in frame", "\"Content\""),
+            ("open in frame", "Content in Main"),
+            ("launch", "attachment"),
+            ("printing and copying", "maybe"),
+            ("system theme", "always"),
+            ("print header", "Page &P"),
+            ("print header", "\"\""),
+            ("print header font", "Arial 10"),
         ] {
             assert!(options.set(name, value).is_err(), "{name}: {value}");
         }

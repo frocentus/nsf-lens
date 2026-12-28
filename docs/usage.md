@@ -965,9 +965,12 @@ create menu: other dialog
 hidden in: web, mobile
 inherit values: yes
 inherit document: collapsed in Body
+launch: first attachment
 automatic refresh: yes
 versions: prior become responses
 conflicts: merge
+print header: "&W||&D"
+print footer: "|Page &P of &Q"
 ```
 
 Each line can be changed. Lines can be added in any order. **An option without a line has its usual value**, so removing a line
@@ -977,9 +980,11 @@ sets it back. Without the whole section, all options stay as they are.
 |---|---|---|
 | `type` | `document`, `response`, `response to response` | forms |
 | `background` | `white` or another color, `none`, `system color` | forms, pages |
+| `background image` | `none`, the name of an image resource as in `"back.gif"`, or `by a formula` with a section `background, name of a resource (formula)` | forms, pages |
 | `background repeat` | `tiled`, `once`, `vertically`, `horizontally`, `size to fit`, `centered`; only if there is an image | forms, pages |
 | `background override` | `yes`, `no`: people can choose another background | forms |
-| `background in Designer` | `yes`, `no`: Designer also shows the image | forms, pages |
+| `background in Designer`, `background with 16 colors` | `yes`, `no`: the image is also shown in Designer, and on screens with few colors | forms, pages |
+| `system theme` | `as the database`, `yes`, `no`: the look of the operating system | forms, pages |
 | `create menu` | `yes`, `other dialog`, `no` | forms |
 | `search builder` | `yes`, `no`: people can search by this form | forms |
 | `insert dialog` | `yes`, `no`: Designer offers it for inserting in forms | subforms |
@@ -988,6 +993,8 @@ sets it back. Without the whole section, all options stay as they are.
 | `inherit values` | `no`, `yes`: formulas of new documents use the values of the selected one | forms |
 | `inherit document` | `no`, or `link in Body`, `rich text in Body`, `collapsed in Body` for a rich text field with this name | forms |
 | `open in edit mode` | `no`, `yes` | forms |
+| `open in frame` | `none`, or a frame and its frameset as in `"Content" in "Main"` | forms, pages |
+| `launch` | `nothing`, `first attachment`, `first document link`, `first OLE object`, `URL` (the address in the field `URL`): what a document opens at once | forms |
 | `context pane` | `none`, `link`, `parent`: the document that is shown below | forms |
 | `focus on opening`, `focus with F6` | `yes`, `no` | forms, pages |
 | `automatic refresh` | `no`, `yes`: fields are calculated while editing | forms |
@@ -999,13 +1006,24 @@ sets it back. Without the whole section, all options stay as they are.
 | `automatic versions` | `yes`, `no`: at each saving, or only with a command of the menu | forms |
 | `conflicts` | `create`, `merge`, `merge and do not create`, `do not create` | forms |
 | `public access` | `no`, `yes`: for people who may only read public documents | all |
+| `printing and copying` | `yes`, `no`, `only send again`: `no` also forbids forwarding | forms |
+| `form for printing` | `no`, `yes`: the option "Include in Print" of Designer | forms |
+| `print header`, `print footer` | `none`, or a text as in `"Page &P"` | forms |
+| `print header font`, `print footer font` | `sans-serif 9`, or another one as in `Arial 10, bold, dark blue`; only the 240 colors of Notes | forms |
+| `print header on first page` | `yes`, `no`: also the footer | forms |
 | `render HTML in Notes` | `no`, `yes` | all |
 | `treat as HTML` | `no`, `yes`: for browsers, its text is HTML | forms, pages |
 | `HTML for all fields` | `no`, `yes`: for browsers, also for hidden fields | forms |
 | `unvisited links`, `active links`, `visited links` | `blue`, `red`, `purple` or another color | forms, pages |
 
 - Colors have the same names as [in the styles](design-text.md#the-section-styles), or are written as `#1f4e79`.
-- An image in the background can only be added or removed in Designer.
+- **Images in the background:** one that is stored in the form itself has the value `embedded`. It can only be removed, or replaced by an image
+  resource. Whether a resource with the name exists is not checked.
+- **Launching:** an object of a certain OLE class is shown as `new OLE object`, and can only be chosen in Designer. The other values set the time as
+  Designer does: when a document is read, and for OLE objects also when it is created or edited.
+- **Printing:** in headers and footers, `|` begins the middle part, and the next one the right part. `&P` is the number of the page, `&Q` that of all
+  pages, `&D` the date, `&T` the time and `&W` the title of the window. A new text can have up to 255 bytes.
+- **`printing and copying`** counts for documents that are saved after that: Notes puts the setting into each document. Existing ones stay as they are.
 - `unknown` stands for a value that the program does not know. It can stay, or be replaced.
 - The type and the conflict handling count for documents that are saved after that. Existing documents stay as they are.
 - Whether a field with the name after `in` exists is not checked, as it can be in a subform.
