@@ -1086,7 +1086,8 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
 - **Shared columns** have the flag `0x2000` there. The view has a copy of the column and its formula, with nothing else that is different but the name of
   the column. If the view uses only the formula (`formulaonly` in DXL), the flag `0x4000` is set as well, and the other properties are those of the view.
   A shared column itself is a view with a single column and the flags `^Y`, without `$V5ACTIONS`. The end of `$ViewFormat`
-  names the element, by title or alias. It has these parts, each only for the columns with the flag:
+  names the element, by its last alias, or by its title if it has none. When Designer saves a shared column, it updates only the views with this name.
+  Some templates have the title in spite of an alias. With two aliases, Designer 14.5 updates none, not even its own copies. It has these parts, each only for the columns with the flag:
   1. `u16` size and the contents of a part for the whole view, then the image in the background, if there is one
   2. `0x0040`: format of times (`58 43`), 30 bytes and the separators, whose lengths are the bytes at +15 to +18
   3. `0x0080`: format of numbers (`59 43`), 52 bytes and the signs, with their lengths at +8, +12 and +33

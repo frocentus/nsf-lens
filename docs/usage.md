@@ -1228,7 +1228,8 @@ column 3: (shared column Total)
 ```
 
 - Title, width, formula, fonts and all other properties come from the shared column, which is named by its title or alias. The next export shows them.
-  Notes stores a copy in the view, and so does the program.
+  Notes stores a copy in the view, and so does the program. The view then has the alias, or the last one of several, as Designer stores it and looks for it
+  when it updates the copies. Without an alias, it has the title.
 - The name of the column comes from the shared one, too. If another column has it, or if it is the name of a field that the column does not
   show, the column gets a free name such as `$5`. A name in front, as in `$3 (shared column Total)`, is possible.
 - `column 3: "Net" (width 8, formula of shared column Total)` takes only the formula. Everything else belongs to the view, and can be changed there.

@@ -475,7 +475,8 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   pages of 26 templates got random values and were read again as written. In the DXL export of Notes, 475 of them have the expected image: 142 with a
   name and 83 with a formula. `nfixup` reports nothing.
 - In the window of Notes, a form showed the image that a formula selects, opened in its frame, launched an attachment, and had its header and footer in the
-  print preview. Notes puts the ban on printing into new documents. How it then refuses to print or copy, and how Designer shows the changed forms, was not checked yet.
+  print preview. Notes puts the ban on printing into new documents: it then refuses to copy, and has no command to print.
+  Designer 14.5 shows the image, launch, frame, header, footer and ban of three such forms, and saved other values in them.
 - The number of paragraphs in the header area is the same as in the records in 14 of 17 forms of templates. The others have more or fewer, so only the difference
   is written when lines are removed.
 
@@ -501,7 +502,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   written, and `nfixup` reports nothing.
 - Notes compiled the LotusScript of new and changed buttons.
 - All 83 properties and words that the extension suggests for buttons were written into a form and read again.
-- How the buttons look and work in the window of Notes was not checked yet.
+- In the window of Notes, the buttons of a demo look and work as wanted.
 
 ### Computed texts and subforms
 
@@ -511,7 +512,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   moved or removed. Read again, all texts, names and formulas are as written. The DXL exports of two of these rounds have the same names, formulas
   and order. Only the cells of a few rows with merged cells are in another order there, as in the unchanged templates. `nfixup` reports nothing.
 - In two more rounds, rows, columns and tables with computed texts and subforms were added, moved and removed; all others stayed as they were.
-- How they look in the window of Notes was not checked yet.
+- In the window of Notes, the computed texts and subforms of a demo look as wanted.
 
 ### Images and horizontal rules
 
@@ -522,7 +523,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Notes:** the DXL export of the second round has the same images and rules with the same resources, formulas, sizes, places, texts and colors. What
   differs is the same in the unchanged templates: three rows with merged cells in another order, empty captions, one image of another
   database, and texts of old images without the records around them. `nfixup` reports nothing.
-- How they look in the window of Notes was not checked yet.
+- In the window of Notes, the images and rules of a demo look as wanted.
 
 ### Tables of forms
 
@@ -542,7 +543,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   in all 14,000 cells, except for the peculiarities above and parts of pop-ups, and `nfixup` reports nothing. Elements were refused if a cell to be removed
   has something that the text does not show.
 - All 145 properties and words that the extension suggests for tables and cells were written into a form and read again.
-- How the tables look in the window of Notes was not checked yet.
+- In the window of Notes, the tables of two demos look as wanted, also after rows, columns and tables were added and removed.
 
 ### Calendars
 
@@ -552,8 +553,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Writing:** 100 calendars got random properties and fonts, 9 became lists, and 80 lists in five templates became calendars. The DXL export of Notes has
   the 5,742 properties as wanted, and a second reading shows the same text. In the address book, Notes leaves out
   the name `Arial` for calendars and for columns with the same number of a typeface. `nfixup` reports nothing.
-- Notes built the index of a list that became a calendar, with the same rows as before.
-- How the calendars look in the window of Notes was not checked yet.
+- Notes built the index of a list that became a calendar, with the same rows as before. In the window of Notes, the calendar of a demo looks as wanted.
 
 ### Looks of columns
 
@@ -617,14 +617,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   formulas to DXL, and nothing else is different. `nfixup` reports nothing.
 - **New ones:** Notes made 10 shared columns and 43 views from DXL, with copies, columns with only the formula, and the same columns without a shared one. All of
   them were created again from their texts. The items have the same bytes, except for flags without an effect, times, and one name that two columns of a view shared.
-- 11 of 17 views with shared columns in three templates were created again in their databases, and their texts are the same. The other 6 have
-  functions such as `@DocNumber`.
+- 11 of 17 views with shared columns in three templates were created again in their databases, and their texts are the same, except that 4 name the shared column by its
+  alias now and not by its title. The other 6 have functions such as `@DocNumber`.
 - **Random changes:** in 290 runs, views of three templates and of these tests got new copies, their own columns became copies and copies their own columns,
   and shared columns were created and changed. 278 are as wanted when read again. 12 were refused: 10 had a column whose name another one has, and 2 a sorting
-  with an unknown layout.
+  with an unknown layout. After copies got the alias as their name, 96 of 101 other runs are as wanted, and 5 were refused.
 - In 5 of these databases, the DXL export of Notes names the same 125 columns of 284 views as copies, with the same shared column. `nfixup` reports nothing.
-- In a demo, Notes calculates the same rows, values and totals in a new view and two changed ones as `nsf-lens view`. How they look in the windows of Notes and
-  Designer was not checked yet.
+- In a demo, Notes calculates the same rows, values and totals in a new view and two changed ones as `nsf-lens view`.
+- **In the windows of Notes and Designer 14.5:** the categories, icons, fonts and totals of the three views are as wanted, also after changes in VS Code.
+  Designer lists the shared columns and shows the copies as shared. When one of them is saved there, it updates all three views.
+  In an earlier version, it left out two of them, which had the title of the shared column and not its alias.
 
 ### Scripts and agents
 

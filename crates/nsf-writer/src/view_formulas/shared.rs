@@ -20,7 +20,7 @@ use crate::edit::{refuse, u16_of};
 pub(crate) struct SharedColumns(Vec<SharedColumn>);
 
 struct SharedColumn {
-    /// Its title and aliases.
+    /// Its title and aliases. Copies have the last one: Designer finds them by it.
     names: Vec<String>,
     column: Column,
     more: MoreAboutColumn,
@@ -318,7 +318,8 @@ impl Format {
             false => SHARED,
         };
         put_flags(more, flags_of(more) & !SHARED_FORMULA | bits);
-        more.optional[SHARED_NAME] = super::looks::sized(&encode_lmbcs(&shared.name))?;
+        more.optional[SHARED_NAME] =
+            super::looks::sized(&encode_lmbcs(source.names.last().unwrap_or(&shared.name)))?;
         self.columns[at] = column;
         self.rest = rest.write();
         if is_other {
@@ -504,8 +505,8 @@ mod tests {
             "Status \"Status\" (width 8, ascending, category, shared column Status)",
             "$1 \"A\" (width 5)",
             "$2 \"Total\" (width 12, click ascending, right, sum, shared column c.Total)",
-            "$3 \"Total\" (width 12, click ascending, right, sum, shared column Total)",
-            "$4 \"Own\" (width 7, formula of shared column Total)",
+            "$3 \"Total\" (width 12, click ascending, right, sum, shared column c.Total)",
+            "$4 \"Own\" (width 7, formula of shared column c.Total)",
         ];
         assert_eq!(columns(&raw, ids[0]), expected);
         let whole = text(&raw, ids[0]);
@@ -532,9 +533,9 @@ mod tests {
         )
         .unwrap();
         let expected = [
-            "$1 \"Total\" (width 13, right, shared column Total)",
-            "$2 \"T\" (width 9, formula of shared column Total)",
-            "$3 \"T\" (width 9, formula of shared column Total)",
+            "$1 \"Total\" (width 13, right, shared column c.Total)",
+            "$2 \"T\" (width 9, formula of shared column c.Total)",
+            "$3 \"T\" (width 9, formula of shared column c.Total)",
         ];
         assert_eq!(columns(&raw, ids[0]), expected);
         assert_eq!(text(&raw, ids[0]).matches("Price * 3").count(), 2);
@@ -601,7 +602,7 @@ mod tests {
         // It no longer shows the field, so it needs another name.
         assert_eq!(
             columns(&new, view)[1],
-            "$1 \"Total\" (width 12, click ascending, right, sum, shared column Total)"
+            "$1 \"Total\" (width 12, click ascending, right, sum, shared column c.Total)"
         );
         assert!(columns(&new, view)[0].contains("then by $1 ascending"));
         // The text that is still in the editor means the same, with and without the name.
@@ -615,9 +616,19 @@ mod tests {
             assert_eq!(columns(&same.unwrap(), view), columns(&new, view), "{name}");
         }
 
+        // So does the line of a column with only the formula.
+        let line = "\"T\" (width 9, formula of shared column Total)";
+        let one = to(&format!("column 2: {line}")).unwrap();
+        let same = edit(&one, view, |t| {
+            let start = t.find("column 2:").unwrap();
+            let end = start + t[start..].find("\n----").unwrap();
+            format!("{}column 2: {line}\n{}", &t[..start], &t[end..])
+        });
+        assert_eq!(columns(&same.unwrap(), view), columns(&one, view));
+
         // It belongs to the view again, and can be changed.
         let own = edit(&new, view, |t| {
-            let t = t.replace(", shared column Total)", ", hidden)");
+            let t = t.replace(", shared column c.Total)", ", hidden)");
             t.replace("right, sum, hidden", "hidden, right, sum")
         });
         let own = own.unwrap();
