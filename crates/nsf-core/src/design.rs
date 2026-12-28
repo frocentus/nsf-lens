@@ -593,7 +593,22 @@ impl<'a> Items<'a> {
         out.repeat = self.text("$BackgroundRepeat");
         out.no_override = self.text("$NoBackgroundOverride") == "1";
         out.public_access = self.text("$PublicAccess") == "1";
-        out.has_image = self.has("$BackgroundR5") || self.has("$Background");
+        let data = |name: &str| -> Vec<u8> {
+            // A field of the form can have the same name; its item has no value.
+            let own = self.named(name).filter(|i| i.1 == FieldKind::RichText);
+            own.flat_map(|i| i.2.data().to_vec()).collect()
+        };
+        out.image = data("$BackgroundR5");
+        out.has_old_image = self.has("$Background");
+        out.launch = data("$AutoLaunch");
+        out.printed = [data("$Header"), data("$Footer")];
+        let own_text = |name: &str| {
+            let mut own = self.named(name).filter(|i| i.1 == FieldKind::Text);
+            own.next().map(|i| i.2.as_text()).unwrap_or_default()
+        };
+        out.print_flags = own_text("$HFFlags");
+        out.keep_private = own_text("$KeepPrivate");
+        out.frame = self.texts("$FrameInfo");
         let links = self.named("$HTMLCode").find_map(|item| {
             let records = walk_cd(item.2.data()).records;
             let links = records.iter().find(|r| r.signature == LINK_COLORS)?;

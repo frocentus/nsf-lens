@@ -365,7 +365,7 @@ fn write(
     }
     if texts.iter().any(|c| !c.changes.options.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.options.clone()))).collect();
-        image = change_form_options(&Database::open(&image)?, &new, now()?)?;
+        image = change_form_options(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
     let actions = texts.iter();
     let actions = actions.filter_map(|c| Some((c, c.changes.actions.clone()?)));

@@ -140,8 +140,8 @@ These functions are missing. What the existing ones refuse is listed under
   for browsers. How Notes and Designer show changed and new images and rules was not checked in their windows yet.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as
   schedules of agents.
-- In the properties of forms: the image in the background, the default form of a database, launch settings, printing, headers, the data connection,
-  and who may create or read documents. How Notes and Designer show the changed properties was not checked in their windows yet.
+- In the properties of forms: the default form of a database, the header area, OLE objects of a certain class, the data connection,
+  and who may create or read documents. In a form with a header area, lines can be changed and removed, but only added in tables. How Notes and Designer show the changed properties was not checked in their windows yet.
 - Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
 - In forms, add lines in sections and hotspots, embedded views, outlines and shared fields; rename fields with LotusScript; add buttons with

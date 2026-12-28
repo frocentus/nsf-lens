@@ -230,8 +230,8 @@ fn replace_same_tables(
     if !changes.options.is_empty() {
         let form = [(note_id, changes.options)];
         let new = match &bytes {
-            Some(bytes) => change_form_options(&Database::open(bytes)?, &form, changed)?,
-            None => change_form_options(db, &form, changed)?,
+            Some(bytes) => change_form_options(&Database::open(bytes)?, &form, locale, changed)?,
+            None => change_form_options(db, &form, locale, changed)?,
         };
         bytes = Some(new);
     }

@@ -52,6 +52,7 @@ mod row_codes;
 mod rrv;
 mod search;
 pub use search::DocumentUpdate;
+mod form_items;
 mod form_options;
 mod superblock;
 mod table_looks;

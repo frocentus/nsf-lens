@@ -532,7 +532,7 @@ names what Notes knows about an element and the text does not show.
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
 | Fields | what a field of the type rich text lite can contain, and its help text |
-| Forms | default form, the image in the background, launch settings, printing, headers, the data connection, access rights and encryption keys for new documents |
+| Forms | default form, the size and look of the header area and where it ends in the text, when an object is launched, the data connection, access rights and encryption keys for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |

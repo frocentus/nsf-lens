@@ -476,23 +476,36 @@ Their properties are in `$Info`, 24 bytes and the name of a field:
 | 0 | `86`, then the length of all as a byte |
 | 2 | `u16` number of the color of the background for old versions |
 | 4 | `0x01` inherits values, `0x02` mail dialog on closing, `0x04` response to response, `0x08` response, `0x10` automatic refresh, `0x20` is stored in documents; `0x80` was always set |
-| 5 | `0x40` new versions become responses, `0x80` prior versions become responses |
+| 5 | when something is launched: `0x01` creating, `0x02` editing, `0x04` reading; `0x20` hides the image in the background with 16 colors; `0x40` new versions become responses, `0x80` prior versions become responses |
 | 8 | the lowest three bits: 1 link to the selected document, 3 its contents, 7 its contents collapsed; `0x08` opens in edit mode; `0x10` shows the document of a link below, `0x30` the parent; `0x40` versions only by the menu; `0x80` new versions become siblings |
 | 9 | `0x01` anonymous, `0x08` no field exchange, `0x80` Designer hides the image in the background |
 | 10 | `u16` length of the name of the field that gets the selected document; the name is at 24 |
 | 12 | `u16` number of the color of the background, `u16` flags (1 exact color, 4 none, 8 color of the system), red, green, blue |
-| 20 | `0x02` no focus on opening, `0x04` signs documents, `0x08` no focus with F6, `0x10` renders HTML in Notes, `0x20` fields are not in the index, `0x40` automatic saving |
+| 20 | `0x01` the header area is as high as its contents, `0x02` no focus on opening, `0x04` signs documents, `0x08` no focus with F6, `0x10` renders HTML in Notes, `0x20` fields are not in the index, `0x40` automatic saving, `0x80` theme of the operating system |
+| 21 | `0x01` no theme of the operating system |
 
 Others are in items of their own:
 
 - `$Flags`: `C` not in the menu, `H` only in the dialog "Other", `D` not in the search builder; `A` a subform for the dialog for inserting, `N` for the one
-  for new forms; hidden on the web `w`, in Notes `n`, on mobile devices `1`
+  for new forms; `?` "Include in Print"; hidden on the web `w`, in Notes `n`, on mobile devices `1`
 - `$WebFlags`: `H` treat as HTML, `F` HTML for all fields
 - `$ConflictAction`: `1` merge, `2` do not create conflicts, `3` both. Without it, conflicts are created.
 - `$PublicAccess`, `$NoBackgroundOverride`: `1`
-- `$BackgroundR5`: the image in the background; `$BackgroundRepeat`: `1` once, `2` vertically, `3` horizontally, `5` size to fit, `6` centered, none tiled
+- `$KeepPrivate`: `1` no printing, forwarding and copying, `2` the same, but sending again is possible. Notes copies it into documents when they are saved
+- `$BackgroundR5`: the image in the background; the same records as for images in texts, between `DD 06` and `DE 06` with `01 00 99 00`. `$BackgroundRepeat`: `1` once, `2` vertically, `3` horizontally, `5` size to fit, `6` centered, none tiled
 - `$HTMLCode`: colors of links in the record `77 FF`, 38 bytes. From 4 on, `u16` flags, red, green, blue and an unused byte for unvisited, active
   and visited links
+- `$FrameInfo`: a text list with the names of a frameset and its frame
+- `$AUTOLAUNCH`: the record `BF FF`. From 4 on, each as `u32`: what is launched (1 new object of an OLE class, 2 first OLE object, 4 first document
+  link, 8 first attachment, `0x10` URL); when the document is hidden and when it launches (bits as in `$Info` at 5; `0x20` at closing after
+  reading); flags for OLE; the field for the object. Then 8 bytes, the `u16` length of the name of a field, the ID of the OLE class and the name.
+- `$Header`, `$Footer`: what is printed above and below each page, in the record `8E FF`: name of the typeface from 5 to 36, font at 37 (typeface,
+  attributes, color, size), `u16` length of the text at 41, and the text. Behind the name of the typeface, there can be the rest of an older one.
+- `$HFFlags`: `1` no header and footer on the first page
+
+A form can have a header area that stays when people scroll. Then `$Body` has two parts, each between the records `E6 FF` and `E7 FF`
+with its number (`u16`, at 8 and at 4): 1 the header, 2 all others. `$HeaderArea` is the number of paragraphs in the header. A table counts as one,
+and a subform with its own paragraphs. `$RegionFrameset` has the height and borders, as a frameset with the frames `HeaderRegion` and `BodyRegion`.
 
 ### Fields of forms
 

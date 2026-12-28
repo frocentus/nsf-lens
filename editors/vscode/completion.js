@@ -342,10 +342,22 @@ const CALENDAR = {
   'one week font': ['for the dates of one week; a font of the section styles', undefined, 'default'],
 };
 const BACK_COLORS = { ...COLORS, 'system color': '', none: '' };
+const PRINTED = {
+  '"&W"': 'the title of the window',
+  '"Page &P of &Q"': 'the number of the page and of all pages',
+  '"&D &T"': 'the date and the time',
+};
+const PRINT_FONTS = { 'sans-serif 9': '', 'serif 9': '', 'monospace 9': '' };
 /** The properties of forms, subforms and pages; the last part says which ones have them. */
 const FORM_LINES = {
   type: ['', { document: '', response: '', 'response to response': '' }, 'document', 'forms'],
   background: ['the color of the window', BACK_COLORS, 'white', 'forms pages'],
+  'background image': [
+    'an image of the database, such as "back.gif"',
+    { none: '', 'by a formula': 'it gets a section of its own' },
+    'none',
+    'forms pages',
+  ],
   'background repeat': [
     'how the image is shown',
     { tiled: '', once: '', vertically: '', horizontally: '', 'size to fit': '', centered: '' },
@@ -354,6 +366,13 @@ const FORM_LINES = {
   ],
   'background override': ['people can choose another background', YES_NO, 'yes', 'forms'],
   'background in Designer': ['the image is also shown in Designer', YES_NO, 'yes', 'forms pages'],
+  'background with 16 colors': ['the image is also shown on such screens', YES_NO, 'yes', 'forms pages'],
+  'system theme': [
+    'the look of the operating system',
+    { 'as the database': '', ...YES_NO },
+    'as the database',
+    'forms pages',
+  ],
   'create menu': [
     'where people find it',
     { yes: 'in the menu Create', 'other dialog': 'below Create - Other', no: '' },
@@ -377,6 +396,24 @@ const FORM_LINES = {
     'forms',
   ],
   'open in edit mode': ['', YES_NO, 'no', 'forms'],
+  'open in frame': [
+    'a frame and its frameset',
+    { none: '', '"Frame" in "Frameset"': 'such as "Content" in "Main"' },
+    'none',
+    'forms pages',
+  ],
+  launch: [
+    'what a document opens at once',
+    {
+      nothing: '',
+      'first attachment': '',
+      'first document link': '',
+      'first OLE object': '',
+      URL: 'the address in the field URL',
+    },
+    'nothing',
+    'forms',
+  ],
   'context pane': [
     'what is shown below the document',
     { none: '', link: 'the document of the first link', parent: '' },
@@ -417,6 +454,28 @@ const FORM_LINES = {
     'no',
     'forms subforms pages',
   ],
+  'printing and copying': [
+    'also forwarding',
+    { yes: '', no: '', 'only send again': '' },
+    'yes',
+    'forms',
+  ],
+  'form for printing': ['"Include in Print" in Designer', YES_NO, 'no', 'forms'],
+  'print header': [
+    'above each page, with | between left, middle and right',
+    { none: '', ...PRINTED },
+    'none',
+    'forms',
+  ],
+  'print header font': ['such as Arial 9, bold', PRINT_FONTS, 'sans-serif 9', 'forms'],
+  'print footer': [
+    'below each page, with | between left, middle and right',
+    { none: '', ...PRINTED },
+    'none',
+    'forms',
+  ],
+  'print footer font': ['such as Arial 9, bold', PRINT_FONTS, 'sans-serif 9', 'forms'],
+  'print header on first page': ['also the footer', YES_NO, 'yes', 'forms'],
   'render HTML in Notes': ['HTML in its text is shown as on the web', YES_NO, 'no', 'forms subforms pages'],
   'treat as HTML': ['on the web, all of its text is HTML', YES_NO, 'no', 'forms pages'],
   'HTML for all fields': ['on the web, also for hidden fields', YES_NO, 'no', 'forms'],
@@ -1146,7 +1205,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inOptions({ lines, before, after, section, invoked, options });
   }
   if (hasStyles && `${section.name}s` === kind) {
-    const options = formOptions(lines, kind);
+    const options = formOptions(lines, kind, names);
     return inOptions({ lines, before, after, section, invoked, options });
   }
   if (section.name === 'calendar' && isView) {
@@ -1200,6 +1259,10 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   }
   if (hasStyles && !names.has('images') && !isLate && imagesIn(lines).length > 0) {
     items.push(item('images', 'sizes and captions of the images in the text'));
+  }
+  const ofImage = 'background, name of a resource (formula)';
+  if (hasStyles && lines.includes('background image: by a formula') && !names.has(ofImage)) {
+    items.push(item(ofImage, 'the name of the image in the background'));
   }
   for (const { name } of hasStyles ? buttonsOf(lines) : []) {
     const place = `button ${name}`;
@@ -1348,9 +1411,14 @@ function inStyles({ lines, before, after, section, invoked, isView }) {
 }
 
 /** The options that this kind of element has. */
-function formOptions(lines, kind) {
+function formOptions(lines, kind, names) {
   const own = Object.entries(FORM_LINES).filter(([, option]) => option[3].split(' ').includes(kind));
   const options = Object.fromEntries(own);
+  if (options['background image']) {
+    const [detail, others, usual] = options['background image'];
+    const images = (names.images || []).map(({ name }) => [`"${name}"`, '']);
+    options['background image'] = [detail, { ...others, ...Object.fromEntries(images) }, usual];
+  }
   if (kind === 'forms') {
     const fields = fieldsOf(lines).filter((field) => field.kind.startsWith('rich text'));
     const ways = { link: 'a link to it', 'rich text': 'its contents', collapsed: 'its contents, collapsed' };
