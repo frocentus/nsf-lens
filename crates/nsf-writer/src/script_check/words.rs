@@ -115,6 +115,9 @@ pub fn is_class(word: &str) -> bool {
     CLASSES.contains(&format!(" {word} "))
 }
 
+/// Classes with members that are not known here.
+pub const HAS_OTHER_MEMBERS: [&str; 1] = ["NOTESUISCHEDULER"];
+
 /// Members of the classes of Notes that the compiler does not know. Notes 14.5
 /// accepts every one of them; the compiler knows nothing of the last classes.
 const MEMBERS: [(&str, &str); 29] = [

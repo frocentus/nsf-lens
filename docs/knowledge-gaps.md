@@ -158,17 +158,19 @@ These functions are missing. What the existing ones refuse is listed under
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
   ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
-  - labels, `GoTo`, `On Error` and `Resume`; own arrays, lists, `ReDim` and `ForAll`; own types and classes; strings with a fixed length;
+  - own arrays, lists, `ReDim` and `ForAll`; own types and classes; strings with a fixed length;
     functions of other programs (`Declare … Lib`), `%If` and other directives except `%INCLUDE`; files; `Evaluate`; `Option Compare` and `Option Base`
   - members of classes other than `NotesSession`, `NotesDatabase`, `NotesDocument`, `NotesItem`, `NotesView`, `NotesDocumentCollection`,
-    `NotesDateTime`, `NotesName` and `NotesAgent`; classes of the client such as `NotesUIDocument`; members of an object in a variant
-  - several statements in one line; some calculations with constants, such as numbers that become a text, as they depend on the settings of
+    `NotesDateTime`, `NotesName`, `NotesAgent`, `NotesUIWorkspace`, `NotesUIDatabase`, `NotesUIDocument`, `NotesUIView` and `NotesUIScheduler`, and a
+    few members of these; members of `Button`, `Field` and `Navigator`; events (`On Event`)
+  - several statements in one line, except behind a label; the statement `Mid(…) = …`; some calculations with constants, such as numbers that become a text, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
-  - from script libraries: arrays, lists, classes, types, properties, and procedures with such classes and types or with classes of the
-    client; spaces around the name behind `Use`
+  - from script libraries: arrays, lists, classes, types, properties, and procedures with such classes and types, also if only one of their
+    local variables has such a type; spaces around the name behind `Use`
+  - names of variables, procedures and items with letters that are not in ASCII, such as `größe`; in texts, all letters are possible
   - more than 64 KB of code, declarations or variables in one script
   - scripts of forms, views and databases, whose compiled form was not examined
-- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 95 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
+- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 92 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:
   - wrong types of arguments and assignments in many cases, such as an object of a wrong class behind a member that is not fully known
   - names of classes that other programs and Java or LSX extensions add; `%INCLUDE` of a file that is not there

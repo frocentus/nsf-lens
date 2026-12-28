@@ -56,6 +56,8 @@ pub enum Expression {
     Call(String, Vec<Expression>),
     /// `Nothing`, which is no object.
     Nothing,
+    /// An argument of a method that is left out between others.
+    Missing,
     /// A property or method of an object.
     Member(Box<Access>),
     /// An item of a document, by its name.
@@ -83,6 +85,8 @@ pub struct Access {
 pub struct Item {
     pub object: Expression,
     pub symbol: usize,
+    /// Whether there are parentheses, which can be empty.
+    pub is_indexed: bool,
     pub arguments: Vec<Expression>,
 }
 
@@ -147,9 +151,19 @@ pub enum StatementKind {
     /// A new object of a class.
     New(Variable, u8, Vec<Expression>),
     LetMember(Access, Expression),
+    /// `Beep`, `Randomize` or `Sleep`: the instructions, and the argument.
+    Builtin(&'static [u8], Option<(Expression, Type)>),
+    /// All objects that a `Dim` creates.
+    NewObjects(Vec<StatementKind>),
     LetItem(Item, Expression),
+    SetItem(Item, Expression),
+    /// `Set object.property = object`
+    SetMember(Access, Expression),
     LetElement(Variable, Vec<Expression>, Expression),
+    SetElement(Variable, Vec<Expression>, Expression),
     CallMember(Access),
+    /// A call of a member that is only known while the script runs.
+    CallItem(Item),
     /// The name of a procedure in the script.
     Call(String, Vec<Expression>),
     If(If),
@@ -158,6 +172,20 @@ pub enum StatementKind {
     For(For),
     Do(Do),
     Select(Select),
+    /// The number of a label in the procedure.
+    Label(usize),
+    GoTo(usize),
+    GoSub(usize),
+    Return,
+    /// `On ... GoTo` or, with `true`, `On ... GoSub`
+    OnValue(Expression, bool, Vec<usize>),
+    /// The number of the error, or 0 for all.
+    OnError(u16, Handler),
+    Resume(Resume),
+    /// The number and the text of an error.
+    Error(Expression, Option<Expression>),
+    /// `Err = ...`
+    SetErr(Expression),
     ExitFor,
     ExitDo,
     ExitProcedure,
@@ -166,6 +194,20 @@ pub enum StatementKind {
     /// is not ended.
     Print(Vec<PrintItem>, bool),
     MessageBox(Vec<Option<Expression>>),
+}
+
+/// What happens at an error. The number is the offset of the state, which each
+/// statement has in the memory of the procedure.
+pub enum Handler {
+    GoTo(usize, u16),
+    Next(u16),
+    Off,
+}
+
+pub enum Resume {
+    Same,
+    Next,
+    Label(usize),
 }
 
 pub enum PrintItem {
@@ -185,5 +227,7 @@ pub struct Procedure {
     pub symbol: u16,
     pub result: Option<Type>,
     pub parameters: Vec<Parameter>,
+    /// The positions of the labels in the declarations.
+    pub labels: Vec<u16>,
     pub body: Block,
 }

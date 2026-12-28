@@ -153,6 +153,25 @@ fn finds_wrong_names_and_types() {
     assert_eq!(lines("a = 1").len(), 1);
 }
 
+/// Some methods of the client take every value, and a parameter with `ByVal`
+/// takes an object in parentheses.
+#[test]
+fn accepts_objects_as_values() {
+    let declared = "Dim ws As New NotesUIWorkspace\nDim ui As NotesUIDocument\n\
+        Dim note As NotesDocument\nDim times As NotesUIScheduler\n";
+    for statement in [
+        "Call ui.FieldClear(Nothing)",
+        "Call ui.FieldSetText(\"a\", note)",
+        "Call ws.EditDocument(True, (note))",
+        "times.DisplayRooms = False",
+        "times.IsNotKnownHere = False",
+    ] {
+        assert_eq!(lines(&format!("{declared}{statement}")), [], "{statement}");
+    }
+    let mistake = lines(&format!("{declared}Call note.MakeResponse((note))"));
+    assert_eq!(mistake.len(), 1, "{mistake:?}");
+}
+
 #[test]
 fn finds_wrong_statements() {
     assert_eq!(lines("If n = 1\n    s = \"\"\nEnd If").len(), 1);

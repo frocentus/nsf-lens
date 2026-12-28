@@ -1,0 +1,27 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Opened As NotesUIDocument
+Declare Function Current(ws As NotesUIWorkspace) As NotesUIDocument
+Declare Function Anything(what)
+Declare Sub Show(ui As NotesUIDocument, what)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim shown As NotesUIDocument
+Dim anywhere
+'++LotusScript Development Environment:2:1:Opened:1:8
+Function Opened As NotesUIDocument
+Dim ws As New NotesUIWorkspace
+Set Opened = ws.CurrentDocument
+End Function
+'++LotusScript Development Environment:2:1:Current:1:8
+Function Current(ws As NotesUIWorkspace) As NotesUIDocument
+Set Current = ws.CurrentDocument
+End Function
+'++LotusScript Development Environment:2:1:Anything:1:8
+Function Anything(what)
+Set Anything = Opened
+End Function
+'++LotusScript Development Environment:2:2:Show:1:8
+Sub Show(ui As NotesUIDocument, what)
+End Sub

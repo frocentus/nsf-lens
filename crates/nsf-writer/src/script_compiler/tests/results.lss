@@ -1,0 +1,83 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Function Source As NotesDocument
+Declare Function Current(ws As NotesUIWorkspace) As NotesUIDocument
+Declare Function Anything(which)
+Declare Function Database() As NotesDatabase
+Declare Function Modes(ui As NotesUIDocument) As Integer
+Declare Sub Show(ui As NotesUIDocument, doc As NotesDocument)
+Declare Sub Take(what)
+Declare Sub TakeValue(Byval what)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim opened As NotesUIDocument
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim ws As New NotesUIWorkspace
+Dim doc As NotesDocument
+Dim text As String, n As Integer, v
+On Error Goto wrong
+Set opened = Current(ws)
+If Current(ws) Is Nothing Then Exit Sub
+Call Show(Current(ws), Source)
+Show Current(ws), Source()
+Call Take(Source)
+Call TakeValue(Source())
+n = Modes(Current(ws))
+n = Current(ws).EditMode
+Current(ws).EditMode = True
+Call Current(ws).Save
+Current(ws).FieldSetText "Größe", "wählen – ß €"
+text = Source.UniversalID & Current(ws).Document.UniversalID
+v = Source.Subject
+v = Source.Subject(0)
+v = Source().Subject(0)
+Source.Subject = "x"
+Source().Subject = Source.Other(1)
+Call Source.Save(True, False)
+Source.Save True, False
+v = Anything(1).Member
+v = Anything(1).Member(2).Other
+Anything(1).Member = 1
+Call Anything(Source).Member(1)
+Set doc = Current(ws).Document
+Call doc.CopyAllItems(Source, True)
+Call doc.MakeResponse(Source)
+Call ws.EditDocument(True, Current(ws).Document)
+If Source.Subject(0) = "a" Then Source.Subject = "b" Else Current(ws).Save
+Set doc = New NotesDocument(Source.ParentDatabase)
+Exit Sub
+wrong:
+Resume Next
+End Sub
+'++LotusScript Development Environment:2:1:Source:1:8
+Function Source As NotesDocument
+Set Source = opened.Document
+End Function
+'++LotusScript Development Environment:2:1:Current:1:8
+Function Current(ws As NotesUIWorkspace) As NotesUIDocument
+Set Current = ws.CurrentDocument
+End Function
+'++LotusScript Development Environment:2:1:Anything:1:8
+Function Anything(which)
+Set Anything = opened
+End Function
+'++LotusScript Development Environment:2:1:Database:1:8
+Function Database() As NotesDatabase
+Set Database = Source.ParentDatabase
+End Function
+'++LotusScript Development Environment:2:1:Modes:1:8
+Function Modes(ui As NotesUIDocument) As Integer
+Modes = ui.EditMode
+End Function
+'++LotusScript Development Environment:2:2:Show:1:8
+Sub Show(ui As NotesUIDocument, doc As NotesDocument)
+End Sub
+'++LotusScript Development Environment:2:2:Take:1:8
+Sub Take(what)
+End Sub
+'++LotusScript Development Environment:2:2:TakeValue:1:8
+Sub TakeValue(Byval what)
+End Sub

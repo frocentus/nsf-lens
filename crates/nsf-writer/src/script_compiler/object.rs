@@ -205,6 +205,8 @@ pub enum Place {
     Module,
     /// The variables of the procedure with this number.
     Locals(usize),
+    /// The labels of the procedure with this number.
+    Labels(usize),
     /// The classes of Notes.
     Classes,
     /// The members of the class with this number among those that are used.
@@ -218,7 +220,8 @@ pub struct Declarations {
     /// Begins with the check value.
     bytes: Vec<u8>,
     module: Scope,
-    procedures: Vec<(u16, Scope)>,
+    /// Position, variables and labels of each procedure.
+    procedures: Vec<(u16, Scope, Scope)>,
     /// Number and position of the used classes, and their members.
     classes: Vec<(u8, u16, Scope)>,
     class_scope: Scope,
@@ -227,8 +230,8 @@ pub struct Declarations {
     last_use: u16,
     /// The last item of each bucket.
     items: [Option<u16>; SCOPE_BUCKETS],
-    /// The library with the classes.
-    library: u16,
+    /// The libraries of Notes with classes, and their positions.
+    libraries: Vec<(classes::Library, u16)>,
     /// The class that was completed last.
     last_class: u16,
     pub count: u32,
@@ -247,12 +250,12 @@ pub const PARAMETERS: usize = 0x4C;
 const STACK: usize = 0x50;
 const CODE_START: usize = 0x54;
 const LOCALS_SIZE: usize = 0x58;
+const LABELS: usize = 0x5C;
 const PROCEDURE_LEN: usize = 0x98;
 
-/// The library of the classes, and the end of their GUIDs.
-const LIBRARY: &str = "%LSXBE";
-const GUID_END: [u8; 15] = [
-    0x14, 0x13, 0x29, 0xED, 0x2E, 0x69, 0x10, 0xBF, 0x5D, 0x00, 0xDD, 0x01, 0x11, 0x86, 0xB7,
+/// The end of the GUIDs of the classes, behind the byte of their library.
+const GUID_END: [u8; 14] = [
+    0x13, 0x29, 0xED, 0x2E, 0x69, 0x10, 0xBF, 0x5D, 0x00, 0xDD, 0x01, 0x11, 0x86, 0xB7,
 ];
 /// Parts of the record of a class.
 const MEMBERS: usize = 0x10;
@@ -272,7 +275,7 @@ impl Declarations {
             imports: Scope::default(),
             last_use: 0,
             items: [None; SCOPE_BUCKETS],
-            library: 0,
+            libraries: Vec::new(),
             last_class: 0,
             count: 0,
             last_constant: 0,
@@ -311,7 +314,8 @@ impl Declarations {
         put(&mut self.bytes, result);
         let len = usize::from(position) + PROCEDURE_LEN;
         self.bytes.resize(len, 0);
-        self.procedures.push((position, Scope::default()));
+        self.procedures
+            .push((position, Scope::default(), Scope::default()));
         (self.procedures.len() - 1, position)
     }
 
@@ -330,6 +334,19 @@ impl Declarations {
         self.bytes.extend([0; 4]);
         self.put_value(value);
         position + 0x10
+    }
+
+    /// Adds a label. Its place in the code is set later.
+    pub fn add_label(&mut self, procedure: usize, name: (u16, &str)) -> u16 {
+        let position = self.start(Place::Labels(procedure), 0x0D, 8, name);
+        for value in [0, 0, FILLER] {
+            put(&mut self.bytes, value);
+        }
+        position
+    }
+
+    pub fn set_label(&mut self, label: u16, place: u16) {
+        set(&mut self.bytes, usize::from(label) + 0x0C, place);
     }
 
     pub fn need_version(&mut self, version: (u8, u8)) {
@@ -378,6 +395,7 @@ impl Declarations {
         let scope = match place {
             Place::Module => &mut self.module,
             Place::Locals(procedure) => &mut self.procedures[procedure].1,
+            Place::Labels(procedure) => &mut self.procedures[procedure].2,
             Place::Classes => &mut self.class_scope,
             Place::Imports => &mut self.imports,
             Place::Members(class) => &mut self.classes[class].2,
@@ -500,24 +518,18 @@ impl Declarations {
         }
         let class = classes::class(index);
         let name = names.add(class.name);
-        if self.library == 0 {
-            let library = names.add(LIBRARY);
-            self.library = self.position();
-            self.count = self.count.saturating_add(1);
-            for value in [0x1A, 0, library, NO_NAME, 0, 0] {
-                put(&mut self.bytes, value);
-            }
-        }
+        let library = self.class_library(names, class.library);
         let flags = if class.has_items { 4 } else { 0 };
         let position = self.start(Place::Classes, 0x10, flags, (name, class.name));
         self.classes.push((index, position, Scope::default()));
         let start = usize::from(position);
         self.bytes.resize(start + CLASS_LEN, 0);
-        self.bytes[start + 0x4C] = class.guid;
-        self.bytes[start + 0x4D..start + 0x5C].copy_from_slice(&GUID_END);
-        if class.base != 0 {
-            self.bytes[start + 0x5C] = class.base;
-            self.bytes[start + 0x5D..start + 0x6C].copy_from_slice(&GUID_END);
+        for (offset, first) in [(0x4C, class.guid), (0x5C, class.base)] {
+            if first != 0 {
+                let guid = &mut self.bytes[start + offset..start + offset + 16];
+                guid[..2].copy_from_slice(&[first, class.library.guid()]);
+                guid[2..].copy_from_slice(&GUID_END);
+            }
         }
         let new = if class.new.is_some() {
             start + CLASS_LEN
@@ -527,9 +539,9 @@ impl Declarations {
         for (offset, value) in [
             (0x6C, 0x64),
             (0x7C, 2),
-            (CLASS_LIBRARY, self.library),
+            (CLASS_LIBRARY, library),
             (0x80, new as u16),
-            (0x88, 2),
+            (0x88, class.number),
             (0x8A, 1),
             (0x8C, NO_NAME),
         ] {
@@ -549,6 +561,24 @@ impl Declarations {
         position
     }
 
+    /// The position of a library of Notes with classes. Each refers to the one
+    /// before.
+    fn class_library(&mut self, names: &mut Names, library: classes::Library) -> u16 {
+        let known = self.libraries.iter().find(|(known, _)| *known == library);
+        if let Some((_, position)) = known {
+            return *position;
+        }
+        let last = self.libraries.last().map_or(0, |(_, position)| *position);
+        let name = names.add(library.name());
+        let position = self.position();
+        self.libraries.push((library, position));
+        self.count = self.count.saturating_add(1);
+        for value in [0x1A, last, name, NO_NAME, 0, 0] {
+            put(&mut self.bytes, value);
+        }
+        position
+    }
+
     /// Adds a property or a method of a class.
     pub fn add_member(&mut self, names: &mut Names, index: u8, member: usize) -> u16 {
         let class = self.class(names, index);
@@ -556,9 +586,10 @@ impl Declarations {
         let name = (names.add(member.name), member.name);
         let place = self.classes.iter().position(|(known, ..)| *known == index);
         let place = Place::Members(place.unwrap_or_default());
+        let mark = if member.is_marked { 0x8000 } else { 0 };
         let flags = match member.kind {
             Kind::Method => {
-                let flags = 0x14 | if member.is_marked { 0x8000 } else { 0 };
+                let flags = 0x14 | mark;
                 let position = self.start(place, 0x12, flags, name);
                 self.signature(
                     names,
@@ -572,7 +603,7 @@ impl Declarations {
             Kind::Read => 0x510,
             Kind::Property => 0x410,
         };
-        let position = self.start(place, 0x11, flags, name);
+        let position = self.start(place, 0x11, flags | mark, name);
         debug_assert_ne!(class, 0);
         put(&mut self.bytes, member.result.number);
         put(&mut self.bytes, member.number);
@@ -607,6 +638,7 @@ impl Declarations {
         };
         let types: Vec<_> = [first, own].iter().chain(parameters).copied().collect();
         let count = types.len() + types.iter().filter(|slot| slot.class.is_some()).count();
+        let library = self.class_library(names, classes::class(class).library);
         let class = self.class(names, class);
         for value in [
             result.number,
@@ -616,7 +648,7 @@ impl Declarations {
             0,
             0,
             class,
-            self.library,
+            library,
             NO_NAME,
             0,
             0,
@@ -698,10 +730,12 @@ pub fn write(
     if names.too_large || declarations.too_large || code.len() > 0xFFF0 {
         return Err(TooLarge);
     }
-    for (position, locals) in &declarations.procedures {
-        let table = locals.finish(&mut declarations.bytes);
-        let start = usize::from(*position) + LOCALS;
-        declarations.bytes[start..start + SCOPE_LEN].copy_from_slice(&table);
+    for (position, locals, labels) in &declarations.procedures {
+        for (scope, part) in [(locals, LOCALS), (labels, LABELS)] {
+            let table = scope.finish(&mut declarations.bytes);
+            let start = usize::from(*position) + part;
+            declarations.bytes[start..start + SCOPE_LEN].copy_from_slice(&table);
+        }
     }
     for (_, position, members) in &declarations.classes {
         let table = members.finish(&mut declarations.bytes);
@@ -721,6 +755,7 @@ pub fn write(
     let classes = declarations.class_scope.finish(&mut declarations.bytes);
     let imports = declarations.imports.finish(&mut declarations.bytes);
 
+    let last_library = declarations.libraries.last().map_or(0, |(_, at)| *at);
     let mut out = vec![0; HEADER_LEN];
     out[..0x10].copy_from_slice(b"\x01\0\0\x02LSOB\x03\0\x14\x08en\0\0");
     (out[8], out[9]) = declarations.version;
@@ -743,7 +778,7 @@ pub fn write(
         (0x1E, declarations.initialize),
         (0x20, declarations.terminate),
         (LAST_USE, declarations.last_use),
-        (0x24, declarations.library),
+        (0x24, last_library),
         (0x26, declarations.last_class),
         (0x28, declarations.last_constant),
     ] {
