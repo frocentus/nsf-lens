@@ -262,9 +262,14 @@ impl Checker<'_> {
             };
             let known = self.own.names.get(name).map(|n| n.meaning.clone());
             let meaning = joined(known, meaning);
-            self.own
-                .names
-                .insert(name.to_string(), Named { meaning, is_public });
+            self.own.names.insert(
+                name.to_string(),
+                Named {
+                    meaning,
+                    is_public,
+                    at: self.at,
+                },
+            );
         }
     }
 
@@ -540,9 +545,14 @@ impl Checker<'_> {
             if let Some(class) = Rc::get_mut(class) {
                 let known = class.members.get(name).map(|n| n.meaning.clone());
                 let meaning = joined(known, meaning);
-                class
-                    .members
-                    .insert(name.to_string(), Named { meaning, is_public });
+                class.members.insert(
+                    name.to_string(),
+                    Named {
+                        meaning,
+                        is_public,
+                        at: self.at,
+                    },
+                );
             }
         }
     }
@@ -564,7 +574,9 @@ impl Checker<'_> {
                 sides.push(self.expression()?);
             }
             for side in &sides {
-                let is_variable = !matches!(side.source, Source::Other);
+                // A function of the language can be calculated for constants.
+                let is_function = words::is_function(self.word_at(side.name));
+                let is_variable = !matches!(side.source, Source::Other) && !is_function;
                 if have_to_be_constant && is_variable && !self.is_quiet && self.is_complete {
                     self.note(side.name, "the bounds have to be constants, or use ReDim");
                 }
@@ -633,7 +645,11 @@ impl Checker<'_> {
         let at = self.at;
         let (name, _) = self.new_name()?;
         self.begin_class(&name, None, true);
-        self.declare_name(names, &name, Role::Sub, at);
+        // Classes have names of their own, so a variable can be called the same.
+        self.is_in_library(&name, at);
+        if names.insert(format!("Class {name}"), Role::Sub).is_some() {
+            self.note(at, TWICE);
+        }
         self.finish(false);
         let outer = self.class.replace(name);
         let mut members = HashMap::new();
@@ -699,6 +715,8 @@ impl Checker<'_> {
         }
         let next = self.word_at(at + 1);
         match self.word_at(at) {
+            // `Sub As Integer` is a member, and `Sub As(i)` a method.
+            "SUB" | "FUNCTION" if next == "AS" => self.word_at(at + 2).is_empty(),
             "SUB" | "FUNCTION" | "CLASS" => !next.is_empty() && next != "AS",
             "PROPERTY" => matches!(next, "GET" | "SET"),
             _ => false,
@@ -726,7 +744,11 @@ impl Checker<'_> {
             base = Some(word);
         }
         self.begin_class(&name, base, false);
-        self.declare_name(names, &name, Role::Sub, at);
+        // Classes have names of their own, so a variable can be called the same.
+        self.is_in_library(&name, at);
+        if names.insert(format!("Class {name}"), Role::Sub).is_some() {
+            self.note(at, TWICE);
+        }
         self.finish(false);
         let outer = self.class.replace(name);
         let mut members = HashMap::new();
@@ -758,7 +780,8 @@ impl Checker<'_> {
         let from = self.at;
         let mut is_public = None;
         // `Public As Integer` is a member with this name.
-        while self.word_at(self.at + 1) != "AS" {
+        let is_name = |s: &Self| s.word_at(s.at + 1) == "AS" && s.word_at(s.at + 2) != "AS";
+        while !is_name(self) {
             match self.word() {
                 "PUBLIC" => is_public = Some(true),
                 "PRIVATE" => is_public = Some(false),
@@ -771,7 +794,7 @@ impl Checker<'_> {
             return self.procedure(is_public, Some(()), members);
         }
         match self.word() {
-            "DECLARE" => {
+            "DECLARE" if self.word_at(self.at + 1) != "AS" => {
                 // The method itself follows.
                 while !self.is_end() {
                     self.at += 1;
@@ -781,7 +804,9 @@ impl Checker<'_> {
             "DIM" | "CONST" | "TYPE" | "OPTION" | "USE" if self.word_at(self.at + 1) != "AS" => {
                 self.fail(from, "this statement is not possible in a class")
             }
-            "END" => self.fail(from, "this ends nothing, as its beginning is missing"),
+            "END" if self.word_at(self.at + 1) != "AS" => {
+                self.fail(from, "this ends nothing, as its beginning is missing")
+            }
             _ => self.variables(is_public, Place::Class, members),
         }
     }
@@ -1808,6 +1833,8 @@ impl Checker<'_> {
             // An element of an array that a function returns.
             Source::Call if value.variable.type_ == Type::Unknown => {}
             Source::Call if matches!(value.variable.type_, Type::Variant) => {}
+            // `Me.f` in the function `f`.
+            Source::Call | Source::Procedure if self.is_result(&value) => {}
             _ => self.note(value.name, "only a variable or property can get a value"),
         }
         Ok(value)
@@ -1833,6 +1860,10 @@ impl Checker<'_> {
     /// A method or Sub has no result that could be used.
     pub fn has_result(&mut self, value: &Value) {
         if value.source == Source::Procedure {
+            // Notes takes `x.f` in the function `f` for its result.
+            if self.is_result(value) {
+                return;
+            }
             self.note(value.name, "arguments are missing");
         } else if value.variable.type_ == Type::None {
             self.note(value.name, "this has no result");
@@ -1940,9 +1971,14 @@ impl Checker<'_> {
     }
 
     /// Whether a value has the name of the procedure that is read.
-    fn is_result(&self, value: &Value) -> bool {
+    pub fn is_result(&self, value: &Value) -> bool {
+        self.is_running(value.name)
+    }
+
+    /// Whether a word is the name of the procedure that is read.
+    pub fn is_running(&self, at: usize) -> bool {
         let procedure = self.body.as_ref().and_then(|b| b.procedure.as_ref());
-        procedure.is_some_and(|p| p.name == self.word_at(value.name))
+        procedure.is_some_and(|p| p.name == self.word_at(at))
     }
 
     /// A statement that begins with a name.

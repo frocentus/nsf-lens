@@ -935,11 +935,22 @@ impl Parser<'_> {
             // Notes looks into the class that is just read instead. The
             // offsets would be wrong when the script runs.
             let current = self.current.as_ref().and_then(|current| current.class);
-            let is_safe = match self.class(found).members[member].kind {
-                MemberKind::Property(ref property) if !property.can_set => false,
-                _ => self.class(of).is_complete,
-            };
-            if current != Some(of) && !is_safe {
+            let is_only_read = matches!(&self.class(found).members[member].kind,
+                MemberKind::Property(property) if !property.can_set);
+            let is_safe = !is_only_read && self.class(of).is_complete;
+            // The name of the function itself means its result there.
+            if let (Some(Token::Word(next, _)), Some(current), true) = (
+                self.tokens().get(self.position + 1),
+                &self.current,
+                is_only_read,
+            ) {
+                if current.kind != Procedural::Sub && current.name == *next {
+                    return Err(format!(
+                        "Notes takes {next} for the result of this function here"
+                    ));
+                }
+            }
+            if (is_only_read || current != Some(of)) && !is_safe {
                 let class = &self.class(of).name;
                 return Err(format!(
                     "Notes does not find the members of {class} as {name} is declared later"
@@ -1139,6 +1150,10 @@ impl Parser<'_> {
             if let Some(Known::Variable(variable)) = self.known(word) {
                 self.import_now(*variable);
             }
+        }
+        let first = self.peek_word().and_then(|word| self.known(word));
+        if matches!(first, Some(Known::Element(..))) {
+            return Err("Notes does not take a member of a ForAll element here".into());
         }
         self.bounds_at = bounds;
         let target = self.operand()?;

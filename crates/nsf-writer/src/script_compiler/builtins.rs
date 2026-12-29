@@ -66,6 +66,12 @@ pub fn is_function(name: &str) -> bool {
     find(name, 0).is_some() || OTHERS.contains(&name)
 }
 
+/// Whether a procedure cannot have the name, as it stands for a function or a
+/// statement.
+pub fn is_statement_or_function(name: &str) -> bool {
+    is_function(name) || matches!(name, "MESSAGEBOX" | "MSGBOX")
+}
+
 /// Notes does not accept these as names either.
 const OTHERS: &[&str] = &[
     "ACTIVATEAPP",

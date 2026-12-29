@@ -641,9 +641,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 ### Compiled LotusScript
 
-- **Same bytes:** 42,167 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
-  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 2,762 were refused, although Notes compiles them, and
-  16,856 were refused by both. For 9 with a compiled form of 65,391 to 65,403 bytes, the import into Notes stored nothing, so there was nothing to compare. The random ones only use what the compiler is made for, so this says nothing about existing scripts.
+- **Same bytes:** 65,578 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
+  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 4,815 were refused, although Notes compiles them, and
+  33,690 were refused by both. For 9 with a compiled form of 65,391 to 65,403 bytes, the import into Notes stored nothing, and for 6 the compiler of Notes stopped, so there was nothing to compare.
+  The random ones only use what the compiler is made for, so this says nothing about existing scripts.
+- **Classes, types, arrays, lists and `Evaluate`:** 32,655 of these scripts were made for them. 17,996 are the same, 13,154 were refused by both and 1,505 only by
+  `compile_script`. Notes refuses many random scripts with classes, as the place of each declaration matters.
+- **Classes of libraries:** 1,779 random libraries and 1,424 agents with their classes, types and arrays, also through several libraries, are the same; 108 libraries and 25 agents were refused only by `compile_script`.
 - **Existing scripts:** of 211 agents in 40 templates of Notes, 5 can be compiled without their libraries. The three of version 14.5 have the stored
   bytes. The other two were compiled by an older version, which writes some things in another way; Notes 14.5 makes the same bytes from them as `compile_script`.
 - **In Notes:** three agents and a library were compiled without Notes, put into a test copy, signed and run there (through COM). They calculate, loop, search
@@ -661,6 +665,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   has no open document, so a member of the function result fails: `On Error` gets error 91 with the right line, and the agent goes on.
 - **With and without a window:** 16 of the agents of templates that were compiled again (see below) use classes of the client. They have the marks of Designer (`$DesignerVersion`,
   `$DesignerBuild`), and their stored bytes are the same as those of `compile_script` and of the import from DXL, which runs without a window. The bytes of 5 others are from older versions.
+- **Classes and `Evaluate` in Notes:** an agent of 8,145 bytes and a library of 4,709 bytes were compiled without Notes, put into a test copy, signed and run there (through COM). They use
+  arrays, lists, `ForAll`, classes with a base class, types, `ReDim Preserve`, `Evaluate` with and without a document, a formula in several lines, `Execute` with a statement that creates a
+  document, `Delete`, and an error that a method raises. All results are right, and texts in the scripts show that both ran from these bytes.
 - Not tested: other versions of Notes, agents on a server, and what Designer does with such an element.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.
@@ -677,25 +684,28 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Files of Notes:** scripts that include `lsconst.lss`, `lserr.lss`, `lsprcval.lss`, `lsxbeerr.lss`, `lsxuierr.lss` and `orgconst.lss` are the same as those of Notes, with each of these files
   alone and with several together. The largest one has 123,491 bytes. `lsxsd.lss` is refused at its first `%If`.
 - **Large scripts:** 48 random ones with up to 320 KB are the same, and others at the limits of 64 KB.
-- **Existing scripts with their libraries:** of the 211 agents, 62 can be compiled with the stored libraries and the files of Notes. 44 have the stored bytes; the other 18 were
-  compiled by an older version. Notes 14.5 makes the same bytes from 15 of these as `compile_script`. The other 3 could not be compared, as Notes 14.5 does not
-  compile a library that they use. The remaining 149 are refused. All their reasons were counted, by a search
-  in the source for what is not supported. An agent can have several:
+- **Existing scripts with their libraries:** of the 211 agents, 102 can be compiled with the stored libraries and the files of Notes (62 before arrays, classes and `Evaluate`).
+  81 have the stored bytes, two of them except for random bytes in the padding. The other 21 were compiled by an older version, and Notes 14.5 makes the same
+  bytes from all of them as `compile_script`. The remaining 109 are refused. The reasons were counted by a search in the source for what is not supported, and for agents without any of these by the
+  first message. An agent can have several:
 
   | Reason | Agents | Only this one was found |
   |---|---:|---:|
-  | arrays, lists, `ReDim` | 76 | 13 |
-  | other classes of Notes | 53 | 5 |
-  | `ForAll` | 41 | 7 |
-  | `Evaluate` | 35 | 6 |
-  | own classes and types | 18 | 0 |
-  | `Option Compare`, `Option Base` | 18 | 2 |
-  | texts with several lines | 6 | 2 |
+  | other classes of Notes, such as `NotesLog` and `NotesRichTextItem` | 50 | 37 |
+  | `Option Compare`, `Option Base` | 16 | 9 |
+  | `Null` | 10 | 10 |
+  | `LCase` with a constant | 6 | 6 |
+  | the statement `Mid(…) = …` | 6 | 6 |
+  | `%INCLUDE` of a file that is not there | 5 | 1 |
+  | files | 3 | 0 |
+  | functions of other programs (`Declare … Lib`) | 1 | 0 |
+  | others, each in one to three agents | 27 | 27 |
 
 ### Check of LotusScript
 
-- **Judged by Notes:** 87,405 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 51,192 that Notes
-  accepts has a reported mistake. Of the 36,213 that Notes refuses, 33,220 (92 %) have one.
+- **Judged by Notes:** 98,403 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 57,135 that Notes
+  accepts has a reported mistake. Of the 41,268 that Notes refuses, 36,048 (87 %) have one. The share was 92 % before scripts with classes were added, where Notes refuses much because of the order of declarations.
+- **Classes and arrays:** none of another 16,041 scripts with them, which Notes accepts, has a reported mistake.
 - **Random damage:** in scripts of templates, single words and characters were removed, changed or added. Notes refused 3,545 of them, and the check 3,505 of these (99 %).
   About 88 % of the messages are in the changed line or next to it. No script that Notes still accepts was reported.
 - **Existing scripts:** 1,154 design files of 33 databases went through `nsf-lens lsp`, with their libraries. No mistake was reported. Half of the answers took less than

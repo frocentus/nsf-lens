@@ -2166,9 +2166,14 @@ impl Generator<'_> {
             let class = self.declarations.class(self.names, class);
             self.code.extend([op::OBJECT_REFERENCE, 0x23, 0]);
             object::put(&mut self.code, class);
-        } else if let Type::Own(class) = type_ {
+        } else if let Type::Own(class) | Type::Record(class) = type_ {
+            let kind = if matches!(type_, Type::Own(_)) {
+                0x22
+            } else {
+                0x21
+            };
             let class = self.declarations.own_class(class);
-            self.code.extend([op::OBJECT_REFERENCE, 0x22, 0]);
+            self.code.extend([op::OBJECT_REFERENCE, kind, 0]);
             object::put(&mut self.code, class);
         } else {
             self.code.extend([op::REFERENCE, type_.code(), 0]);

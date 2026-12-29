@@ -1164,6 +1164,9 @@ impl<'a> Parser<'a> {
             Some(_) => self.member_name()?,
             None => self.name()?,
         };
+        if class.is_none() && builtins::is_statement_or_function(&name) {
+            return Err(format!("{name} is the name of a function already"));
+        }
         if public && class.is_none() {
             self.check_public(&name)?;
         }
@@ -1173,6 +1176,9 @@ impl<'a> Parser<'a> {
             loop {
                 let by_value = self.accept_word("BYVAL");
                 let (name, suffix) = self.name()?;
+                if builtins::is_statement_or_function(&name) {
+                    return Err(format!("{name} is the name of a function already"));
+                }
                 let id = self.script.names.add(&name);
                 let shape = if self.accept("(") {
                     if !self.accept(")") {
@@ -3063,6 +3069,11 @@ impl<'a> Parser<'a> {
             .as_ref()
             .and_then(|current| {
                 let known = current.known.get(name);
+                // The result of a method with such a name needs `Me`.
+                let is_word = current.class.is_some()
+                    && current.name == name
+                    && (builtins::is_statement_or_function(name) || RESERVED.contains(&name));
+                let known = known.filter(|_| !is_word);
                 known.or_else(|| self.field(current.class?, name))
             })
             .or_else(|| self.module.get(name))

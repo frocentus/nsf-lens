@@ -1274,6 +1274,7 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | `0x0A` | `14 08`, `en`, two zero bytes; `14 0C` with more than 64,512 bytes of code |
 | `0x10` | `u16` 4, `u16` number of symbols |
 | `0x14` | `u16` sizes of the code and of the variables of the script |
+| `0x18` | `u16` size of the formulas |
 | `0x1A` | `u16` sizes of the declarations and of the names |
 | `0x1E` | `u16` positions of `Initialize` and `Terminate` |
 | `0x22` | `u16` position of the last library with `Use` |
@@ -1302,12 +1303,13 @@ the same kind, and the offset says where each one begins.
 | 3 | names |
 | 5 | declarations |
 | 4 | code |
+| 7 | [formulas](#evaluate-and-execute), behind the code |
 | 2 | end of the code; only the kind and `u16` 0 |
 | `0x11` | parts of the source: `u16` name and `u16` line each. The name is `FFFF` for `(Options)`, 3 for `(Forward)`, 0 for `(Declarations)`, or that of the procedure |
 | `0x0A` | end, like 2 |
 
 **Check value.** The first 4 bytes of the declarations are a CRC-32 (`EDB88320`, start value 0, not inverted at the end) of the bytes `4` to `0x130` of the
-header, the names, the declarations behind this value, and the code. The rest of the header and the table of the parts of the source are not in it.
+header, the names, the declarations behind this value, the code, and the formulas. The rest of the header and the table of the parts of the source are not in it.
 
 **Names.** `u16` next one in the bucket, `u16` length, characters as UTF-16, `u16` 0, padding to 4 bytes. References point to the first
 character. Names are in upper case. Texts are in the same table. Each is there once, in the order in which it is read. The first
@@ -1333,9 +1335,13 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 | 4 | constant with a name: `u16` type, 4 zero bytes, value (8 bytes), `u32` type, 4 zero bytes. A text has its position in the names as the value, and 0 as the second type. The result of a comparison has `0x800B` there |
 | 6 | state of a loop, which has no name: offset of its 72 bytes in the variables |
 | 7, 8 | function, sub: `0x98` bytes with the type of the result, the number of parameters, the table of the symbols, the size of the variables, the stack that is needed, the position of the code, and at `0x5C` the table of the labels |
+| 9 | property of an own class or of the script: [two records](#classes-and-types), each like 7 |
+| `0x0A`, `0x0B` | [own type, own class](#classes-and-types) |
 | `0x0D` | label: `u16` place in the code, counted from its beginning, where the mark of its line stands; `u16` `0x19`. The flags are 8 |
+| `0x0E`* | [bounds of an array](#arrays-lists-and-forall) |
 | `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class, the library at `0x7E`, the class before it at `0x84`, also of another library, and its number at `0x88` |
 | `0x11`, `0x12` | property, method: result, number, class; methods also have the types of the parameters |
+| `0x14`* | [`Evaluate`](#evaluate-and-execute) |
 | `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0, `u16` `0x19`. No table has the first one of a bucket |
 | `0x19`* | padding of 2 bytes |
 | `0x1A`* | library of classes: `u16` position of the one before, `u16` name, `u16` `FFFF`, 4 zero bytes |
@@ -1414,6 +1420,7 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | `29`, `2B`, `2C` | call a procedure, make an object, call a method; with the position of the declaration and the number of arguments |
 | `2D`, `2E` | read and set a property |
 | `34`, `36` | `For`, `Next` |
+| `35`, `37` | `ForAll` and its end; the position of the variable, and the distance of the jump |
 | `38`, `39`, `3A` | jump if false, if true, always; the distance has 16 bits |
 | `3B` to `3E` | `On … GoTo`, `GoSub`, `On … GoSub`, `Return` |
 | `3F` to `43` | `Print` |
@@ -1426,10 +1433,12 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | `80` to `92` | constants: missing argument, `Nothing`, `True`, `False`, and small numbers with 1, 2 or 4 bytes |
 | `93` to `9B`, `DB` | conversions to Variant, Byte, Integer, Long, Single, Double, Currency, date, String, Boolean |
 | `9C` | the value a variant refers to |
+| `9D`, `9E` | make a reference to an element for a parameter: `u16` type; for an object, `22 00` and the position of the class |
 | `9F`, `A0`, `A1` to `A4` | minus, `Not`; `Abs`, `Int`, `Fix`, `Fraction` |
 | `A5`, `A7` | store, store as a type |
 | `A6` | `Set` |
 | `A8` to `B5`, `BC` to `C6` | operators |
+| `D4`, `D5` | `Evaluate`, `Execute` |
 
 - **Items with a type.** Where a type is needed, as for an argument, an item is `55`, `u16` declaration, `u16` type, `u16` position of a class. With arguments, it is `53`,
   declaration, arguments, `26`, type and class. The type is that of the parameter, with `0x0800` if a conversion follows. The class is that of the parameter, or
@@ -1461,6 +1470,98 @@ The number of the error is an `Integer` constant, and 0 for all errors.
 A statement behind a label in the same line begins with `1B`.
 
 Notes compiles `doc.Words(1) = "x"`, which sets one value of an item, but stops there with "Illegal use of PROPERTY" when the script runs.
+
+#### Lines that go on
+
+A statement in several lines has the number of the line of the token that follows it. At the end of the statement, this is the line of its last token. So most
+statements have the number of their last line, but these do not:
+
+- `If` in one line has the line of `Then`. The first statement behind `Then` and behind `Else` has no mark. All others have one, and `Else` has one with the line of the token behind it.
+- `Do` and `Loop` have the line of the token behind them.
+- `Dim` with several `New` has a mark for each new object, with the line of the token behind it.
+
+A text in `{}` or `||` can have several lines. They are joined with a line feed (`0A`), and the line of the statement is the last one. Directives such as `%REM` have no meaning in such a text. Notes refuses it
+behind the `Then` of an `If` in one line, but not in the condition.
+
+#### Arrays, lists and ForAll
+
+The type of a variable has `0x2000` for an array and `0x4000` for a list. An array has the position of its bounds at `0x10` of its variable:
+
+| Offset | Bounds |
+|---:|---|
+| 0 | `u16` `0x0E`, `u16` 0 |
+| 4 | `u16` number of dimensions, 0 for an array without bounds; `u16` size of an element |
+| 8 | `u16` type and class of the elements, 4 zero bytes |
+| `0x10` | for each dimension, `u16` first index and number of elements; 4 zero bytes without bounds |
+
+`Option Base` changes the first index. The variable of an array without bounds has the flag 8. An array of a library only has the number of dimensions, and that is the number with which the script uses it first.
+
+| Code | Instruction |
+|---|---|
+| `67`, `6A`, `69` | load an element: variables of the script, of a procedure, parameters. The indexes are in front, as `Integer` or, for a list, as `String`; the position of the variable follows |
+| `6C`, `6F`, `6E` | its address |
+| `68`, `6D` | element of an own variable of the class: value, address |
+| `6B`, `70` | the same, of another object, which is on the stack |
+| `71`, `72` | `ReDim`, `ReDim Preserve`: the first and the last index of each dimension, address, instruction, position of the variable |
+| `73`, `75` | the same for a variant: `u8` number of dimensions and type. The type is 8 if none is given |
+| `74`, `76` | the same with objects: `u8` number of dimensions, `u16` position of the class |
+| `77` | `Erase` |
+| `78`, `79` | `IsElement`, `ListTag` |
+| `46`, `5A` | value and address of the variable of a `ForAll` |
+
+`ForAll` loads the whole array, list or variant; `35`, the position of the variable and the distance behind the loop follow. At the end stand `37`, the position and the distance back to the beginning.
+
+#### Classes and types
+
+A `Type` has `0x54` bytes and a class `0x5C`. They are in the scope of the classes. Both begin like other declarations and have the scope of their members at `0x10`.
+
+| Offset | Type | Class |
+|---:|---|---|
+| 0 | `0x0A`; flags: 4 with a `String` in it, 8 with another type in it, `0x10` public | `0x0B`; flag `0x10` public |
+| `0x4C` | size, rounded up to the alignment | size, rounded up to 4 |
+| `0x4E` | alignment of the largest member; a variant has 24 bytes and the alignment 8, `Currency` the alignment 4 | |
+| `0x50` | size of the members without gaps | |
+| `0x52` | | position of the base class; its size is the place of the first own variable |
+| `0x54` | | positions of `New` and `Delete`, number of parameters of `New` |
+
+- **Variables** have the flags `0x13`, or 3 if they are private; methods likewise. In a class, variables are private if nothing else is said, and methods are public.
+- **Properties** have two records of kind 9, one directly behind the other: `Get` with `0x41B`, `Set` with `0x61B` (private: `0x40B`, `0x603`), and `0x800` more if they have parameters.
+  Both are there, also if only one is in the source; the other one has no flag 8. Only `Get` is in the scope. `Set` has one more parameter, the value.
+- **`New` and `Delete`** are always there. Without a source, they only consist of `1D`, or of a call of the method of the base class. An own `New` calls that of the base class first, with
+  the arguments behind its parameters or with its own; an own `Delete` calls it at the end.
+
+| Code | Instruction |
+|---|---|
+| `45` | `Me` |
+| `59`, `63` | value and address of an own variable, with its type and offset; `48`, `5C` with its position |
+| `4D`, `5F` | variable of the object on the stack: value, address; `4C` loads an object in it to use its members |
+| `2A` | `New`, with the position of the class and the number of arguments |
+| `2F`, `30`, `2C` | method of the same object, of the base class (`Base..Method`), of another object |
+| `2D`, `2E` | read and set a property |
+| `D1` | `Delete` |
+
+- An object that is passed as its base class, or the other way round, needs `9E`, `22 00` and the position of the class. `Me` does not need this.
+- **Names of results.** In `Function f`, `Me.f` and `Me.f()` are the variable of the result, and `Me.f(1)` is a call. Notes decides about `Call Me.f()` in another way
+  the first time than later: the first `Call` of the whole script with this form is a call, and all later ones use the variable. This looks like a fault of Notes. `compile_script` makes the same bytes.
+  A method can have the name of a function or statement of the language, such as `Left` or `Date`, but then it needs `Me` or an object in front, also where it sets its result.
+  Outside of classes, Notes refuses such a name for a procedure or parameter. It also refuses `ReDim e.m(1)` if `e` is the element of a `ForAll`.
+  If a `Property Get` without `Property Set` stands behind `Function f`, and its result is used there, Notes also takes `x.p.f` for the result of `f`. `compile_script` refuses this.
+- **From libraries.** A class or type has `u16` `0x26` or `0x25`, the position of the library, the position of the class there and `u16` 0 in front. It has no flag `0x10`, but `0x40`, and belongs to the scope at `0xF4` of
+  the header. It is added at its first use, followed by its base classes, `New` and `Delete`. Members are only added when they are used first: `1C`, `1D`, `20` (array), `21` (procedure) and `23` (property), each with the position of the class and of the member there.
+- **Libraries behind libraries.** If a class or variable of a library needs a class of a library that this one does not load itself, the record of the
+  library points to the one that needed the class.
+
+#### Evaluate and Execute
+
+A formula is compiled with the script if it stands there alone as a text: `Evaluate("@Now")`, but not `Evaluate(("@Now"))`, a constant or `"@N" & "ow"`. Notes refuses the script if this formula has a fault.
+The compiled form is that of [items with formulas](#compiled-formulas). All of them are in part 7, each with a padding to 4 bytes. The padding has random values, so these objects are not
+always the same; `compile_script` writes zeros.
+
+Each `Evaluate` has a declaration of 8 bytes, which counts as a symbol, in the order of the code: `u16` `0x14`, `u16` offset in the part, `u16` length, `u16` `0x0A00`. Without a compiled formula, the offset and the length are 0.
+
+The code is the text of the formula, but only if it is not compiled; then the document, `80` (none), `81` (`Nothing`) or `45` (`Me`); then `D4` and the position of the declaration. `Execute` is the text and `D5`. As
+statements, both are followed by `31`. The result of `Evaluate` is a variant, and that of `Execute` an `Integer`.
+Any object can stand in the place of the document. An item in this place is `55`, with the type `0x0E09` and without a class.
 
 **What Notes does with it.** Notes runs the compiled form, also if it belongs to another text than the one that is stored. It refused a library with
 "Error loading USE or USELSX module" whose names were in another order and whose header had a wrong number of parts. For an agent with these faults, it

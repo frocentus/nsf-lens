@@ -3,6 +3,7 @@ Option Declare
 '++LotusScript Development Environment:2:5:(Forward):0:1
 Declare Sub Rename(animal As Animal, title As String)
 Declare Function Oldest(pack As Pack) As Animal
+Declare Sub Move(place As Address)
 Declare Sub Initialize
 
 '++LotusScript Development Environment:2:5:(Declarations):0:2
@@ -97,6 +98,10 @@ End Sub
 Function Oldest(pack As Pack) As Animal
 Set Oldest = pack.leader
 End Function
+'++LotusScript Development Environment:2:2:Move:1:8
+Sub Move(place As Address)
+place.home.number = place.home.number + 1
+End Sub
 '++LotusScript Development Environment:2:2:Initialize:1:2
 Sub Initialize
 Dim cat As New Animal("Mia", 4), dog As Dog, v As Variant
@@ -123,6 +128,9 @@ Print v.Speak(1), places(1).note, places(1).home.street
 Set dogs("a") = dog
 Forall d In dogs
 Print d.Parent.title
+End Forall
+Forall place In places
+Move place
 End Forall
 Erase dog.weights
 If all.leader Is dog Then Delete cat

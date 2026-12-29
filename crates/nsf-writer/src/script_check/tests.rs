@@ -178,14 +178,22 @@ fn accepts_objects_as_values() {
 
 #[test]
 fn accepts_classes_and_arrays() {
-    let source = "Class Animal\n    Public weights() As Double\n    Sub Speak\n    End Sub\n\
+    let animals = "Class Animal\n    Public weights() As Double\n    Sub Speak\n    End Sub\n\
+        Function Age As Integer\n        Me.Age = 1\n    End Function\n\
         End Class\nClass Dog As Animal\n    Sub Speak\n        Call Animal..Speak\n    End Sub\n\
         End Class\nSub Initialize\n    Dim all List As Dog, numbers(2) As Integer\n    \
         ReDim all(\"a\").weights(3)\n    ReDim Preserve all(\"a\").weights(5) As Double\n    \
         ReDim sizes(3 To 2)\n    ForAll number In numbers\n        Erase number\n    \
         End ForAll\nEnd Sub\n";
+    assert_eq!(check(animals), []);
+    // Classes and variables have names of their own, a member can have the name
+    // of a statement, and Notes does not know the type of a later member yet.
+    let source = "Class Cat\n    Private As As Integer\n    Public End As Integer\n    \
+        Sub Sleep(i)\n        Sleep 1\n        x = Me.Late.Unknown\n    End Sub\n    \
+        Property Get Late As Cat\n    End Property\nEnd Class\nDim cat As Cat\n\
+        Dim small(Len(\"abc\")) As Integer\n";
     assert_eq!(check(source), []);
-    let mistakes = check(&source.replace("Dim all List", "Dim a(3 To 2), all List"));
+    let mistakes = check(&animals.replace("Dim all List", "Dim a(3 To 2), all List"));
     assert_eq!(mistakes.len(), 1, "{mistakes:?}");
     assert!(mistakes[0].1.contains("lower bound"), "{mistakes:?}");
 }

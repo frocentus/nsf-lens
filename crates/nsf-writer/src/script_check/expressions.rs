@@ -547,7 +547,7 @@ impl Checker<'_> {
             return self.missing("the name of a property or method");
         }
         self.at += 1;
-        if object.source == Source::Procedure {
+        if object.source == Source::Procedure && !self.is_result(&object) {
             self.note(object.name, "arguments are missing");
         }
         if object.is_one() && object.variable.type_.is_scalar() {
@@ -577,6 +577,7 @@ impl Checker<'_> {
                     }
                     self.apply(value, &member.meaning)
                 }
+                Ok(None) if self.is_late(object.name) => self.any(value),
                 Ok(None) => {
                     self.any(value.clone())?;
                     self.fail(at, "there is no such member in this class")
@@ -592,6 +593,16 @@ impl Checker<'_> {
             }
             ClassOf::Missing => self.any(value),
         }
+    }
+
+    /// Whether a member of the class that is read is declared further below.
+    /// Notes does not know its class yet.
+    fn is_late(&self, at: usize) -> bool {
+        let Some(class) = &self.class else {
+            return false;
+        };
+        let member = self.member(class, self.word_at(at));
+        matches!(member, Ok(Some(member)) if member.at > at)
     }
 
     /// Something of which nothing is known.
@@ -775,7 +786,10 @@ impl Checker<'_> {
         let count = procedure.parameters.len();
         if arguments.len() != count || arguments.iter().any(Option::is_none) {
             let given = arguments.iter().flatten().count();
-            if given == count {
+            let is_member = at > 0 && self.tokens[at - 1].is(".") || self.is(".");
+            if is_member && self.is_running(at) {
+                // Notes takes this for the result, not for a call.
+            } else if given == count {
                 self.note(at, "an argument is missing");
             } else {
                 self.wrong_count(at, count, count, given);

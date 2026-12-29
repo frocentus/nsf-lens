@@ -549,6 +549,27 @@ mod tests {
             (own("Sub b\nx = Me.c\nEnd Sub"), "C"),
             (own("Sub b\nEnd Sub\nSub b\nEnd Sub"), "B"),
             (own("Class b\nEnd Class"), ""),
+            (
+                own("Function Left As Integer\nLeft = 1\nEnd Function"),
+                "LEFT",
+            ),
+            (
+                own("Function Date As Integer\nDate = 1\nEnd Function"),
+                "DATE",
+            ),
+            ("Sub Beep\nEnd Sub".into(), "BEEP"),
+            ("Sub b(Left As Integer)\nEnd Sub".into(), "LEFT"),
+            (
+                "Class a\nPublic b() As Integer\nEnd Class\nSub c\nDim d List As a\n\
+                    ForAll e In d\nReDim e.b(1)\nEnd ForAll\nEnd Sub"
+                    .into(),
+                "ForAll element",
+            ),
+            (
+                own("Property Get b As Variant\nx = c.b\nEnd Property\n\
+                    Property Get c As a\nEnd Property"),
+                "for the result of this function",
+            ),
             (own("x = 1"), ""),
             ("Class a As a\nEnd Class".into(), "A"),
             (
