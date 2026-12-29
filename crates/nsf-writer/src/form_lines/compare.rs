@@ -104,16 +104,20 @@ pub(crate) fn take_new_sections(
 pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
     has_parts(source)
         && (new_section(source, heading).is_some()
-            || [BUTTONS_HEADING, IMAGES_HEADING].contains(&&format!("---- {heading} ----")[..]))
+            || source.kind != DesignKind::SharedField
+                && [BUTTONS_HEADING, IMAGES_HEADING].contains(&&format!("---- {heading} ----")[..]))
 }
 
 /// Whether the text of the element has fields or buttons that can be changed.
 fn has_parts(source: &DesignSource) -> bool {
-    use DesignKind::{Form, Page, Subform};
-    matches!(source.kind, Form | Subform | Page)
+    use DesignKind::{Form, Page, SharedField, Subform};
+    matches!(source.kind, Form | Subform | Page | SharedField)
 }
 
 fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
+    if source.kind == DesignKind::SharedField && !heading.starts_with("field ") {
+        return None;
+    }
     let end = format!(", {} (formula)", pieces::VALUE);
     if let Some(name) = heading.strip_suffix(&end).and_then(pieces::piece_of) {
         let is_present = source.codes.iter().any(|c| c.heading() == heading);
@@ -739,7 +743,8 @@ pub(crate) fn compare(
     if same_text(old, new) && added_codes.is_empty() && missing.is_empty() {
         return Ok(Default::default());
     }
-    let has_fields = matches!(source.kind, DesignKind::Form | DesignKind::Subform);
+    use DesignKind::{Form, SharedField, Subform};
+    let has_fields = matches!(source.kind, Form | Subform | SharedField);
     let (old, new) = (sections(old), sections(new));
     if !has_fields && source.kind != DesignKind::Page || !same_text(&old.head, &new.head) {
         if let Some(code) = missing.first() {
@@ -771,6 +776,12 @@ pub(crate) fn compare(
     );
     if !has_fields && !new_fields.is_empty() {
         return Err("a page cannot have fields".into());
+    }
+    if source.kind == SharedField {
+        check_single(&old.text, &new.text, &old_fields, &new_fields)?;
+        if !new.buttons.is_empty() || !new.images.is_empty() {
+            return Err("a shared field cannot have buttons or images".into());
+        }
     }
     // The buttons are placed in the same way.
     old_fields.extend(entries(&old.buttons, Owner::Button)?);
@@ -1203,14 +1214,12 @@ pub(crate) fn compare(
         let NewSection { name, heading, .. } = &section;
         let event = known(&FORMULAS, &section.event);
         let event = event.filter(|_| section.language == CodeLanguage::Formula);
-        let event = event.ok_or_else(|| {
-            format!(
-                "'{heading}' cannot be added: only a default value, an input translation, an \
-                 input validation and choices are possible"
-            )
-        })?;
+        let event = event.ok_or_else(|| only_formulas(heading))?;
         let renamed = out.renamed.iter().find(|r| r.1 == *name).map(|r| &r.0);
         if let Some(field) = fields.iter_mut().find(|f| f.name == *name) {
+            if field.is_shared {
+                return Err(shared(name));
+            }
             field.formulas.push((event, section.text));
         } else if new_fields
             .iter()
@@ -1459,6 +1468,9 @@ fn button_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Opt
 }
 
 /// Notes does not use the copy of a shared field in a form.
+/// What the list of fields has for a shared field.
+const SHARED: &str = "shared";
+
 fn shared(name: &str) -> String {
     format!(
         "{name} is a shared field: change it in its own file in 'shared-fields'; here it can only \
@@ -1531,9 +1543,121 @@ fn kinds_of(name: &str, kind: &str) -> Outcome<(FieldType, FieldEditing)> {
     Ok((data_type, editing))
 }
 
+/// A shared field is always a single one, with the same name.
+fn check_single(
+    old_text: &Option<Vec<&str>>,
+    new_text: &Option<Vec<&str>>,
+    old: &[Entry],
+    new: &[Entry],
+) -> Outcome<()> {
+    let name = old.first().map_or("", |f| f.name);
+    let lines = |text: &Option<Vec<&str>>| text.iter().flatten().filter(|l| !l.is_empty()).count();
+    let is_same = match (old_text, new_text) {
+        (Some(old), Some(new)) => same_text(&old.join("\n"), &new.join("\n")),
+        _ => lines(old_text) == lines(new_text),
+    };
+    let names = |list: &[Entry]| list.iter().map(|f| f.name.to_owned()).collect::<Vec<_>>();
+    match names(old) == names(new) {
+        true if is_same => Ok(()),
+        true => Err(format!(
+            "the text of a shared field is only its name, [{name}]"
+        )),
+        false if new.len() == 1 => Err(format!(
+            "the shared field {name} cannot get another name, as forms know it by this one; make \
+             a new file for another field"
+        )),
+        false => Err(format!("this is always one field, {name}")),
+    }
+}
+
+/// The field in the text of a new shared field.
+pub(super) fn new_shared_field(name: &str, text: &str) -> Outcome<NewField> {
+    let empty = DesignSource::empty(DesignKind::SharedField, name.to_owned());
+    let (rest, codes) = take_new_sections(&empty, &text.replace("\r\n", "\n"))?;
+    let found = sections(&rest);
+    let head = found.head.lines().filter(|l| !l.is_empty());
+    for line in head {
+        match line.strip_prefix("title:") {
+            Some(title) if title.trim() == name => {}
+            Some(title) => {
+                return Err(format!(
+                    "the title is '{}', but the file is called '{name}'",
+                    title.trim()
+                ))
+            }
+            None => return Err(format!("'{line}' is not understood")),
+        }
+    }
+    let fields = entries(&found.fields.unwrap_or_default(), Owner::Field)?;
+    let [entry] = &fields[..] else {
+        return Err(format!(
+            "a shared field needs a section '{FIELDS_HEADING}' with a single field, such as \
+             '{name}: text, editable'"
+        ));
+    };
+    if entry.name != name {
+        return Err(format!(
+            "the field is called {}, but the file '{name}'",
+            entry.name
+        ));
+    }
+    let mut lines = found.text.iter().flatten().filter(|l| !l.is_empty());
+    if lines.any(|l| *l != format!("[{name}]"))
+        || !found.buttons.is_empty()
+        || !found.images.is_empty()
+    {
+        return Err(format!(
+            "the text of a shared field is only its name, [{name}]"
+        ));
+    }
+    let mut field = new_field(entry)?;
+    if field.is_shared {
+        return Err("the field needs a type, such as 'text, editable'".into());
+    }
+    for section in codes {
+        let event = known(&FORMULAS, &section.event);
+        let event = event.filter(|_| section.language == CodeLanguage::Formula);
+        let heading = &section.heading;
+        let event = event.ok_or_else(|| only_formulas(heading))?;
+        if section.name != name {
+            return Err(format!("{heading}: this is another field than {name}"));
+        }
+        field.formulas.push((event, section.text));
+    }
+    field.formulas.sort_by_key(|f| f.0);
+    let changes = FormChanges::default();
+    check_formulas(&empty, &changes, std::slice::from_ref(&field), &fields)?;
+    Ok(field)
+}
+
+fn only_formulas(heading: &str) -> String {
+    format!(
+        "'{heading}' cannot be added: only a default value, an input translation, an input \
+         validation and choices are possible"
+    )
+}
+
 fn new_field(entry: &Entry) -> Outcome<NewField> {
     let name = entry.name;
     check_name(name)?;
+    if entry.kind == SHARED || entry.kind.ends_with(", shared") {
+        if entry.kind != SHARED || !entry.details.is_empty() {
+            return Err(format!(
+                "a form gets a shared field with the line '{name}: {SHARED}' alone; all the rest \
+                 is in its own file in 'shared-fields'"
+            ));
+        }
+        return Ok(NewField {
+            name: name.to_owned(),
+            is_shared: true,
+            data_type: FieldType::Text,
+            editing: FieldEditing::Editable,
+            description: String::new(),
+            choices: Vec::new(),
+            look: Vec::new(),
+            formulas: Vec::new(),
+        });
+    }
     let (data_type, editing) = kinds_of(name, entry.kind)?;
     entry.check_details()?;
     if !entry.choices().is_empty() && data_type != FieldType::Choices {
@@ -1547,6 +1671,7 @@ fn new_field(entry: &Entry) -> Outcome<NewField> {
     set.map_err(|e| format!("field {name}: {e}"))?;
     Ok(NewField {
         name: name.to_owned(),
+        is_shared: false,
         data_type,
         editing,
         description: entry.description().unwrap_or_default().to_owned(),
@@ -1566,8 +1691,14 @@ fn field_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Opti
         return Ok(None);
     }
     let name = old.name;
-    if old.kind.ends_with("shared") {
+    if old.kind.ends_with(SHARED) {
         return Err(shared(name));
+    }
+    if new.kind.ends_with(SHARED) {
+        return Err(format!(
+            "the field {name} cannot become a shared one in a single step: remove it, and add it \
+             again after that"
+        ));
     }
     new.check_details()?;
     let mut out = FieldChange {

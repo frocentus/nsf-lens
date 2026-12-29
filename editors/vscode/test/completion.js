@@ -19,6 +19,7 @@ const names = {
   subforms: [{ name: 'Address' }],
   images: [{ name: 'logo.gif' }, { name: 'back.png' }],
   sharedColumns: [{ name: 'Total' }, { name: 'c.Total', kind: 'alias' }],
+  sharedFields: [{ name: 'Country' }],
 };
 
 function at(text, kind = 'forms', more = {}) {
@@ -83,7 +84,7 @@ const tests = {
   'the text of a form'() {
     assert.deepStrictEqual(labels(FORM), []);
     const text = place('Total: [Total]', 'Total: [Total] [▮');
-    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Status', 'Customer', ...PIECES]);
+    assert.deepStrictEqual(labels(text), ['Old', 'Shared', 'Country', 'Status', 'Customer', ...PIECES]);
     assert.ok(choose('Old', text).includes('[Total] [Old]\n'));
     // A field that is new in this form also gets its line.
     const added = choose('Customer', text);
@@ -204,7 +205,7 @@ const tests = {
     const form = (line, kind = 'form') =>
       `---- ${kind} ----\nbackground: white\n${line}\n\n---- fields ----\nBody: rich text, editable\nA: text, editable\n`;
     const all = labels(form('a▮'));
-    assert.ok(all.includes('type') && all.includes('versions'));
+    assert.ok(all.includes('type') && all.includes('versions') && all.includes('default form'));
     assert.ok(!all.includes('background') && !all.includes('insert dialog'));
     const page = labels(form('a▮', 'page'), 'pages');
     assert.ok(page.includes('treat as HTML') && !page.includes('type'));
@@ -242,6 +243,29 @@ const tests = {
     assert.ok(column.snippet.startsWith('column 2: '));
     assert.ok(labels(view('column 1: A (width 5)\n    Sta▮'), 'views').includes('Status'));
     assert.deepStrictEqual(labels(view('column 1: A (width 5)\n    constant: S▮'), 'views'), []);
+  },
+  'shared fields'() {
+    const form = '---- text ----\nIn: [▮]\n\n---- fields ----\nA: text, editable\n';
+    const country = items(form).find((i) => i.label === 'Country');
+    assert.strictEqual(country.detail, 'new here: shared field');
+    const chosen = choose('Country', form);
+    assert.ok(chosen.includes('\nIn: [Country]\n') && chosen.endsWith('\nCountry: shared\n'), chosen);
+    const list = (line) => `---- text ----\n[Country]\n\n---- fields ----\n${line}\n`;
+    assert.ok(choose('shared', list('Country: ▮')).includes('\nCountry: shared\n'));
+    assert.ok(!labels(list('Other: ▮')).includes('shared'));
+
+    // Their own files are like the lists of fields in forms.
+    const own = (line) => at(line, 'shared-fields');
+    assert.deepStrictEqual(suggest(own('title: A\n\n--▮')).map((i) => i.label), ['fields']);
+    assert.ok(!labels(list('Country: ▮'), 'shared-fields').includes('shared'));
+    assert.ok(labels(list('Country: ▮'), 'shared-fields').includes('number'));
+    assert.ok(labels(list('Country: number, editable\n    ▮'), 'shared-fields').includes('numbers'));
+    const headings = labels(`${list('Country: number, editable')}\n--▮`, 'shared-fields');
+    assert.deepStrictEqual(headings, [
+      'field Country, default value (formula)',
+      'field Country, input translation (formula)',
+      'field Country, input validation (formula)',
+    ]);
   },
   'shared columns'() {
     const view = (line) => `---- columns ----\ncolumn 1: A "A" (width 5)\n${line}`;

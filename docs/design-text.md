@@ -25,7 +25,7 @@ does not show stays as it is.
 |---|---|---|---|
 | Form, subform | `.txt` | properties, text, fields, actions, formulas, scripts | no |
 | Page | `.txt` | properties, text, actions, formulas, scripts | no |
-| Shared field | `.txt` | formulas, scripts | no |
+| Shared field | `.txt` | type, properties, formulas, scripts | yes |
 | View, folder | `.txt` | options, calendar, columns, selection, actions, formulas, scripts | yes |
 | Shared column | `.txt` | the column | yes |
 | Shared actions | `.txt` | their properties, formulas, scripts | no |
@@ -170,8 +170,8 @@ Each field has a line `<name>: <type>, <kind>`, in the order of the form:
 - **Types:** `text`, `number`, `date/time`, `names`, `authors`, `readers`, `rich text`, `choices` (check boxes, radio buttons, lists),
   `password`, `color`, `time zone`, `rich text lite`, `formula` and `other`.
 - **Kinds:** `editable`, `computed`, `computed for display`, `computed when composed`.
-- `shared` at the end is a reference to a shared field. The form can have a copy of its formulas, but Notes uses the shared field. Its
-  properties are therefore changed in its own file.
+- `shared` is a reference to a shared field, as in `Country: shared` or, if the form has a copy of it, `Country: text, editable, shared`. Notes
+  always uses the shared field. Its properties are therefore changed in [its own file](usage.md#shared-fields).
 - `description:` is the help of the field, and each `choice:` one of the choices of a list, unless a formula calculates them.
 
 Below it are its other properties, each in a line with four spaces in front. Those with their usual value are left out.
@@ -534,9 +534,9 @@ names what Notes knows about an element and the text does not show.
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; the properties of embedded views and outlines |
 | Fields | what a field of the type rich text lite can contain, and its help text |
-| Forms | default form, the size and look of the header area and where it ends in the text, when an object is launched, the data connection, access rights and encryption keys for new documents |
+| Forms | the size and look of the header area and where it ends in the text, when an object is launched, the data connection, access rights and encryption keys for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
-| Views | form and frame to open, default view, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
+| Views | form and frame to open, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | fonts and colors of the captions, HTML names |
 | Outlines | – nothing found for the entries |
@@ -545,7 +545,7 @@ names what Notes knows about an element and the text does not show.
 
 **In the text, but not editable:**
 
-- title, alias, comment; the lines of framesets and outlines; the fields of shared fields apart from their formulas
+- title, alias, comment; the lines of framesets and outlines
 - simple actions, and the formulas inside of them
 - embedded views and outlines: they can be moved and removed, but not added
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)

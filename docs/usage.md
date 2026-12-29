@@ -561,7 +561,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
   [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
-  libraries, agents, [views and folders](#new-views-and-folders), and [shared columns](#shared-columns), in the folders with these names. The name of the file is the name of the element; the ending tells the
+  libraries, agents, [views and folders](#new-views-and-folders), [shared columns](#shared-columns) and [shared fields](#shared-fields), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. This can be changed in Designer. Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
@@ -671,6 +671,7 @@ Days: number, computed
 | change a field | its type, kind, `description:` and `choice:` lines, and its [other properties](#properties-of-fields) |
 | add or remove a formula | its section |
 | remove a field | the brackets and its line in `fields`; its sections can stay |
+| add a shared field | `[Name]` in a line and `Name: shared` in `fields`, see [below](#shared-fields) |
 | remove a line | the line, and its fields as above |
 
 - The types are `text`, `number`, `date/time`, `names`, `authors`, `readers`, `rich text`, `choices`, `password`, `color` and `time zone`. After the
@@ -690,7 +691,8 @@ These changes are refused:
 
 - New lines in a section or a hotspot (`the place is in a section …`), and new embedded views, outlines and other elements.
 - Removing the whole text of a link or hotspot, or putting a field or button into one.
-- Changing a [shared field](design-text.md#the-section-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
+- Changing a [shared field](#shared-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
+- Turning a field into a shared one with the same name in a single step: remove it first, write the file back, then add the shared one.
 - Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
 - Pages can get lines with text and buttons, but no fields.
 
@@ -805,6 +807,37 @@ Status: choices, editable
 - The font and color of a field are in the marks of its line, such as `{f1}[Total]`, see [below](#fonts-and-paragraph-styles-of-forms).
 - New fields with the type `password` are encrypted, as in Designer.
 - The formula for HTML attributes, the script of a field and what the text does not show stay as they are.
+
+#### Shared fields
+
+Each file in `shared-fields` is a field that several forms use. With `new=add`, a new file becomes a new one:
+
+```text
+title: Country
+
+---- fields ----
+Country: choices, editable
+    description: Where the customer lives
+    choice: Austria | A
+    choice: Italy | I
+
+---- field Country, default value (formula) ----
+"A"
+```
+
+A form or subform gets it with its place in the text, and one line in the section `fields`:
+
+```text
+Country: shared
+```
+
+- Type, kind, `description:`, choices, formulas and all [other properties](#properties-of-fields) are changed as in forms.
+- **All forms use the changed field at once**, as they only refer to it. Documents keep their values until they are saved again.
+- The name of the file, the title and the name of the field are the same. An existing shared field cannot get another name, as the forms would lose it.
+- Its text is only `[Country]`. It can be left out in a new file. Other texts, buttons and images are refused.
+- A form can only get a shared field that exists, with the same upper and lower case. A new shared field and its use in a form can be written together.
+- Nothing can follow `shared`: lines below it, formulas and scripts belong in the file of the shared field.
+- If the file is deleted, the forms keep their references, which then lead nowhere. Remove them there first.
 
 #### Fonts and paragraph styles of forms
 
@@ -981,6 +1014,7 @@ sets it back. Without the whole section, all options stay as they are.
 | Option | Values, the usual one first | In |
 |---|---|---|
 | `type` | `document`, `response`, `response to response` | forms |
+| `default form` | `no`, `yes`: Notes uses it for documents whose form does not exist or is not named | forms |
 | `background` | `white` or another color, `none`, `system color` | forms, pages |
 | `background image` | `none`, the name of an image resource as in `"back.gif"`, or `by a formula` with a section `background, name of a resource (formula)` | forms, pages |
 | `background repeat` | `tiled`, `once`, `vertically`, `horizontally`, `size to fit`, `centered`; only if there is an image | forms, pages |
@@ -1019,6 +1053,8 @@ sets it back. Without the whole section, all options stay as they are.
 | `unvisited links`, `active links`, `visited links` | `blue`, `red`, `purple` or another color | forms, pages |
 
 - Colors have the same names as [in the styles](design-text.md#the-section-styles), or are written as `#1f4e79`.
+- **Default form:** a database has at most one. `default form: yes` takes this role from the former one, whose text loses the line; the program names it.
+  Two new ones at once are refused.
 - **Images in the background:** one that is stored in the form itself has the value `embedded`. It can only be removed, or replaced by an image
   resource. Whether a resource with the name exists is not checked.
 - **Launching:** an object of a certain OLE class is shown as `new OLE object`, and can only be chosen in Designer. The other values set the time as
@@ -1077,6 +1113,7 @@ sets it back.
 | `new documents` | `no`, `yes`: people can create documents in the rows |
 | `customizations` | `yes`, `no`: people can change the columns for themselves |
 | `view switcher`, `navigator`, `colored icons` | `no`, `yes` |
+| `default view` | `no`, `yes`: Notes opens the database with it, unless its launch settings say otherwise. At most one view or folder has it; the former one loses it |
 | `show in menu` | `no`, `yes` |
 | `default design` | `no`, `yes`: new views and folders look like it |
 | `public access` | `no`, `yes`: for people who may only read public documents |
@@ -1228,7 +1265,8 @@ column 3: (shared column Total)
 ```
 
 - Title, width, formula, fonts and all other properties come from the shared column, which is named by its title or alias. The next export shows them.
-  Notes stores a copy in the view, and so does the program.
+  Notes stores a copy in the view, and so does the program. The view then has the alias, or the last one of several, as Designer stores it and looks for it
+  when it updates the copies. Without an alias, it has the title.
 - The name of the column comes from the shared one, too. If another column has it, or if it is the name of a field that the column does not
   show, the column gets a free name such as `$5`. A name in front, as in `$3 (shared column Total)`, is possible.
 - `column 3: "Net" (width 8, formula of shared column Total)` takes only the formula. Everything else belongs to the view, and can be changed there.

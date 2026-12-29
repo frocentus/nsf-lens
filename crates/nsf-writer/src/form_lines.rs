@@ -24,6 +24,7 @@ mod images;
 mod pieces;
 mod plan;
 mod reshape;
+mod shared_fields;
 mod styles;
 mod tables;
 
@@ -37,6 +38,7 @@ use plan::Plan;
 pub(crate) use reshape::change_with_tables;
 use reshape::{flat, flat_mut, TablePlace};
 pub use reshape::{NewCell, NewTable};
+pub(crate) use shared_fields::{parse_shared_field, shared_field_items};
 pub(crate) use styles::{can_have_styles, font_family, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
 use styles::{Faces, FONTS};
@@ -167,6 +169,8 @@ pub enum LinePart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewField {
     pub name: String,
+    /// Whether a shared field of the database has all the rest.
+    pub is_shared: bool,
     pub data_type: FieldType,
     pub editing: FieldEditing,
     pub description: String,
@@ -319,6 +323,7 @@ pub fn change_forms(
     changed: Timedate,
 ) -> Result<Vec<u8>> {
     check_version(db, "form")?;
+    shared_fields::check_shared(db, forms)?;
     let mut changed = next_time(db, changed)?;
     let mut image = Image::new(db, Some(changed))?;
     let forms = forms.iter().filter(|f| !f.1.is_empty());
@@ -1006,6 +1011,8 @@ impl<'a> Body<'a> {
         };
         for part in changes.parts() {
             match part {
+                // Notes does not list them.
+                LinePart::Field(field) if field.is_shared => {}
                 LinePart::Field(field) => new.push(field.name.clone()),
                 LinePart::Present(name) if is_field(name) => again.push(renamed(name)),
                 _ => {}
@@ -1167,7 +1174,10 @@ impl NewParts<'_> {
                 }
             }
             LinePart::Field(new) => {
-                let mut look = new_look(new.data_type, new.editing);
+                let mut look = match new.is_shared {
+                    true => shared_fields::reference(),
+                    false => new_look(new.data_type, new.editing),
+                };
                 look.head[14..18].copy_from_slice(&field.font);
                 let colors = walk_cd(&field.colors).records;
                 look.colors = colors.iter().map(|c| c.body.to_vec()).collect();
@@ -1288,6 +1298,7 @@ pub(crate) mod tests {
     fn field(name: &str, editing: FieldEditing) -> Vec<u8> {
         let new = NewField {
             name: name.to_owned(),
+            is_shared: false,
             data_type: FieldType::Text,
             editing,
             description: String::new(),
@@ -1344,6 +1355,18 @@ pub(crate) mod tests {
             ("$Signature", 0x500, ITEM_SUMMARY, b"x".to_vec()),
             ("$Body", 1, 0, body.concat()),
             ("$Fields", 0x501, ITEM_SUMMARY, list.values[0].clone()),
+            ("$Info", 1, 0, INFO.to_vec()),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        (image.finish().unwrap(), id)
+    }
+
+    /// The same with one more form that has nothing but a title.
+    pub(crate) fn add_form(raw: &[u8], title: &str) -> (Vec<u8>, u32) {
+        let db = Database::open(raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, title.as_bytes().to_vec()),
             ("$Info", 1, 0, INFO.to_vec()),
         ];
         let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();

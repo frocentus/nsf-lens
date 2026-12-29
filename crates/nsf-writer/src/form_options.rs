@@ -1,11 +1,13 @@
 //! The properties of forms, subforms and pages.
 
 use nsf_core::{
-    encode_lmbcs, walk_cd, Database, DesignSource, FormOptions, Locale, NoteItem, Result, Timedate,
-    ITEM_SUMMARY,
+    encode_lmbcs, walk_cd, Database, DesignSource, FormOptions, Locale, NoteClass, NoteItem,
+    Result, Timedate, ITEM_SUMMARY,
 };
 
-use crate::design::{add_own_items, design_changed};
+use crate::design::{
+    add_own_items, check_defaults, clear_marks, design_changed, has_default, set_default,
+};
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Image};
 use crate::files::ITEM_SIGN;
 use crate::form_lines::compile_text;
@@ -189,10 +191,11 @@ pub fn change_form_options(
     changed: Timedate,
 ) -> Result<Vec<u8>> {
     check_version(db, "form")?;
+    check_defaults(FormOptions::DEFAULT, forms.iter().map(|f| &f.1[..]))?;
     let mut changed = next_time(db, changed)?;
     let mut image = Image::new(db, Some(changed))?;
-    let forms = forms.iter().filter(|f| !f.1.is_empty());
-    for (n, (id, new)) in forms.enumerate() {
+    let changes = forms.iter().filter(|f| !f.1.is_empty());
+    for (n, (id, new)) in changes.enumerate() {
         if n > 0 {
             changed = image.tick().unwrap_or(changed);
         }
@@ -283,10 +286,20 @@ pub fn change_form_options(
         record.take_items(&["$Signature"]);
         let sequence = record.sequence_number();
         add_own_items(&mut image, &mut record, &added, sequence)?;
+        if before.is_default != after.is_default {
+            set_default(&mut image, &mut record, NoteClass::FORM, after.is_default);
+        }
         store_in(&mut image, &note, record)?;
     }
     design_changed(&mut image, changed)?;
-    image.finish()
+    let bytes = image.finish()?;
+    match forms
+        .iter()
+        .any(|f| has_default(FormOptions::DEFAULT, &f.1))
+    {
+        true => clear_marks(bytes, NoteClass::FORM),
+        false => Ok(bytes),
+    }
 }
 
 /// An item that belongs to the options.
@@ -436,6 +449,45 @@ mod tests {
         assert!(!names
             .iter()
             .any(|n| n == "$PublicAccess" || n == "$WebFlags"));
+    }
+
+    #[test]
+    fn one_form_is_the_default() {
+        let (raw, id) = form(b"", &["A", "B", "C"]);
+        let usual = "type: document\nbackground: white\n";
+        let is_default = |raw: &[u8], id: u32| source(raw, id).options.unwrap().is_default;
+        let marks = |raw: &[u8]| {
+            let notes = Database::open(raw)
+                .unwrap()
+                .enumerate_notes()
+                .unwrap()
+                .notes;
+            let marked = notes.iter().filter(|n| n.header.note_class.0 == 0x8004);
+            marked.map(|n| n.rrv_identifier).collect::<Vec<_>>()
+        };
+        assert!(!is_default(&raw, id));
+        let section = "type: document\ndefault form: yes\nbackground: white\n";
+        let (new, count) = write(&raw, id, section).unwrap();
+        assert_eq!((count, marks(&new)), (1, vec![id]));
+        assert_eq!(source(&new, id).options.unwrap().text(), section);
+
+        // Another form becomes it, and this one loses its mark.
+        let db = Database::open(&new).unwrap();
+        let empty = Database::open(&crate::create_database("Test", TIME).unwrap()).unwrap();
+        let copy = crate::copy_design(&empty, &db, &[id], TIME).unwrap();
+        let elements = crate::design_elements(&Database::open(&copy).unwrap()).unwrap();
+        assert_eq!(elements[0].class.0, 0x8004);
+        let (two, other) = crate::form_lines::tests::add_form(&new, "Other");
+        let yes = vec![("default form".to_owned(), "yes".to_owned())];
+        let change = |raw: &[u8], forms: &[(u32, NewOptions)]| {
+            change_form_options(&Database::open(raw).unwrap(), forms, &Locale::us(), TIME)
+        };
+        let moved = change(&two, &[(other, yes.clone())]).unwrap();
+        assert_eq!(marks(&moved), [other]);
+        assert!(is_default(&moved, other) && !is_default(&moved, id));
+        assert!(change(&two, &[(other, yes.clone()), (id, yes)]).is_err());
+        let (none, _) = write(&new, id, usual).unwrap();
+        assert!(marks(&none).is_empty() && !is_default(&none, id));
     }
 
     #[test]

@@ -137,22 +137,19 @@ These functions are missing. What the existing ones refuse is listed under
 - Add JavaScript and images by a formula to actions; add, remove and move shared actions in their own element; replace the copies of a shared action after it
   was changed; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
-  for browsers. How Notes and Designer show changed and new images and rules was not checked in their windows yet.
+  for browsers.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as
   schedules of agents.
-- In the properties of forms: the default form of a database, the header area, OLE objects of a certain class, the data connection,
-  and who may create or read documents. In a form with a header area, lines can be changed and removed, but only added in tables. How Notes and Designer show the changed properties was not checked in their windows yet.
-- Choose the default view of a database, make folders calendars, and calculate the 16 old color numbers of views exactly as
+- In the properties of forms: the header area, OLE objects of a certain class, the data connection,
+  and who may create or read documents. In a form with a header area, lines can be changed and removed, but only added in tables.
+- Make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in sections and hotspots, embedded views, outlines and shared fields; rename fields with LotusScript; add buttons with
-  JavaScript. How Notes and Designer show changed and new
-  buttons, computed texts and subforms was not checked in their windows yet.
-- In fields of forms: what a field of the type rich text lite can contain, the types `rich text lite` and `formula` for new fields, and the properties
-  of shared fields in their own file. How Notes and Designer show the changed properties was not checked in their windows yet.
+- In forms, add lines in sections and hotspots, embedded views and outlines; rename fields with LotusScript; add buttons with
+  JavaScript.
+- In fields of forms: what a field of the type rich text lite can contain, and the types `rich text lite` and `formula` for new fields.
 - In tables of forms: remove cells with hotspots, as the text does not show them; change the image of a frame, and let a
   text go on in the next cell. In 3 of 1,500 tables of the mail
-  template, Notes exports another width of a column than the one stored in the first row; the reason is not known. How Notes and Designer show the changed tables
-  was not checked in their windows yet.
+  template, Notes exports another width of a column than the one stored in the first row; the reason is not known.
 - In the styles of forms: add a formula that hides paragraphs; show text effects and highlighted text. In
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.

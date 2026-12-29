@@ -1,10 +1,14 @@
 //! Change a design element through one of the files in which `nsf-lens design`
 //! writes it.
 
-use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, Result, Timedate};
+use nsf_core::{
+    CodeLanguage, Database, DesignKind, DesignSource, FormOptions, Locale, NoteClass, Result,
+    Timedate, ViewOptions,
+};
 
 use crate::action_lines::change_actions;
 use crate::codes::{design_text_changes, replace_design_codes};
+use crate::design::has_default;
 use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
 use crate::form_lines::{change_forms, change_styles, change_tables, change_with_tables};
@@ -176,6 +180,12 @@ fn replace_same_tables(
     let changes = design_text_changes(source, view.as_ref(), text)?;
     let (formulas, codes) = (changes.view, changes.codes);
     let mut notes = changes.form.notes();
+    notes.extend(former_default(
+        db,
+        note_id,
+        &changes.options,
+        &formulas.options,
+    ));
     let needs_compiler = changes.form.removes_script(source) || changes.form.adds_script();
     let mut bytes = None;
     if !formulas.is_empty() {
@@ -252,6 +262,26 @@ fn replace_same_tables(
     Ok(ReplacedFile { bytes, notes })
 }
 
+/// Tells which form or view is no longer the default one, if this one becomes it.
+fn former_default(
+    db: &Database,
+    note_id: u32,
+    form: &[(String, String)],
+    view: &[(String, String)],
+) -> Option<String> {
+    let (class, what) = match () {
+        () if has_default(FormOptions::DEFAULT, form) => (NoteClass::FORM, "form"),
+        () if has_default(ViewOptions::DEFAULT, view) => (NoteClass::VIEW, "view"),
+        () => return None,
+    };
+    let notes = db.enumerate_notes().ok()?.notes;
+    let mut notes = notes.iter().filter(|n| !n.in_trash && db.is_default(n));
+    let former = notes.find(|n| n.header.note_class.0 & 0x7FFF == class)?;
+    let former = Some(former).filter(|n| n.rrv_identifier != note_id)?;
+    let title = db.design_source(former)?.title;
+    Some(format!("{title} is no longer the default {what}"))
+}
+
 impl NewKind {
     /// What a new file becomes, and the name of the element. `path` is where
     /// `nsf-lens design` would write it, such as `agents/Clean up.lss`.
@@ -262,10 +292,11 @@ impl NewKind {
             "style-sheets" => NewKind::StyleSheet,
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
-            "views" | "folders" | "shared-columns" if !name.contains('/') => {
+            "views" | "folders" | "shared-columns" | "shared-fields" if !name.contains('/') => {
                 let kind = match folder {
                     "views" => NewKind::View,
                     "shared-columns" => NewKind::SharedColumn,
+                    "shared-fields" => NewKind::SharedField,
                     _ => NewKind::Folder,
                 };
                 return Some((kind, name.strip_suffix(".txt")?.to_owned()));
@@ -377,6 +408,8 @@ mod tests {
         let kind = |path: &str| NewKind::of_file(path);
         let agent = Some((NewKind::LotusScriptAgent, "a.b".to_owned()));
         assert_eq!(kind("agents/a.b.lss"), agent);
+        let field = Some((NewKind::SharedField, "A".to_owned()));
+        assert_eq!(kind("shared-fields/A.txt"), field);
         let file = Some((NewKind::File, "a/b.txt".to_owned()));
         assert_eq!(kind("files/a/b.txt"), file);
         for wrong in [

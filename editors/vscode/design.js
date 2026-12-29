@@ -31,6 +31,7 @@ const NAMED = {
   images: 'images',
   pages: 'pages',
   'shared-columns': 'sharedColumns',
+  'shared-fields': 'sharedFields',
   subforms: 'subforms',
   views: 'views',
 };
@@ -54,7 +55,15 @@ const WORKING_COPY = '.work.nsf';
 
 /** New elements can be created in these; the first ones can have folders. */
 const WITH_FOLDERS = ['files', 'images', 'style-sheets', 'themes'];
-const NEW = [...WITH_FOLDERS, 'agents', 'folders', 'script-libraries', 'shared-columns', 'views'];
+const NEW = [
+  ...WITH_FOLDERS,
+  'agents',
+  'folders',
+  'script-libraries',
+  'shared-columns',
+  'shared-fields',
+  'views',
+];
 
 class Design {
   constructor(program, database) {

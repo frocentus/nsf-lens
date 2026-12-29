@@ -1,16 +1,22 @@
 //! Add design elements that are files, scripts or simple texts: images, style
-//! sheets, themes and other files, script libraries, agents, views, folders
-//! and shared columns.
+//! sheets, themes and other files, script libraries, agents, views, folders,
+//! shared columns and shared fields.
 
 use std::collections::HashSet;
 
-use nsf_core::{Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ITEM_SUMMARY};
+use nsf_core::{
+    Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ViewOptions, ITEM_SUMMARY,
+};
 
 use crate::action_lines::shared_actions;
 use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
-use crate::design::{design_changed, insert_own_note, OwnItem};
+use crate::design::{
+    check_defaults, clear_marks, design_changed, has_default, insert_default_note, insert_own_note,
+    OwnItem,
+};
 use crate::edit::{check_version, next_time, refuse, Image};
 use crate::files::{encode_file, size, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA, IMAGE_TYPE};
+use crate::form_lines::{parse_shared_field, shared_field_items};
 use crate::lotusscript::designer_source;
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
@@ -62,6 +68,8 @@ pub enum NewKind {
     Folder,
     /// The same with a single column and without a selection.
     SharedColumn,
+    /// Its contents are a text as well, with one line in the section `fields`.
+    SharedField,
 }
 
 impl NewKind {
@@ -78,6 +86,7 @@ impl NewKind {
             NewKind::View => DesignKind::View,
             NewKind::Folder => DesignKind::Folder,
             NewKind::SharedColumn => DesignKind::SharedColumn,
+            NewKind::SharedField => DesignKind::SharedField,
         }
     }
 
@@ -96,6 +105,7 @@ impl NewKind {
             NewKind::View => "Y",
             NewKind::Folder => "F3Y",
             NewKind::SharedColumn => "^Y",
+            NewKind::SharedField => "",
         }
     }
 }
@@ -172,6 +182,9 @@ pub fn create_design(
         return Ok((reencode_nibble_layer(db, None)?, Vec::new()));
     }
 
+    let options = views.iter().flatten().map(NewView::options);
+    check_defaults(ViewOptions::DEFAULT, options)?;
+
     // Views can use shared columns that are new, too.
     let mut columns = SharedColumns::default();
     if views.iter().flatten().any(NewView::needs_shared) {
@@ -193,6 +206,7 @@ pub fn create_design(
         let class = match element.kind.design_kind() {
             DesignKind::ScriptLibrary | DesignKind::Agent => NoteClass::FILTER,
             DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => NoteClass::VIEW,
+            DesignKind::SharedField => NoteClass::FIELD,
             _ => NoteClass::FORM,
         };
         let mut items = match view {
@@ -213,10 +227,21 @@ pub fn create_design(
             value.extend([0; 2]);
             items.push(("$AssistRunInfo", TYPE_OBJECT, ITEM_SUMMARY, value));
         }
-        ids.push(insert_own_note(&mut image, class, &items, created)?);
+        let options = view.as_ref().map(NewView::options);
+        let is_default = options.is_some_and(|o| has_default(ViewOptions::DEFAULT, o));
+        let insert = match is_default {
+            true => insert_default_note,
+            false => insert_own_note,
+        };
+        ids.push(insert(&mut image, class, &items, created)?);
     }
     design_changed(&mut image, created)?;
-    Ok((image.finish()?, ids))
+    let mut bytes = image.finish()?;
+    let mut options = views.iter().flatten().map(NewView::options);
+    if options.any(|o| has_default(ViewOptions::DEFAULT, o)) {
+        bytes = clear_marks(bytes, NoteClass::VIEW)?;
+    }
+    Ok((bytes, ids))
 }
 
 /// Store the data of an agent that never ran, as Notes does.
@@ -261,6 +286,10 @@ fn items<'a>(
     let mut add = |name, word, parts: Vec<Vec<u8>>| {
         out.extend(parts.into_iter().map(|part| (name, word, ITEM_SIGN, part)));
     };
+    if kind == NewKind::SharedField {
+        let field = parse_shared_field(title, &source(element)?)?;
+        return shared_field_items(&field, locale, created);
+    }
     let source = || source(element);
     let script = || designer_source(&source()?).map_err(|e| refuse(title, e));
     match kind {
@@ -327,7 +356,7 @@ fn items<'a>(
             out.push(number("$Restricted", 1.0));
             out.push(text("$FlagsExt", ""));
         }
-        NewKind::View | NewKind::Folder | NewKind::SharedColumn => {}
+        NewKind::View | NewKind::Folder | NewKind::SharedColumn | NewKind::SharedField => {}
     }
     match kind.design_kind() {
         DesignKind::Agent => {}
@@ -482,6 +511,34 @@ mod tests {
         let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
         let view = db.view_design(note).unwrap();
         db.design_source(note).unwrap().text(view.as_ref())
+    }
+
+    #[test]
+    fn one_view_is_the_default() {
+        let text = "---- view ----\ndefault view: yes\n\n---- columns ----\nselection:\n    \
+                    SELECT @All\ncolumn 1: A \"A\" (width 10)\n";
+        let marks = |raw: &[u8]| {
+            let notes = Database::open(raw)
+                .unwrap()
+                .enumerate_notes()
+                .unwrap()
+                .notes;
+            let marked = notes.iter().filter(|n| n.header.note_class.0 == 0x8008);
+            marked.map(|n| n.rrv_identifier).collect::<Vec<_>>()
+        };
+        let one = new(NewKind::View, "a", text.as_bytes());
+        let other = new(NewKind::View, "b", text.as_bytes());
+        assert!(create(&[one, other]).is_err());
+        // New databases have a default view, which loses its mark.
+        let (image, ids) = create(&[one]).unwrap();
+        assert_eq!(marks(&image), ids);
+        let text = text_of(&image, ids[0]);
+        assert!(text.contains("\ndefault view: yes\n"));
+        let db = Database::open(&image).unwrap();
+        let without = text.replace("default view: yes\n", "");
+        let us = Locale::us();
+        let new = crate::replace_element_file(&db, ids[0], 0, without.as_bytes(), &us, TIME);
+        assert!(marks(&new.unwrap().bytes.unwrap()).is_empty());
     }
 
     #[test]

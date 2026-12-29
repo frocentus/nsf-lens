@@ -44,6 +44,9 @@ const STYLE: u16 = 0x83;
 const STYLE_DEFINITION: u16 = 0xFF82;
 /// The ID of a field for HTML, in front of the field.
 const FIELD_ID: u16 = 0xFFF7;
+/// The IDs of the default elements in the header of the file.
+const HEADER_DEFAULTS: usize = 0x14C;
+const CLASS_DEFAULT: u16 = 0x8000;
 /// More about the field in the next record of the kind above.
 const FIELD_EXTENSION: u16 = 0xFFFE;
 /// More flags of a field, and the formula for its HTML attributes.
@@ -305,6 +308,22 @@ pub struct DesignSource {
 }
 
 impl Database {
+    /// Is this the default form or view of the database, or its other element of a
+    /// class with a single one, such as the access control list?
+    ///
+    /// Only the header of the file tells it. Notes also marks such a note, but leaves
+    /// the mark when another one becomes the default.
+    pub fn is_default(&self, note: &ResolvedNote) -> bool {
+        let class = note.header.note_class.0 & !CLASS_DEFAULT;
+        // The first of them is for the class 2.
+        let number = (class.trailing_zeros() as usize).checked_sub(1);
+        let place = number.map(|n| HEADER_DEFAULTS + 4 * n);
+        let place = place.filter(|_| class.is_power_of_two());
+        let place = place.filter(|at| self.bytes().len() >= at + 4);
+        let id = place.map(|at| u32_at(self.bytes(), at));
+        id == Some(note.rrv_identifier)
+    }
+
     /// The source of a design element, or `None` for other notes. Files that
     /// are attached to the element are in [`Database::file_objects`], columns
     /// of views in [`Database::view_design`].
@@ -329,30 +348,15 @@ impl Database {
             title = if is_about { "About" } else { "Using" }.to_owned();
         }
         let mut out = DesignSource {
-            kind,
-            title,
             aliases: titles.map(|t| t.trim().to_owned()).collect(),
             comment: items.text("$Comment"),
             flags,
-            codes: Vec::new(),
-            fields: Vec::new(),
-            buttons: Vec::new(),
-            images: Vec::new(),
-            tables: Vec::new(),
-            text: String::new(),
-            places: Vec::new(),
-            parts: Vec::new(),
-            agent: None,
-            frames: None,
-            entries: Vec::new(),
-            files: Vec::new(),
-            classes: Vec::new(),
-            problems: Vec::new(),
             options: items.form_options(kind),
-            styles: Vec::new(),
-            actions: None,
-            action_codes: Vec::new(),
+            ..DesignSource::empty(kind, title)
         };
+        if let Some(options) = &mut out.options {
+            options.is_default = kind == DesignKind::Form && self.is_default(note);
+        }
         out.read_items(&items);
         let selection = items.named("$Formula").next();
         if let Some((_, _, item)) = selection.filter(|_| !items.has("$ViewFormat")) {
@@ -707,6 +711,35 @@ const CODE_ITEMS: [(&str, &str, &str); 28] = [
 ];
 
 impl DesignSource {
+    /// An element of which only the kind and the title are known.
+    pub fn empty(kind: DesignKind, title: String) -> Self {
+        Self {
+            kind,
+            title,
+            aliases: Vec::new(),
+            comment: String::new(),
+            flags: String::new(),
+            codes: Vec::new(),
+            fields: Vec::new(),
+            buttons: Vec::new(),
+            images: Vec::new(),
+            tables: Vec::new(),
+            text: String::new(),
+            places: Vec::new(),
+            parts: Vec::new(),
+            agent: None,
+            frames: None,
+            entries: Vec::new(),
+            files: Vec::new(),
+            classes: Vec::new(),
+            problems: Vec::new(),
+            options: None,
+            styles: Vec::new(),
+            actions: None,
+            action_codes: Vec::new(),
+        }
+    }
+
     fn read_items(&mut self, items: &Items<'_>) {
         for (name, place, event) in CODE_ITEMS {
             let Some((_, kind, item)) = items.named(name).next() else {
@@ -2235,31 +2268,7 @@ mod tests {
     }
 
     fn read(records: &[Vec<u8>]) -> DesignSource {
-        let mut out = DesignSource {
-            kind: DesignKind::Form,
-            title: String::new(),
-            aliases: Vec::new(),
-            comment: String::new(),
-            flags: String::new(),
-            codes: Vec::new(),
-            fields: Vec::new(),
-            buttons: Vec::new(),
-            images: Vec::new(),
-            tables: Vec::new(),
-            text: String::new(),
-            places: Vec::new(),
-            parts: Vec::new(),
-            agent: None,
-            frames: None,
-            entries: Vec::new(),
-            files: Vec::new(),
-            classes: Vec::new(),
-            problems: Vec::new(),
-            options: None,
-            styles: Vec::new(),
-            actions: None,
-            action_codes: Vec::new(),
-        };
+        let mut out = DesignSource::empty(DesignKind::Form, String::new());
         let records = records.concat();
         let mut reader = Contents::new(&mut out);
         for record in walk_cd(&records).records {

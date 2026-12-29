@@ -641,6 +641,23 @@ pub(super) fn compare_columns<'a>(
         }
     }
 
+    // The short line can have the title of a shared column, and the view its alias. If it
+    // is another shared column, the old copy becomes that one.
+    for (at, column) in new.iter().enumerate() {
+        let is_copy = |lines: &Lines<'_>, is_short: bool| {
+            Heading::parse(lines.heading)
+                .is_ok_and(|h| h.is_short == is_short && h.whole().is_some())
+        };
+        if found[at].is_none() && is_copy(column, true) {
+            if let Some(place) = left
+                .iter()
+                .position(|i| *i == at && is_copy(&old[*i], false))
+            {
+                found[at] = Some(left.remove(place));
+            }
+        }
+    }
+
     // A column that got a free name before, in a text that does not have it yet.
     for (at, column) in new.iter().enumerate() {
         let heading = Heading::parse(column.heading);
@@ -652,8 +669,13 @@ pub(super) fn compare_columns<'a>(
         };
         let same = |i: &usize| {
             let heading = Heading::parse(old[*i].heading);
-            heading.is_ok_and(|h| h.title == wanted.title && h.shared == wanted.shared)
-                && !old[*i].part.text.is_empty()
+            let formula_only = |h: &Heading<'_>| h.shared.as_ref().map(|s| s.formula_only);
+            heading.is_ok_and(|h| {
+                let is_same = h.shared == wanted.shared
+                    || formula_only(&h) == formula_only(&wanted)
+                        && all_changes(&h) == all_changes(&wanted);
+                h.title == wanted.title && is_same
+            }) && !old[*i].part.text.is_empty()
         };
         if let Some(place) = left.iter().position(same) {
             found[at] = Some(left.remove(place));

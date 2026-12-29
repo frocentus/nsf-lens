@@ -352,7 +352,9 @@ Forms, views and other design elements are notes like documents, with these diff
 
 - The ID comes from the range of the objects (`0x18` and `0x1C` in the file header), and the note is not in
   `data_note_identifier_table`. The log of changed notes has kind `10` for a new one and `12` for a changed one.
-- The note class has the bit `0x8000` for the default element of its class.
+- The note class has the bit `0x8000` for the default element of its class. What counts is the file header: from `0x14C`, it has the note ID of the default
+  element of each class (`u32`), at the number of the bit of the class minus 1: at `0x150` for forms and `0x154` for views. When another form becomes the default one, Notes changes the header and sets the bit
+  there, but the former one keeps its bit. If Notes saves the former one later, this bit makes it the default form again. NSF-Lens therefore clears it.
 - `$TITLE` holds the title and, after `|`, the aliases. `$Flags` says what the element is; `F` marks a folder, `U` a
   subform, `s` and `h` script libraries among the elements of class filter.
 - `$FormatNote` and other values of type 4 refer to notes by universal ID: `u16` count, then 16 bytes each.
@@ -569,7 +571,10 @@ Each cell of a table begins with a paragraph of its own. The definitions of a st
 of any paragraph.
 
 A form can have a copy of a shared field, or only its name (type 0). Notes calculates with the shared field in both cases: another
-default value in the copy has no effect.
+default value in the copy has no effect. In a reference with only the name, all other values of the field record are 0 except for the flag `0x0800`, and a record `FE FF`
+with 80 zero bytes follows. `$Fields` of the form does not list it.
+
+A shared field is a note of the class field with `$TITLE`, `$Info`, `$Flags` (empty), `$Fields` with its name, and `$Body` with the field in a single paragraph.
 
 Designer also stores an item for each stored field, with its name and type but without a value; the import from DXL does not. LotusScript
 of a field is in `$$<field>`.
@@ -1086,7 +1091,8 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
 - **Shared columns** have the flag `0x2000` there. The view has a copy of the column and its formula, with nothing else that is different but the name of
   the column. If the view uses only the formula (`formulaonly` in DXL), the flag `0x4000` is set as well, and the other properties are those of the view.
   A shared column itself is a view with a single column and the flags `^Y`, without `$V5ACTIONS`. The end of `$ViewFormat`
-  names the element, by title or alias. It has these parts, each only for the columns with the flag:
+  names the element, by its last alias, or by its title if it has none. When Designer saves a shared column, it updates only the views with this name.
+  Some templates have the title in spite of an alias. With two aliases, Designer 14.5 updates none, not even its own copies. It has these parts, each only for the columns with the flag:
   1. `u16` size and the contents of a part for the whole view, then the image in the background, if there is one
   2. `0x0040`: format of times (`58 43`), 30 bytes and the separators, whose lengths are the bytes at +15 to +18
   3. `0x0080`: format of numbers (`59 43`), 52 bytes and the signs, with their lengths at +8, +12 and +33

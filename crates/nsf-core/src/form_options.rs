@@ -19,8 +19,9 @@ const ALL: u8 = FORM | SUBFORM | PAGE;
 
 /// All options with what they are if the text does not name them, whether the text
 /// always has them, and the elements that have them.
-const OPTIONS: [(&str, &str, bool, u8); 46] = [
+const OPTIONS: [(&str, &str, bool, u8); 47] = [
     ("type", "document", true, FORM),
+    (DEFAULT, "no", false, FORM),
     (BACKGROUND, "white", true, WINDOW),
     (IMAGE, NONE, false, WINDOW),
     (REPEAT, "tiled", false, WINDOW),
@@ -67,6 +68,7 @@ const OPTIONS: [(&str, &str, bool, u8); 46] = [
     (LINKS[1], "red", false, WINDOW),
     (LINKS[2], "purple", false, WINDOW),
 ];
+const DEFAULT: &str = "default form";
 const BACKGROUND: &str = "background";
 const IMAGE: &str = "background image";
 const REPEAT: &str = "background repeat";
@@ -207,6 +209,9 @@ const USUAL_LINKS: [[u8; 3]; 3] = [[0, 0, 0xFF], [0xFF, 0, 0], [0x80, 0, 0x80]];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormOptions {
     kind: u8,
+    /// Whether documents without a form of their own are shown with this one. The
+    /// database knows it, not the form: see [`crate::Database::is_default`].
+    pub is_default: bool,
     /// The item `$Info`.
     pub info: Vec<u8>,
     /// The items `$Flags` and `$WebFlags`.
@@ -278,6 +283,7 @@ impl FormOptions {
         ]));
         (info.len() >= INFO_SIZE + name).then(|| FormOptions {
             kind,
+            is_default: false,
             info: info.to_vec(),
             flags: String::new(),
             web_flags: String::new(),
@@ -300,6 +306,8 @@ impl FormOptions {
     /// for a formula.
     pub const IMAGE: &'static str = IMAGE;
     pub const COMPUTED: &'static str = COMPUTED;
+    /// Tells whether this is the default form of the database.
+    pub const DEFAULT: &'static str = DEFAULT;
 
     /// Let a compiled formula select the image in the background.
     ///
@@ -398,6 +406,7 @@ impl FormOptions {
             return print_font_text(&self.printed[i]);
         }
         match name {
+            DEFAULT => Some(yes_or_no(self.is_default)),
             BACKGROUND => color_at(&self.info[BACKGROUND_COLOR..]),
             IMAGE => self.has_image().then(|| image_text(&self.image)),
             FRAME => (!self.frame.is_empty()).then(|| frame_text(&self.frame)),
@@ -525,6 +534,7 @@ impl FormOptions {
             return print_font(&FontStyle::parse(value)?, &mut self.printed[i]);
         }
         match name {
+            DEFAULT => self.is_default = is_yes(value)?,
             IMAGE => {
                 let item = image_item(value)?;
                 self.put_image(item);
