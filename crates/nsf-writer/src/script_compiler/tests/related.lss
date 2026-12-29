@@ -1,0 +1,71 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Take(item As NotesItem, Byval count As Integer)
+Declare Function Text As NotesRichTextItem
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Class Holder
+Public stamp As NotesDateTime
+Function Any
+End Function
+End Class
+'++LotusScript Development Environment:2:2:Take:1:8
+Sub Take(item As NotesItem, Byval count As Integer)
+End Sub
+'++LotusScript Development Environment:2:1:Text:1:8
+Function Text As NotesRichTextItem
+End Function
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession, db As NotesDatabase, doc As NotesDocument
+Dim v, all(2), texts(1) As NotesRichTextItem, h As New Holder
+Dim rich As NotesRichTextItem, item As NotesItem, stamp As NotesDateTime
+Dim outline As NotesOutline, one As NotesOutlineEntry
+Dim calendar As NotesCalendar, range As NotesDateRange
+' Objects of a base class, and the other way round.
+Set item = rich
+Set rich = item
+Call rich.AppendRTItem(item)
+Call rich.AppendRTItem(rich)
+Call rich.AppendRTItem(v)
+Call rich.AppendRTItem(all(1))
+Call rich.AppendRTItem(doc.GetFirstItem("a"))
+Call rich.AppendRTItem(doc.Body(0))
+Call rich.AppendRTItem(h.Any)
+Take rich, 1
+Take Text(), 2
+Take texts(1), 3
+Forall t In texts
+Call doc.CopyItem(t, "b")
+End Forall
+' Objects that can be left out.
+Call db.GetModifiedDocuments()
+Call db.GetModifiedDocuments(stamp)
+Call db.GetModifiedDocuments(v)
+Call db.GetModifiedDocuments(all(1), 1)
+Call db.GetModifiedDocuments(doc.Stamp(0))
+Call db.GetModifiedDocuments(v.a(1)(2))
+Call db.GetModifiedDocuments(h.stamp)
+Set v = db.Search("@True", Nothing, 0)
+v = calendar.GetNewInvitations()
+v = calendar.GetEntries(stamp, h.stamp)
+' Inherited members.
+Print rich.Name, item.Name, rich.Type
+Call rich.Remove
+Call rich.AppendText(rich.Text)
+Dim element As NotesDOMElementNode, comment As NotesDOMCommentNode, node As NotesDOMNode
+Print element.NodeName, comment.NodeName, node.NodeName, element.NodeName
+Call element.AppendChild(comment)
+Set node = element.AppendChild(element.FirstChild)
+' Properties that get an object.
+Set range = session.CreateDateRange
+Set range.StartDateTime = New NotesDateTime("Today")
+Set range.EndDateTime = stamp
+' Empty parentheses mean nothing.
+Print item.Name() & db.Title()
+db.Title() = doc.Items()(0).Name()
+Set range.EndDateTime() = range.StartDateTime()
+Set one = outline.CreateEntry("a", one, True, False)
+End Sub

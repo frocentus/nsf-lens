@@ -1345,7 +1345,7 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 | `0x0A`, `0x0B` | [own type, own class](#classes-and-types) |
 | `0x0D` | label: `u16` place in the code, counted from its beginning, where the mark of its line stands; `u16` `0x19`. The flags are 8 |
 | `0x0E`* | [bounds of an array](#arrays-lists-and-forall) |
-| `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class, the library at `0x7E`, the class before it at `0x84`, also of another library, and its number at `0x88` |
+| `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class at `0x5C` (or zeros), the library at `0x7E`, the class before it at `0x84`, also of another library, and its number at `0x88` |
 | `0x11`, `0x12` | property, method: result, number, class; methods also have the types of the parameters |
 | `0x14`* | [`Evaluate`](#evaluate-and-execute) |
 | `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0, `u16` `0x19`. No table has the first one of a bucket |
@@ -1363,11 +1363,18 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
   `Field` and `Navigator`. The second byte of the GUID is `0x14`, `0x15` and `0x16`. Only `NotesUIWorkspace` has a method `New`.
   It makes no difference whether Notes has a window when it compiles: the import from DXL runs without one, and gives the same bytes as those that Designer stored in
   the templates ([measured](validation.md#compiled-lotusscript)).
+- **Members of base classes.** `NotesRichTextItem` has the members of `NotesItem`, and most classes of a DOM tree those of `NotesDOMNode`. The declaration of a class has the GUID
+  of its base class, but this does not add the base class to the script. A member is declared with the class through which it is used. If the class that has it is
+  also declared in the script, its declaration is used by all classes based on it; else the same member is declared again at each use.
+- **A flag without a known meaning.** Some classes, such as `NotesCSParticipantTable`, and some methods, such as `Refresh` of `NotesUIScheduler`, have `0x8000` in the flags of their declaration.
+- **Empty parentheses** behind a property of a class of Notes make no difference: `view.Name()` is `view.Name`, also where it is set.
 - **Labels.** They are declared where they stand. The name is already added where the first `GoTo` mentions it.
 - **Members of a variant** are declared like items, as nothing else is known about them. `doc.Subject` and `v.Subject` share one declaration.
 - **Constants with a name.** All are there, also those that nothing uses. In the code, a text is written like one without a name, and the other
   ones with `7E` and their position. `&H8000` to `&HFFFF` are negative values of `Integer`, and larger ones of `Long`; with `&` at the end they are `Long`. `-&H8000` is an
   overflow, but `-(-32768)` is not, as `32768` is a `Long`.
+- **Remarks.** Nothing in a `%REM` block counts, also no `%INCLUDE`. `%ENDREM` is the same as `%END REM`. Notes refuses a second `%REM` in the block. Only a space or the end of the line can
+  follow these words; `%REM:` is no beginning.
 - **Included files.** The name behind `%INCLUDE` is added to the names as it is written, at its place in the source. Nothing else tells that there was
   a file. Its declarations and statements follow like others. Files can include others, 16 levels deep. The same file can be included
   several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file.
@@ -1437,9 +1444,10 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | `64`, `65`, `66` | value of an array that a method returned or a variant has, its address |
 | `7D`, `7E` | text, constant |
 | `80` to `92` | constants: missing argument, `Nothing`, `True`, `False`, and small numbers with 1, 2 or 4 bytes |
+| `8C` | missing argument that would be an object: `u16` position of the class |
 | `93` to `9B`, `DB` | conversions to Variant, Byte, Integer, Long, Single, Double, Currency, date, String, Boolean |
 | `9C` | the value a variant refers to |
-| `9D`, `9E` | make a reference to an element for a parameter: `u16` type; for an object, `22 00` and the position of the class |
+| `9D`, `9E` | make a reference to an element for a parameter: `u16` type; for an object, `22 00` and the position of the class, or `23 00` for classes of Notes |
 | `9F`, `A0`, `A1` to `A4` | minus, `Not`; `Abs`, `Int`, `Fix`, `Fraction` |
 | `A5`, `A7` | store, store as a type |
 | `A6` | `Set` |
@@ -1449,6 +1457,8 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 - **Items with a type.** Where a type is needed, as for an argument, an item is `55`, `u16` declaration, `u16` type, `u16` position of a class. With arguments, it is `53`,
   declaration, arguments, `26`, type and class. The type is that of the parameter, with `0x0800` if a conversion follows. The class is that of the parameter, or
   of the last parameter in front of it that has one. Where no type is needed, `53` ends with `25`.
+- **Objects of Notes as arguments.** An object that is passed as its base class, or the other way round, needs `9E`, `23 00` and the position of the class of the parameter. So does a variant from a call, an
+  item or an element, but not if the argument can be left out.
 - **Calls without `Call`.** Parentheses then belong to the first argument: `v.Add(x)` passes the value of `x`, `Call v.Add(x)` the variable. `v.Add()` and `v.Add(x, y)` are
   refused.
 - An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.

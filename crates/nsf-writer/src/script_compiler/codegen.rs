@@ -66,6 +66,7 @@ mod op {
     pub const OBJECT_REFERENCE: u8 = 0x9E;
     pub const NOTHING: u8 = 0x81;
     pub const MISSING_ARGUMENT: u8 = 0x8B;
+    pub const MISSING_OBJECT: u8 = 0x8C;
     pub const STORE_OBJECT: u8 = 0xA6;
     pub const IS: u8 = 0xC5;
     pub const LINE: u8 = 0x1A;
@@ -198,11 +199,24 @@ fn check_objects(classes: &[Class], variable: Type, object: Option<Type>) -> Res
         Some(object) if variable == Type::Variant => object.is_object(),
         Some(Type::Own(object)) => matches!(variable, Type::Own(variable)
             if comes_from(classes, object, variable) || comes_from(classes, variable, object)),
-        Some(object) => object.is_object() && object == variable,
+        Some(object) => {
+            object.is_object() && (object == variable || is_other_object(object, variable))
+        }
     };
     match found {
         true => Ok(()),
         false => Err("the variable is not for this object".into()),
+    }
+}
+
+/// Whether an object of one class of Notes can be used as one of another.
+fn is_other_object(object: Type, wanted: Type) -> bool {
+    match (object, wanted) {
+        (Type::Object(object), Type::Object(wanted)) => {
+            object != wanted
+                && (classes::comes_from(object, wanted) || classes::comes_from(wanted, object))
+        }
+        _ => false,
     }
 }
 
@@ -294,7 +308,16 @@ pub fn generate(
     for declaration in std::mem::take(&mut script.late) {
         let position = match declaration {
             Late::Loop(offset) => declarations.add_loop(offset),
-            Late::Member(class, member) => declarations.add_member(names, class, member),
+            Late::Member(class, member) => match declarations.find_member(class, member) {
+                Some(position) => position,
+                None => declarations.add_member(names, class, member),
+            },
+            Late::Inherited(class, base, member) => {
+                match declarations.find_inherited(class, base, member) {
+                    Some(position) => position,
+                    None => declarations.add_member(names, base, member),
+                }
+            }
             Late::Import(name, dimensions) => {
                 libraries.import(names, declarations, &name, dimensions)
             }
@@ -1932,6 +1955,9 @@ impl Generator<'_> {
                 Some(argument) if !matches!(argument, Expression::Missing) => {
                     self.member_argument(argument, parameter, class)?;
                 }
+                _ if parameter.is_optional() && parameter.class.is_some() => {
+                    self.put(op::MISSING_OBJECT, Some(class), 1);
+                }
                 _ if parameter.is_optional() => {
                     let type_ = match parameter.type_() {
                         Some(Type::Variant) | None => 0,
@@ -1974,8 +2000,7 @@ impl Generator<'_> {
             }
             return self.address_of(variable);
         }
-        let is_object = matches!(type_, Type::Object(_));
-        if (is_object || !parameter.is_by_value()) && is_item_element(argument) {
+        if !parameter.is_by_value() && is_item_element(argument) {
             return self.refer(argument, type_);
         }
         if let (Expression::Group(_), false) = (argument, parameter.is_by_value()) {
@@ -1990,15 +2015,48 @@ impl Generator<'_> {
                     false => self.refer_to(variable)?,
                 }
             }
+            (Type::Object(_), Expression::Variable(variable))
+                if is_other_object(variable.type_, type_)
+                    || variable.type_ == Type::Variant && parameter.is_by_value() =>
+            {
+                match parameter.is_by_value() {
+                    true => self.load(variable)?,
+                    false => self.address(variable)?,
+                }
+                let is_plain = match variable.type_ {
+                    Type::Variant => parameter.is_optional() || !variable.indexes.is_empty(),
+                    _ => parameter.is_by_value() && matches!(variable.storage, Storage::Element(_)),
+                };
+                if !is_plain {
+                    self.reference(type_);
+                }
+            }
             (
                 Type::Object(_),
-                Expression::Nothing | Expression::Member(_) | Expression::Call(..),
+                Expression::Nothing
+                | Expression::Member(_)
+                | Expression::Call(..)
+                | Expression::Use(_),
             ) => match self.object(argument)? {
+                Some(found)
+                    if is_other_object(found, type_)
+                        || found == Type::Variant && parameter.is_by_value() =>
+                {
+                    if found != Type::Variant || !parameter.is_optional() {
+                        self.reference(type_);
+                    }
+                }
                 Some(found) if found != type_ => {
                     return Err("the argument is another object".into())
                 }
                 _ => {}
             },
+            (Type::Object(_), Expression::Indexed(..)) if parameter.is_by_value() => {
+                self.any_value(argument)?;
+                if !parameter.is_optional() {
+                    self.reference(type_);
+                }
+            }
             (Type::Object(_), Expression::Element(..)) if parameter.is_by_value() => {
                 self.value(argument)?;
             }
@@ -2111,7 +2169,7 @@ impl Generator<'_> {
                 return Err("an object cannot be passed in parentheses here".into());
             }
             self.item(item, Some((parameter.number, class)))?;
-            if parameter.is_by_value() {
+            if parameter.is_by_value() && !parameter.is_optional() {
                 self.reference(type_);
             }
             return Ok(());
@@ -2449,6 +2507,12 @@ impl Generator<'_> {
                 Expression::Element(variable, indexes) if !by_value => {
                     self.element_reference(variable, indexes, type_)?;
                 }
+                Expression::Variable(variable)
+                    if !by_value && is_other_object(variable.type_, type_) =>
+                {
+                    self.address(variable)?;
+                    self.reference(type_);
+                }
                 Expression::Variable(variable) if !by_value => {
                     if variable.type_ != type_ && type_ != Type::Variant {
                         return Err(format!(
@@ -2471,6 +2535,12 @@ impl Generator<'_> {
                 }
                 Expression::Nothing if type_.is_object() => {
                     self.any_value(argument)?;
+                }
+                Expression::Member(_) | Expression::Call(..) | Expression::Use(_)
+                    if !by_value && is_other_object(self.type_of(argument)?, type_) =>
+                {
+                    self.any_value(argument)?;
+                    self.reference(type_);
                 }
                 Expression::Member(_) | Expression::Indexed(..)
                     if !by_value && type_ != self.type_of(argument)? =>

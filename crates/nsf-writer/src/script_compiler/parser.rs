@@ -229,6 +229,8 @@ pub enum Late {
     },
     /// A member of a class of Notes.
     Member(u8, usize),
+    /// The class of an object, and the member of one that it extends.
+    Inherited(u8, u8, usize),
     /// The name of an item.
     Item(u16, String),
     /// The name of a declaration in a library.
@@ -1867,9 +1869,6 @@ impl<'a> Parser<'a> {
     fn set_part(&mut self, target: Expression) -> Result<StatementKind> {
         let value = self.new_value()?;
         match target {
-            Expression::Member(_) if matches!(value, Expression::New(..)) => {
-                Err("a property cannot be set to a new object yet".into())
-            }
             Expression::Member(access) => {
                 let member = &classes::class(access.class).members[access.member];
                 match (member.kind, member.result.class) {
@@ -2082,7 +2081,7 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
-            let class = match type_ {
+            let accessed = match type_ {
                 Type::Object(class) => Some(class),
                 Type::Variant => None,
                 _ => return Err("this value has no members".into()),
@@ -2092,18 +2091,18 @@ impl<'a> Parser<'a> {
             };
             self.position += 1;
             let id = self.script.names.add(&name);
-            let found = match class.map(classes::class) {
-                Some(known) => {
-                    let member = known.member(&name);
-                    let other = classes::OTHER_DOCUMENT_MEMBERS.contains(&name.as_str());
-                    if member.is_none() && (!known.has_items || other) {
+            let found = match accessed {
+                Some(class) => {
+                    let known = classes::class(class);
+                    let member = classes::find_member(class, &name);
+                    if member.is_none() && !known.has_items {
                         return Err(format!("{name} of {} cannot be compiled yet", known.name));
                     }
                     member
                 }
                 None => None,
             };
-            let (Some(class), Some(member)) = (class, found) else {
+            let Some((class, member)) = found else {
                 let symbol = self.use_late((None, name.clone()), Late::Item(id, name));
                 let start = self.position;
                 let is_indexed = self.accept("(");
@@ -2121,13 +2120,28 @@ impl<'a> Parser<'a> {
                 self.last_arguments = Some((start, self.position));
                 continue;
             };
-            let symbol = self.use_late((Some(class), name), Late::Member(class, member));
+            let symbol = if accessed == Some(class) {
+                self.use_late((accessed, name), Late::Member(class, member))
+            } else {
+                self.script
+                    .late
+                    .push(Late::Inherited(accessed.unwrap_or(class), class, member));
+                self.script.late.len() - 1
+            };
             let start = self.position;
             let details = &classes::class(class).members[member];
             let arguments = match details.kind == Kind::Method && self.accept("(") {
                 true => self.method_arguments(")")?,
                 false => Vec::new(),
             };
+            // Empty parentheses behind a property mean nothing.
+            let is_empty = matches!(
+                self.tokens().get(self.position..self.position + 2),
+                Some([Token::Symbol("("), Token::Symbol(")")])
+            );
+            if details.kind != Kind::Method && is_empty && self.bounds_at != Some(self.position) {
+                self.position += 2;
+            }
             self.last_arguments = Some((start, self.position));
             object = Expression::Member(Box::new(Access {
                 object,

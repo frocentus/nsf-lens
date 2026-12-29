@@ -1,0 +1,57 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function LibraryOrigin As String
+Declare Function NameOf(item As NotesItem) As String
+Declare Function RangeOf(a As String, b As String) As NotesDateRange
+Declare Function Walk(node As NotesDOMNode) As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Public lastRange As NotesDateRange
+Class Report
+Public body As NotesRichTextItem
+Private bold As NotesRichTextStyle
+Sub New(doc As NotesDocument, itemName As String)
+Dim session As New NotesSession
+Set body = New NotesRichTextItem(doc, itemName)
+Set bold = session.CreateRichTextStyle
+bold.Bold = True
+bold.FontSize = 14
+bold.NotesColor = COLOR_BLUE
+End Sub
+Sub Title(text As String)
+Call body.AppendStyle(bold)
+Call body.AppendText(text)
+Call body.AddNewLine(1)
+End Sub
+Function Length As Long
+Length = body.ValueLength
+End Function
+End Class
+'++LotusScript Development Environment:2:1:LibraryOrigin:1:8
+Function LibraryOrigin As String
+LibraryOrigin = "Library from the source"
+End Function
+'++LotusScript Development Environment:2:1:NameOf:1:8
+Function NameOf(item As NotesItem) As String
+NameOf = item.Name & "/" & Cstr(item.Type)
+End Function
+'++LotusScript Development Environment:2:1:RangeOf:1:8
+Function RangeOf(a As String, b As String) As NotesDateRange
+Dim session As New NotesSession
+Set RangeOf = session.CreateDateRange
+Set RangeOf.StartDateTime = New NotesDateTime(a)
+Set RangeOf.EndDateTime = New NotesDateTime(b)
+Set lastRange = RangeOf
+End Function
+'++LotusScript Development Environment:2:1:Walk:1:8
+Function Walk(node As NotesDOMNode) As String
+Dim child As NotesDOMNode
+If node.IsNull Then Exit Function
+Walk = node.NodeName & "(" & node.NodeValue & ")"
+Set child = node.FirstChild
+While Not child.IsNull
+Walk = Walk & Walk(child)
+Set child = child.NextSibling
+Wend
+End Function
