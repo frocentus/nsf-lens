@@ -1,0 +1,79 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+Use "Collections"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Const Size = 4
+Dim grid(1 To 2, -1 To Size) As Double
+Dim history() As Variant
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession
+Dim db As NotesDatabase
+Dim doc As NotesDocument, all(2) As NotesDocument
+Dim texts() As String, flags(Size - 1) As Boolean, bytes(3) As Byte
+Dim prices List As Currency, v, key As String, i As Integer, few(1 To 2) As Integer
+Redim texts(0)
+texts(0) = "first"
+Grow texts, "second"
+Call Grow(texts, key)
+grid(1, 0) = 2
+grid(2, Size) = grid(1, 0) * 1.5
+grid(i, few(1)) = i
+few(2) = few(1) + 1
+flags(0) = True
+bytes(1) = 255
+labels(1) = texts(1) & Cstr(Size)
+prices("apple") = 1.5
+prices(Size) = prices("apple") + 1
+counts("a") = few(1)
+counts(texts(0)) = counts("a") + 1
+If Iselement(prices("pear")) Then Erase prices("pear")
+Redim found(2)
+found(1) = 70000
+Print Total(found, counts), Ubound(grid, 2), Lbound(labels)
+Redim history(1, i)
+Redim Preserve history(1, i + 1)
+Set history(0, 0) = doc
+v = Split("a,b,c", ",")
+Forall part In v
+If part = "b" Then Exit Forall
+Print part
+part = Ucase(part)
+End Forall
+Forall price In prices
+key = Listtag(price)
+price = price * 2
+Forall text In texts
+Print key; text; price
+End Forall
+End Forall
+Set db = session.CurrentDatabase
+Set all(1) = New NotesDocument(db)
+Set docs("new") = New NotesDocument(db)
+Set doc = all(1)
+Call all(1).ReplaceItemValue("Names", labels)
+all(1).Texts = texts
+docs("new").Subject = all(1).Texts(1)
+Forall item In doc.Items
+Print item.Name
+End Forall
+Forall d In all
+If Not d Is Nothing Then Print d.UniversalID
+End Forall
+Forall value In doc.Texts
+Print value
+End Forall
+anything = Sorted(v)
+Redim v(1 To 2, 3) As Integer
+v(1, 2) = few(2)
+Redim Preserve v(1 To 2, 5)
+Print Join(texts, ", "), Isarray(v), Islist(counts), Typename(texts)
+Redim later(3) As Long
+later(Lbound(later)) = found(1)
+i = Arraygetindex(texts, "second")
+Erase texts, prices, flags
+Erase v
+End Sub

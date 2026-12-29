@@ -83,7 +83,7 @@ pub enum Shape {
 pub struct Variable {
     pub type_: Type,
     pub shape: Shape,
-    /// An array whose size cannot change.
+    /// An array whose size cannot change, or the name of a `ForAll`.
     pub is_fixed: bool,
 }
 
@@ -149,6 +149,8 @@ pub struct Named {
     pub meaning: Meaning,
     /// Written with `Public` or `Private`.
     pub is_public: Option<bool>,
+    /// The place of the declaration.
+    pub at: usize,
 }
 
 #[derive(Debug, Default)]
@@ -514,7 +516,8 @@ impl<'a> Checker<'a> {
                 return Some(meaning.clone());
             }
         }
-        if let Some(class) = &self.class {
+        let is_word = super::words::is_reserved(name);
+        if let (Some(class), false) = (&self.class, is_word) {
             if let Ok(Some(member)) = self.member(class, name) {
                 return Some(member.meaning);
             }

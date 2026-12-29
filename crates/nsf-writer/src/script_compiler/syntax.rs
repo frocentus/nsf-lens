@@ -18,13 +18,88 @@ pub enum Storage {
     Copy,
     /// In the memory of a script library.
     Library,
+    /// In an object, or in the values of a `Type`.
+    Member,
+    /// The variable of a `ForAll`, which stands for an element, and whether that
+    /// is one of a variant that was passed by value.
+    Element(bool),
+}
+
+/// Whether a variable has one value or several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Single,
+    /// An array, with its number among those of the script.
+    Array(usize),
+    List,
+}
+
+impl Shape {
+    /// The number in declarations for values of a type.
+    pub fn number(self, type_: Type) -> u16 {
+        type_.number()
+            | match self {
+                Self::Single => 0,
+                Self::Array(_) => 0x2000,
+                Self::List => 0x4000,
+            }
+    }
+
+    /// Whether an argument with the other shape can be passed. The number of
+    /// dimensions is only compared when the script runs.
+    pub fn is_like(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Single, Self::Single)
+                | (Self::Array(_), Self::Array(_))
+                | (Self::List, Self::List)
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Variable {
+    /// The type of the value, or of each element.
     pub type_: Type,
+    pub shape: Shape,
     pub storage: Storage,
     pub symbol: Symbol,
+}
+
+impl Variable {
+    /// Whether it is a parameter by value, or stands for a part of one.
+    pub fn is_by_value(&self) -> bool {
+        matches!(self.storage, Storage::Copy | Storage::Element(true))
+    }
+}
+
+/// A variable, or an element of the array or list in it.
+#[derive(Debug, Clone)]
+pub struct Target {
+    /// What the variable is a member of, if that is not the object whose method
+    /// is running.
+    pub owner: Option<Box<Expression>>,
+    pub variable: Variable,
+    /// They are empty for the variable itself.
+    pub indexes: Vec<Expression>,
+}
+
+impl std::ops::Deref for Target {
+    type Target = Variable;
+
+    fn deref(&self) -> &Variable {
+        &self.variable
+    }
+}
+
+impl From<Variable> for Target {
+    fn from(variable: Variable) -> Self {
+        Self {
+            owner: None,
+            variable,
+            indexes: Vec::new(),
+        }
+    }
 }
 
 /// The declaration of a variable.
@@ -34,6 +109,84 @@ pub enum Symbol {
     At(u16),
     /// Its number among those that come behind all others.
     Late(usize),
+    /// The number of a class, and that of the member in it.
+    Member(u16, usize),
+}
+
+/// A class or a `Type`, of the script or of a library.
+#[derive(Debug, Clone)]
+pub struct Class {
+    pub name: String,
+    pub is_record: bool,
+    pub is_public: bool,
+    /// Whether its end was read.
+    pub is_complete: bool,
+    /// Whether it is one of a library.
+    pub is_linked: bool,
+    /// Its place in the declarations, or 0 if it is not there yet.
+    pub position: u16,
+    pub base: Option<u16>,
+    pub members: Vec<ClassMember>,
+    /// The bytes of its variables, also of those of the base class, and those
+    /// without what is only there to align them.
+    pub size: u32,
+    pub packed: u32,
+    pub alignment: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClassMember {
+    pub name: String,
+    pub kind: MemberKind,
+    /// It is missing as long as the member is not declared.
+    pub symbol: Option<Symbol>,
+    pub is_private: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum MemberKind {
+    /// Its type is missing if it was not possible to read it before the
+    /// declaration. The offset is not known in a library.
+    Variable {
+        type_: Option<(Type, Shape)>,
+        offset: Option<u16>,
+    },
+    /// What a function returns, and the parameters as soon as they are known.
+    Method {
+        result: Option<Type>,
+        parameters: Option<Vec<Parameter>>,
+    },
+    Property(Property),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Property {
+    pub type_: Option<Type>,
+    pub can_get: bool,
+    pub can_set: bool,
+    pub is_indexed: bool,
+    /// Those of `Property Get`, and those of `Property Set`.
+    pub parameters: [Option<Vec<Parameter>>; 2],
+    /// Numbers and positions of the declarations of both parts.
+    pub places: [(usize, u16); 2],
+}
+
+/// Whose member is used.
+#[derive(Debug, Clone)]
+pub enum Owner {
+    Me,
+    /// The base class of the class whose method is running.
+    Base,
+    Object(Expression),
+}
+
+/// The use of a method or a property of an own class.
+#[derive(Debug, Clone)]
+pub struct Use {
+    pub owner: Owner,
+    pub class: u16,
+    pub member: usize,
+    pub arguments: Vec<Expression>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,7 +194,12 @@ pub enum Expression {
     Constant(Value),
     /// A constant with a name, and the position of its value.
     Named(Value, Symbol),
-    Variable(Variable),
+    Variable(Target),
+    /// A whole array or list.
+    Whole(Target),
+    /// The object whose method is running.
+    Me(u16),
+    Use(Box<Use>),
     /// In parentheses. A variable is then passed by value.
     Group(Box<Expression>),
     Binary(Operator, Box<Expression>, Box<Expression>),
@@ -56,6 +214,8 @@ pub enum Expression {
     Call(String, Vec<Expression>),
     /// `Nothing`, which is no object.
     Nothing,
+    /// A new object of a class, only behind `Set` and in `Dim`.
+    New(Type, Vec<Expression>),
     /// An argument of a method that is left out between others.
     Missing,
     /// A property or method of an object.
@@ -63,11 +223,18 @@ pub enum Expression {
     /// An item of a document, by its name.
     Item(Box<Item>),
     /// An element of the array in a variant.
-    Element(Variable, Vec<Expression>),
+    Element(Target, Vec<Expression>),
     /// An element of the array that a member returns.
     Indexed(Box<Expression>, Vec<Expression>),
+    Evaluate(Box<Evaluate>),
+    /// `Execute` with the text of a script
+    Execute(Box<Expression>),
     /// Whether two objects are the same.
     Is(Box<Expression>, Box<Expression>),
+    /// Whether a list has an element.
+    IsElement(Box<Expression>),
+    /// The name of the element in the variable of a `ForAll`.
+    ListTag(Variable),
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +255,20 @@ pub struct Item {
     /// Whether there are parentheses, which can be empty.
     pub is_indexed: bool,
     pub arguments: Vec<Expression>,
+}
+
+/// `Evaluate` with a formula.
+#[derive(Debug, Clone)]
+pub struct Evaluate {
+    pub formula: Formula,
+    pub document: Option<Expression>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Formula {
+    /// A constant one is compiled together with the script.
+    Compiled(Vec<u8>),
+    Text(Expression),
 }
 
 pub enum Condition {
@@ -122,13 +303,30 @@ pub struct If {
 }
 
 pub struct For {
-    pub variable: Variable,
+    pub variable: Target,
     pub from: Expression,
     pub to: Expression,
     pub step: Option<Expression>,
     pub body: Block,
     /// The number of the loop in the script.
     pub number: usize,
+}
+
+pub struct ForAll {
+    /// It stands for one element after the other.
+    pub variable: Variable,
+    pub values: Expression,
+    pub body: Block,
+}
+
+/// What `ReDim` does with a variable.
+pub struct Resize {
+    pub variable: Target,
+    pub preserve: bool,
+    /// The first and the last index of each dimension.
+    pub bounds: Vec<(Expression, Expression)>,
+    /// The type behind `As`, for an array in a variant.
+    pub type_: Option<Type>,
 }
 
 pub struct Do {
@@ -145,22 +343,27 @@ pub struct Select {
 }
 
 pub enum StatementKind {
-    Let(Variable, Expression),
+    Let(Target, Expression),
     /// `Set` with an object that is there already.
-    Set(Variable, Expression),
-    /// A new object of a class.
-    New(Variable, u8, Vec<Expression>),
+    Set(Target, Expression),
     LetMember(Access, Expression),
     /// `Beep`, `Randomize` or `Sleep`: the instructions, and the argument.
     Builtin(&'static [u8], Option<(Expression, Type)>),
+    /// `Evaluate` or `Execute` without use of the result
+    Run(Expression),
     /// All objects that a `Dim` creates.
-    NewObjects(Vec<StatementKind>),
+    NewObjects(Vec<(Position, StatementKind)>),
     LetItem(Item, Expression),
     SetItem(Item, Expression),
     /// `Set object.property = object`
     SetMember(Access, Expression),
-    LetElement(Variable, Vec<Expression>, Expression),
-    SetElement(Variable, Vec<Expression>, Expression),
+    LetElement(Target, Vec<Expression>, Expression),
+    SetElement(Target, Vec<Expression>, Expression),
+    /// `property = value`, and the same with `Set`.
+    LetProperty(Use, Expression),
+    SetProperty(Use, Expression),
+    UseMethod(Use),
+    Delete(Expression),
     CallMember(Access),
     /// A call of a member that is only known while the script runs.
     CallItem(Item),
@@ -168,8 +371,16 @@ pub enum StatementKind {
     Call(String, Vec<Expression>),
     If(If),
     /// In one line.
-    ShortIf(Expression, Vec<Statement>, Option<Vec<Statement>>),
+    ShortIf(
+        Expression,
+        Vec<Statement>,
+        Option<(Position, Vec<Statement>)>,
+    ),
     For(For),
+    ForAll(ForAll),
+    ReDim(Vec<Resize>),
+    /// Each is an array, a list, an element of one, or a variant.
+    Erase(Vec<Expression>),
     Do(Do),
     Select(Select),
     /// The number of a label in the procedure.
@@ -186,14 +397,21 @@ pub enum StatementKind {
     Error(Expression, Option<Expression>),
     /// `Err = ...`
     SetErr(Expression),
-    ExitFor,
-    ExitDo,
+    Exit(Loop),
     ExitProcedure,
     End,
     /// The values, whether a comma is in front of each, and whether the line
     /// is not ended.
     Print(Vec<PrintItem>, bool),
     MessageBox(Vec<Option<Expression>>),
+}
+
+/// The loops that `Exit` can end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Loop {
+    For,
+    ForAll,
+    Do,
 }
 
 /// What happens at an error. The number is the offset of the state, which each
@@ -216,12 +434,23 @@ pub enum PrintItem {
     Comma,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Parameter {
     pub type_: Type,
+    pub shape: Shape,
     pub by_value: bool,
 }
 
+/// The call of `New` of the base class. If it has no arguments, those of the
+/// procedure are passed: their declarations, and whether each is an array or a
+/// list.
+pub type Passed = (Use, Vec<(u16, bool)>);
+
 pub struct Procedure {
+    /// The calls of `New` and `Delete` of the base class. The first one can
+    /// pass parameters, whose places are given then.
+    pub first: Option<Passed>,
+    pub last: Option<Use>,
     /// Number and position in the declarations.
     pub number: usize,
     pub symbol: u16,
@@ -229,5 +458,6 @@ pub struct Procedure {
     pub parameters: Vec<Parameter>,
     /// The positions of the labels in the declarations.
     pub labels: Vec<u16>,
-    pub body: Block,
+    /// It is missing for a `New` or `Delete` that the class does not have.
+    pub body: Option<Block>,
 }

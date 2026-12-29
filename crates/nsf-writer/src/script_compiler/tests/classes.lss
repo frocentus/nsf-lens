@@ -1,0 +1,138 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Rename(animal As Animal, title As String)
+Declare Function Oldest(pack As Pack) As Animal
+Declare Sub Move(place As Address)
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Type Place
+street As String
+number As Integer
+marks(1 To 2) As Double
+End Type
+Type Address
+home As Place
+note As Variant
+End Type
+Class Animal
+Private legs As Integer
+Public title As String
+Public friends List As Animal
+Public weights() As Double
+Sub New(title As String, Byval legs As Integer)
+Me.title = title
+Me.legs = legs
+Redim weights(1)
+End Sub
+Property Get Count As Integer
+Count = legs
+End Property
+Property Set Count As Integer
+legs = Count
+End Property
+Property Get Weight(i As Integer) As Double
+Weight = weights(i)
+End Property
+Property Set Weight(i As Integer) As Double
+If i > Ubound(weights) Then Redim Preserve weights(i)
+weights(i) = Weight
+End Property
+Function Speak(times As Integer) As String
+Dim i As Integer
+For i = 1 To times
+Speak = Speak & title & "; "
+Next
+End Function
+Sub Meet(other As Animal)
+Set friends(other.title) = other
+If Not other.Knows(Me) Then Call other.Meet(Me)
+End Sub
+Function Knows(other As Animal) As Integer
+Knows = Iselement(friends(other.title))
+End Function
+Sub Delete
+Print "gone: " & title
+End Sub
+End Class
+Class Dog As Animal
+Public owner As Address
+Private mother As Dog
+Sub New(title As String, Byval legs As Integer)
+owner.home.number = Count * 2
+owner.home.marks(1) = 0.5
+End Sub
+Function Speak(times As Integer) As String
+Speak = Animal..Speak(times + 1) & "wuff"
+End Function
+Property Set Parent As Dog
+Set mother = Parent
+End Property
+Property Get Parent As Dog
+Set Parent = mother
+End Property
+End Class
+Class Pack
+Public leader As Dog
+Private members(3) As Animal
+Private size As Integer
+Sub Add(member As Animal)
+Set members(size) = member
+size = size + 1
+End Sub
+Function Report As String
+Dim i As Integer
+Forall member In members
+If Not member Is Nothing Then Report = Report & member.Speak(i) & Chr(10)
+i = i + 1
+End Forall
+End Function
+End Class
+Dim all As Pack
+'++LotusScript Development Environment:2:2:Rename:1:8
+Sub Rename(animal As Animal, title As String)
+animal.title = title
+End Sub
+'++LotusScript Development Environment:2:1:Oldest:1:8
+Function Oldest(pack As Pack) As Animal
+Set Oldest = pack.leader
+End Function
+'++LotusScript Development Environment:2:2:Move:1:8
+Sub Move(place As Address)
+place.home.number = place.home.number + 1
+End Sub
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim cat As New Animal("Mia", 4), dog As Dog, v As Variant
+Dim places(1) As Address, dogs List As Dog
+Set dog = New Dog("Rex", 4)
+Set all = New Pack
+Set all.leader = dog
+Call all.Add(cat)
+Call all.Add(dog)
+Set dog.Parent = New Dog("Old Rex", 3)
+dog.Parent.Count = dog.Count + 1
+cat.Meet dog
+dog.Weight(3) = 12.5
+dog.friends("Mia").Weight(0) = dog.Weight(3) / 2
+Print all.Report(), dog.Knows(cat), Ubound(dog.weights)
+Rename dog, "Max"
+places(0) = dog.owner
+places(1).home = places(0).home
+places(1).home.street = Oldest(all).title
+places(1).note = places(1).home.marks(1) + places(1).home.number
+Set v = all.leader
+v.title = v.title & "!"
+Print v.Speak(1), places(1).note, places(1).home.street
+Set dogs("a") = dog
+Forall d In dogs
+Print d.Parent.title
+End Forall
+Forall place In places
+Move place
+End Forall
+Erase dog.weights
+If all.leader Is dog Then Delete cat
+Delete all
+End Sub

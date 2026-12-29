@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::classes::{self, Kind, Slot, OBJECT};
 use super::constants::stored;
 use super::libraries::Export;
+use super::syntax::Shape;
 use super::types::{Type, Value};
 
 /// Names that are in every script, behind that of the script itself.
@@ -26,6 +27,7 @@ pub const LAST_USE: usize = 0x22;
 pub const MODULE_SCOPE: usize = 0x40;
 const IMPORT_SCOPE: usize = 0x7C;
 pub const CLASS_SCOPE: usize = 0xB8;
+pub const IMPORTED_CLASS_SCOPE: usize = 0xF4;
 const CHECKED_END: usize = 0x130;
 pub const HEADER_LEN: usize = 0x204;
 /// Notes divides larger declarations, too, but this is not known enough.
@@ -46,6 +48,7 @@ const END: u16 = 0x0A;
 const GLOBALS_SIZE: u16 = 0x0B;
 pub const DECLARATIONS_SIZE: u16 = 0x0D;
 pub const DECLARATIONS_TABLE: u16 = 0x0E;
+const FORMULAS: u16 = 7;
 const SECTIONS: u16 = 0x11;
 
 /// More does not fit into the numbers of the format.
@@ -213,6 +216,20 @@ pub enum Place {
     Members(usize),
     /// What comes from script libraries.
     Imports,
+    /// The classes and types that come from them.
+    ImportedClasses,
+    /// The members of the class or `Type` with this number among those of the
+    /// script and of its libraries.
+    Own(usize),
+}
+
+/// A class or a `Type`, of the script or of a library.
+#[derive(Default)]
+struct OwnClass {
+    position: u16,
+    members: Scope,
+    /// The positions of `New` and `Delete`.
+    ends: [u16; 2],
 }
 
 /// The declarations: a list of records, which refer to each other by position.
@@ -225,8 +242,12 @@ pub struct Declarations {
     /// Number and position of the used classes, and their members.
     classes: Vec<(u8, u16, Scope)>,
     class_scope: Scope,
+    own_classes: Vec<OwnClass>,
+    /// Where the position of an own class is needed.
+    class_uses: Vec<(usize, u16)>,
     /// What comes from script libraries, and the last of these.
     imports: Scope,
+    imported_classes: Scope,
     last_use: u16,
     /// The last item of each bucket.
     items: [Option<u16>; SCOPE_BUCKETS],
@@ -237,6 +258,8 @@ pub struct Declarations {
     pub count: u32,
     /// The last constant without a name.
     last_constant: u16,
+    /// The compiled formulas of `Evaluate`.
+    formulas: Vec<u8>,
     pub initialize: u16,
     pub terminate: u16,
     /// The version of the language that the code needs.
@@ -251,14 +274,25 @@ const STACK: usize = 0x50;
 const CODE_START: usize = 0x54;
 const LOCALS_SIZE: usize = 0x58;
 const LABELS: usize = 0x5C;
-const PROCEDURE_LEN: usize = 0x98;
+pub const PROCEDURE_LEN: usize = 0x98;
 
 /// The end of the GUIDs of the classes, behind the byte of their library.
 const GUID_END: [u8; 14] = [
     0x13, 0x29, 0xED, 0x2E, 0x69, 0x10, 0xBF, 0x5D, 0x00, 0xDD, 0x01, 0x11, 0x86, 0xB7,
 ];
+const ARRAY: u16 = 0x0E;
+/// It is a parameter by value, or the value of a property.
+const BY_VALUE: u16 = 0x0800;
+const OWN_RECORD: u16 = 0x0A;
+const RECORD_LEN: usize = 0x54;
+const OWN_CLASS: u16 = 0x0B;
+const OWN_CLASS_LEN: usize = 0x5C;
+pub const PROPERTY: u16 = 9;
+/// The flags of both parts of a property.
+const GET: u16 = 0x400;
+const SET: u16 = 0x600;
 /// Parts of the record of a class.
-const MEMBERS: usize = 0x10;
+pub const MEMBERS: usize = 0x10;
 const CLASS_LEN: usize = 0x90;
 pub const CLASS_LIBRARY: usize = 0x7E;
 /// There is no name.
@@ -272,13 +306,17 @@ impl Declarations {
             procedures: Vec::new(),
             classes: Vec::new(),
             class_scope: Scope::default(),
+            own_classes: Vec::new(),
+            class_uses: Vec::new(),
             imports: Scope::default(),
+            imported_classes: Scope::default(),
             last_use: 0,
             items: [None; SCOPE_BUCKETS],
             libraries: Vec::new(),
             last_class: 0,
             count: 0,
             last_constant: 0,
+            formulas: Vec::new(),
             initialize: 0,
             terminate: 0,
             version: OLDEST,
@@ -302,15 +340,182 @@ impl Declarations {
         position
     }
 
+    /// Makes room for the numbers of own classes, whose declarations follow.
+    pub fn expect_classes(&mut self, count: usize) {
+        self.own_classes.resize_with(count, Default::default);
+    }
+
+    /// Adds the declaration of an own class or of a `Type`. Its members follow
+    /// it.
+    pub fn add_class(
+        &mut self,
+        class: usize,
+        is_record: bool,
+        flags: u16,
+        name: (u16, &str),
+    ) -> u16 {
+        self.start_class(Place::Classes, class, is_record, flags, name)
+    }
+
+    fn start_class(
+        &mut self,
+        place: Place,
+        class: usize,
+        is_record: bool,
+        flags: u16,
+        name: (u16, &str),
+    ) -> u16 {
+        let kind = if is_record { OWN_RECORD } else { OWN_CLASS };
+        let position = self.start(place, kind, flags, name);
+        let len = if is_record { RECORD_LEN } else { OWN_CLASS_LEN };
+        self.bytes.resize(usize::from(position) + len - 2, 0);
+        put(&mut self.bytes, FILLER);
+        self.own_classes[class].position = position;
+        position
+    }
+
+    /// Adds a class or a `Type` of a library: the positions of the library and
+    /// of the class in it, its size, and how a `Type` is aligned.
+    pub fn add_imported_class(
+        &mut self,
+        class: usize,
+        from: (u16, u16),
+        is_record: bool,
+        flags: u16,
+        name: (u16, &str),
+        (size, alignment): (u16, u16),
+    ) -> u16 {
+        self.put_origin(if is_record { 0x25 } else { 0x26 }, from);
+        let position = self.start_class(Place::ImportedClasses, class, is_record, flags, name);
+        let start = usize::from(position);
+        set(&mut self.bytes, start + 0x4C, size);
+        if is_record {
+            set(&mut self.bytes, start + 0x4E, alignment);
+        }
+        position
+    }
+
+    fn put_origin(&mut self, header: u16, from: (u16, u16)) {
+        for value in [header, from.0, from.1, 0] {
+            put(&mut self.bytes, value);
+        }
+    }
+
+    /// Sets the last parts of the declaration of an own class: its size, the
+    /// position of the base class, those of `New` and `Delete`, and the number
+    /// of parameters of `New`.
+    pub fn finish_class(&mut self, class: usize, size: u16, parts: [u16; 4]) {
+        self.own_classes[class].ends = [parts[1], parts[2]];
+        let start = usize::from(self.own_classes[class].position);
+        set(&mut self.bytes, start + 0x4C, size);
+        for (index, part) in parts.into_iter().enumerate() {
+            set(&mut self.bytes, start + 0x52 + 2 * index, part);
+        }
+    }
+
+    /// The same for a `Type`: its size, how it is aligned, the size without the
+    /// space for that, and flags for what is in it.
+    pub fn finish_record(&mut self, class: usize, sizes: [u16; 3], flags: u16) {
+        let start = usize::from(self.own_classes[class].position);
+        for (index, size) in sizes.into_iter().enumerate() {
+            set(&mut self.bytes, start + 0x4C + 2 * index, size);
+        }
+        self.bytes[start + 2] |= flags as u8;
+    }
+
+    /// Remembers that a variable has the type of an own class.
+    pub fn use_class(&mut self, variable: u16, class: u16) {
+        let place = usize::from(variable) + 0x0E;
+        self.class_uses.push((place, class));
+    }
+
+    /// Writes the positions of the own classes where they are needed.
+    pub fn finish_class_uses(&mut self) {
+        for (place, class) in std::mem::take(&mut self.class_uses) {
+            let position = self.own_class(class);
+            set(&mut self.bytes, place, position);
+        }
+    }
+
+    pub fn own_class(&self, class: u16) -> u16 {
+        self.own_classes[usize::from(class)].position
+    }
+
+    /// The positions of `New` and `Delete` of an own class.
+    pub fn ends_of_class(&self, class: u16) -> [u16; 2] {
+        self.own_classes[usize::from(class)].ends
+    }
+
+    /// The position of `Property Set`, from that of an imported `Property Get`.
+    pub fn imported_set(&self, get: u16) -> u16 {
+        let start = usize::from(get) + 0x0E;
+        u16::from_le_bytes([self.bytes[start], self.bytes[start + 1]])
+    }
+
+    pub fn set_place(&mut self, place: usize, position: u16) {
+        set(&mut self.bytes, place, position);
+    }
+
+    /// Adds the declarations for both parts of a property and returns their
+    /// numbers and positions.
+    pub fn add_property(
+        &mut self,
+        class: u16,
+        flags: u16,
+        name: (u16, &str),
+        type_: u16,
+    ) -> [(usize, u16); 2] {
+        let get = self.add_procedure(Place::Own(class.into()), 9, flags | GET, name, type_);
+        let position = self.position();
+        // Only the first one can be found and counts.
+        self.start_hidden(9, flags | SET);
+        self.count = self.count.saturating_sub(1);
+        put(&mut self.bytes, name.0);
+        let set_ = self.finish_procedure(position, 0);
+        self.set_parameters(set_.0, 1);
+        for (_, position) in [get, set_] {
+            set(
+                &mut self.bytes,
+                usize::from(position) + 0x0C,
+                self.own_classes[usize::from(class)].position,
+            );
+        }
+        [get, set_]
+    }
+
+    /// Marks a part of a property that is there, and whether it has parameters.
+    pub fn use_property(&mut self, position: u16, has_parameters: bool) {
+        let place = usize::from(position) + 2;
+        self.bytes[place] |= 8;
+        self.bytes[place + 1] |= if has_parameters { 8 } else { 0 };
+    }
+
+    /// Sets the number of parameters of `Property Get` where only `Property Set`
+    /// is there yet.
+    pub fn expect_parameters(&mut self, get: (usize, u16), count: u16) {
+        self.set_parameters(get.0, count);
+        self.bytes[usize::from(get.1) + 3] |= if count > 0 { 8 } else { 0 };
+    }
+
     /// Adds a procedure and returns its number and position.
     pub fn add_procedure(
         &mut self,
+        place: Place,
         kind: u16,
         flags: u16,
         name: (u16, &str),
         result: u16,
     ) -> (usize, u16) {
-        let position = self.start(Place::Module, kind, flags, name);
+        let position = self.start(place, kind, flags, name);
+        let procedure = self.finish_procedure(position, result);
+        if let Place::Own(class) = place {
+            let class = self.own_classes[class].position;
+            set(&mut self.bytes, usize::from(position) + 0x0C, class);
+        }
+        procedure
+    }
+
+    fn finish_procedure(&mut self, position: u16, result: u16) -> (usize, u16) {
         put(&mut self.bytes, result);
         let len = usize::from(position) + PROCEDURE_LEN;
         self.bytes.resize(len, 0);
@@ -343,6 +548,50 @@ impl Declarations {
             put(&mut self.bytes, value);
         }
         position
+    }
+
+    /// The place for the bounds of an array, behind its variable.
+    pub fn add_array_place(&mut self) {
+        put(&mut self.bytes, 0);
+        put(&mut self.bytes, FILLER);
+    }
+
+    /// Adds the bounds of an array to a variable: the type and size of its
+    /// elements, and the first index and the length of each dimension.
+    pub fn add_array(&mut self, variable: u16, size: u16, bounds: &[(i16, u16)]) {
+        let position = self.position();
+        self.count = self.count.saturating_add(1);
+        let start = usize::from(variable);
+        let part = |offset| u16::from_le_bytes([self.bytes[offset], self.bytes[offset + 1]]);
+        let (type_, class) = (part(start + 0x0A), part(start + 0x0E));
+        let dimensions = bounds.len() as u16;
+        for value in [ARRAY, 0, dimensions, size, type_, class, 0, 0] {
+            put(&mut self.bytes, value);
+        }
+        for &(first, count) in bounds {
+            put(&mut self.bytes, first as u16);
+            put(&mut self.bytes, count);
+        }
+        if bounds.is_empty() {
+            self.bytes.extend([0; 4]);
+        }
+        set(&mut self.bytes, start + 0x10, position);
+    }
+
+    /// Sets the class of a variable that is there already.
+    pub fn set_class(&mut self, variable: u16, class: u16) {
+        set(&mut self.bytes, usize::from(variable) + 0x0E, class);
+    }
+
+    /// Adds only the number of dimensions to an array of a library.
+    pub fn add_imported_array(&mut self, variable: u16, dimensions: usize) {
+        let position = self.position();
+        put(&mut self.bytes, ARRAY);
+        put(&mut self.bytes, 0);
+        put(&mut self.bytes, dimensions as u16);
+        let pairs = dimensions.max(1);
+        self.bytes.resize(self.bytes.len() + 10 + 4 * pairs, 0);
+        set(&mut self.bytes, usize::from(variable) + 0x10, position);
     }
 
     pub fn set_label(&mut self, label: u16, place: u16) {
@@ -398,7 +647,9 @@ impl Declarations {
             Place::Labels(procedure) => &mut self.procedures[procedure].2,
             Place::Classes => &mut self.class_scope,
             Place::Imports => &mut self.imports,
+            Place::ImportedClasses => &mut self.imported_classes,
             Place::Members(class) => &mut self.classes[class].2,
+            Place::Own(class) => &mut self.own_classes[class].members,
         };
         scope.symbols.push((position, hash(name.1)));
         self.start_hidden(kind, flags);
@@ -420,76 +671,156 @@ impl Declarations {
         position
     }
 
-    /// Adds a variable or a procedure of a library: `from` has the positions of
-    /// the library and of the declaration in it.
+    /// Adds a variable, a procedure or a property of a library: `from` has the
+    /// positions of the library or class and of the declaration in it. Returns
+    /// where the positions of classes are missing, too.
     pub fn add_import(
         &mut self,
         names: &mut Names,
+        (place, flags): (Place, u16),
         from: (u16, u16),
         name: (u16, &str),
         export: &Export,
-    ) -> u16 {
+        dimensions: usize,
+    ) -> (u16, Vec<(usize, Type)>) {
         let mut classes = Vec::new();
-        let flags = match export {
-            Export::Procedure {
-                is_static: true, ..
-            } => 0x60,
-            _ => 0x40,
-        };
-        let start = |this: &mut Self, header, kind, type_: Type| {
-            for value in [header, from.0, from.1, 0] {
-                put(&mut this.bytes, value);
-            }
-            let position = this.start(Place::Imports, kind, flags, name);
-            put(&mut this.bytes, type_.number());
+        let start = |this: &mut Self, header, kind, flags, type_: u16| {
+            this.put_origin(header, from);
+            let position = this.start(place, kind, flags, name);
+            put(&mut this.bytes, type_);
             position
         };
         let position = match export {
-            Export::Constant(value) => return self.add_imported_constant(names, name, value),
-            Export::Variable(type_ @ Type::Object(class)) => {
-                let position = start(self, 0x1D, 3, *type_);
-                put(&mut self.bytes, 0);
-                classes.push((self.bytes.len(), *class));
-                put(&mut self.bytes, 0);
+            Export::Constant(value) => self.add_imported_constant(names, name, value),
+            Export::Variable {
+                type_,
+                shape,
+                is_dynamic,
+                ..
+            } => {
+                let has_class = type_.has_class();
+                let header = match shape {
+                    Shape::Array(_) => 0x20,
+                    _ if has_class => 0x1D,
+                    _ => 0x1C,
+                };
+                let flags = flags | if *is_dynamic { 8 } else { 0 };
+                let position = start(self, header, 3, flags, shape.number(*type_));
+                if header != 0x1C {
+                    put(&mut self.bytes, 0);
+                    if has_class {
+                        classes.push((self.bytes.len(), *type_));
+                    }
+                    put(&mut self.bytes, 0);
+                }
+                if header == 0x20 {
+                    self.add_array_place();
+                    set(&mut self.bytes, usize::from(position) + 0x12, 0);
+                    self.add_imported_array(position, dimensions);
+                }
                 position
             }
-            Export::Variable(type_) => start(self, 0x1C, 3, *type_),
             Export::Procedure {
+                is_static,
                 result,
                 parameters,
                 types,
-                ..
             } => {
                 let kind = if result.is_some() { 7 } else { 8 };
-                let position = start(self, 0x21, kind, result.unwrap_or(Type::Variant));
+                let flags = flags | if *is_static { 0x20 } else { 0 };
+                let type_ = result.unwrap_or(Type::Variant).number();
+                let position = start(self, 0x21, kind, flags, type_);
                 self.bytes.resize(usize::from(position) + PARAMETERS, 0);
                 put(&mut self.bytes, parameters.len() as u16);
-                let objects = types.iter().filter(|(_, class)| class.is_some());
-                let count = types.len() + objects.count();
-                put(&mut self.bytes, count as u16);
-                for (type_, class) in types {
-                    put(&mut self.bytes, *type_);
-                    if let Some(class) = class {
-                        classes.push((self.bytes.len(), *class));
-                        put(&mut self.bytes, 0);
-                    }
-                }
-                if count % 2 != 0 {
-                    put(&mut self.bytes, FILLER);
-                }
+                self.put_types(types, FILLER, &mut classes);
+                position
+            }
+            Export::Property {
+                type_,
+                parameters,
+                types,
+                flags: [own, _],
+                ..
+            } => {
+                let type_ = type_.number() | BY_VALUE;
+                let position = start(self, 0x23, PROPERTY, own | 0x40, type_);
+                self.need_version((3, 1));
+                self.put_property(place, 0, parameters.len());
+                self.put_types(types, 0, &mut classes);
                 position
             }
             Export::Other => 0,
         };
-        for (place, class) in classes {
-            let class = self.class(names, class);
-            set(&mut self.bytes, place, class);
+        (position, classes)
+    }
+
+    /// Adds the second part of an imported property and links it with the first
+    /// one.
+    pub fn add_imported_set(
+        &mut self,
+        (place, get): (Place, u16),
+        from: (u16, u16),
+        name: (u16, &str),
+        export: &Export,
+    ) -> Vec<(usize, Type)> {
+        let mut classes = Vec::new();
+        let Export::Property {
+            type_,
+            parameters,
+            types,
+            flags: [_, flags],
+            ..
+        } = export
+        else {
+            return classes;
+        };
+        self.put_origin(0x23, from);
+        let position = self.start(place, PROPERTY, flags & !0x10 | 0x40, name);
+        put(&mut self.bytes, type_.number() | BY_VALUE);
+        self.put_property(place, get, parameters.len() + 1);
+        self.put_types(types, 0, &mut classes);
+        set(&mut self.bytes, usize::from(get) + 0x0E, position);
+        classes
+    }
+
+    /// The class of a part of a property, the other part, and the number of
+    /// parameters.
+    fn put_property(&mut self, place: Place, other: u16, parameters: usize) {
+        let class = match place {
+            Place::Own(class) => self.own_classes[class].position,
+            _ => 0,
+        };
+        for value in [class, other, parameters as u16] {
+            put(&mut self.bytes, value);
         }
-        position
+    }
+
+    /// The types of all names of a procedure. The positions of the classes
+    /// follow later.
+    fn put_types(
+        &mut self,
+        types: &[(u16, Option<Type>)],
+        filler: u16,
+        classes: &mut Vec<(usize, Type)>,
+    ) {
+        let objects = types.iter().filter(|(_, class)| class.is_some());
+        let count = types.len() + objects.count();
+        put(&mut self.bytes, count as u16);
+        for (type_, class) in types {
+            put(&mut self.bytes, *type_);
+            if let Some(class) = class {
+                classes.push((self.bytes.len(), *class));
+                put(&mut self.bytes, 0);
+            }
+        }
+        if count % 2 != 0 {
+            put(&mut self.bytes, filler);
+        }
     }
 
     /// Constants of a library are copied. Returns the position of the value.
-    fn add_imported_constant(
+    /// Adds a constant of a library or of the classes of Notes.
+    pub fn add_imported_constant(
         &mut self,
         names: &mut Names,
         name: (u16, &str),
@@ -506,6 +837,24 @@ impl Declarations {
         let position = self.position();
         self.start_hidden(6, 2);
         for value in [0, 0, offset, 0] {
+            put(&mut self.bytes, value);
+        }
+        position
+    }
+
+    /// Adds an `Evaluate`, with its formula if that is constant.
+    pub fn add_formula(&mut self, formula: &[u8]) -> u16 {
+        let position = self.position();
+        self.too_large |= self.formulas.len() + formula.len() > 0xFFF0;
+        let start = match formula {
+            [] => 0,
+            _ => self.formulas.len() as u16,
+        };
+        self.formulas.extend(formula);
+        self.formulas
+            .resize(self.formulas.len().next_multiple_of(4), 0);
+        self.count += 1;
+        for value in [0x14, start, formula.len() as u16, 0x0A00] {
             put(&mut self.bytes, value);
         }
         position
@@ -742,6 +1091,13 @@ pub fn write(
         let start = usize::from(*position) + MEMBERS;
         declarations.bytes[start..start + SCOPE_LEN].copy_from_slice(&table);
     }
+    for class in &declarations.own_classes {
+        if class.position > 0 {
+            let table = class.members.finish(&mut declarations.bytes);
+            let start = usize::from(class.position) + MEMBERS;
+            declarations.bytes[start..start + SCOPE_LEN].copy_from_slice(&table);
+        }
+    }
     if declarations.bytes.len() > MAX_DECLARATIONS {
         return Err(TooLarge);
     }
@@ -754,6 +1110,9 @@ pub fn write(
     let module = declarations.module.finish(&mut declarations.bytes);
     let classes = declarations.class_scope.finish(&mut declarations.bytes);
     let imports = declarations.imports.finish(&mut declarations.bytes);
+    let imported = declarations
+        .imported_classes
+        .finish(&mut declarations.bytes);
 
     let last_library = declarations.libraries.last().map_or(0, |(_, at)| *at);
     let mut out = vec![0; HEADER_LEN];
@@ -773,6 +1132,7 @@ pub fn write(
         (0x12, count),
         (0x14, sizes[0]),
         (0x16, globals_size),
+        (0x18, declarations.formulas.len() as u16),
         (0x1A, sizes[1]),
         (0x1C, sizes[2]),
         (0x1E, declarations.initialize),
@@ -787,6 +1147,7 @@ pub fn write(
     for (bucket, &first) in names.first.iter().enumerate() {
         set(&mut out, NAME_TABLE + 2 * bucket, first);
     }
+    out[IMPORTED_CLASS_SCOPE..IMPORTED_CLASS_SCOPE + SCOPE_LEN].copy_from_slice(&imported);
     out[MODULE_SCOPE..MODULE_SCOPE + SCOPE_LEN].copy_from_slice(&module);
     out[CLASS_SCOPE..CLASS_SCOPE + SCOPE_LEN].copy_from_slice(&classes);
     out[IMPORT_SCOPE..IMPORT_SCOPE + SCOPE_LEN].copy_from_slice(&imports);
@@ -817,6 +1178,7 @@ pub fn write(
         &name_bytes,
         &declarations.bytes[4..],
         code,
+        &declarations.formulas,
     ]
     .iter()
     .fold(0, |check, part| crc32(check, part));
@@ -840,6 +1202,7 @@ pub fn write(
     size(&mut out, DECLARATIONS_SIZE, &[sizes[1].into()]);
     part(&mut out, DECLARATIONS, &declarations.bytes);
     part(&mut out, CODE, code);
+    part(&mut out, FORMULAS, &declarations.formulas);
     if globals_size > 0 {
         size(&mut out, GLOBALS_SIZE, &[globals_size.into()]);
     }

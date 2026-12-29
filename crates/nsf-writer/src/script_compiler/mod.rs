@@ -4,6 +4,7 @@
 //! the same is an error. The format is described in `docs/format-notes.md`.
 
 mod builtins;
+pub mod class_constants;
 pub(crate) mod classes;
 mod codegen;
 mod constants;
@@ -59,6 +60,8 @@ pub struct References<'a> {
     pub library: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// Returns the text of a file, which is needed for `%INCLUDE`.
     pub include: &'a dyn Fn(&str) -> Option<String>,
+    /// Compiles the formula of an `Evaluate`, or says what is wrong with it.
+    pub formula: &'a dyn Fn(&str) -> Result<Vec<u8>, String>,
 }
 
 impl References<'_> {
@@ -66,6 +69,7 @@ impl References<'_> {
     pub const NONE: References<'static> = References {
         library: &|_| None,
         include: &|_| None,
+        formula: &|_| Err("there is no compiler for formulas".into()),
     };
 }
 
@@ -80,7 +84,7 @@ pub fn compile_script(
 ) -> Result<Vec<u8>, CompileError> {
     let read = lexer::read(source, references.include)?;
     let error = |(place, message): (lexer::Position, String)| read.error(place, &message);
-    let mut script = parser::Parser::read(&read, module, references.library).map_err(error)?;
+    let mut script = parser::Parser::read(&read, module, *references).map_err(error)?;
     let parts = std::mem::take(&mut script.sections);
     let names = std::mem::take(&mut script.procedure_names);
     let code = codegen::generate(&mut script, &names).map_err(error)?;
@@ -109,7 +113,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 28] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 40] = scripts![
         "empty",
         "assign",
         "operators",
@@ -138,6 +142,18 @@ mod tests {
         "library_windows",
         "agent_windows",
         "converted",
+        "library_collections",
+        "agent_collections",
+        "classes",
+        "library_animals",
+        "library_shelter",
+        "agent_shelter",
+        "formulas",
+        "library_base",
+        "library_left",
+        "library_right",
+        "library_top",
+        "agent_top",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -167,6 +183,16 @@ mod tests {
         found.map(|(.., object)| object.to_vec())
     }
 
+    fn formula(text: &str) -> Result<Vec<u8>, String> {
+        let us = nsf_core::Locale::us();
+        let now = nsf_core::Timedate {
+            inner_0: 6_000_000,
+            inner_1: 2_470_000,
+        };
+        let formula = nsf_core::Formula::parse(text, &us).map_err(|e| e.to_string())?;
+        formula.compile(&us, now).map_err(|e| e.to_string())
+    }
+
     /// Own files for `%INCLUDE`.
     fn include(name: &str) -> Option<String> {
         let text = match name.strip_prefix("include\\")? {
@@ -182,6 +208,7 @@ mod tests {
     const REFERENCES: References<'static> = References {
         library: &library,
         include: &include,
+        formula: &formula,
     };
 
     /// FNV-1a, for objects that are too large for a file in the repository.
@@ -232,6 +259,7 @@ mod tests {
         let compile = |source: &str, text: &str| {
             let references = References {
                 library: &library,
+                formula: &formula,
                 include: &|name| match name {
                     "outer" => Some("\n%INCLUDE \"inner\"\n".to_string()),
                     "inner" => Some(text.to_string()),
@@ -324,23 +352,38 @@ mod tests {
 
     #[test]
     fn refuses_damaged_libraries() {
-        let (_, source, _) = SCRIPTS.into_iter().find(|s| s.0 == "agent_use").unwrap();
-        let without = compile_script(source, AGENT_MODULE, &References::NONE).unwrap_err();
+        let without = script("agent_use", &References::NONE).unwrap_err();
         assert!(without.message.contains("Chain"), "{without}");
-        // The bytes come from a database, so nothing about them is certain.
-        let tools = library("Tools").unwrap();
+        for (agent, name) in [
+            ("agent_use", "Tools"),
+            ("library_shelter", "Animals"),
+            ("agent_shelter", "Shelter"),
+        ] {
+            damage(agent, name);
+        }
+    }
+
+    fn script(name: &str, references: &References) -> Result<Vec<u8>, CompileError> {
+        let (_, source, _) = SCRIPTS.into_iter().find(|s| s.0 == name).unwrap();
+        compile_script(source, &module(name), references)
+    }
+
+    /// Compiles a script with a library whose bytes are damaged. They come from
+    /// a database, so nothing about them is certain.
+    fn damage(agent: &str, damaged_name: &str) {
+        let tools = library(damaged_name).unwrap();
         for at in 0..tools.len() {
             let mut damaged = tools.clone();
             damaged[at] ^= 0xFF;
             let find = |damaged: &[u8]| {
                 let references = References {
-                    library: &|name| match name.eq_ignore_ascii_case("tools") {
+                    library: &|name| match name.eq_ignore_ascii_case(damaged_name) {
                         true => Some(damaged.to_vec()),
                         false => library(name),
                     },
                     ..References::NONE
                 };
-                let _ = compile_script(source, AGENT_MODULE, &references);
+                let _ = script(agent, &references);
             };
             find(&damaged);
             if at % 7 == 0 {
@@ -352,9 +395,35 @@ mod tests {
     #[test]
     fn refuses_what_is_not_known() {
         for (statements, message) in [
-            ("x = unknown", "UNKNOWN is not known"),
-            ("Dim a(5) As Integer", "arrays and lists"),
-            ("Dim a List As String", "arrays and lists"),
+            ("x = unheard", "UNHEARD is not known"),
+            ("Dim a(5) As Integer\nx = a(1, 2)", "number of dimensions"),
+            (
+                "Dim a() As Integer\nReDim a(1)\nReDim a(1, 2)",
+                "number of dimensions",
+            ),
+            ("Dim a(5) As Integer\nReDim a(6)", "bounds of A"),
+            ("Dim a(5 To 4)", "bounds"),
+            ("i = 3\nDim a(i)", "not constant"),
+            ("Dim a(5) As Integer\nx = a & 1", "whole array"),
+            ("Dim a(40000)", ""),
+            ("Dim a(1)(2)", ""),
+            ("Dim a() As Integer\nReDim a(1) As Long", "another type"),
+            ("Dim a() As Integer\nReDim a(UBound(a()))", "ReDim"),
+            ("Dim a List As String\nx = a(1, 2)", "one index"),
+            ("Dim a List As String\nx = UBound(a)", "whole array"),
+            ("Dim a(5)\nx = IsElement(a(1))", "IsElement"),
+            ("x = ListTag(\"a\")", ""),
+            ("Dim i As Integer\nErase i", "erased"),
+            ("Dim x\nForall v In Split(x)\nEnd Forall", "ForAll"),
+            ("x = 1\nForall v In x\nEnd Forall\ny = v", "ForAll"),
+            ("Dim v\nx = 1\nForall v In x\nEnd Forall", "something else"),
+            (
+                "Dim a() As Long, x\nForall v In x\nEnd Forall\nForall v In a\nEnd Forall",
+                "another type",
+            ),
+            ("Exit Forall", ""),
+            ("Names = 1", "NAMES is a constant"),
+            ("x = Names\nDim names", "before its declaration"),
             (
                 "Dim x As NotesRichTextItem\nCall x.AppendText(1)",
                 "APPENDTEXT",
@@ -383,14 +452,19 @@ mod tests {
             ("On Error 70000 Resume Next", "number of the error"),
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),
-            ("ReDim a(5)", "REDIM"),
             ("x = 1: y = 2", "several statements"),
-            ("x = Evaluate(\"@Now\")", "EVALUATE"),
+            // There is no compiler for formulas here.
+            ("x = Evaluate(\"@Now\")", "no compiler for formulas"),
+            ("Evaluate", ""),
+            ("Execute", ""),
+            ("Dim d As NotesDocument\nSet d = Evaluate(d.a(0))", "object"),
+            ("If 1 Then Print {a\nb}", "one line"),
+            ("Print {a\nb", ""),
+            ("Dim d As NotesDocument\nPrint d.HasItem(\"a\")(0)", "index"),
             ("Open \"a\" For Input As 1", "OPEN"),
             ("x = 1.5 & \"a\"", "string"),
             ("x = -&H8000", "too large"),
             ("Const A = -&H8000", "too large"),
-            ("Forall v In x\nEnd Forall", "FORALL"),
             ("If x Then", ""),
             ("Select Case 1\nDim a\nCase 1\nEnd Select", "first Case"),
         ] {
@@ -400,14 +474,121 @@ mod tests {
         let lines = compile("x = 1\n\nx = y").expect_err("y is not known");
         assert_eq!(lines.line, 4);
         for source in [
-            "Type a\nb As Integer\nEnd Type",
             "%INCLUDE \"a\"",
-            "Class a\nEnd Class",
+            "Dim a()\nOption Base 1",
+            "Option Base 2",
+            "Public names",
+            "Sub a(b(3))\nEnd Sub",
+            "Sub a(ByVal b())\nEnd Sub",
+            "Sub a(b() As Long)\nEnd Sub\nSub c(d List As Long)\nCall a(d)\nEnd Sub",
         ] {
             assert!(
                 compile_script(source, AGENT_MODULE, &References::NONE).is_err(),
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn finds_the_classes_of_libraries() {
+        let using = |line: &str| {
+            format!("Use \"Animals\"\nSub Initialize\nDim a As Animal, v\n{line}\nEnd Sub")
+        };
+        for (source, message) in [
+            (using("a.legs = 1"), "LEGS"),
+            (using("a.tail = 1"), "TAIL"),
+            (using("Set a = New Animal"), "number of parameters"),
+            (using("x = a.weights(1, 2)"), "number of dimensions"),
+            ("Dim a As Animal\nUse \"Animals\"".into(), "ANIMAL"),
+            (
+                "Use \"Animals\"\nPublic Class Animal\nEnd Class".into(),
+                "ANIMAL",
+            ),
+            (
+                "Public Type Size\na As Long\nEnd Type\nUse \"Animals\"".into(),
+                "SIZE",
+            ),
+            (
+                "Use \"Animals\"\nClass Cat As Animal\nEnd Class".into(),
+                "Sub New",
+            ),
+        ] {
+            let error = compile_script(&source, AGENT_MODULE, &REFERENCES).expect_err(&source);
+            assert!(error.message.contains(message), "{source}: {error}");
+        }
+        for source in [
+            "Use \"Animals\"\nPrivate Class Animal\nEnd Class",
+            "Use \"Animals\"\nPublic Class Copy\nEnd Class",
+        ] {
+            let result = compile_script(source, AGENT_MODULE, &REFERENCES);
+            assert!(result.is_ok(), "{source}");
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_wrong_in_classes() {
+        let animal = "Class Animal\nPrivate legs As Integer\nPublic other As Animal\n\
+            Sub New(legs As Integer)\nEnd Sub\nProperty Get Size As Integer\nEnd Property\n\
+            Sub Run(far As Integer)\nEnd Sub\nEnd Class\n";
+        let using =
+            |line: &str| format!("{animal}Sub Initialize\nDim a As Animal, v\n{line}\nEnd Sub");
+        let derived = |body: &str| format!("{animal}Class Dog As Animal\n{body}\nEnd Class");
+        let own = |body: &str| format!("Class a\n{body}\nEnd Class");
+        for (source, message) in [
+            (using("a.legs = 1"), "LEGS"),
+            (using("a.Size = 1"), "SIZE"),
+            (using("a.tail = 1"), "TAIL"),
+            (using("Set a = New Animal"), "number of parameters"),
+            (using("a = v"), "an object"),
+            (using("x = Me.Size"), "Me is only"),
+            (derived("Sub Run(near As String)\nEnd Sub"), "RUN"),
+            (derived("Public legs As Integer"), "LEGS"),
+            (derived("Sub Jump\nAnimal..legs = 1\nEnd Sub"), "no method"),
+            (own("Dim b As Integer"), "AS is missing"),
+            (own("Private Sub New\nEnd Sub"), "NEW"),
+            (own("Sub b\nx = Me.c\nEnd Sub"), "C"),
+            (own("Sub b\nEnd Sub\nSub b\nEnd Sub"), "B"),
+            (own("Class b\nEnd Class"), ""),
+            (
+                own("Function Left As Integer\nLeft = 1\nEnd Function"),
+                "LEFT",
+            ),
+            (
+                own("Function Date As Integer\nDate = 1\nEnd Function"),
+                "DATE",
+            ),
+            ("Sub Beep\nEnd Sub".into(), "BEEP"),
+            ("Sub b(Left As Integer)\nEnd Sub".into(), "LEFT"),
+            (
+                "Class a\nPublic b() As Integer\nEnd Class\nSub c\nDim d List As a\n\
+                    ForAll e In d\nReDim e.b(1)\nEnd ForAll\nEnd Sub"
+                    .into(),
+                "ForAll element",
+            ),
+            (
+                own("Property Get b As Variant\nx = c.b\nEnd Property\n\
+                    Property Get c As a\nEnd Property"),
+                "for the result of this function",
+            ),
+            (own("x = 1"), ""),
+            ("Class a As a\nEnd Class".into(), "A"),
+            (
+                "Class a As NotesDocument\nEnd Class".into(),
+                "NOTESDOCUMENT",
+            ),
+            ("Class a".into(), "the end of"),
+            ("End Class".into(), ""),
+            ("Type a\nb() As Integer\nEnd Type".into(), ""),
+            ("Type a\nb As String * 5\nEnd Type".into(), "fixed length"),
+            ("Type a\nEnd Type".into(), ""),
+            (
+                "Sub b\nDim c As a\nEnd Sub\nType a\nb As Integer\nEnd Type".into(),
+                "A",
+            ),
+        ] {
+            let result = compile_script(&source, AGENT_MODULE, &References::NONE);
+            let error = result.expect_err(&source);
+            assert!(error.message.contains(message), "{source}: {error}");
         }
     }
 

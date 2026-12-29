@@ -1,0 +1,48 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+Use "Shelter"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Greet(animal As Animal)
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Class Puppy As Dog
+Public age As Integer
+Sub New(title As String, Byval legs As Integer)
+age = 1
+Me.title = title & "?"
+size.height = 10
+End Sub
+Function Speak(times As Integer) As String
+Speak = Dog..Speak(times + age) & "!"
+End Function
+End Class
+Type Card
+owner As Size
+End Type
+'++LotusScript Development Environment:2:2:Greet:1:8
+Sub Greet(animal As Animal)
+Print animal.Speak(1), animal.Count, Ubound(animal.weights)
+End Sub
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim cat As New Animal("Mia", 4), puppy As New Puppy("Rex", 4)
+Dim v As Variant, card As Card
+Set best = puppy
+Set best.mother = New Dog("Max", 3)
+Set all(1) = cat
+Set all(2) = Copy(puppy)
+puppy.Meet cat
+Call cat.Meet(best.mother)
+Redim puppy.weights(2)
+puppy.weights(2) = 1.5
+puppy.Count = cat.Count + 1
+card.owner = puppy.size
+card.owner.label = "card"
+Forall a In all
+If Not a Is Nothing Then Greet a
+End Forall
+Set v = best.Friend("Mia")
+Print v.title, card.owner.label, all(2).size.height
+Delete cat
+End Sub

@@ -165,11 +165,37 @@ fn accepts_objects_as_values() {
         "Call ws.EditDocument(True, (note))",
         "times.DisplayRooms = False",
         "times.IsNotKnownHere = False",
+        "MsgBox (note)",
+        "Set v = Evaluate(\"@Now\", note)",
+        "Evaluate |FIELD a := 1;\n@True|, note",
+        "v = Execute({Print \"a\"\nPrint \"b\"})",
     ] {
         assert_eq!(lines(&format!("{declared}{statement}")), [], "{statement}");
     }
     let mistake = lines(&format!("{declared}Call note.MakeResponse((note))"));
     assert_eq!(mistake.len(), 1, "{mistake:?}");
+}
+
+#[test]
+fn accepts_classes_and_arrays() {
+    let animals = "Class Animal\n    Public weights() As Double\n    Sub Speak\n    End Sub\n\
+        Function Age As Integer\n        Me.Age = 1\n    End Function\n\
+        End Class\nClass Dog As Animal\n    Sub Speak\n        Call Animal..Speak\n    End Sub\n\
+        End Class\nSub Initialize\n    Dim all List As Dog, numbers(2) As Integer\n    \
+        ReDim all(\"a\").weights(3)\n    ReDim Preserve all(\"a\").weights(5) As Double\n    \
+        ReDim sizes(3 To 2)\n    ForAll number In numbers\n        Erase number\n    \
+        End ForAll\nEnd Sub\n";
+    assert_eq!(check(animals), []);
+    // Classes and variables have names of their own, a member can have the name
+    // of a statement, and Notes does not know the type of a later member yet.
+    let source = "Class Cat\n    Private As As Integer\n    Public End As Integer\n    \
+        Sub Sleep(i)\n        Sleep 1\n        x = Me.Late.Unknown\n    End Sub\n    \
+        Property Get Late As Cat\n    End Property\nEnd Class\nDim cat As Cat\n\
+        Dim small(Len(\"abc\")) As Integer\n";
+    assert_eq!(check(source), []);
+    let mistakes = check(&animals.replace("Dim all List", "Dim a(3 To 2), all List"));
+    assert_eq!(mistakes.len(), 1, "{mistakes:?}");
+    assert!(mistakes[0].1.contains("lower bound"), "{mistakes:?}");
 }
 
 #[test]

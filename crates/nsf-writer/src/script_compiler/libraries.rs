@@ -5,16 +5,27 @@ use std::collections::HashMap;
 
 use super::classes;
 use super::object::{
-    Declarations, Names, CLASS_LIBRARY, CLASS_SCOPE, DECLARATIONS, DECLARATIONS_SIZE,
-    DECLARATIONS_TABLE, HEADER_LEN, LOCALS, MODULE_SCOPE, NAMES, NAMES_SIZE, NAMES_TABLE,
-    PARAMETERS,
+    Declarations, Names, Place, CLASS_LIBRARY, CLASS_SCOPE, DECLARATIONS, DECLARATIONS_SIZE,
+    DECLARATIONS_TABLE, HEADER_LEN, IMPORTED_CLASS_SCOPE, LOCALS, MEMBERS, MODULE_SCOPE, NAMES,
+    NAMES_SIZE, NAMES_TABLE, PARAMETERS, PROCEDURE_LEN, PROPERTY,
 };
+use super::syntax::{Parameter, Shape};
 use super::types::{Type, Value};
 
 const USE: u16 = 0x18;
+const RECORD: u16 = 0x0A;
+const CLASS: u16 = 0x0B;
+/// What comes from another library.
+const IMPORTED: u16 = 0x40;
+/// It is a member of a class.
+const MEMBER: u16 = 3;
+/// A part of a property that is there.
+const DEFINED: u16 = 8;
 const PUBLIC: u16 = 0x10;
 /// All variables of the procedure keep their values.
 const STATIC: u16 = 0x20;
+/// An array without bounds.
+const DYNAMIC: u16 = 8;
 /// Libraries can use each other; Notes has a similar limit.
 const MAX_LIBRARIES: usize = 500;
 
@@ -24,19 +35,73 @@ pub type Find<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
 /// A public declaration of a library.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Export {
-    Variable(Type),
+    Variable {
+        type_: Type,
+        shape: Shape,
+        /// Those of an array, or nothing if they are not known yet.
+        dimensions: usize,
+        is_dynamic: bool,
+    },
     Constant(Value),
     Procedure {
         is_static: bool,
         result: Option<Type>,
-        /// Whether each is passed by value.
-        parameters: Vec<(Type, bool)>,
+        parameters: Vec<Parameter>,
         /// The types of its result, parameters and other names, with the class
         /// of an object. Notes copies all of them.
-        types: Vec<(u16, Option<u8>)>,
+        types: Vec<(u16, Option<Type>)>,
     },
-    /// Classes, arrays and others that this compiler does not know.
+    /// Both parts of a property of a class.
+    Property {
+        type_: Type,
+        parameters: Vec<Parameter>,
+        types: Vec<(u16, Option<Type>)>,
+        /// The flags of both, and the position of `Property Set`.
+        flags: [u16; 2],
+        set: u16,
+    },
+    /// Others that this compiler does not know.
     Other,
+}
+
+impl Export {
+    /// The types with classes that it refers to.
+    pub fn types(&self) -> Vec<Type> {
+        match self {
+            Export::Variable { type_, .. } => vec![*type_],
+            Export::Procedure { types, .. } | Export::Property { types, .. } => {
+                types.iter().filter_map(|(_, type_)| *type_).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// A class or a `Type` of a library. In the types of a library, the number of
+/// a class is its position there.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LibraryClass {
+    Own {
+        name: String,
+        is_record: bool,
+        flags: u16,
+        base: Option<u16>,
+        /// Its size, and how a `Type` is aligned.
+        size: u16,
+        alignment: u16,
+        members: Vec<LibraryMember>,
+    },
+    /// The name of another library with the position of its `Use`, and the
+    /// position there.
+    Imported((String, u16), u16),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryMember {
+    pub name: String,
+    pub is_public: bool,
+    position: u16,
+    pub export: Export,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,9 +110,13 @@ pub struct Library {
     pub uses: Vec<(String, u16)>,
     /// The public declarations with their positions.
     pub exports: HashMap<String, (u16, Export)>,
-    /// The names of its public classes and types.
-    classes: Vec<String>,
+    /// The names of its public classes and types with their positions.
+    class_names: HashMap<String, u16>,
+    classes: HashMap<u16, LibraryClass>,
 }
+
+/// The parameters of a procedure behind its result, and the types of all names.
+type Signature = (Vec<Parameter>, Vec<(u16, Option<Type>)>);
 
 /// The parts of a compiled script, all of which can be damaged.
 struct Object<'a> {
@@ -158,49 +227,159 @@ impl<'a> Object<'a> {
         String::from_utf16(&units).ok()
     }
 
-    /// The public names of a scope with their positions.
-    fn public_names(&self, scope: usize) -> Option<Vec<(String, u16)>> {
+    /// The names of a scope with their positions, and whether they are public.
+    fn names(&self, first: u16) -> Option<Vec<(String, u16, bool)>> {
         let mut names = Vec::new();
-        let mut position = read_u16(self.header, scope + 4)?;
+        let mut position = first;
         let mut count = self.declarations.bytes.len() / 12;
         while position != 0 {
             let start = self.declarations.place(position)?;
             count = count.checked_sub(1)?;
-            if self.u16(start + 2)? & PUBLIC != 0 {
-                names.push((self.name(self.u16(start + 8)?)?, position));
-            }
+            let is_public = self.u16(start + 2)? & PUBLIC != 0;
+            names.push((self.name(self.u16(start + 8)?)?, position, is_public));
             position = self.u16(start + 4)?;
         }
         Some(names)
     }
 
     /// The type of a variable, and whether it is a parameter by value.
-    fn variable(&self, position: usize) -> Option<(Type, bool)> {
+    fn variable(&self, position: usize) -> Option<Parameter> {
         let number = self.u16(position + 10)?;
-        let by_value = number & 0x0800 != 0;
-        let type_ = match number & !0x0800 {
-            classes::OBJECT => Type::Object(self.class_of(position)?),
-            number => Type::from_number(number)?,
+        let shape = match number & 0x6000 {
+            0 => Shape::Single,
+            0x2000 => Shape::Array(0),
+            0x4000 => Shape::List,
+            _ => return None,
         };
-        Some((type_, by_value))
+        let number = number & !0x6000;
+        let type_ = match number & !0x0800 {
+            plain if plain & 0xFF == classes::OBJECT & 0xFF => self.class_of(position)?,
+            plain => Type::from_number(plain)?,
+        };
+        Some(Parameter {
+            type_,
+            shape,
+            by_value: number & 0x0800 != 0,
+        })
     }
 
     /// The class of an object, or of those in an array or list.
-    fn class_of(&self, position: usize) -> Option<u8> {
-        let class = self.declarations.place(self.u16(position + 14)?)?;
-        // Own classes and types of the library have no library with classes.
-        if self.u16(class)? != 0x10 || self.u16(class + CLASS_LIBRARY)? == 0 {
+    fn class_of(&self, position: usize) -> Option<Type> {
+        let number = self.u16(position + 14)?;
+        let class = self.declarations.place(number)?;
+        Some(match self.u16(class)? {
+            RECORD => Type::Record(number),
+            CLASS => Type::Own(number),
+            0x10 if self.u16(class + CLASS_LIBRARY)? != 0 => {
+                Type::Object(classes::find(&self.name(self.u16(class + 8)?)?)?)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The types of all names of a procedure, and the first ones with a number
+    /// of parameters and the result.
+    fn signature(&self, position: usize, count: usize) -> Option<Signature> {
+        let mut parameters = Vec::new();
+        let first = self.u16(position + LOCALS + 4)?;
+        let mut next = first;
+        while parameters.len() < count {
+            let position = self.declarations.place(next)?;
+            if next == 0 || self.u16(position)? != 3 {
+                return None;
+            }
+            parameters.push(self.variable(position)?);
+            next = self.u16(position + 4)?;
+        }
+        let mut types = Vec::new();
+        next = first;
+        while next != 0 {
+            if types.len() > self.declarations.bytes.len() / 12 {
+                return None;
+            }
+            types.push(self.local(self.declarations.place(next)?)?);
+            next = self.u16(self.declarations.place(next)? + 4)?;
+        }
+        Some((parameters, types))
+    }
+
+    /// Both parts of a property. If both are there, the types are those of
+    /// `Property Get`.
+    fn property(&self, position: usize, number: u16) -> Option<Export> {
+        let set = number.checked_add(PROCEDURE_LEN as u16)?;
+        let other = self.declarations.place(set)?;
+        if self.u16(other)? != PROPERTY {
             return None;
         }
-        classes::find(&self.name(self.u16(class + 8)?)?)
+        let flags = [self.u16(position + 2)?, self.u16(other + 2)?];
+        let from = if flags[0] & DEFINED != 0 {
+            position
+        } else {
+            other
+        };
+        let count = usize::from(self.u16(position + PARAMETERS)?);
+        let (mut parameters, types) = self.signature(from, count + 1)?;
+        Some(Export::Property {
+            type_: parameters.remove(0).type_,
+            parameters,
+            types,
+            flags,
+            set,
+        })
+    }
+
+    fn class(&self, number: u16) -> Option<LibraryClass> {
+        let position = self.declarations.place(number)?;
+        let flags = self.u16(position + 2)?;
+        let is_record = match self.u16(position)? {
+            RECORD => true,
+            CLASS => false,
+            _ => return None,
+        };
+        if flags & IMPORTED != 0 {
+            let use_ = self.u16(position.checked_sub(6)?)?;
+            let library = self.declarations.place(use_)?;
+            let name = self.name(self.u16(library + 6)?)?;
+            let position = self.u16(position - 4)?;
+            return Some(LibraryClass::Imported((name, use_), position));
+        }
+        let members = self.names(self.u16(position + MEMBERS + 4)?)?;
+        let members = members.into_iter().map(|(name, number, is_public)| {
+            let export = self.declarations.place(number).and_then(|position| {
+                let flags = self.u16(position + 2)?;
+                match self.u16(position)? {
+                    PROPERTY => self.property(position, number),
+                    _ => self.export_with(position, flags & !MEMBER),
+                }
+            });
+            LibraryMember {
+                name,
+                is_public,
+                position: number,
+                export: export.unwrap_or(Export::Other),
+            }
+        });
+        let base = match is_record {
+            true => 0,
+            false => self.u16(position + 0x52)?,
+        };
+        Some(LibraryClass::Own {
+            name: self.name(self.u16(position + 8)?)?,
+            is_record,
+            flags,
+            base: Some(base).filter(|base| *base != 0),
+            size: self.u16(position + 0x4C)?,
+            alignment: self.u16(position + 0x4E)?,
+            members: members.collect(),
+        })
     }
 
     /// The type of a name of a procedure, which can be of any kind.
-    fn local(&self, position: usize) -> Option<(u16, Option<u8>)> {
+    fn local(&self, position: usize) -> Option<(u16, Option<Type>)> {
         let type_ = self.u16(position + 10)?;
         match self.u16(position)? {
             // Variables; types with members have a number of this kind.
-            3 if type_ & 0xFF == classes::OBJECT & 0xFF => {
+            3 | 5 if type_ & 0xFF == classes::OBJECT & 0xFF => {
                 Some((type_, Some(self.class_of(position)?)))
             }
             // Constants, and the names of `ForAll`.
@@ -210,15 +389,30 @@ impl<'a> Object<'a> {
     }
 
     fn export(&self, position: usize) -> Option<Export> {
-        let flags = self.u16(position + 2)?;
-        if flags & !(PUBLIC | STATIC) != 0 {
+        self.export_with(position, self.u16(position + 2)?)
+    }
+
+    fn export_with(&self, position: usize, flags: u16) -> Option<Export> {
+        if flags & !(PUBLIC | STATIC | DYNAMIC) != 0 {
             return None;
         }
         Some(match self.u16(position)? {
-            3 => match self.variable(position)? {
-                (type_, false) => Export::Variable(type_),
-                _ => return None,
-            },
+            3 => {
+                let Parameter { type_, shape, .. } = self.variable(position)?;
+                let dimensions = match shape {
+                    Shape::Array(_) => {
+                        let array = self.declarations.place(self.u16(position + 16)?)?;
+                        usize::from(self.u16(array + 4)?)
+                    }
+                    _ => 0,
+                };
+                Export::Variable {
+                    type_,
+                    shape,
+                    dimensions,
+                    is_dynamic: flags & DYNAMIC != 0,
+                }
+            }
             4 => {
                 let value = self
                     .declarations
@@ -233,30 +427,11 @@ impl<'a> Object<'a> {
                 })
             }
             kind @ (7 | 8) => {
-                let mut parameters = Vec::new();
                 let count = usize::from(self.u16(position + PARAMETERS)?);
                 // The result of a function is in front of its parameters.
                 let count = count + usize::from(kind == 7);
-                let first = self.u16(position + LOCALS + 4)?;
-                let mut next = first;
-                while parameters.len() < count {
-                    let position = self.declarations.place(next)?;
-                    if next == 0 || self.u16(position)? != 3 {
-                        return None;
-                    }
-                    parameters.push(self.variable(position)?);
-                    next = self.u16(position + 4)?;
-                }
-                let result = (kind == 7).then(|| parameters.remove(0).0);
-                let mut types = Vec::new();
-                next = first;
-                while next != 0 {
-                    if types.len() > self.declarations.bytes.len() / 12 {
-                        return None;
-                    }
-                    types.push(self.local(self.declarations.place(next)?)?);
-                    next = self.u16(self.declarations.place(next)? + 4)?;
-                }
+                let (mut parameters, types) = self.signature(position, count)?;
+                let result = (kind == 7).then(|| parameters.remove(0).type_);
                 Export::Procedure {
                     is_static: flags & STATIC != 0,
                     result,
@@ -276,7 +451,8 @@ impl Library {
         let mut library = Self {
             uses: Vec::new(),
             exports: HashMap::new(),
-            classes: Vec::new(),
+            class_names: HashMap::new(),
+            classes: HashMap::new(),
         };
         let mut position = read_u16(object.header, super::object::LAST_USE)?;
         while position != 0 {
@@ -293,7 +469,12 @@ impl Library {
         }
         library.uses.reverse();
 
-        for (name, position) in object.public_names(MODULE_SCOPE)? {
+        for (name, position, is_public) in
+            object.names(read_u16(object.header, MODULE_SCOPE + 4)?)?
+        {
+            if !is_public {
+                continue;
+            }
             let export = object
                 .declarations
                 .place(position)
@@ -301,8 +482,18 @@ impl Library {
                 .unwrap_or(Export::Other);
             library.exports.insert(name, (position, export));
         }
-        let classes = object.public_names(CLASS_SCOPE)?;
-        library.classes = classes.into_iter().map(|(name, _)| name).collect();
+        let mut names = object.names(read_u16(object.header, CLASS_SCOPE + 4)?)?;
+        // Those of other libraries.
+        let imported = read_u16(object.header, IMPORTED_CLASS_SCOPE + 4)?;
+        names.extend(object.names(imported)?);
+        for (name, number, is_public) in names {
+            if let Some(class) = object.class(number) {
+                library.classes.insert(number, class);
+            }
+            if is_public {
+                library.class_names.insert(name, number);
+            }
+        }
         Some(library)
     }
 }
@@ -317,12 +508,18 @@ pub struct Linked {
     pub through: Option<(usize, u16)>,
     /// The position in the script, as soon as it has one.
     pub position: Option<u16>,
+    /// Whether the `Use` was read. Its classes are known before that.
+    is_used: bool,
 }
 
 /// All libraries behind the `Use` of a script.
 #[derive(Default)]
 pub struct Libraries {
     pub linked: Vec<Linked>,
+    /// The numbers of their classes in the script. Each has its library, and
+    /// the position there.
+    numbers_of: HashMap<(usize, u16), u16>,
+    classes: HashMap<u16, (usize, u16)>,
     numbers: u16,
     /// Whether the script itself has a number, as the first one gets it.
     has_number: bool,
@@ -337,6 +534,7 @@ impl Libraries {
     /// Adds a library that the script uses. Returns its place.
     pub fn add(&mut self, find: &Find<'_>, name: &str) -> Result<usize, String> {
         let index = self.load(find, name, 0)?;
+        self.count_uses(index);
         if !self.has_number {
             self.has_number = true;
             self.next_number();
@@ -371,14 +569,34 @@ impl Libraries {
             number: 0,
             through: None,
             position: None,
+            is_used: false,
         });
-        for (name, position) in uses {
-            let used = self.load(find, &name, depth + 1)?;
+        for (name, _) in uses {
+            self.load(find, &name, depth + 1)?;
+        }
+        Ok(index)
+    }
+
+    /// Counts what a library uses, in the same order in which it was loaded.
+    fn count_uses(&mut self, index: usize) {
+        if std::mem::replace(&mut self.linked[index].is_used, true) {
+            return;
+        }
+        for (name, position) in self.linked[index].library.uses.clone() {
+            let upper = name.to_uppercase();
+            let Some(used) = self.linked.iter().position(|known| known.name == upper) else {
+                continue;
+            };
+            self.count_uses(used);
             self.count(index);
             self.count(used);
             self.linked[used].through = Some((index, position));
         }
-        Ok(index)
+    }
+
+    /// Reads a library before its `Use`, as its classes are needed.
+    pub fn prepare(&mut self, find: &Find<'_>, name: &str) -> Result<(), String> {
+        self.load(find, name, 0).map(|_| ())
     }
 
     /// Notes refuses two public declarations with the same name. Classes and
@@ -387,8 +605,8 @@ impl Libraries {
         for other in &self.linked {
             let names = library.exports.keys();
             let same = names.filter(|n| other.library.exports.contains_key(*n));
-            let classes = library.classes.iter();
-            let same_classes = classes.filter(|n| other.library.classes.contains(n));
+            let classes = library.class_names.keys();
+            let same_classes = classes.filter(|n| other.library.class_names.contains_key(*n));
             if let Some(twice) = same.chain(same_classes).min() {
                 let library = &other.name;
                 return Err(format!(
@@ -400,7 +618,11 @@ impl Libraries {
     }
 
     fn find(&self, name: &str) -> Option<(usize, u16, &Export)> {
-        self.linked.iter().enumerate().find_map(|(index, linked)| {
+        let mut linked = self.linked.iter().enumerate();
+        linked.find_map(|(index, linked)| {
+            if !linked.is_used {
+                return None;
+            }
             let (position, export) = linked.library.exports.get(name)?;
             Some((index, *position, export))
         })
@@ -409,6 +631,170 @@ impl Libraries {
     /// What a public name of the libraries is.
     pub fn export(&self, name: &str) -> Option<&Export> {
         self.find(name).map(|(_, _, export)| export)
+    }
+
+    /// The library of a public name.
+    pub fn origin(&self, name: &str) -> Option<usize> {
+        self.find(name).map(|(index, ..)| index)
+    }
+
+    /// The library of a public class or `Type`, its position there, and whether
+    /// the `Use` was read.
+    pub fn find_class(&self, name: &str) -> Option<(usize, u16, bool)> {
+        self.linked.iter().enumerate().find_map(|(index, linked)| {
+            let position = linked.library.class_names.get(name)?;
+            Some((index, *position, linked.is_used))
+        })
+    }
+
+    /// The library that a class comes from, and the position there.
+    pub fn resolve(&self, library: usize, position: u16) -> Option<(usize, u16)> {
+        let (mut library, mut position) = (library, position);
+        for _ in 0..MAX_LIBRARIES {
+            match self.linked.get(library)?.library.classes.get(&position)? {
+                LibraryClass::Own { .. } => return Some((library, position)),
+                LibraryClass::Imported((name, _), other) => {
+                    let upper = name.to_uppercase();
+                    let index = self.linked.iter().position(|known| known.name == upper);
+                    (library, position) = (index?, *other);
+                }
+            }
+        }
+        None
+    }
+
+    /// The number of a class that a declaration of a library refers to. Notes
+    /// links what the library itself does not load only now, so the library of
+    /// the class is reached from here.
+    fn referred(&mut self, library: usize, position: u16) -> Option<u16> {
+        let from = &self.linked.get(library)?.library;
+        if let LibraryClass::Imported((name, use_), _) = from.classes.get(&position)? {
+            if !from.uses.iter().any(|(_, loaded)| loaded == use_) {
+                let (upper, use_) = (name.to_uppercase(), *use_);
+                let index = self.linked.iter().position(|known| known.name == upper)?;
+                self.linked[index].through = Some((library, use_));
+            }
+        }
+        let at = self.resolve(library, position)?;
+        self.number_of(at)
+    }
+
+    /// The number of a class in the script, if it has one.
+    pub fn number_of(&self, at: (usize, u16)) -> Option<u16> {
+        self.numbers_of.get(&at).copied()
+    }
+
+    /// Gives a class a number in the script. Returns the class itself.
+    pub fn add_class(&mut self, at: (usize, u16), number: u16) -> Option<LibraryClass> {
+        self.numbers_of.insert(at, number);
+        self.classes.insert(number, at);
+        self.linked[at.0].library.classes.get(&at.1).cloned()
+    }
+
+    /// The position of a class. It is declared when it is used first, with its
+    /// base class, `New` and `Delete`.
+    pub fn class(
+        &mut self,
+        names: &mut Names,
+        declarations: &mut Declarations,
+        number: u16,
+    ) -> u16 {
+        let position = declarations.own_class(number);
+        let Some(&(library, at)) = self.classes.get(&number) else {
+            return position;
+        };
+        if position > 0 {
+            return position;
+        }
+        let Some(LibraryClass::Own {
+            name,
+            is_record,
+            flags,
+            base,
+            size,
+            alignment,
+            members,
+        }) = self.linked[library].library.classes.get(&at).cloned()
+        else {
+            return 0;
+        };
+        let id = (names.add(&name), &name[..]);
+        self.declare(names, declarations, library);
+        let from = (self.linked[library].position.unwrap_or_default(), at);
+        let place = usize::from(number);
+        let flags = flags & !PUBLIC | IMPORTED;
+        let sizes = (size, alignment);
+        let position = declarations.add_imported_class(place, from, is_record, flags, id, sizes);
+        if is_record {
+            return position;
+        }
+        let base = base.and_then(|base| self.referred(library, base));
+        let base = base.map_or(0, |base| self.class(names, declarations, base));
+        let mut parts = [base, 0, 0, 0];
+        for (part, name) in [(1, "NEW"), (2, "DELETE")] {
+            if let Some(index) = members.iter().position(|member| member.name == name) {
+                parts[part] = self.import_member(names, declarations, (number, index), 0);
+                if let (Export::Procedure { parameters, .. }, 1) = (&members[index].export, part) {
+                    parts[3] = parameters.len() as u16;
+                }
+            }
+        }
+        declarations.finish_class(number.into(), size, parts);
+        position
+    }
+
+    /// Adds a member of a class to the declarations of the script.
+    pub fn import_member(
+        &mut self,
+        names: &mut Names,
+        declarations: &mut Declarations,
+        (number, member): (u16, usize),
+        dimensions: usize,
+    ) -> u16 {
+        let class = self.class(names, declarations, number);
+        let Some(&(library, at)) = self.classes.get(&number) else {
+            return 0;
+        };
+        let Some(LibraryClass::Own { members, .. }) = self.linked[library].library.classes.get(&at)
+        else {
+            return 0;
+        };
+        let member = members[member].clone();
+        let flags = MEMBER | IMPORTED | if member.is_public { PUBLIC } else { 0 };
+        let place = (Place::Own(number.into()), flags);
+        let name = (names.add(&member.name), &member.name[..]);
+        let from = (class, member.position);
+        let export = &member.export;
+        let (position, classes) =
+            declarations.add_import(names, place, from, name, export, dimensions);
+        self.finish(names, declarations, library, classes);
+        if let Export::Property { set, .. } = member.export {
+            let classes =
+                declarations.add_imported_set((place.0, position), (class, set), name, export);
+            self.finish(names, declarations, library, classes);
+        }
+        position
+    }
+
+    /// Adds the classes that a declaration refers to, and sets their positions.
+    fn finish(
+        &mut self,
+        names: &mut Names,
+        declarations: &mut Declarations,
+        library: usize,
+        classes: Vec<(usize, Type)>,
+    ) {
+        for (place, type_) in classes {
+            let position = match type_ {
+                Type::Object(class) => declarations.class(names, class),
+                Type::Own(at) | Type::Record(at) => {
+                    let number = self.referred(library, at);
+                    number.map_or(0, |number| self.class(names, declarations, number))
+                }
+                _ => 0,
+            };
+            declarations.set_place(place, position);
+        }
     }
 
     /// Adds a library to the declarations of the script.
@@ -431,6 +817,7 @@ impl Libraries {
         names: &mut Names,
         declarations: &mut Declarations,
         name: &str,
+        dimensions: usize,
     ) -> u16 {
         let Some((index, position, export)) = self.find(name) else {
             return 0;
@@ -442,6 +829,12 @@ impl Libraries {
         }
         let library = self.linked[index].position.unwrap_or_default();
         let id = names.add(name);
-        declarations.add_import(names, (library, position), (id, name), &export)
+        let place = (Place::Imports, IMPORTED);
+        let from = (library, position);
+        let name = (id, name);
+        let (position, classes) =
+            declarations.add_import(names, place, from, name, &export, dimensions);
+        self.finish(names, declarations, index, classes);
+        position
     }
 }

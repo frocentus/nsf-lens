@@ -1,0 +1,41 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Copy(animal As Animal) As Animal
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Type Size
+height As Integer
+label As String
+End Type
+Class Animal
+Public title As String
+Public friends List As Animal
+Public weights() As Double
+Private legs As Integer
+Public size As Size
+Sub New(title As String, Byval legs As Integer)
+Me.title = title
+Me.legs = legs
+Redim weights(0)
+End Sub
+Property Get Count As Integer
+Count = legs
+End Property
+Property Set Count As Integer
+legs = Count
+End Property
+Function Speak(times As Integer) As String
+Speak = title & Cstr(times)
+End Function
+Sub Meet(other As Animal)
+Set friends(other.title) = other
+End Sub
+End Class
+'++LotusScript Development Environment:2:1:Copy:1:8
+Function Copy(animal As Animal) As Animal
+Dim s As Size
+s = animal.size
+Set Copy = New Animal(animal.title, animal.Count)
+Copy.size = s
+End Function
