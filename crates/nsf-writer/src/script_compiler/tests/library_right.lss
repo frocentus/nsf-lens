@@ -1,0 +1,12 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Use "Base"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Smaller(part As Part) As Part
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:1:Smaller:1:8
+Function Smaller(part As Part) As Part
+Set Smaller = part
+End Function

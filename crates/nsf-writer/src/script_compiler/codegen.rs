@@ -107,6 +107,8 @@ mod op {
     pub const TEXT: u8 = 0x7D;
     pub const VALUE: u8 = 0x7E;
     pub const MISSING: u8 = 0x80;
+    pub const EVALUATE: u8 = 0xD4;
+    pub const EXECUTE: u8 = 0xD5;
     pub const CONTENT: u8 = 0x9C;
     pub const NEGATE: u8 = 0x9F;
     pub const NOT: u8 = 0xA0;
@@ -228,6 +230,11 @@ struct Pushed {
     reference: bool,
 }
 
+const NO_OBJECT: &str = "the result of Evaluate is no object";
+
+/// The type of an object of any class, by value.
+const ANY_OBJECT: u16 = 0x0E09;
+
 struct Generator<'a> {
     names: &'a mut Names,
     declarations: &'a mut Declarations,
@@ -236,6 +243,8 @@ struct Generator<'a> {
     code: Vec<u8>,
     depth: u16,
     max_depth: u16,
+    /// What each `Evaluate` in this statement leaves behind, in addition.
+    left: u16,
     /// The last line in the code.
     line: u16,
     /// The statement that is being written.
@@ -350,6 +359,7 @@ pub fn generate(
         code,
         depth: 0,
         max_depth: 0,
+        left: 0,
         line: script.uses.last().map_or(0, |&(line, _)| line),
         place: Position::START,
         exits: Vec::new(),
@@ -412,6 +422,7 @@ impl Generator<'_> {
 
     /// Begins a statement. All statements of an included file are in one line.
     fn mark(&mut self, place: Position) {
+        self.left = 0;
         self.place = place;
         let known = self.line == place.number || place.nested;
         self.line = place.number;
@@ -434,7 +445,7 @@ impl Generator<'_> {
 
     fn change_stack(&mut self, change: i16) {
         self.depth = self.depth.saturating_add_signed(change);
-        self.max_depth = self.max_depth.max(self.depth);
+        self.max_depth = self.max_depth.max(self.depth + self.left);
     }
 
     /// Writes a jump whose target is set later.
@@ -491,6 +502,7 @@ impl Generator<'_> {
                 None if index > 0 => self.code.push(op::NEXT_STATEMENT),
                 None => {}
             }
+            self.left = 0;
             self.statement(&statement.kind)?;
         }
         Ok(())
@@ -503,6 +515,9 @@ impl Generator<'_> {
                 self.address(variable)?;
                 let type_ = match variable.type_ {
                     Type::Variant => self.object(without_group(value))?,
+                    _ if matches!(value, Expression::Evaluate(_)) => {
+                        return Err(NO_OBJECT.into());
+                    }
                     _ => self.object(value)?,
                 };
                 check_objects(self.classes, variable.type_, type_)?;
@@ -524,10 +539,15 @@ impl Generator<'_> {
                 self.depth = before;
                 Ok(())
             }
+            StatementKind::Run(value) => {
+                self.value(value)?;
+                self.put(op::DROP, None, -1);
+                Ok(())
+            }
             StatementKind::NewObjects(objects) => {
-                for (index, object) in objects.iter().enumerate() {
+                for (index, (line, object)) in objects.iter().enumerate() {
                     if index > 0 {
-                        self.code.push(op::NEXT_STATEMENT);
+                        self.mark(*line);
                     }
                     self.statement(object)?;
                 }
@@ -674,10 +694,10 @@ impl Generator<'_> {
                 self.value(condition)?;
                 let skip = self.jump(op::JUMP_IF_FALSE);
                 self.statements(then)?;
-                let Some(otherwise) = otherwise else {
+                let Some((line, otherwise)) = otherwise else {
                     return self.land(skip);
                 };
-                self.code.push(op::NEXT_STATEMENT);
+                self.mark(*line);
                 let end = self.jump(op::JUMP);
                 self.land(skip)?;
                 self.statements(otherwise)?;
@@ -1634,8 +1654,40 @@ impl Generator<'_> {
                 result.variable = true;
                 result.reference = true;
             }
+            Expression::Evaluate(evaluate) => {
+                let before = self.depth;
+                let formula = match &evaluate.formula {
+                    Formula::Compiled(formula) => &formula[..],
+                    Formula::Text(text) => {
+                        self.typed(text, Type::String)?;
+                        &[]
+                    }
+                };
+                match &evaluate.document {
+                    None => self.put(op::MISSING, None, 1),
+                    Some(Expression::Group(_) | Expression::Evaluate(_)) => {
+                        return Err("this is no document".into())
+                    }
+                    Some(document) => match as_item(document) {
+                        Some(item) => self.item(item, Some((ANY_OBJECT, 0)))?,
+                        None => drop(self.object(document)?),
+                    },
+                }
+                let symbol = self.declarations.add_formula(formula);
+                self.put(op::EVALUATE, Some(symbol), 1);
+                // Notes does not count that the arguments are gone.
+                self.left += self.depth - before - 1;
+                self.depth = before + 1;
+            }
+            Expression::Execute(script) => {
+                self.typed(script, Type::String)?;
+                self.put(op::EXECUTE, None, 0);
+            }
             Expression::Is(left, right) => {
                 for side in [left, right] {
+                    if matches!(**side, Expression::Evaluate(_)) {
+                        return Err(NO_OBJECT.into());
+                    }
                     if is_of_base(side) {
                         return Err("a value of the base class cannot be compared here".into());
                     }
@@ -1693,6 +1745,7 @@ impl Generator<'_> {
             | Expression::Call(..)
             | Expression::Member(_)
             | Expression::Item(_)
+            | Expression::Evaluate(_)
             | Expression::Element(..) => Some(self.type_of(expression)?),
             _ if is_item_element(expression) => Some(Type::Variant),
             _ => return Err("this is no object, or cannot be compiled as one yet".into()),
@@ -1826,6 +1879,9 @@ impl Generator<'_> {
         let mut arguments = Vec::new();
         if let (Action::Let(value) | Action::Set(value), Some(type_)) = (action, result) {
             let is_set = matches!(action, Action::Set(_));
+            if is_set && type_ != Type::Variant && matches!(value, Expression::Evaluate(_)) {
+                return Err(NO_OBJECT.into());
+            }
             let is_nothing = matches!(value, Expression::Nothing);
             if type_ != Type::Variant && is_set != type_.is_object() || is_nothing && !is_set {
                 return Err(format!("{name} cannot be set like this"));
@@ -2535,6 +2591,8 @@ impl Generator<'_> {
                 Type::Variant
             }
             Expression::Is(..) => Type::Boolean,
+            Expression::Evaluate(_) => Type::Variant,
+            Expression::Execute(_) => Type::Integer,
             Expression::Whole(_) => return Err(WHOLE.into()),
             Expression::New(type_, _) => *type_,
             Expression::Me(class) => Type::Own(*class),

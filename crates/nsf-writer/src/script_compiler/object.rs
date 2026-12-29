@@ -48,6 +48,7 @@ const END: u16 = 0x0A;
 const GLOBALS_SIZE: u16 = 0x0B;
 pub const DECLARATIONS_SIZE: u16 = 0x0D;
 pub const DECLARATIONS_TABLE: u16 = 0x0E;
+const FORMULAS: u16 = 7;
 const SECTIONS: u16 = 0x11;
 
 /// More does not fit into the numbers of the format.
@@ -257,6 +258,8 @@ pub struct Declarations {
     pub count: u32,
     /// The last constant without a name.
     last_constant: u16,
+    /// The compiled formulas of `Evaluate`.
+    formulas: Vec<u8>,
     pub initialize: u16,
     pub terminate: u16,
     /// The version of the language that the code needs.
@@ -313,6 +316,7 @@ impl Declarations {
             last_class: 0,
             count: 0,
             last_constant: 0,
+            formulas: Vec::new(),
             initialize: 0,
             terminate: 0,
             version: OLDEST,
@@ -838,6 +842,24 @@ impl Declarations {
         position
     }
 
+    /// Adds an `Evaluate`, with its formula if that is constant.
+    pub fn add_formula(&mut self, formula: &[u8]) -> u16 {
+        let position = self.position();
+        self.too_large |= self.formulas.len() + formula.len() > 0xFFF0;
+        let start = match formula {
+            [] => 0,
+            _ => self.formulas.len() as u16,
+        };
+        self.formulas.extend(formula);
+        self.formulas
+            .resize(self.formulas.len().next_multiple_of(4), 0);
+        self.count += 1;
+        for value in [0x14, start, formula.len() as u16, 0x0A00] {
+            put(&mut self.bytes, value);
+        }
+        position
+    }
+
     /// The position of a class, which is added when it is used first.
     pub fn class(&mut self, names: &mut Names, index: u8) -> u16 {
         if let Some((_, position, _)) = self.classes.iter().find(|(known, ..)| *known == index) {
@@ -1110,6 +1132,7 @@ pub fn write(
         (0x12, count),
         (0x14, sizes[0]),
         (0x16, globals_size),
+        (0x18, declarations.formulas.len() as u16),
         (0x1A, sizes[1]),
         (0x1C, sizes[2]),
         (0x1E, declarations.initialize),
@@ -1155,6 +1178,7 @@ pub fn write(
         &name_bytes,
         &declarations.bytes[4..],
         code,
+        &declarations.formulas,
     ]
     .iter()
     .fold(0, |check, part| crc32(check, part));
@@ -1178,6 +1202,7 @@ pub fn write(
     size(&mut out, DECLARATIONS_SIZE, &[sizes[1].into()]);
     part(&mut out, DECLARATIONS, &declarations.bytes);
     part(&mut out, CODE, code);
+    part(&mut out, FORMULAS, &declarations.formulas);
     if globals_size > 0 {
         size(&mut out, GLOBALS_SIZE, &[globals_size.into()]);
     }

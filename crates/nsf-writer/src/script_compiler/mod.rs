@@ -60,6 +60,8 @@ pub struct References<'a> {
     pub library: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// Returns the text of a file, which is needed for `%INCLUDE`.
     pub include: &'a dyn Fn(&str) -> Option<String>,
+    /// Compiles the formula of an `Evaluate`, or says what is wrong with it.
+    pub formula: &'a dyn Fn(&str) -> Result<Vec<u8>, String>,
 }
 
 impl References<'_> {
@@ -67,6 +69,7 @@ impl References<'_> {
     pub const NONE: References<'static> = References {
         library: &|_| None,
         include: &|_| None,
+        formula: &|_| Err("there is no compiler for formulas".into()),
     };
 }
 
@@ -81,7 +84,7 @@ pub fn compile_script(
 ) -> Result<Vec<u8>, CompileError> {
     let read = lexer::read(source, references.include)?;
     let error = |(place, message): (lexer::Position, String)| read.error(place, &message);
-    let mut script = parser::Parser::read(&read, module, references.library).map_err(error)?;
+    let mut script = parser::Parser::read(&read, module, *references).map_err(error)?;
     let parts = std::mem::take(&mut script.sections);
     let names = std::mem::take(&mut script.procedure_names);
     let code = codegen::generate(&mut script, &names).map_err(error)?;
@@ -110,7 +113,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 34] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 40] = scripts![
         "empty",
         "assign",
         "operators",
@@ -145,6 +148,12 @@ mod tests {
         "library_animals",
         "library_shelter",
         "agent_shelter",
+        "formulas",
+        "library_base",
+        "library_left",
+        "library_right",
+        "library_top",
+        "agent_top",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -174,6 +183,16 @@ mod tests {
         found.map(|(.., object)| object.to_vec())
     }
 
+    fn formula(text: &str) -> Result<Vec<u8>, String> {
+        let us = nsf_core::Locale::us();
+        let now = nsf_core::Timedate {
+            inner_0: 6_000_000,
+            inner_1: 2_470_000,
+        };
+        let formula = nsf_core::Formula::parse(text, &us).map_err(|e| e.to_string())?;
+        formula.compile(&us, now).map_err(|e| e.to_string())
+    }
+
     /// Own files for `%INCLUDE`.
     fn include(name: &str) -> Option<String> {
         let text = match name.strip_prefix("include\\")? {
@@ -189,6 +208,7 @@ mod tests {
     const REFERENCES: References<'static> = References {
         library: &library,
         include: &include,
+        formula: &formula,
     };
 
     /// FNV-1a, for objects that are too large for a file in the repository.
@@ -239,6 +259,7 @@ mod tests {
         let compile = |source: &str, text: &str| {
             let references = References {
                 library: &library,
+                formula: &formula,
                 include: &|name| match name {
                     "outer" => Some("\n%INCLUDE \"inner\"\n".to_string()),
                     "inner" => Some(text.to_string()),
@@ -432,7 +453,14 @@ mod tests {
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),
             ("x = 1: y = 2", "several statements"),
-            ("x = Evaluate(\"@Now\")", "EVALUATE"),
+            // There is no compiler for formulas here.
+            ("x = Evaluate(\"@Now\")", "no compiler for formulas"),
+            ("Evaluate", ""),
+            ("Execute", ""),
+            ("Dim d As NotesDocument\nSet d = Evaluate(d.a(0))", "object"),
+            ("If 1 Then Print {a\nb}", "one line"),
+            ("Print {a\nb", ""),
+            ("Dim d As NotesDocument\nPrint d.HasItem(\"a\")(0)", "index"),
             ("Open \"a\" For Input As 1", "OPEN"),
             ("x = 1.5 & \"a\"", "string"),
             ("x = -&H8000", "too large"),

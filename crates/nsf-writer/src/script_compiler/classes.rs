@@ -577,6 +577,8 @@ static CLASSES: [Class; 42] = [
             property("ENCRYPTIONKEYS", 0x0489, V),
             property("ENCRYPTONSEND", 0x0483, V),
             read("FOLDERREFERENCES", 0x0B8D, V),
+            // This one is not in the documentation.
+            marked(property("FORMDBIDITEM", 0x0B92, STRING)),
             read("FTSEARCHSCORE", 0x0479, INTEGER),
             method("GETATTACHMENT", 0x04A4, new_object(EMBEDDEDOBJECT), &[S]),
             method("GETFIRSTITEM", 0x048E, new_object(ITEM), &[S]),

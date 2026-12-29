@@ -12,6 +12,7 @@ use super::libraries::{Export, Find, Libraries};
 use super::object::{Declarations, Names, Place};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
+use super::References;
 
 mod linked;
 mod own;
@@ -318,6 +319,7 @@ struct Label {
 
 pub struct Parser<'a> {
     find: &'a Find<'a>,
+    formula: &'a dyn Fn(&str) -> std::result::Result<Vec<u8>, String>,
     lines: &'a [Line],
     /// The marks that are not read yet, and the number of lines in front.
     marks: &'a [(usize, Mark)],
@@ -336,6 +338,8 @@ pub struct Parser<'a> {
     bounds_at: Option<usize>,
     /// Whether the value that is read begins with `Me`.
     is_from_me: bool,
+    /// The line of the statement, if that is not the last one.
+    mark: Option<Position>,
     /// Variables without a declaration.
     implied: Vec<Symbol>,
     /// Whether a statement with `Call` was read, in any procedure.
@@ -399,10 +403,13 @@ impl<'a> Parser<'a> {
     pub fn read(
         source: &'a Source,
         module: &str,
-        find: &'a Find<'a>,
+        References {
+            library, formula, ..
+        }: References<'a>,
     ) -> std::result::Result<Script, (Position, String)> {
         let mut parser = Self {
-            find,
+            find: library,
+            formula,
             lines: &source.lines,
             marks: &source.marks,
             line: 0,
@@ -428,6 +435,7 @@ impl<'a> Parser<'a> {
             record_flags: HashMap::new(),
             bounds_at: None,
             is_from_me: false,
+            mark: None,
             implied: Vec::new(),
             has_call: false,
             current: None,
@@ -1456,12 +1464,17 @@ impl<'a> Parser<'a> {
             }
             if let Some(kind) = self.statement()? {
                 statements.push(Statement {
-                    line: Some(line.place),
+                    line: Some(self.mark.take().unwrap_or(line.place)),
                     kind,
                 });
             }
             self.next_line()?;
         }
+    }
+
+    /// The line of the next token.
+    fn here(&self) -> Position {
+        self.lines[self.line].place_of(self.position)
     }
 
     fn at_end(&self, end: &End) -> bool {
@@ -1619,6 +1632,10 @@ impl<'a> Parser<'a> {
                 StatementKind::Builtin(&[6, 0x5E], Some((self.expression()?, Type::Double)))
             }
             "ON" => self.read_on()?,
+            "EVALUATE" | "EXECUTE" => {
+                self.position += 1;
+                StatementKind::Run(self.run(word == "EVALUATE")?)
+            }
             "RESUME" => {
                 self.position += 1;
                 StatementKind::Resume(match self.peek() {
@@ -1781,9 +1798,11 @@ impl<'a> Parser<'a> {
                 let variable = self.add_variable(&name, type_, Shape::Single, false, None)?;
                 let arguments = self.new_arguments()?;
                 let object = Expression::New(type_, arguments);
-                objects.push(StatementKind::Set(variable.into(), object));
+                let object = StatementKind::Set(variable.into(), object);
+                objects.push((self.here(), object));
             }
             if !self.accept(",") {
+                self.mark = objects.first().map(|(place, _)| *place);
                 return Ok(Some(StatementKind::NewObjects(objects)));
             }
         }
@@ -2007,6 +2026,7 @@ impl<'a> Parser<'a> {
 
     /// Reads the members behind an object or a value.
     fn members(&mut self, mut object: Expression, mut type_: Type) -> Result<Expression> {
+        let first = self.position;
         loop {
             let has_indexes = self.bounds_at != Some(self.position);
             if type_ == Type::Variant && has_indexes && self.accept("(") {
@@ -2035,6 +2055,12 @@ impl<'a> Parser<'a> {
                 }
             }
             if !self.accept(".") {
+                let is_element =
+                    matches!(&object, Expression::Variable(v) if !v.indexes.is_empty());
+                let is_member = self.position > first && has_indexes;
+                if (is_member || is_element) && self.peek() == Some(&Token::Symbol("(")) {
+                    return Err("this value cannot have an index".into());
+                }
                 return Ok(object);
             }
             if let Type::Own(class) | Type::Record(class) = type_ {
@@ -2137,13 +2163,20 @@ impl<'a> Parser<'a> {
     fn read_if(&mut self) -> Result<StatementKind> {
         self.position += 1;
         let condition = self.expression()?;
+        let place = self.here();
         self.expect_word("THEN")?;
         if self.peek().is_some() {
+            let has_lines =
+                |token: &Token| matches!(token, Token::Text(text) if text.contains('\n'));
+            if self.tokens()[self.position..].iter().any(has_lines) {
+                return Err("a text with several lines cannot stand in an If with one line".into());
+            }
             let then = self.short_statements()?;
             let otherwise = match self.accept_word("ELSE") {
-                true => Some(self.short_statements()?),
+                true => Some((self.here(), self.short_statements()?)),
                 false => None,
             };
+            self.mark = Some(place);
             return Ok(StatementKind::ShortIf(condition, then, otherwise));
         }
         self.next_line()?;
@@ -2179,7 +2212,7 @@ impl<'a> Parser<'a> {
 
     /// The statements behind `Then` or `Else` in the same line.
     fn short_statements(&mut self) -> Result<Vec<Statement>> {
-        let mut statements = Vec::new();
+        let mut statements: Vec<Statement> = Vec::new();
         loop {
             if matches!(
                 self.peek_word(),
@@ -2190,7 +2223,9 @@ impl<'a> Parser<'a> {
             let kind = self
                 .statement()?
                 .ok_or("a declaration cannot be compiled here yet")?;
-            statements.push(Statement { line: None, kind });
+            // Notes has already read what follows.
+            let line = (!statements.is_empty()).then(|| self.here());
+            statements.push(Statement { line, kind });
             if !self.accept(":") {
                 return Ok(statements);
             }
@@ -2542,11 +2577,14 @@ impl<'a> Parser<'a> {
 
     fn read_do(&mut self) -> Result<StatementKind> {
         self.position += 1;
+        let place = self.here();
         let head = self.condition()?;
         self.next_line()?;
-        let body = self.block(&End::Loop)?;
+        let mut body = self.block(&End::Loop)?;
         self.position += 1;
+        body.end = self.here();
         let tail = self.condition()?;
+        self.mark = Some(place);
         if head.is_some() && tail.is_some() {
             return Err("a loop cannot have two conditions".into());
         }
@@ -2859,6 +2897,15 @@ impl<'a> Parser<'a> {
                     _ => Err("ListTag needs the name of a ForAll".into()),
                 };
             }
+            "EVALUATE" | "EXECUTE" => {
+                if suffix.is_some() {
+                    return Err(format!("{word} has no type"));
+                }
+                self.expect("(")?;
+                let result = self.run(word == "EVALUATE")?;
+                self.expect(")")?;
+                return Ok(result);
+            }
             _ => {}
         }
         if RESERVED.contains(&word.as_str()) {
@@ -2940,6 +2987,34 @@ impl<'a> Parser<'a> {
         }
         let variable = self.variable(&word, suffix, false)?;
         Ok(Expression::Variable(variable.into()))
+    }
+
+    /// The arguments of `Evaluate` or `Execute`.
+    fn run(&mut self, is_formula: bool) -> Result<Expression> {
+        let text = self.position;
+        let script = self.expression()?;
+        if !is_formula {
+            return Ok(Expression::Execute(Box::new(script)));
+        }
+        let document = match self.accept(",") {
+            true => Some(self.expression()?),
+            false => None,
+        };
+        // Notes only compiles a text that stands there alone.
+        let formula = match &script {
+            Expression::Constant(Value::String(formula))
+                if matches!(self.tokens()[text], Token::Text(_)) =>
+            {
+                let compiled = (self.formula)(formula);
+                let error = |error| format!("the formula has an error: {error}");
+                Formula::Compiled(compiled.map_err(error)?)
+            }
+            _ => Formula::Text(script),
+        };
+        Ok(Expression::Evaluate(Box::new(Evaluate {
+            formula,
+            document,
+        })))
     }
 
     fn builtin(&mut self, name: &str, suffix: Option<Type>) -> Result<Expression> {
@@ -3167,6 +3242,8 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
         Expression::Variable(_)
         | Expression::Convert(..)
         | Expression::Builtin(..)
+        | Expression::Evaluate(_)
+        | Expression::Execute(_)
         | Expression::Missing
         | Expression::Nothing
         | Expression::Member(_)

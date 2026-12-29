@@ -44,6 +44,21 @@ pub struct Line {
     /// The last line.
     pub place: Position,
     pub tokens: Vec<Token>,
+    /// The first token in each line, and the number of this line. There is
+    /// nothing for lines of included files.
+    parts: Vec<(usize, u16)>,
+}
+
+impl Line {
+    /// The line of a token, or of the last one.
+    pub fn place_of(&self, token: usize) -> Position {
+        let token = token.min(self.tokens.len().saturating_sub(1));
+        let part = self.parts.iter().rev().find(|(first, _)| *first <= token);
+        Position {
+            number: part.map_or(self.place.number, |(_, number)| *number),
+            ..self.place
+        }
+    }
 }
 
 /// What gives a name to the script, but is no statement.
@@ -106,6 +121,8 @@ impl Source {
         depth: usize,
     ) -> Result<(), CompileError> {
         let mut tokens = Vec::new();
+        let mut parts = Vec::new();
+        let mut open = None;
         let mut remark = false;
         let mut place = Position::START;
         for (index, text) in text.split('\n').enumerate() {
@@ -132,7 +149,7 @@ impl Source {
                 remark = !is_directive(text, "%END REM");
                 continue;
             }
-            if tokens.is_empty() {
+            if tokens.is_empty() && open.is_none() {
                 if let (None, Some(mark)) = (file, text.strip_prefix(MARK)) {
                     let name = mark
                         .split(':')
@@ -169,17 +186,33 @@ impl Source {
                     continue;
                 }
             }
-            let continues =
-                read_line(text, &mut tokens).map_err(|message| self.error(place, &message))?;
+            let before = tokens.len();
+            let end = read_line(text, &mut tokens, open.take())
+                .map_err(|message| self.error(place, &message))?;
+            if tokens.len() > before && file.is_none() {
+                parts.push((before, place.number));
+            }
+            let continues = match end {
+                LineEnd::Closed => false,
+                LineEnd::Continued => true,
+                LineEnd::InText(text) => {
+                    open = Some(text);
+                    true
+                }
+            };
             if !continues && !tokens.is_empty() {
                 self.lines.push(Line {
                     place,
                     tokens: std::mem::take(&mut tokens),
+                    parts: std::mem::take(&mut parts),
                 });
             }
         }
         if remark && file.is_some() {
             return Err(self.error(place, "%REM has no end"));
+        }
+        if open.is_some() {
+            return Err(self.error(place, NO_END));
         }
         match tokens.is_empty() {
             true => Ok(()),
@@ -198,9 +231,10 @@ fn read_include(text: &str) -> Result<String, String> {
         return Err(format!("the directive {directive} cannot be compiled yet"));
     }
     let mut tokens = Vec::new();
-    match (read_line(&text[len..], &mut tokens)?, &mut tokens[..]) {
-        (false, [Token::Text(name)]) if !name.is_empty() => Ok(std::mem::take(name)),
-        (false, [Token::Text(name), _, ..]) if !name.is_empty() => {
+    let is_closed = matches!(read_line(&text[len..], &mut tokens, None)?, LineEnd::Closed);
+    match (is_closed, &mut tokens[..]) {
+        (true, [Token::Text(name)]) if !name.is_empty() => Ok(std::mem::take(name)),
+        (true, [Token::Text(name), _, ..]) if !name.is_empty() => {
             Err("the end of this line cannot be compiled".into())
         }
         _ => Err(NAME.into()),
@@ -213,30 +247,55 @@ fn is_directive(text: &str, directive: &str) -> bool {
     found == directive || found.starts_with(&format!("{directive} "))
 }
 
-/// Returns whether the next line continues this one.
-fn read_line(text: &str, tokens: &mut Vec<Token>) -> Result<bool, String> {
+/// A text whose end is in another line: what is there, and the character that
+/// ends it.
+type OpenText = (String, char);
+
+enum LineEnd {
+    Closed,
+    /// The next line continues this one.
+    Continued,
+    /// The text goes on in the next line.
+    InText(OpenText),
+}
+
+const NO_END: &str = "the text has no end";
+
+fn read_line(
+    text: &str,
+    tokens: &mut Vec<Token>,
+    open: Option<OpenText>,
+) -> Result<LineEnd, String> {
     let mut rest = text;
+    if let Some((mut value, end)) = open {
+        value.push('\n');
+        rest = match read_text(rest, (value, end), tokens) {
+            Ok(rest) => rest,
+            Err(open) => return Ok(LineEnd::InText(open)),
+        };
+    }
     loop {
         rest = rest.trim_start_matches([' ', '\t']);
         let Some(first) = rest.chars().next() else {
-            return Ok(false);
+            return Ok(LineEnd::Closed);
         };
         if first == '\'' {
-            return Ok(false);
+            return Ok(LineEnd::Closed);
         }
         if first == '_' {
             let after = rest[1..].trim_start();
             if after.is_empty() || after.starts_with('\'') {
-                return Ok(true);
+                return Ok(LineEnd::Continued);
             }
         }
         let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
-        if first == '"' {
-            rest = read_text(&rest[1..], '"', tokens)?;
-        } else if first == '|' {
-            rest = read_text(&rest[1..], '|', tokens)?;
-        } else if first == '{' {
-            rest = read_text(&rest[1..], '}', tokens)?;
+        if matches!(first, '"' | '|' | '{') {
+            let end = if first == '{' { '}' } else { first };
+            rest = match read_text(&rest[1..], (String::new(), end), tokens) {
+                Ok(rest) => rest,
+                Err(_) if end == '"' => return Err(NO_END.into()),
+                Err(open) => return Ok(LineEnd::InText(open)),
+            };
         } else if digit(rest) || first == '.' && digit(&rest[1..]) {
             rest = read_number(rest, tokens)?;
         } else if first == '&' && rest[1..].starts_with(['H', 'h', 'O', 'o', 'B', 'b']) {
@@ -247,7 +306,7 @@ fn read_line(text: &str, tokens: &mut Vec<Token>) -> Result<bool, String> {
                 .unwrap_or(rest.len());
             let word = rest[..len].to_ascii_uppercase();
             if word == "REM" {
-                return Ok(false);
+                return Ok(LineEnd::Closed);
             }
             rest = &rest[len..];
             let suffix = rest.chars().next().and_then(Type::from_suffix);
@@ -279,9 +338,13 @@ fn read_line(text: &str, tokens: &mut Vec<Token>) -> Result<bool, String> {
     }
 }
 
-/// Reads up to the end of a text. Two such characters are one in the text.
-fn read_text<'a>(text: &'a str, end: char, tokens: &mut Vec<Token>) -> Result<&'a str, String> {
-    let mut value = String::new();
+/// Reads up to the end of a text and returns what follows, or else the text up
+/// to here. Two of the characters that end it are one in the text.
+fn read_text<'a>(
+    text: &'a str,
+    (mut value, end): OpenText,
+    tokens: &mut Vec<Token>,
+) -> Result<&'a str, OpenText> {
     let mut chars = text.char_indices().peekable();
     while let Some((position, char)) = chars.next() {
         if char != end {
@@ -293,10 +356,7 @@ fn read_text<'a>(text: &'a str, end: char, tokens: &mut Vec<Token>) -> Result<&'
             return Ok(&text[position + 1..]);
         }
     }
-    match end {
-        '"' => Err("the text has no end".into()),
-        _ => Err("texts with several lines cannot be compiled yet".into()),
-    }
+    Err((value, end))
 }
 
 fn read_number<'a>(text: &'a str, tokens: &mut Vec<Token>) -> Result<&'a str, String> {

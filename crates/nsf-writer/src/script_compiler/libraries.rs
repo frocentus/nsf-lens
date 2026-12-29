@@ -91,8 +91,9 @@ pub enum LibraryClass {
         alignment: u16,
         members: Vec<LibraryMember>,
     },
-    /// The name of another library, and the position there.
-    Imported(String, u16),
+    /// The name of another library with the position of its `Use`, and the
+    /// position there.
+    Imported((String, u16), u16),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -336,11 +337,11 @@ impl<'a> Object<'a> {
             _ => return None,
         };
         if flags & IMPORTED != 0 {
-            let library = self
-                .declarations
-                .place(self.u16(position.checked_sub(6)?)?)?;
+            let use_ = self.u16(position.checked_sub(6)?)?;
+            let library = self.declarations.place(use_)?;
             let name = self.name(self.u16(library + 6)?)?;
-            return Some(LibraryClass::Imported(name, self.u16(position - 4)?));
+            let position = self.u16(position - 4)?;
+            return Some(LibraryClass::Imported((name, use_), position));
         }
         let members = self.names(self.u16(position + MEMBERS + 4)?)?;
         let members = members.into_iter().map(|(name, number, is_public)| {
@@ -652,7 +653,7 @@ impl Libraries {
         for _ in 0..MAX_LIBRARIES {
             match self.linked.get(library)?.library.classes.get(&position)? {
                 LibraryClass::Own { .. } => return Some((library, position)),
-                LibraryClass::Imported(name, other) => {
+                LibraryClass::Imported((name, _), other) => {
                     let upper = name.to_uppercase();
                     let index = self.linked.iter().position(|known| known.name == upper);
                     (library, position) = (index?, *other);
@@ -660,6 +661,22 @@ impl Libraries {
             }
         }
         None
+    }
+
+    /// The number of a class that a declaration of a library refers to. Notes
+    /// links what the library itself does not load only now, so the library of
+    /// the class is reached from here.
+    fn referred(&mut self, library: usize, position: u16) -> Option<u16> {
+        let from = &self.linked.get(library)?.library;
+        if let LibraryClass::Imported((name, use_), _) = from.classes.get(&position)? {
+            if !from.uses.iter().any(|(_, loaded)| loaded == use_) {
+                let (upper, use_) = (name.to_uppercase(), *use_);
+                let index = self.linked.iter().position(|known| known.name == upper)?;
+                self.linked[index].through = Some((library, use_));
+            }
+        }
+        let at = self.resolve(library, position)?;
+        self.number_of(at)
     }
 
     /// The number of a class in the script, if it has one.
@@ -711,8 +728,7 @@ impl Libraries {
         if is_record {
             return position;
         }
-        let base = base.and_then(|base| self.resolve(library, base));
-        let base = base.and_then(|base| self.number_of(base));
+        let base = base.and_then(|base| self.referred(library, base));
         let base = base.map_or(0, |base| self.class(names, declarations, base));
         let mut parts = [base, 0, 0, 0];
         for (part, name) in [(1, "NEW"), (2, "DELETE")] {
@@ -772,8 +788,7 @@ impl Libraries {
             let position = match type_ {
                 Type::Object(class) => declarations.class(names, class),
                 Type::Own(at) | Type::Record(at) => {
-                    let number = self.resolve(library, at);
-                    let number = number.and_then(|at| self.number_of(at));
+                    let number = self.referred(library, at);
                     number.map_or(0, |number| self.class(names, declarations, number))
                 }
                 _ => 0,

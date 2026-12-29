@@ -226,6 +226,9 @@ pub enum Expression {
     Element(Target, Vec<Expression>),
     /// An element of the array that a member returns.
     Indexed(Box<Expression>, Vec<Expression>),
+    Evaluate(Box<Evaluate>),
+    /// `Execute` with the text of a script
+    Execute(Box<Expression>),
     /// Whether two objects are the same.
     Is(Box<Expression>, Box<Expression>),
     /// Whether a list has an element.
@@ -252,6 +255,20 @@ pub struct Item {
     /// Whether there are parentheses, which can be empty.
     pub is_indexed: bool,
     pub arguments: Vec<Expression>,
+}
+
+/// `Evaluate` with a formula.
+#[derive(Debug, Clone)]
+pub struct Evaluate {
+    pub formula: Formula,
+    pub document: Option<Expression>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Formula {
+    /// A constant one is compiled together with the script.
+    Compiled(Vec<u8>),
+    Text(Expression),
 }
 
 pub enum Condition {
@@ -332,8 +349,10 @@ pub enum StatementKind {
     LetMember(Access, Expression),
     /// `Beep`, `Randomize` or `Sleep`: the instructions, and the argument.
     Builtin(&'static [u8], Option<(Expression, Type)>),
+    /// `Evaluate` or `Execute` without use of the result
+    Run(Expression),
     /// All objects that a `Dim` creates.
-    NewObjects(Vec<StatementKind>),
+    NewObjects(Vec<(Position, StatementKind)>),
     LetItem(Item, Expression),
     SetItem(Item, Expression),
     /// `Set object.property = object`
@@ -352,7 +371,11 @@ pub enum StatementKind {
     Call(String, Vec<Expression>),
     If(If),
     /// In one line.
-    ShortIf(Expression, Vec<Statement>, Option<Vec<Statement>>),
+    ShortIf(
+        Expression,
+        Vec<Statement>,
+        Option<(Position, Vec<Statement>)>,
+    ),
     For(For),
     ForAll(ForAll),
     ReDim(Vec<Resize>),
