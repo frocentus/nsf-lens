@@ -391,9 +391,11 @@ subform, none of them a form.
 **Framesets** have rich text in `$FrameSet`: the record `EF FF` with the version 2 and the number of records that follow, then
 for each area either a frameset or a frame. All offsets are behind signature and length.
 
-- `F0 FF` frameset: `u32` flags (1 border, 4 its width, 8 spacing, `0x40` color of the border), `u16` width of the border at
+- The body of `EF FF` has 20 bytes: `u16` version, `u16` number of records.
+- `F0 FF` frameset: `u32` flags (1 border, 4 its width, 8 spacing, `0x40` color of the border), `u16` 1 at 4, `u16` width of the border at
   10, `u16` spacing at 14, `u16` number of rows at 30 and of columns at 32, color of the border at 38. From 46 on, two
   `u16` for each row and then for each column: 1 pixels, 2 percent, 3 relative, and the value. The areas follow row by row.
+  Notes stops with an error if there are several rows and several columns in one frameset.
 - `F1 FF` frame: `u32` flags (1 border, 2 margin width, 4 margin height, 8 color of the border, `0x10` scroll bars, `0x20`
   caption, `0x40` arrows, `0x80` opens to a percentage, `0x100` gets the focus), `u16` flags at 4, 3D border at 6, fixed size
   at 7, `u16` scroll bars at 8 (1 always, 2 never, 3 if necessary), `u16` margins at 10 and 12, `u16` length of the name at
@@ -404,16 +406,18 @@ for each area either a frameset or a frame. All offsets are behind signature and
   - `0x1000`: `u16` length and name of the font
 - `F6 FF` behind a frame has its contents: `u32` flags (1 formula, 2 with IDs, `0x80` a database that each user has), `u16` 1
   address, 2 IDs, 3 name, at 6 `u16` 2 view, 3 form, 5 database, 6 frameset, 7 page, 8 or 19 image, 20 folder, at 8 the
-  length of the name, at 10 and 12 those of server and file, from 22 on server and file. Then an address, or the replica ID
+  length of the name, at 10 and 12 those of server and file, from 22 on server and file. With the flag `0x100`, `0x80000000` means no
+  action bar, `0x40000000` no header and `0x10000000` a simple appearance. Then an address, or the replica ID
   (0 for the same database; with the flag, `0x0E00` mail file, `0x0E01` address book, `0x0E02` subscriptions) and the name,
   or replica ID and the universal IDs of view and document.
 
-**Outlines** have their entries in one or more items `$SiteMapList` without a type. The first has a header: byte 1, version
+**Outlines** have their entries in one or more items `$SiteMapList` of the type `0x001A`; with `0x000A`, Notes reports a wrong length. The first has a header: byte 1, version
 (0 to 6), at 4 `u16` number of items, at 6 of entries, at 8 `u16` 72, the size of an entry without its parts; from 74 on a
 `u16` for each item with the number of its entries. Further items can be empty. An entry has 72 bytes, then its parts:
 
-- `u16` 72, `u16` length of all parts, `u32` flags at 4 (2 hidden in Notes, 4 private, `0x10` hidden on the web, `0x200` keeps
-  the focus, `0x400` without image), `u32` number at 8, `u16` level at 14.
+- `u16` 72, `u16` length of all parts, `u32` flags at 4 (1 opens something of the same database, 2 hidden in Notes, 4 private,
+  `0x10` hidden on the web, `0x20` with a hide formula, `0x100` with entries below it, `0x200` keeps the focus, `0x400` without
+  image, `0x800` with a fixed text, `0x1000` right to left), `u32` number at 8, `u16` level at 14.
 - The `u16` lengths of the parts are at 16 label, 18 popup, 20 contents, 22 document of a bookmark, 24 image, 28 target
   frame, 32 hide formula, 36 alias, 56 and 58 toolbar. The parts are in the order 16, 20, 24, 28, 32, 36, 56, 58, 18, 22.
 - `i16` kind at 38: 0 none, 1 address, 2 IDs, 3 name, 5 action, -3 other folders, -4 other views, less than that something of

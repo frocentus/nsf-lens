@@ -20,6 +20,7 @@ const names = {
   images: [{ name: 'logo.gif' }, { name: 'back.png' }],
   sharedColumns: [{ name: 'Total' }, { name: 'c.Total', kind: 'alias' }],
   sharedFields: [{ name: 'Country' }],
+  frames: [{ name: 'Content' }],
 };
 
 function at(text, kind = 'forms', more = {}) {
@@ -598,6 +599,59 @@ const tests = {
       words.forEach((word) => assert.ok(WORDS.keywords.includes(word), `${name}: ${word}`));
     }
     assert.deepStrictEqual(scan('REM {x}; @If(A; "\\""; [CN]); ').calls, []);
+  },
+
+  framesets() {
+    const more = { names: { ...names, pages: [{ name: 'Menu' }, { name: 'The "big" one' }] } };
+    const text = (line, rest = '') =>
+      `---- frames ----\ncolumns 200px *, border 3px\n    frame Left, ${line}\n    frame "A, B"\n${rest}`;
+    const of = (line, rest) => labels(text(line, rest), 'framesets', more);
+    assert.deepStrictEqual(of('page "▮'), ['Menu', 'The "big" one']);
+    const chosen = choose('The "big" one', text('page "▮"'), 'framesets', more);
+    assert.ok(chosen.includes('page "The ""big"" one"\n'));
+    assert.ok(of('▮').includes('page'));
+    assert.ok(!of('▮, view "A"').includes('page'));
+    const all = of('view "A", scroll bars, caption at the top, ▮');
+    const possible = ['links open in', 'fixed size', 'caption font', '3D border'];
+    assert.ok(possible.every((l) => all.includes(l)));
+    assert.ok(!['no scroll bars', 'view', 'arrows at the left'].some((l) => all.includes(l)));
+    assert.deepStrictEqual(of('caption font (▮'), []);
+    const target = choose('A, B', text('view "V", links open in ▮'), 'framesets', more);
+    assert.ok(target.includes('links open in "A, B"\n'));
+    const set = labels('---- frames ----\ncolumns 200px *, border 3px, ▮', 'framesets');
+    assert.deepStrictEqual(set, ['spacing', 'border color']);
+    const begin = labels('---- frames ----\n▮', 'framesets', INVOKED);
+    assert.deepStrictEqual(begin, ['frame', 'columns', 'rows']);
+    const formulas = (line) => of(line, '\n-▮').filter((l) => !l.startsWith('window'));
+    assert.deepStrictEqual(formulas('view "A"'), []);
+    assert.deepStrictEqual(formulas('element from a formula, caption and arrows at the top'), [
+      'frame Left, caption (formula)',
+      'frame Left, name of the element (formula)',
+      'frame Left, kind of the element (formula)',
+    ]);
+  },
+
+  outlines() {
+    const text = (line, rest = '') =>
+      `---- entries ----\nentry 1 "A, ""b""", no contents\n    ${line}\n${rest}`;
+    const of = (line, rest) => labels(text(line, rest), 'outlines');
+    assert.deepStrictEqual(of('entry 2 "X", view "▮'), ['By "Date"\\All']);
+    assert.deepStrictEqual(of('entry 2 "X", image "▮'), ['logo.gif', 'back.png']);
+    const targets = of('entry 2 "X", action, opens in ▮');
+    assert.ok(['Content', 'NotesView'].every((name) => targets.includes(name)));
+    const all = of('entry 2 "X", action, image "a.gif", ▮');
+    assert.ok(['opens in', 'alias', 'popup', 'hidden in Notes'].every((l) => all.includes(l)));
+    assert.ok(!['view', 'no contents', 'image', 'without image'].some((l) => all.includes(l)));
+    assert.deepStrictEqual(of('▮'), []);
+    assert.deepStrictEqual(labels(text('▮'), 'outlines', INVOKED), ['entry']);
+    assert.deepStrictEqual(of('entry, action', '\n--▮'), [
+      'entry 1 A, "b", target frame (formula)',
+      'entry 1 A, "b", hide when (formula)',
+      'entry, label (formula)',
+      'entry, click (formula)',
+      'entry, target frame (formula)',
+      'entry, hide when (formula)',
+    ]);
   },
 };
 

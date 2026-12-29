@@ -23,6 +23,7 @@ pub struct OutlineEntry {
     pub keeps_focus: bool,
     pub hidden_in_notes: bool,
     pub hidden_on_web: bool,
+    pub right_to_left: bool,
 }
 
 /// What a click on an entry does.
@@ -83,6 +84,7 @@ const PRIVATE: u32 = 4;
 const HIDDEN_ON_WEB: u32 = 0x10;
 const KEEPS_FOCUS: u32 = 0x200;
 const NO_IMAGE: u32 = 0x400;
+const RIGHT_TO_LEFT: u32 = 0x1000;
 
 // The first word of a part is its type.
 const TYPE_TEXT: u16 = 0x0500;
@@ -199,6 +201,8 @@ fn read_entry<'a>(
         popup: text(popup),
         contents: match (kind, element) {
             _ if is_action => OutlineContents::Action,
+            // An action without a formula.
+            (5, None) => OutlineContents::Action,
             (0, None) => OutlineContents::None,
             (1..=i16::MAX, Some(element)) => OutlineContents::Link(element),
             (-4, _) if is_private => OutlineContents::OtherPrivateViews,
@@ -213,6 +217,7 @@ fn read_entry<'a>(
         keeps_focus: flags & KEEPS_FOCUS != 0,
         hidden_in_notes: flags & HIDDEN_IN_NOTES != 0,
         hidden_on_web: flags & HIDDEN_ON_WEB != 0,
+        right_to_left: flags & RIGHT_TO_LEFT != 0,
     })
 }
 

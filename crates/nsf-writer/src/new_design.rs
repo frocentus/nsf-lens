@@ -1,6 +1,6 @@
 //! Add design elements that are files, scripts or simple texts: images, style
 //! sheets, themes and other files, script libraries, agents, views, folders,
-//! shared columns and shared fields.
+//! shared columns, shared fields, framesets and outlines.
 
 use std::collections::HashSet;
 
@@ -10,14 +10,18 @@ use nsf_core::{
 
 use crate::action_lines::shared_actions;
 use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
+use crate::codes::rich_text;
 use crate::design::{
     check_defaults, clear_marks, design_changed, has_default, insert_default_note, insert_own_note,
     OwnItem,
 };
 use crate::edit::{check_version, next_time, refuse, Image};
 use crate::files::{encode_file, size, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA, IMAGE_TYPE};
-use crate::form_lines::{parse_shared_field, shared_field_items};
+use crate::form_lines::{compile_text, parse_shared_field, shared_field_items};
+use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
+use crate::links::{self, NewHead, Sections};
 use crate::lotusscript::designer_source;
+use crate::outline::{new_entries, EntryChanges, ENTRIES};
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
 use crate::scripts::{
@@ -32,9 +36,12 @@ const TYPE_NUMBER: u16 = 0x0300;
 const TYPE_OBJECT: u16 = 0x0003;
 const TYPE_TIME: u16 = 0x0400;
 const TYPE_TEXT: u16 = 0x0500;
+const TYPE_OUTLINE: u16 = 0x001A;
 const TYPE_AGENT_QUERY: u16 = 0x000F;
 const TYPE_AGENT_INFO: u16 = 0x0011;
 const ITEM_SIGN: u16 = 0x0001;
+/// As Designer has them for frames and entries: signed, and one more bit.
+const DESIGN_DATA: u16 = 0x0009;
 
 /// The data of the last run is an object, which Notes needs to run an agent.
 const RUN_INFO: usize = OBJECT_HEADER + 16;
@@ -70,6 +77,10 @@ pub enum NewKind {
     SharedColumn,
     /// Its contents are a text as well, with one line in the section `fields`.
     SharedField,
+    /// Its contents are a text with the section `frames`.
+    Frameset,
+    /// Its contents are a text with the section `entries`.
+    Outline,
 }
 
 impl NewKind {
@@ -87,6 +98,8 @@ impl NewKind {
             NewKind::Folder => DesignKind::Folder,
             NewKind::SharedColumn => DesignKind::SharedColumn,
             NewKind::SharedField => DesignKind::SharedField,
+            NewKind::Frameset => DesignKind::Frameset,
+            NewKind::Outline => DesignKind::Outline,
         }
     }
 
@@ -106,6 +119,8 @@ impl NewKind {
             NewKind::Folder => "F3Y",
             NewKind::SharedColumn => "^Y",
             NewKind::SharedField => "",
+            NewKind::Frameset => "#34CQ",
+            NewKind::Outline => "m34",
         }
     }
 }
@@ -150,6 +165,7 @@ pub fn create_design(
     }
     let shared = shared_actions(db)?;
     let mut views = Vec::new();
+    let mut texts = Vec::new();
     for element in elements {
         let kind = element.kind.design_kind();
         let view = match kind {
@@ -159,8 +175,18 @@ pub fn create_design(
             }
             _ => None,
         };
-        let mut all = vec![view.as_ref().map_or(element.title, |v| &v.title)];
-        all.extend(view.iter().flat_map(|v| v.aliases.iter().map(|a| &a[..])));
+        let text = match kind {
+            DesignKind::Frameset | DesignKind::Outline => Some(NewText::parse(element)?),
+            _ => None,
+        };
+        let title = match (&view, &text) {
+            (Some(view), _) => &view.title,
+            (_, Some(text)) => &text.head.title,
+            _ => element.title,
+        };
+        let aliases = view.iter().flat_map(|v| &v.aliases);
+        let aliases = aliases.chain(text.iter().flat_map(|t| &t.head.aliases));
+        let all: Vec<&str> = [title].into_iter().chain(aliases.map(|a| &a[..])).collect();
         for name in all {
             if name.trim().is_empty() || name.contains(['|', '\n', '\r', '\0']) {
                 return Err(refuse(name, "is no name for a design element"));
@@ -177,6 +203,7 @@ pub fn create_design(
             names.insert((kind, name.to_lowercase()));
         }
         views.push(view);
+        texts.push(text);
     }
     if elements.is_empty() {
         return Ok((reencode_nibble_layer(db, None)?, Vec::new()));
@@ -199,18 +226,21 @@ pub fn create_design(
     let mut created = next_time(db, created)?;
     let mut image = Image::new(db, Some(created))?;
     let mut ids = Vec::new();
-    for (n, (element, view)) in elements.iter().zip(&views).enumerate() {
+    for (n, ((element, view), text_of)) in elements.iter().zip(&views).zip(&texts).enumerate() {
         if n > 0 {
             created = image.tick().unwrap_or(created);
         }
         let class = match element.kind.design_kind() {
-            DesignKind::ScriptLibrary | DesignKind::Agent => NoteClass::FILTER,
+            DesignKind::ScriptLibrary | DesignKind::Agent | DesignKind::Outline => {
+                NoteClass::FILTER
+            }
             DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => NoteClass::VIEW,
             DesignKind::SharedField => NoteClass::FIELD,
             _ => NoteClass::FORM,
         };
-        let mut items = match view {
-            Some(view) => {
+        let mut items = match (view, text_of) {
+            (_, Some(text)) => text.items(element.kind, locale, created)?,
+            (Some(view), _) => {
                 let kind = element.kind.design_kind();
                 let names = [&view.title].into_iter().chain(&view.aliases);
                 let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
@@ -218,7 +248,7 @@ pub fn create_design(
                 items.push(text("$TITLE", &title));
                 items
             }
-            None => items(element, locale, created)?,
+            (None, None) => items(element, locale, created)?,
         };
         if element.kind.design_kind() == DesignKind::Agent {
             let object = run_info(&mut image)?;
@@ -242,6 +272,68 @@ pub fn create_design(
         bytes = clear_marks(bytes, NoteClass::VIEW)?;
     }
     Ok((bytes, ids))
+}
+
+/// A new frameset or outline.
+struct NewText {
+    head: NewHead,
+    contents: NewContents,
+}
+
+enum NewContents {
+    Frames(FrameChanges),
+    Entries(EntryChanges),
+}
+
+impl NewText {
+    fn parse(element: &NewDesign<'_>) -> Result<Self> {
+        let text = source(element)?;
+        let read = || -> links::Outcome<Self> {
+            let is_frameset = element.kind == NewKind::Frameset;
+            let section = if is_frameset { "frames" } else { "entries" };
+            let sections = Sections::read(&text, section)?;
+            Ok(Self {
+                head: NewHead::read(element.title, &sections.head)?,
+                contents: match is_frameset {
+                    true => NewContents::Frames(new_frames(&sections)?),
+                    false => NewContents::Entries(new_entries(&sections)?),
+                },
+            })
+        };
+        read().map_err(|detail| refuse(element.title, detail))
+    }
+
+    /// The items, as Designer has them.
+    fn items(
+        &self,
+        kind: NewKind,
+        locale: &Locale,
+        created: Timedate,
+    ) -> Result<Vec<OwnItem<'static>>> {
+        let names = [&self.head.title].into_iter().chain(&self.head.aliases);
+        let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
+        let error = |detail: String| refuse(&self.head.title, detail);
+        let compile = |text: &str| compile_text(text, locale, created);
+        let mut out = vec![text("$TITLE", &title), text("$Flags", kind.flags())];
+        if !self.head.comment.is_empty() || kind == NewKind::Frameset {
+            out.push(text("$Comment", &self.head.comment));
+        }
+        match &self.contents {
+            NewContents::Frames(frames) => {
+                let data = frames.rich_text(&[], &compile).map_err(error)?;
+                let data = rich_text(&self.head.title, &data, &[])?.into_iter();
+                out.extend(data.map(|d| (FRAMES, TYPE_RICH_TEXT, DESIGN_DATA, d)));
+                if let Some(Some(formula)) = frames.title() {
+                    out.push(title_item(formula, &compile).map_err(error)?);
+                }
+            }
+            NewContents::Entries(entries) => {
+                let data = entries.items(&[], &compile).map_err(error)?.into_iter();
+                out.extend(data.map(|d| (ENTRIES, TYPE_OUTLINE, DESIGN_DATA, d)));
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Store the data of an agent that never ran, as Notes does.
@@ -356,7 +448,12 @@ fn items<'a>(
             out.push(number("$Restricted", 1.0));
             out.push(text("$FlagsExt", ""));
         }
-        NewKind::View | NewKind::Folder | NewKind::SharedColumn | NewKind::SharedField => {}
+        NewKind::View
+        | NewKind::Folder
+        | NewKind::SharedColumn
+        | NewKind::SharedField
+        | NewKind::Frameset
+        | NewKind::Outline => {}
     }
     match kind.design_kind() {
         DesignKind::Agent => {}

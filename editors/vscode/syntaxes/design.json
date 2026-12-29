@@ -229,7 +229,7 @@
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [
-        { "name": "keyword.other.nsf-design", "match": "^\\s*(entry \\d+|frame|rows|columns)\\b" },
+        { "name": "keyword.other.nsf-design", "match": "^\\s*(entry(?: \\d+)?|frame|rows|columns)\\b" },
         { "name": "string.quoted.double.nsf-design", "match": "\".*?\"" }
       ]
     },

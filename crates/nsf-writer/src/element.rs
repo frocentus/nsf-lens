@@ -13,7 +13,9 @@ use crate::edit::{find_note, refuse};
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
 use crate::form_lines::{change_forms, change_styles, change_tables, change_with_tables};
 use crate::form_options::change_form_options;
+use crate::frames::change_framesets;
 use crate::new_design::NewKind;
+use crate::outline::change_outlines;
 use crate::scripts::replace_code;
 use crate::view_formulas::{replace_view_formulas, views_with_shared_column};
 
@@ -259,6 +261,12 @@ fn replace_same_tables(
         };
         bytes = Some(new);
     }
+    if let Some(frames) = changes.frames {
+        bytes = Some(change_framesets(db, &[(note_id, frames)], locale, changed)?);
+    }
+    if let Some(entries) = changes.entries {
+        bytes = Some(change_outlines(db, &[(note_id, entries)], locale, changed)?);
+    }
     Ok(ReplacedFile { bytes, notes })
 }
 
@@ -292,11 +300,15 @@ impl NewKind {
             "style-sheets" => NewKind::StyleSheet,
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
-            "views" | "folders" | "shared-columns" | "shared-fields" if !name.contains('/') => {
+            "views" | "folders" | "shared-columns" | "shared-fields" | "framesets" | "outlines"
+                if !name.contains('/') =>
+            {
                 let kind = match folder {
                     "views" => NewKind::View,
                     "shared-columns" => NewKind::SharedColumn,
                     "shared-fields" => NewKind::SharedField,
+                    "framesets" => NewKind::Frameset,
+                    "outlines" => NewKind::Outline,
                     _ => NewKind::Folder,
                 };
                 return Some((kind, name.strip_suffix(".txt")?.to_owned()));

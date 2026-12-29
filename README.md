@@ -34,8 +34,8 @@ written in Rust and consists of a command line program and two libraries. One of
 - Bring the whole design to the state of a template
 - Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, actions, options,
   columns, fonts and formats of views, calendars, the properties of forms, and their lines, fonts, paragraph styles, fields, buttons, tables,
-  computed texts, subforms, images and horizontal rules
-- Create files, script libraries, agents, views, folders, shared columns and shared fields from new text files, and delete elements
+  computed texts, subforms, images and horizontal rules, framesets and outlines
+- Create files, script libraries, agents, views, folders, framesets, outlines, shared columns and shared fields from new text files, and delete elements
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text with links, pictures and tables, MIME messages
 - Change many documents with a formula, as an agent of Notes does

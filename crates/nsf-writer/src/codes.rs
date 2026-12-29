@@ -18,8 +18,9 @@ use crate::form_lines::{
 use crate::form_options::{
     check_image_formula, take_image_formula, take_options, NewOptions, IMAGE_FORMULA,
 };
+use crate::frames::{take_frames, FrameChanges};
 use crate::lotusscript::{designer_source, with_click};
-use crate::outline::replace_formula;
+use crate::outline::{replace_formula, take_entries, EntryChanges};
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::scripts::{encode_lotusscript, script_parts};
@@ -85,6 +86,10 @@ pub struct TextChanges {
     pub options: NewOptions,
     /// The actions that the element should have after that, if they are different.
     pub actions: Option<ActionChanges>,
+    /// The frames that a frameset should have after that, if they are different.
+    pub frames: Option<FrameChanges>,
+    /// The entries that an outline should have after that, if they are different.
+    pub entries: Option<EntryChanges>,
 }
 
 impl TextChanges {
@@ -96,6 +101,8 @@ impl TextChanges {
             && self.tables.is_empty()
             && self.options.is_empty()
             && self.actions.is_none()
+            && self.frames.is_none()
+            && self.entries.is_none()
     }
 }
 
@@ -111,6 +118,15 @@ pub fn design_text_changes(
 ) -> Result<TextChanges> {
     let error = |detail: String| refuse(&source.title, detail);
     let fail = |detail: String| Err(error(detail));
+    if matches!(source.kind, DesignKind::Frameset | DesignKind::Outline) {
+        let edited = edited.replace("\r\n", "\n");
+        let mut out = TextChanges::default();
+        match source.kind {
+            DesignKind::Frameset => out.frames = take_frames(source, &edited).map_err(error)?,
+            _ => out.entries = take_entries(source, &edited).map_err(error)?,
+        }
+        return Ok(out);
+    }
     let without_codes = DesignSource {
         codes: Vec::new(),
         styles: Vec::new(),

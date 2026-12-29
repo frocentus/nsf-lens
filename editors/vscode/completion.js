@@ -1164,6 +1164,10 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const hasActions = language !== 'nsf-formula' && WITH_ACTIONS.includes(kind);
 
   const isHeading = (formula ? /^--/ : /^-/).test(before) && !HEADING.test(lines[line]);
+  const hasLines = language !== 'nsf-formula' && Object.hasOwn(LINES, kind);
+  if (hasLines && isHeading) {
+    return lineHeadings({ lines, line, before, after, sections, kind });
+  }
   if ((isForm || hasActions || isSharedField) && isHeading) {
     return headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind });
   }
@@ -1180,6 +1184,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   }
   if (!section) {
     return [];
+  }
+  if (hasLines && section.name === LINES[kind].section) {
+    return inLines({ lines, line, before, after, section, names, invoked, kind });
   }
   if ((hasStyles || isView) && section.name === 'styles') {
     return inStyles({ lines, before, after, section, invoked, isView });
@@ -1572,6 +1579,239 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
     },
     ...items,
   ];
+}
+
+/** What a frame shows or an entry of an outline opens, with the names that are known. */
+const OPENS = {
+  view: ['a view', 'views'],
+  folder: ['a folder', 'views'],
+  form: ['a form with a new document', 'forms'],
+  page: ['a page', 'pages'],
+  frameset: ['a frameset', 'framesets'],
+  navigator: ['a navigator'],
+  URL: ['an address'],
+};
+/** The usual names of frames in Notes. */
+const USUAL_FRAMES = ['NotesView', 'NotesPreview', '_self', '_top', '_blank'];
+const CONTENTS = {
+  ...Object.fromEntries(Object.entries(OPENS).map(([name, [detail]]) => [`${name} "`, detail])),
+  'view from a formula': 'it needs a section name of the element (formula)',
+  'page from a formula': 'it needs a section name of the element (formula)',
+  'element from a formula': 'another one calculates the kind',
+};
+const CAPTION = Object.fromEntries(
+  ['caption', 'arrows', 'caption and arrows'].flatMap((shown) =>
+    ['top', 'bottom', 'left', 'right'].map((side) => [`${shown} at the ${side}`, '']),
+  ),
+);
+/** The properties in the lines of framesets and outlines; only one of a group is possible. */
+const LINES = {
+  framesets: {
+    section: 'frames',
+    frame: [
+      CONTENTS,
+      { 'links open in ': 'the frame for what is opened in this one' },
+      { 'gets the focus': 'when the frameset opens' },
+      { 'no action bar': 'of the view or form' },
+      { 'no header': 'without the titles of the columns' },
+      { 'simple appearance': '' },
+      { 'scroll bars': 'always', 'no scroll bars': 'never' },
+      { 'fixed size': 'nobody can move its border' },
+      { '3D border': '' },
+      { 'margin width ': 'such as 5px' },
+      { 'margin height ': 'such as 5px' },
+      CAPTION,
+      { 'opens to ': 'the size when the arrows open it, such as 30%' },
+      { 'caption font (': 'such as Arial 9, bold, white' },
+      { 'caption background ': 'a color such as #1f4e79' },
+    ],
+    set: [
+      { 'spacing ': 'between the frames, such as 5px' },
+      { 'border ': 'the width of the borders, such as 3px' },
+      { 'border color ': 'such as #1f4e79' },
+    ],
+    begin: [
+      ['frame', 'an area with contents', 'frame ${1:Name}, page "${2:Page}"$0'],
+      ['columns', 'areas side by side', 'columns ${1:200px *}\n    frame ${2:Left}\n    frame ${3:Right}$0'],
+      ['rows', 'areas below each other', 'rows ${1:30% *}\n    frame ${2:Top}\n    frame ${3:Bottom}$0'],
+    ],
+  },
+  outlines: {
+    section: 'entries',
+    entry: [
+      {
+        ...CONTENTS,
+        action: 'it needs a section click (formula)',
+        'no contents': 'a heading for the entries below it',
+        'all other views': 'those without an entry of their own',
+        'all other folders': 'those without an entry of their own',
+        'all other private views': '',
+        'all other private folders': '',
+      },
+      { 'opens in ': 'the frame for it' },
+      { 'alias "': 'the name in formulas' },
+      { 'popup "': 'a hint at the mouse' },
+      { 'image "': 'in front of the text', 'image from a formula': '', 'without image': '' },
+      { 'keeps the focus': 'the frame of the outline keeps it' },
+      { 'hidden in Notes': '' },
+      { 'hidden on the web': '' },
+      { 'right to left': '' },
+    ],
+    begin: [['entry', 'one more entry', 'entry "${1:Label}", ${2:no contents}$0']],
+  },
+};
+
+/** The parts of a line; commas in quotation marks and parentheses do not divide it. */
+function lineParts(text) {
+  const parts = [''];
+  let depth = 0;
+  let isQuoted = false;
+  for (const letter of text) {
+    isQuoted = isQuoted !== (letter === '"');
+    if (!isQuoted) {
+      depth = Math.max(0, depth + (letter === '(') - (letter === ')'));
+    }
+    if (letter === ',' && !isQuoted && depth === 0) {
+      parts.push('');
+    } else {
+      parts[parts.length - 1] += letter;
+    }
+  }
+  return parts;
+}
+
+const unquoted = (text) => text.replace(/^"(.*)"$/, '$1').replace(/""/g, '"');
+const asFrame = (name) => (/[,"()]/.test(name) ? `"${name.replace(/"/g, '""')}"` : name);
+
+/** The frames or entries of the text: their names in headings, and what their lines have. */
+function linesOf(lines, kind) {
+  const section = sectionsOf(lines).find((s) => s.name === LINES[kind].section);
+  const found = section ? lines.slice(section.first, section.end) : [];
+  return found.flatMap((line) => {
+    const [first, ...parts] = lineParts(line.trim()).map((part) => part.trim());
+    const match = /^(frame|entry)(?: (\d+)(?= |$))?(?: ?(.+))?$/.exec(first);
+    if (!match || (kind === 'framesets') !== (match[1] === 'frame')) {
+      return [];
+    }
+    const isFrame = match[1] === 'frame';
+    const name = unquoted(isFrame ? first.slice('frame'.length).trim() : match[3] || '');
+    const number = isFrame || !match[2] ? '' : ` ${match[2]}`;
+    return [{ name, parts, place: `${match[1]}${number} ${name}`.trim() }];
+  });
+}
+
+/** Formulas that the frames or entries can get. */
+function lineHeadings({ lines, line, before, after, sections, kind }) {
+  const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
+  const names = new Set(sections.map((s) => s.name.toLowerCase()));
+  const all = linesOf(lines, kind).flatMap(({ place, name, parts }) => {
+    const has = (part) => parts.some((p) => p.startsWith(part) || p.endsWith(part));
+    const isComputed = parts.some((p) => !p.startsWith('image ') && p.endsWith('from a formula'));
+    const events =
+      kind === 'framesets'
+        ? { caption: parts.some((p) => /^caption (and|at|centered)/.test(p)) && 'the text of the caption' }
+        : {
+            label: name === '' && 'the text of the entry',
+            click: has('action') && 'what a click does',
+            image: has('image from a formula') && 'the name of the image',
+            'target frame': !has('opens in ') && 'the frame that it opens in',
+            'hide when': 'the condition for hiding it',
+          };
+    events['name of the element'] = isComputed && 'what is opened or shown';
+    events['kind of the element'] = has('element from a formula') && 'such as "View" or "Page"';
+    return Object.entries(events).flatMap(([event, detail]) =>
+      detail ? [[`${place}, ${event} (formula)`, detail]] : [],
+    );
+  });
+  if (kind === 'framesets') {
+    all.push(['window title (formula)', 'the title of the window']);
+  }
+  const missing = all.filter(([heading]) => !names.has(heading.toLowerCase()));
+  return unique(
+    missing.map(([heading, detail]) => ({
+      label: heading,
+      detail,
+      insert: `${gap}---- ${heading} ----\n`,
+      filter: `---- ${heading} ----`,
+      kind: 'heading',
+      before: before.length,
+      after: after.length,
+    })),
+  );
+}
+
+/** In the lines of framesets and outlines: how they begin, their properties and names. */
+function inLines({ lines, before, after, names, invoked, kind }) {
+  const parts = lineParts(before);
+  const typed = parts.pop().trimStart();
+  const [rest, ...others] = lineParts(after);
+  const range = { before: typed.length, after: 0 };
+  if (parts.length === 0) {
+    const canBegin = /^\w*$/.test(typed) && after === '' && (typed !== '' || invoked);
+    return (canBegin ? LINES[kind].begin : []).map(([label, detail, snippet]) => ({
+      label,
+      detail,
+      insert: '',
+      snippet,
+      kind: 'heading',
+      ...range,
+    }));
+  }
+  const named = /^(\w+) "([^"]*)$/.exec(typed);
+  if (named) {
+    const known = named[1] === 'image' ? 'images' : (OPENS[named[1]] || [])[1];
+    const close = rest.startsWith('"') ? '' : '"';
+    return unique((names[known] || []).map((n) => ({ ...n, label: n.name }))).map((n) => ({
+      label: n.name,
+      detail: n.kind || named[1],
+      insert: `${n.name.replace(/"/g, '""')}${close}`,
+      kind: 'name',
+      before: named[2].length,
+      after: 0,
+    }));
+  }
+  const target = /^(?:links )?opens? in (.*)$/.exec(typed);
+  if (target) {
+    const own = kind === 'framesets' ? linesOf(lines, kind).map((l) => l.name) : [];
+    const known = (names.frames || []).map((frame) => frame.name);
+    const all = [...own.filter((name) => name !== ''), ...known, ...USUAL_FRAMES];
+    return unique(all.map((label) => ({ label }))).map(({ label }) => ({
+      label,
+      detail: own.includes(label)
+        ? 'in this frameset'
+        : known.includes(label)
+          ? 'in a frameset of the database'
+          : 'usual name',
+      insert: asFrame(label),
+      kind: 'name',
+      before: target[1].length,
+      after: rest.length,
+    }));
+  }
+  if (typed.includes('"') || typed.includes('(')) {
+    return [];
+  }
+  const isSet = /^\s*(rows|columns)\b/.test(before);
+  const groups = LINES[kind][kind === 'outlines' ? 'entry' : isSet ? 'set' : 'frame'];
+  const used = [...parts, ...others].map((part) => part.trim());
+  // A color of the border is no width of it.
+  const allNames = groups.flatMap((group) => Object.keys(group));
+  const longest = (part) =>
+    allNames
+      .filter((n) => part === n.trim() || (/[ "(]$/.test(n) && part.startsWith(n)))
+      .sort((a, b) => b.length - a.length)[0];
+  const taken = new Set(used.map(longest));
+  return groups
+    .filter((group) => !Object.keys(group).some((name) => taken.has(name)))
+    .flatMap((group) => Object.entries(group))
+    .map(([label, detail]) => ({
+      label: label.trim().replace(/[ ]?["(]$/, ''),
+      detail,
+      insert: label,
+      kind: 'type',
+      ...range,
+      after: rest.length,
+    }));
 }
 
 /** The images in the text of a form or page, as they are in brackets. */

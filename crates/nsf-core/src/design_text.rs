@@ -4,11 +4,15 @@ use crate::design::{CodeLanguage, DesignCode, DesignSource};
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::pictures::DesignImage;
+use crate::text_styles::color_text;
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{
-    Calendar, ColumnLook, Formula, Locale, Result, TextStyle, ViewOptions, DEFAULT_STYLE,
-    TITLE_STYLE,
+    Calendar, ColumnLook, FontStyle, Formula, Locale, Result, TextStyle, ViewOptions,
+    DEFAULT_STYLE, TITLE_STYLE,
 };
+
+/// The font of the caption of a new frame.
+const USUAL_CAPTION_FONT: &str = "sans-serif 10";
 
 impl DesignSource {
     /// Everything in the element that is text, in sections. Views and folders
@@ -201,8 +205,8 @@ fn frameset_text(set: &FrameSet, depth: usize, out: &mut String) {
         parts.push(format!("spacing {}px", set.spacing));
     }
     parts.extend(set.border_width.map(|width| format!("border {width}px")));
-    if let Some([red, green, blue]) = set.border_color {
-        parts.push(format!("border color #{red:02x}{green:02x}{blue:02x}"));
+    if set.border_color.is_some() {
+        parts.push(format!("border color {}", color_text(set.border_color)));
     }
     *out += &format!("{}{}\n", "    ".repeat(depth), parts.join(", "));
     for area in &set.areas {
@@ -225,15 +229,28 @@ fn size_text(size: &FrameSize) -> String {
     }
 }
 
+/// A text in quotation marks. Those inside of it are there twice.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", printable(text).replace('"', "\"\""))
+}
+
+/// The name of a frame, only in quotation marks if they are needed.
+fn frame_name(name: &str) -> String {
+    let is_plain = !name.contains([',', '"', '(', ')']) && name.trim() == name && !name.is_empty();
+    match is_plain {
+        true => printable(name),
+        false => quoted(name),
+    }
+}
+
 fn frame_text(frame: &Frame) -> String {
     let mut parts = vec![match frame.name.as_str() {
         "" => "frame".to_owned(),
-        name => format!("frame {}", one_line(&printable(name))),
+        name => format!("frame {}", frame_name(name)),
     }];
     parts.extend(frame.contents.as_ref().map(link_text));
     if !frame.target.is_empty() {
-        let target = one_line(&printable(&frame.target));
-        parts.push(format!("links open in {target}"));
+        parts.push(format!("links open in {}", frame_name(&frame.target)));
     }
     let mut add = |is_set: bool, text: &str| {
         if is_set {
@@ -241,6 +258,9 @@ fn frame_text(frame: &Frame) -> String {
         }
     };
     add(frame.initial_focus, "gets the focus");
+    add(frame.hides_action_bar, "no action bar");
+    add(frame.hides_header, "no header");
+    add(frame.simple_appearance, "simple appearance");
     add(frame.scroll_bars == Some(true), "scroll bars");
     add(frame.scroll_bars == Some(false), "no scroll bars");
     add(!frame.resizable, "fixed size");
@@ -262,22 +282,29 @@ fn frame_text(frame: &Frame) -> String {
         if let Some(size) = &caption.open {
             add(true, &format!("opens to {}", size_text(size)));
         }
+        let font = caption.font.as_ref().map(FontStyle::to_string);
+        if let Some(font) = font.filter(|f| f != USUAL_CAPTION_FONT) {
+            add(true, &format!("caption font ({font})"));
+        }
+        if let Some(color) = caption.background.filter(|c| *c != [0xFF; 3]) {
+            let color = color_text(Some(color));
+            add(true, &format!("caption background {color}"));
+        }
     }
     parts.join(", ")
 }
 
 /// An entry of an outline in a line, further to the right for each level.
 fn entry_text(number: usize, entry: &OutlineEntry) -> String {
-    let text = |text: &str| format!("\"{}\"", one_line(&printable(text)));
     let mut parts = vec![match entry.label.as_str() {
         "" => format!("entry {number}"),
-        label => format!("entry {number} {}", text(label)),
+        label => format!("entry {number} {}", quoted(label)),
     }];
-    if !entry.alias.is_empty() && entry.alias != entry.label {
-        parts.push(format!("alias {}", text(&entry.alias)));
+    if !entry.alias.is_empty() {
+        parts.push(format!("alias {}", quoted(&entry.alias)));
     }
-    if !entry.popup.is_empty() && entry.popup != entry.label {
-        parts.push(format!("popup {}", text(&entry.popup)));
+    if !entry.popup.is_empty() {
+        parts.push(format!("popup {}", quoted(&entry.popup)));
     }
     parts.push(match &entry.contents {
         OutlineContents::None => "no contents".into(),
@@ -290,8 +317,7 @@ fn entry_text(number: usize, entry: &OutlineEntry) -> String {
         OutlineContents::Special(kind) => format!("special kind {kind}"),
     });
     if !entry.target.is_empty() {
-        let target = one_line(&printable(&entry.target));
-        parts.push(format!("opens in {target}"));
+        parts.push(format!("opens in {}", frame_name(&entry.target)));
     }
     parts.extend(entry.image.as_ref().map(link_text));
     let mut add = |is_set: bool, text: &str| {
@@ -303,6 +329,7 @@ fn entry_text(number: usize, entry: &OutlineEntry) -> String {
     add(entry.keeps_focus, "keeps the focus");
     add(entry.hidden_in_notes, "hidden in Notes");
     add(entry.hidden_on_web, "hidden on the web");
+    add(entry.right_to_left, "right to left");
     let indent = "    ".repeat(entry.level.min(32).into());
     format!("{indent}{}", parts.join(", "))
 }
@@ -312,7 +339,7 @@ fn link_text(link: &ElementLink) -> String {
     let mut text = match (link.is_formula, link.name.as_str()) {
         (true, _) => format!("{} from a formula", link.kind),
         (false, "") => link.kind.to_owned(),
-        (false, name) => format!("{} \"{}\"", link.kind, one_line(&printable(name))),
+        (false, name) => format!("{} {}", link.kind, quoted(name)),
     };
     if let Some(database) = &link.database {
         let is_id = database.contains(':');

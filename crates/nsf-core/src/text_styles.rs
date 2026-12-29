@@ -199,7 +199,8 @@ pub(crate) fn color_text(color: Option<[u8; 3]>) -> String {
     }
 }
 
-pub(crate) fn parse_color(text: &str) -> Option<Option<[u8; 3]>> {
+/// A color such as `dark blue` or `#1f4e79`. The inner `None` is the color of the system.
+pub fn parse_color(text: &str) -> Option<Option<[u8; 3]>> {
     if text == SYSTEM_COLOR {
         return Some(None);
     }

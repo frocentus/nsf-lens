@@ -50,6 +50,18 @@ function fieldsIn(lines) {
   return [...found.values()];
 }
 
+/** The names of the frames in the texts of framesets, each once. */
+function framesIn(lines) {
+  const found = new Set();
+  for (const { text } of lines) {
+    const match = /^\s*frame (?:"((?:[^"]|"")*)"|([^,"]+))(?:,|$)/.exec(text);
+    if (match) {
+      found.add(match[1] ? match[1].replace(/""/g, '"') : match[2]);
+    }
+  }
+  return [...found].map((name) => ({ name }));
+}
+
 /** Only databases with this ending can be changed. */
 const WORKING_COPY = '.work.nsf';
 
@@ -59,6 +71,8 @@ const NEW = [
   ...WITH_FOLDERS,
   'agents',
   'folders',
+  'framesets',
+  'outlines',
   'script-libraries',
   'shared-columns',
   'shared-fields',
@@ -127,6 +141,7 @@ class Design {
       lines.push(...(await this.search(', computed', ALL, kind)));
     }
     names.fields = fieldsIn(lines);
+    names.frames = framesIn(await this.search('frame ', ALL, 'framesets'));
     for (const folder of ['forms', 'views', 'folders', 'shared-columns']) {
       for (const { text, line } of await this.search('alias: ', ALL, folder)) {
         // Only at the top; the same text can be in a script.

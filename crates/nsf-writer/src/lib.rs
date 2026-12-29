@@ -22,10 +22,12 @@ mod element;
 pub mod files;
 mod form_lines;
 mod form_options;
+mod frames;
 pub mod icon;
 mod import;
 mod index;
 mod json;
+mod links;
 mod lotusscript;
 pub mod mail;
 mod map;
@@ -67,6 +69,7 @@ pub use form_lines::{
     StyledLine, TableChange,
 };
 pub use form_options::{change_form_options, NewOptions};
+pub use frames::{change_framesets, FrameChanges};
 pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,
@@ -78,6 +81,7 @@ pub use mime::{MimeImage, MimeMessage};
 pub use new::create_database;
 pub use new_design::{create_design, NewDesign, NewKind};
 pub use nsf_core::{NameKind, TimeEntry, Timedate};
+pub use outline::{change_outlines, EntryChanges};
 pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,

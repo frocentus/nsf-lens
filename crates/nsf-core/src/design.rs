@@ -393,7 +393,7 @@ impl Database {
             reader.read(&items, name);
         }
         if kind == DesignKind::Frameset {
-            reader.out.frames = read_frames(&reader.frames);
+            reader.out.frames = read_frames(&reader.frames, &reader.faces);
             if reader.out.frames.is_none() {
                 let problem = "the arrangement of the frames is not readable";
                 reader.out.problems.push(problem.into());
@@ -1194,6 +1194,14 @@ struct Event {
     len: usize,
     data: Vec<u8>,
     location: CodeLocation,
+}
+
+/// The place of the formulas of a frame.
+fn place_of_frame(body: &[u8]) -> String {
+    match frame_name(body) {
+        name if name.is_empty() => "frame".to_owned(),
+        name => format!("frame {name}"),
+    }
 }
 
 impl<'a, 'd> Contents<'a, 'd> {
@@ -2103,21 +2111,25 @@ impl<'a, 'd> Contents<'a, 'd> {
             *contents = Some(body);
         }
         let [name, kind] = link_formulas(body);
+        let [name_event, kind_event] = match self.frames.last() {
+            Some(FrameRecord::Frame(frame, _)) => {
+                self.place = place_of_frame(frame);
+                ["name of the element", "kind of the element"]
+            }
+            _ => ["name of a resource", "kind of a resource"],
+        };
         if let Some(formula) = name {
-            self.formula("name of a resource", formula);
+            self.formula(name_event, formula);
         }
         if let Some(formula) = kind {
-            self.formula("kind of a resource", formula);
+            self.formula(kind_event, formula);
         }
     }
 
     fn frame(&mut self, body: &'d [u8]) {
         self.frames.push(FrameRecord::Frame(body, None));
         if let Some(caption) = caption_data(body) {
-            self.place = match frame_name(body) {
-                name if name.is_empty() => "frame".to_owned(),
-                name => format!("frame {name}"),
-            };
+            self.place = place_of_frame(body);
             let end = caption.len().min(2 + usize::from(u16_at(caption, 0)));
             if end > 2 {
                 self.formula("caption", &caption[2..end]);

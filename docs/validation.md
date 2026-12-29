@@ -619,6 +619,15 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Another form and another view became the default ones. Notes uses this form for documents without one, and `IsDefaultView` names the view. This
   stays so after Notes has saved the former ones again.
 
+### Framesets and outlines
+
+- 570 framesets and 121 outlines of the test databases and templates were created again from their texts. 643 have the same text, 5 differ only in
+  spaces at the end of formulas. 43 were refused, 41 of them because of entries of Notes itself.
+- 2,744 random changes (lines that were added, moved, removed or changed, also formulas) have the wanted text when read again. 2,734 were changed back and then
+  had the original text.
+- Notes exported 18 databases with new and randomly changed elements as DXL, in two runs with different changes. 953 elements agree with the wanted text. For the other 12, the
+  export or the comparison leaves something out, also for the originals: entries of Notes itself, the own replica ID, and the captions of frames without a name. `nfixup` reports nothing.
+
 ### Shared columns
 
 - In the 7 templates with shared columns or copies of them, the names of all 51 columns in views fit an element. The order of

@@ -1,8 +1,10 @@
 //! The arrangement of framesets, and links to design elements in general.
 
+use std::collections::HashMap;
+
 use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
-use crate::{Formula, Locale};
+use crate::{FontStyle, Formula, Locale};
 
 /// A design element, database or address that a frame or an entry of an outline
 /// shows.
@@ -24,6 +26,11 @@ const LINK_HEADER: usize = 22;
 const LINK_FORMULA: u32 = 1;
 /// The database is one that each user has.
 const LINK_USER_DATABASE: u32 = 0x80;
+/// The three flags below are there.
+const LINK_CHOICES: u32 = 0x100;
+const LINK_NO_ACTION_BAR: u32 = 0x8000_0000;
+const LINK_NO_HEADER: u32 = 0x4000_0000;
+const LINK_SIMPLE: u32 = 0x1000_0000;
 
 impl ElementLink {
     /// From the body of the record with a link.
@@ -84,6 +91,8 @@ impl ElementLink {
                     database: database(data),
                 });
             }
+            // Notes makes such a link from DXL, and it leads nowhere.
+            2 if len == 0 && data.is_empty() => (kind, &[][..], None),
             3 if data.len() >= 8 => (kind, data[8..].get(..len)?, database(data)),
             _ => return None,
         };
@@ -168,6 +177,10 @@ pub struct Frame {
     pub margin_height: Option<u16>,
     /// It gets the focus when the frameset opens.
     pub initial_focus: bool,
+    /// Three choices for what it shows, such as a view.
+    pub hides_action_bar: bool,
+    pub hides_header: bool,
+    pub simple_appearance: bool,
     pub caption: Option<FrameCaption>,
 }
 
@@ -181,6 +194,8 @@ pub struct FrameCaption {
     pub centered: bool,
     /// The size when the user opens the frame.
     pub open: Option<FrameSize>,
+    pub font: Option<FontStyle>,
+    pub background: Option<[u8; 3]>,
 }
 
 pub(crate) const FRAMESET: u16 = 0xFFF0;
@@ -200,6 +215,10 @@ const CAPTION_PERCENT: u32 = 0x80;
 const INITIAL_FOCUS: u32 = 0x100;
 /// In the second word with flags.
 const HAS_CAPTION: u16 = 0x2000;
+const HAS_COLORS: u16 = 0x4000;
+const HAS_TYPEFACE: u16 = 0x1000;
+/// The color of the background, the font and the color of the text.
+const COLORS_SIZE: usize = 16;
 
 /// The part of the record with the caption, behind the names of the frame.
 pub(crate) fn caption_data(body: &[u8]) -> Option<&[u8]> {
@@ -217,7 +236,7 @@ pub(crate) fn frame_name(body: &[u8]) -> String {
 }
 
 impl Frame {
-    fn read(body: &[u8]) -> Option<Self> {
+    fn read(body: &[u8], faces: &HashMap<u8, String>) -> Option<Self> {
         if body.len() < FRAME_HEADER {
             return None;
         }
@@ -229,6 +248,7 @@ impl Frame {
         let caption = match caption_data(body) {
             Some(data) if shown != 0 => {
                 let rest = data.get(2 + usize::from(u16_at(data, 0))..)?;
+                let look = caption_look(u16_at(body, 4), rest.get(6..)?, faces);
                 let rest = rest.get(..6)?;
                 let open = u16_at(rest, 4);
                 Some(FrameCaption {
@@ -247,6 +267,8 @@ impl Frame {
                         (_, true) => Some(FrameSize::Percent(open)),
                         (_, false) => Some(FrameSize::Pixels(open)),
                     },
+                    background: look.as_ref().and_then(|l| l.0),
+                    font: look.map(|l| l.1),
                 })
             }
             _ => None,
@@ -265,9 +287,37 @@ impl Frame {
             margin_width: set(MARGIN_WIDTH, 10),
             margin_height: set(MARGIN_HEIGHT, 12),
             initial_focus: flags & INITIAL_FOCUS != 0,
+            hides_action_bar: false,
+            hides_header: false,
+            simple_appearance: false,
             caption,
         })
     }
+}
+
+/// The color of the background and the font of a caption, in what follows its text.
+fn caption_look(
+    parts: u16,
+    data: &[u8],
+    faces: &HashMap<u8, String>,
+) -> Option<(Option<[u8; 3]>, FontStyle)> {
+    let colors = data
+        .get(..COLORS_SIZE)
+        .filter(|_| parts & HAS_COLORS != 0)?;
+    // The value 1 stands for an exact color.
+    let exact = |at: usize| {
+        (u16_at(colors, at) == 1).then(|| [colors[at + 2], colors[at + 3], colors[at + 4]])
+    };
+    let mut font = FontStyle::read(colors[6..10].try_into().ok()?, faces);
+    if parts & HAS_TYPEFACE != 0 {
+        let name = data.get(COLORS_SIZE..)?;
+        let name = name.get(2..2 + usize::from(u16_at(name.get(..2)?, 0)))?;
+        font.face = decode_lmbcs(name).trim_end_matches('\0').to_owned();
+    }
+    if let Some(color) = exact(10) {
+        font.color = Some(color);
+    }
+    Some((exact(0), font))
 }
 
 /// The records of a frameset in their order.
@@ -278,12 +328,15 @@ pub(crate) enum FrameRecord<'a> {
 }
 
 /// The frameset, or `None` if the records do not fit together.
-pub(crate) fn read_frames(records: &[FrameRecord<'_>]) -> Option<FrameSet> {
+pub(crate) fn read_frames(
+    records: &[FrameRecord<'_>],
+    faces: &HashMap<u8, String>,
+) -> Option<FrameSet> {
     let mut records = records.iter();
     let FrameRecord::Set(body) = records.next()? else {
         return None;
     };
-    let set = read_set(body, &mut records, 0)?;
+    let set = read_set(body, &mut records, 0, faces)?;
     records.next().is_none().then_some(set)
 }
 
@@ -291,6 +344,7 @@ fn read_set<'a, 'b: 'a>(
     body: &[u8],
     records: &mut impl Iterator<Item = &'a FrameRecord<'b>>,
     depth: usize,
+    faces: &HashMap<u8, String>,
 ) -> Option<FrameSet> {
     if body.len() < FRAMESET_HEADER || depth > MAX_DEPTH {
         return None;
@@ -317,11 +371,16 @@ fn read_set<'a, 'b: 'a>(
     let mut areas = Vec::new();
     for _ in 0..sizes.len() * columns.len() {
         areas.push(match records.next()? {
-            FrameRecord::Set(body) => FrameArea::Set(read_set(body, records, depth + 1)?),
+            FrameRecord::Set(body) => FrameArea::Set(read_set(body, records, depth + 1, faces)?),
             FrameRecord::Frame(body, contents) => {
-                let mut frame = Frame::read(body)?;
+                let mut frame = Frame::read(body, faces)?;
                 if let Some(contents) = contents {
                     frame.contents = Some(ElementLink::read(contents)?);
+                    let flags = u32_at(contents, 0);
+                    let is_set = |flag| flags & LINK_CHOICES != 0 && flags & flag != 0;
+                    frame.hides_action_bar = is_set(LINK_NO_ACTION_BAR);
+                    frame.hides_header = is_set(LINK_NO_HEADER);
+                    frame.simple_appearance = is_set(LINK_SIMPLE);
                 }
                 FrameArea::Frame(frame)
             }
@@ -342,6 +401,10 @@ fn read_set<'a, 'b: 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(records: &[FrameRecord<'_>]) -> Option<FrameSet> {
+        read_frames(records, &HashMap::new())
+    }
 
     fn set(rows: &[(u16, u16)], columns: &[(u16, u16)]) -> Vec<u8> {
         let mut body = vec![0; FRAMESET_HEADER];
@@ -395,7 +458,7 @@ mod tests {
             FrameRecord::Frame(&b, Some(&view)),
             FrameRecord::Frame(&a, None),
         ];
-        let text = read_frames(&records).unwrap().text();
+        let text = read(&records).unwrap().text();
         let caption = "caption and arrows centered at the left, opens to 30%";
         let expected = format!(
             "columns 90px *, border 2px, border color #01ab03\n    \
@@ -405,15 +468,15 @@ mod tests {
              frame, no scroll bars, fixed size, {caption}\n"
         );
         assert_eq!(text, expected);
-        assert!(read_frames(&records[..4]).is_none());
-        assert!(read_frames(&records[1..]).is_none());
+        assert!(read(&records[..4]).is_none());
+        assert!(read(&records[1..]).is_none());
         for end in 0..outer.len() {
-            assert!(read_frames(&[FrameRecord::Set(&outer[..end])]).is_none());
+            assert!(read(&[FrameRecord::Set(&outer[..end])]).is_none());
         }
         // It ends without an overflow of the stack.
         let one = set(&[], &[(3, 1)]);
         let many: Vec<_> = (0..100_000).map(|_| FrameRecord::Set(&one)).collect();
-        assert!(read_frames(&many).is_none());
+        assert!(read(&many).is_none());
     }
 
     #[test]

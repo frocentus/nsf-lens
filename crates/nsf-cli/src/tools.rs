@@ -128,9 +128,15 @@ const WRITING_TOOLS: [Tool; 5] = [
                       so on. Tables, rows and cells can be added and removed; all rows have the \
                       same number of cells, and `|>` or `|v` merges a cell with the one at its \
                       right or below it, which has the contents. \
+                      In framesets, the section frames has a line for each area, such as \
+                      `columns 200px *` with `frame Left, page \"Menu\", links open in Right` \
+                      below it, 4 spaces further to the right; in outlines, the section entries \
+                      has one for each entry, such as `entry 2 \"Orders\", view \"Orders\", opens in \
+                      Right`. Lines can be changed, added, moved and removed; `---- entry 2 \
+                      Orders, hide when (formula) ----` is a formula of one. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
-                      sheet, image, theme, file, view, folder, shared column, shared field, agent \
-                      or script library is created instead. Formulas are compiled, so mistakes are reported.",
+                      sheet, image, theme, file, view, folder, shared column, shared field, \
+                      frameset, outline, agent or script library is created instead. Formulas are compiled, so mistakes are reported.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],
     },
     Tool {
@@ -961,7 +967,7 @@ impl Open {
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
              views/….txt, folders/….txt, shared-columns/….txt, shared-fields/….txt, \
-             agents/….lss or .formula, and \
+             framesets/….txt, outlines/….txt, agents/….lss or .formula, and \
              script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)

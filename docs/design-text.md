@@ -11,6 +11,7 @@ the [usage page](usage.md#write-edited-design-files).
 - [Actions](#actions)
 - [Framesets](#framesets)
 - [Outlines](#outlines)
+- [Contents of frames and entries](#contents-of-frames-and-entries)
 - [Agents](#agents)
 - [Shared actions, help documents and the database script](#shared-actions-help-documents-and-the-database-script)
 - [What the text does not contain](#what-the-text-does-not-contain)
@@ -29,8 +30,8 @@ does not show stays as it is.
 | View, folder | `.txt` | options, calendar, columns, selection, actions, formulas, scripts | yes |
 | Shared column | `.txt` | the column | yes |
 | Shared actions | `.txt` | their properties, formulas, scripts | no |
-| Frameset | `.txt` | formulas | no |
-| Outline | `.txt` | formulas | no |
+| Frameset | `.txt` | the frames, their properties, formulas | yes |
+| Outline | `.txt` | the entries, their properties, formulas | yes |
 | Help documents "About" and "Using" | `.txt` | nothing | no |
 | Agent with a formula or LotusScript | `.formula`, `.lss` | all | yes |
 | Agent with simple actions | `.txt` | nothing | no |
@@ -372,6 +373,8 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
 | `background` | the name of a picture |
+| `frame <name>` | `caption`, `name of the element`, `kind of the element`. See [Framesets](#framesets) |
+| `entry <n> <text>` | `label`, `click`, `image`, `target frame`, `hide when`, `name of the element`, `kind of the element`. See [Outlines](#outlines) |
 
 `name of a resource` and `kind of a resource` belong to images in layout regions and other elements that a formula selects. JavaScript events with `(client)` are those
 for the Notes client, the others those for the browser. `form action <n>` and `event <n>` are events whose names are not
@@ -468,42 +471,104 @@ The [usage page](usage.md#actions-of-forms-and-views) lists all options and prop
 
 ## Framesets
 
-The section `frames` has one line for each frame, and one for each group of rows or columns, further to the right for each level:
+The section `frames` has one line for each frame, and one for each group of rows or columns. What belongs to a group is below it, 4 spaces
+further to the right:
 
 ```text
+---- frames ----
 columns 220px *, border 1px, border color #000000
     frame NotesNavigator, page "Navigation", links open in NotesView, no scroll bars
     rows * 40%
         frame NotesView, view "Announcements"
         frame NotesPreview, caption and arrows centered at the top, opens to 40%
+
+---- frame NotesPreview, caption (formula) ----
+"Preview"
+
+---- window title (formula) ----
+@DbTitle
 ```
 
-- As in HTML, `*` is what the others leave, and `2*` twice as much as `*`.
-- A frame has its name, its contents, and where they come from if it is another database. More properties are `gets the focus`, `scroll bars`,
-  `no scroll bars`, `fixed size`, `3D border`, `margin width`, `margin height`, `spacing`, and the caption with the side where it is.
-- `from a formula` means that a section `name of a resource (formula)` calculates the contents, and `kind of a resource (formula)` their kind if it
-  is not fixed. These headings do not name the frame; the sections are in the order of the frames.
+- As in HTML, `*` is what the others leave, and `2*` twice as much as `*`. A group has rows or columns, not both; Notes does not show others.
+- The number of sizes is the number of frames and groups below the line.
+- A name with a comma, quotation marks or parentheses is in quotation marks: `frame "Left, top"`. A quotation mark inside of them is doubled.
 
-Only the formulas can be edited.
+| Frame | |
+|---|---|
+| contents | see [below](#contents-of-frames-and-entries); a frame can be empty |
+| `links open in <frame>` | the frame for what is opened in this one |
+| `gets the focus` | when the frameset opens |
+| `no action bar`, `no header`, `simple appearance` | how a view or form is shown in the frame |
+| `scroll bars`, `no scroll bars` | always or never, instead of when they are needed |
+| `fixed size` | nobody can move its border |
+| `3D border` | |
+| `margin width 5px`, `margin height 5px` | without them, 1 pixel |
+| `caption at the top`, `arrows at the left`, `caption and arrows centered at the bottom` | a bar at one side of the frame with a text, with arrows that open and close it, or both |
+| `opens to 30%` | the size after a click on the arrows, also in pixels |
+| `caption font (Arial 9, bold, white)`, `caption background #123456` | without them, the usual look |
+
+| Group | |
+|---|---|
+| `spacing 5px` | between its frames |
+| `border 3px` | the width of the borders; 0 for none |
+| `border color dark blue` | also as in `#1f4e79` |
+
+The section `frame <name>, caption (formula)` has the text of a caption, and `window title (formula)` that of the window.
 
 ## Outlines
 
-The section `entries` has one line for each entry, further to the right for each level:
+The section `entries` has one line for each entry, 4 spaces further to the right for each level:
 
 ```text
-entry 1 "Projects", view "Projects", opens in NotesView
+---- entries ----
+entry 1 "Projects", no contents
     entry 2 "By Date", alias "date", view "ByDate", opens in NotesView, without image, hidden on the web
 entry 3 "Help", action
+
+---- entry 3 Help, click (formula) ----
+@Command([OpenHelpDocument])
 ```
 
-- The contents are a design element, a URL, `action`, `no contents`, `all other views` (or folders, private views, private folders), or
-  `special kind <n>` for what belongs to Notes itself, such as the buttons of toolbars and the list of visited pages.
-- More properties are `alias`, `popup`, `opens in`, the image or `without image`, `keeps the focus`, `hidden in Notes` and
-  `hidden on the web`.
-- Their formulas are in sections such as `entry 3 Help, click (formula)`, also `label`, `hide when`, `image`, `target frame`,
-  `name of the element` and `kind of the element`.
+- The numbers tell which entry of the database a line belongs to when lines are moved or changed. New lines do not need one: `entry "Orders", view "Orders"`.
+- `special kind <n>` is something of Notes itself, such as the buttons of toolbars and the list of visited pages. Such an entry can be moved and removed, but
+  its contents stay as they are, and there can be no new ones.
 
-Only the formulas can be edited.
+| Entry | |
+|---|---|
+| contents | see [below](#contents-of-frames-and-entries), or `no contents`, `action`, `all other views`, `all other folders`, `all other private views`, `all other private folders` |
+| `opens in <frame>` | |
+| `alias "…"` | the name in formulas |
+| `popup "…"` | a hint at the mouse |
+| `image "…"`, `image from a formula`, `without image` | in front of the text; without one of them, the usual one |
+| `keeps the focus` | the outline keeps it after a click |
+| `hidden in Notes`, `hidden on the web` | |
+| `right to left` | |
+
+Formulas are in sections such as `entry 3 Help, click (formula)`:
+
+| Section | |
+|---|---|
+| `label` | instead of the text in quotation marks |
+| `click` | for `action` |
+| `image` | for `image from a formula` |
+| `target frame` | instead of `opens in` |
+| `hide when` | |
+
+## Contents of frames and entries
+
+| | |
+|---|---|
+| `view "Orders"` | in the same way `folder`, `form`, `page`, `frameset` and `navigator` |
+| `URL "https://www.example.com"` | |
+| `view from a formula`, `page from a formula`, … | the section `name of the element (formula)` calculates the name |
+| `element from a formula` | the section `kind of the element (formula)` calculates the kind as well |
+| `database 852573AB:00112233` | a database with its replica ID |
+| `view "Orders" in database 852573AB:00112233` | an element of another database |
+| `view "Calendar" in the mail file` | also `in the address book` and `in the subscriptions`: the database of the user |
+
+A name of 32 hexadecimal digits is the universal ID of a view or folder. Entries and frames that open a document stay as they are; new ones are refused.
+The sections begin with the frame or the entry: `frame Main, name of the element (formula)`, `entry 3 Help, kind of the element (formula)`. In exports of
+version 0.3.0 and older, those of framesets were named `name of a resource` without the frame. Export such a design again before you edit it.
 
 ## Agents
 
@@ -527,7 +592,7 @@ names what Notes knows about an element and the text does not show.
 |---|---|
 | All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
 | Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
-| Text of framesets, outlines and others | fonts and paragraph styles |
+| Text of help documents and others | fonts and paragraph styles |
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
 | Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
 | Images | the frame around them; areas that can be clicked on, except for their formulas and scripts; the database of an image from another one; images in layout regions |
@@ -538,14 +603,14 @@ names what Notes knows about an element and the text does not show.
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
-| Framesets | fonts and colors of the captions, HTML names |
+| Framesets | HTML names and attributes |
 | Outlines | – nothing found for the entries |
 | Agents | schedule, server, security level, `run on behalf of`; the details of simple actions for mails and for changing fields by form |
 | Database | launch settings, properties, and the navigators of older versions |
 
 **In the text, but not editable:**
 
-- title, alias, comment; the lines of framesets and outlines
+- title, alias, comment
 - simple actions, and the formulas inside of them
 - embedded views and outlines: they can be moved and removed, but not added
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)

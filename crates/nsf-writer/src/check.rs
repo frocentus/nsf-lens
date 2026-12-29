@@ -108,8 +108,11 @@ pub fn check_element_file(
         },
     };
     // A mistake in a heading makes everything around it wrong.
+    // Those of framesets and outlines have the line in the message.
+    let has_places = matches!(source.kind, DesignKind::Frameset | DesignKind::Outline);
     let is_known = |line: &str| {
-        old_lines.contains(&line.trim_end())
+        has_places
+            || old_lines.contains(&line.trim_end())
             || heading(line).is_some_and(|h| can_be_new(&source, h))
             || heading(line) == Some(IMAGE_FORMULA) && source.options.is_some()
             || heading(line) == Some("styles") && can_have_styles(&source)
@@ -155,7 +158,11 @@ pub fn check_new_element(
     let lines: Vec<&str> = contents.lines().collect();
     let blocks = match new.kind {
         NewKind::FormulaAgent => vec![whole(&lines)],
-        NewKind::View | NewKind::Folder | NewKind::SharedColumn => blocks(&lines),
+        NewKind::View
+        | NewKind::Folder
+        | NewKind::SharedColumn
+        | NewKind::Frameset
+        | NewKind::Outline => blocks(&lines),
         _ => Vec::new(),
     };
     let mut problems: Vec<_> = blocks
@@ -1015,5 +1022,76 @@ mod tests {
         assert_eq!(made(NewKind::FormulaAgent, "@All +"), ["@All <+>"]);
         let wrong = "---- columns ----\ncolumn 1: A (width 9, x)\n";
         assert_eq!(made(NewKind::Folder, wrong), ["column 1: A (width 9, <x>)"]);
+    }
+
+    #[test]
+    fn mistakes_in_framesets_and_outlines_have_a_place() {
+        let frames = "title: F\n\n---- frames ----\ncolumns 200px *\n    frame A, view \"V\"\n    \
+                      frame B, page from a formula\n\n---- frame B, name of the element (formula) \
+                      ----\n\"P\"\n";
+        let entries = "title: O\n\n---- entries ----\nentry 1 \"A\", action\n    entry 2 \"B\", \
+                       no contents\n\n---- entry 1 A, click (formula) ----\n@Return(1)\n";
+        let us = Locale::us();
+        let empty = crate::create_database("Test", TIME).unwrap();
+        let db = Database::open(&empty).unwrap();
+        for (kind, text, cases) in [
+            (
+                NewKind::Frameset,
+                frames,
+                [
+                    (
+                        "frame A, view",
+                        "frame A, wide, view",
+                        "    frame A, <wide>, view \"V\"",
+                    ),
+                    ("200px *", "200px", "    <frame B, page from a formula>"),
+                    ("\"P\"", "\"P\" +", "\"P\" <+>"),
+                    (
+                        "---- frame B,",
+                        "---- frame C,",
+                        "<---- frame C, name of the element (formula) ---->",
+                    ),
+                ],
+            ),
+            (
+                NewKind::Outline,
+                entries,
+                [
+                    ("no contents", "nothing", "    entry 2 \"B\", <nothing>"),
+                    (
+                        "    entry 2",
+                        "        entry 2",
+                        "        <entry 2 \"B\", no contents>",
+                    ),
+                    ("@Return(1)", "@Return(1", "@Return(<1>"),
+                    (
+                        "---- entry 1 A,",
+                        "---- entry 7 C,",
+                        "<---- entry 7 C, click (formula) ---->",
+                    ),
+                ],
+            ),
+        ] {
+            fn new(kind: NewKind, text: &str) -> NewDesign<'_> {
+                NewDesign {
+                    kind,
+                    title: "T",
+                    contents: text.as_bytes(),
+                }
+            }
+            let (raw, ids) = create_design(&db, &[new(kind, text)], &us, TIME).unwrap();
+            let changed = Database::open(&raw).unwrap();
+            assert!(check_element_file(&changed, ids[0], 0, text, &us, TIME)
+                .unwrap()
+                .is_empty());
+            for (from, to, expected) in cases {
+                let wrong = text.replacen(from, to, 1);
+                let found = check_element_file(&changed, ids[0], 0, &wrong, &us, TIME).unwrap();
+                assert_eq!(found.len(), 1, "{found:?}");
+                assert_eq!(shown(&wrong, &found)[0].0, expected);
+                let found = check_new_element(&db, &new(kind, &wrong), &us, TIME).unwrap();
+                assert_eq!(shown(&wrong, &found)[0].0, expected);
+            }
+        }
     }
 }

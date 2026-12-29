@@ -35,11 +35,11 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_actions, change_form_options, change_forms, change_styles, change_tables, create_design,
-    delete_design, design_text_changes, has_other_tables, record_author, replace_code,
-    replace_compiled_source, replace_design_codes, replace_design_files, replace_element_file,
-    replace_view_formulas, views_with_shared_column, ColumnPlace, CompiledSource, NewDesign,
-    NewKind, TextChanges,
+    change_actions, change_form_options, change_forms, change_framesets, change_outlines,
+    change_styles, change_tables, create_design, delete_design, design_text_changes,
+    has_other_tables, record_author, replace_code, replace_compiled_source, replace_design_codes,
+    replace_design_files, replace_element_file, replace_view_formulas, views_with_shared_column,
+    ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -387,6 +387,18 @@ fn write(
         let new: Vec<_> = actions.into_iter().map(|(c, a)| (c.id, a)).collect();
         image = change_actions(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
+    let frames = texts.iter();
+    let frames = frames.filter_map(|c| Some((c.id, c.changes.frames.clone()?)));
+    let frames: Vec<_> = frames.collect();
+    if !frames.is_empty() {
+        image = change_framesets(&Database::open(&image)?, &frames, &Locale::us(), now()?)?;
+    }
+    let entries = texts.iter();
+    let entries = entries.filter_map(|c| Some((c.id, c.changes.entries.clone()?)));
+    let entries: Vec<_> = entries.collect();
+    if !entries.is_empty() {
+        image = change_outlines(&Database::open(&image)?, &entries, &Locale::us(), now()?)?;
+    }
     // Other rows and columns take several steps.
     for change in &reshaped {
         let db = Database::open(&image)?;
@@ -578,6 +590,7 @@ fn folder_of(kind: DesignKind) -> &'static str {
         DesignKind::Subform => "subforms",
         DesignKind::Page => "pages",
         DesignKind::Frameset => "framesets",
+        DesignKind::Outline => "outlines",
         DesignKind::SharedField => "shared-fields",
         DesignKind::SharedActions => "shared-actions",
         DesignKind::Agent => "agents",

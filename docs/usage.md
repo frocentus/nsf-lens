@@ -306,8 +306,8 @@ XPages and Java files can be [written back](#write-edited-design-files).
 |---|---|
 | `forms`, `subforms`, `pages`, `shared-fields`, `shared-actions` | a `.txt` file each: text, fields, formulas and scripts |
 | `views`, `folders`, `shared-columns` | a `.txt` file each: selection, columns, actions and scripts |
-| `framesets` | a `.txt` file each: the arrangement of the frames and their formulas |
-| `outlines` | a `.txt` file each: the entries and their formulas |
+| `framesets` | a `.txt` file each: the [arrangement of the frames](design-text.md#framesets) and their formulas |
+| `outlines` | a `.txt` file each: the [entries](design-text.md#outlines) and their formulas |
 | `agents` | `.lss` (LotusScript), `.formula`, or `.txt` for simple actions; the files of a Java agent |
 | `script-libraries`, `database-script` | `.lss`, `.js` or `.jss` (JavaScript for the server); the files of a Java library |
 | `xpages`, `custom-controls` | `.xsp`, for custom controls also `.xsp-config` with their properties |
@@ -556,12 +556,13 @@ The result is `source.nsf` with all files that were edited since the export. The
 - In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
   the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
+- In [framesets and outlines](#framesets-and-outlines), the frames and entries can be changed, added, moved and removed.
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
   [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
-  libraries, agents, [views and folders](#new-views-and-folders), [shared columns](#shared-columns) and [shared fields](#shared-fields), in the folders with these names. The name of the file is the name of the element; the ending tells the
+  libraries, agents, [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. This can be changed in Designer. Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
@@ -698,6 +699,41 @@ These changes are refused:
 
 An empty line is not written. Whether a subform has a field with the same name is only checked with the list of fields that Designer
 stores in the form.
+
+#### Framesets and outlines
+
+The lines of the sections [`frames`](design-text.md#framesets) and [`entries`](design-text.md#outlines) can be changed, added, moved and removed. With
+`new=add`, a text file in `framesets` or `outlines` becomes a new element:
+
+```text
+title: Main
+
+---- frames ----
+columns 200px *
+    frame Navigation, page "Navigation", links open in Content
+    frame Content, view "Projects"
+```
+
+```text
+title: Menu
+
+---- entries ----
+entry "Projects", no contents
+    entry "By Date", view "By Date", opens in Content
+    entry "By Area", view "By Area", opens in Content
+entry "New project", action
+
+---- entry New project, click (formula) ----
+@Command([Compose]; "Project")
+```
+
+- An element that a line names does not have to exist. Notes only shows a message when it is opened.
+- A page with the outline has to be made in Designer: embedded outlines cannot be added to texts.
+- The section of a formula has to fit its line: `click` needs `action` there, `image` needs `image from a formula`, and the name of an element
+  `view from a formula` or the like. Remove the sections of a line together with it.
+- What a new line does not say has the usual value of Designer. What the text does not show, such as HTML attributes, stays with its frame. The writer
+  recognizes a frame by its name, and one with a new name by its place.
+- Refused are new entries of the `special kind`, new ones that open a document, and groups of frames with both rows and columns.
 
 #### Computed texts and subforms
 
