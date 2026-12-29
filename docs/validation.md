@@ -700,29 +700,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   classes together, 14,007 are the same, 8,558 were refused by both and 603 only by `compile_script`. An agent of 14,512 bytes and a library of 6,281 bytes with rich text, `NotesLog`, dates, colors, a DOM parser, JSON, a note
   collection, an ACL and the DXL export were compiled without Notes, put into a test copy, signed and run there. All results are right, and texts in the scripts show that both ran from these bytes.
   Most of the other members were only compiled and never run.
-- **Existing scripts with their libraries:** of the 211 agents, 138 can be compiled with the stored libraries and the files of Notes (102 before the other classes of Notes, 62 before arrays, own classes and `Evaluate`).
-  113 have the stored bytes, five of them except for random bytes in the padding. The other 25 were compiled by an older version, and Notes 14.5 makes the same
-  bytes from all of them as `compile_script`. The remaining 73 are refused. The reasons were counted by a search in the source for what is not supported, and for agents without any of these by the
-  first message. An agent can have several:
-
-  | Reason | Agents | Only this one was found |
-  |---|---:|---:|
-  | `Option Compare`, `Option Base` | 16 | 14 |
-  | `Null` | 11 | 11 |
-  | `Declare Class`, `Declare Type` | 11 | 11 |
-  | `LCase` with a constant | 6 | 6 |
-  | the statement `Mid(…) = …` | 6 | 6 |
-  | `~` in names | 3 | 3 |
-  | files | 3 | 1 |
-  | `%INCLUDE` of a file that is not there | 2 | 2 |
-  | functions of other programs (`Declare … Lib`) | 1 | 1 |
-  | others, each in one or two agents | 16 | 16 |
+- **`Option Compare`, `Null`, `With`, texts changed in place and several statements in one line:** of 7,996 scripts for these, 4,289 are the same, 3,189 were refused by both and 518 only by `compile_script`.
+  An agent of 7,237 bytes and a library of 3,416 bytes with all of them were compiled without Notes, put into a test copy, signed and run there. All results are right, and texts in the scripts show that both ran from these bytes.
+- **All again:** the current `compile_script` was compared with the stored results of Notes for 82,422 scripts, among them those of the points above. 55,079 are the same, 24,183 were refused by both and 3,106 only by
+  `compile_script`. The other 54 cannot be compared: 35 are at the limit of 64 KB, and the source of 19 was not read rightly by the test.
+- **Existing scripts with their libraries:** of the 211 agents, 201 can be compiled with the stored libraries and the files of Notes (138 before the point above, 102 before the other classes of Notes, 62 before arrays, own classes and `Evaluate`).
+  158 have the stored bytes, 15 of them except for random bytes in the padding. Notes 14.5 made the same bytes as `compile_script` from another 41. The remaining two
+  use a library that the import from DXL does not compile, so there was nothing to compare. One agent was different at first, because a method had the name of a constant of Notes; this is corrected.
+  The remaining 10 are refused, each for one of these reasons: files (3), a name that Notes takes from a file that is not there (2), a `Set` that it cannot read yet, a member with a suffix, a class of a library,
+  a function of another program (`Declare … Lib`), and a constant with the name `CString`.
 
 ### Check of LotusScript
 
-- **Judged by Notes:** 100,044 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 58,296 that Notes
-  accepts has a reported mistake. Of the 41,748 that Notes refuses, 36,559 (88 %) have one. The share was 92 % before scripts with classes were added, where Notes refuses much because of the order of declarations.
-- **Classes and arrays:** none of another 25,000 scripts with them and with all classes of Notes, which Notes accepts, has a reported mistake.
+- **Judged by Notes:** 101,711 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 59,683 that Notes
+  accepts has a reported mistake. Of the 42,028 that Notes refuses, 36,695 (87 %) have one. The share was 92 % before scripts with classes were added, where Notes refuses much because of the order of declarations.
+- **Classes and arrays:** none of another 29,000 scripts with them, with all classes of Notes and with `With`, `Null` and `Option Compare`, which Notes accepts, has a reported mistake.
 - **Random damage:** in scripts of templates, single words and characters were removed, changed or added. Notes refused 3,545 of them, and the check 3,505 of these (99 %).
   About 88 % of the messages are in the changed line or next to it. No script that Notes still accepts was reported.
 - **Existing scripts:** 1,154 design files of 33 databases went through `nsf-lens lsp`, with their libraries. No mistake was reported. Half of the answers took less than

@@ -1,5 +1,6 @@
 //! Calculates constants, and creates what Notes creates on the way.
 
+use super::builtins::{Function, Pass, Returns};
 use super::object::{Declarations, Names};
 use super::parser::{fold, Result};
 use super::syntax::Expression;
@@ -26,10 +27,29 @@ impl Calculator<'_> {
             }
             Expression::Binary(operator, left, right) => {
                 let result = fold(expression)?;
-                let rule = operator.rule(type_of(left)?, type_of(right)?);
-                for side in [left, right] {
+                let types = [type_of(left)?, type_of(right)?];
+                let has_variant = types.contains(&Type::Variant);
+                for (side, first) in [(left, true), (right, false)] {
                     let (value, new) = self.calculate(side)?;
-                    self.settle(value, new, rule.constant)?;
+                    let type_ = match has_variant {
+                        true => value.next_to(Type::Variant, *operator, first)?,
+                        false => operator.rule(types[0], types[1]).constant,
+                    };
+                    self.settle(value, new, type_)?;
+                }
+                (result.ok_or("")?, true)
+            }
+            Expression::Builtin(function, arguments, _) => {
+                let result = fold(expression)?;
+                for (argument, (pass, _)) in arguments.iter().zip(function.arguments) {
+                    if let Some(argument) = argument {
+                        if matches!(argument, Expression::Implied(_)) {
+                            continue;
+                        }
+                        let (value, new) = self.calculate(argument)?;
+                        let type_ = passed(function, *pass, &value, true);
+                        self.settle(value, new, type_)?;
+                    }
                 }
                 (result.ok_or("")?, true)
             }
@@ -62,6 +82,11 @@ impl Calculator<'_> {
     }
 
     pub fn create(&mut self, value: &Value) {
+        if let Value::Variant(value) = value {
+            if let Value::String(_) = **value {
+                return self.create(value);
+            }
+        }
         if let Value::String(text) = value {
             self.names.add(text);
         } else if value.is_stored() {
@@ -87,6 +112,203 @@ pub fn stored(names: &mut Names, value: &Value) -> ([u8; 8], u32) {
             (bytes, 0)
         }
         _ => (value.bytes(), value.stored_type()),
+    }
+}
+
+/// The type to which a constant argument is converted.
+fn passed(function: &Function, pass: Pass, value: &Value, is_created: bool) -> Type {
+    match pass {
+        Pass::As(type_) => type_,
+        _ if *value == Value::Null => Type::Variant,
+        // Notes does not store the text of a number.
+        Pass::Text if is_created => Type::Variant,
+        Pass::Text => Type::String,
+        _ => match (function.returns, value) {
+            (Returns::SameNumber, Value::String(_)) => Type::Double,
+            _ => Type::Variant,
+        },
+    }
+}
+
+/// The result of a function for constants, if Notes calculates it while it
+/// compiles. There is none if an argument is no constant.
+pub fn call(
+    function: &Function,
+    arguments: &[Option<Expression>],
+    type_: Option<Type>,
+) -> Result<Option<Value>> {
+    if function.runs {
+        return Ok(None);
+    }
+    let mut values = Vec::new();
+    for (argument, (pass, _)) in arguments.iter().zip(function.arguments) {
+        values.push(match argument {
+            None => None,
+            Some(Expression::Implied(value)) => Some(Value::Integer(i16::from(*value))),
+            Some(argument) => match fold(argument)? {
+                Some(value) => Some(value.convert(passed(function, *pass, &value, false))?),
+                None => return Ok(None),
+            },
+        });
+    }
+    let value = calculated(function.name, &values)
+        .ok_or_else(|| format!("{} cannot be compiled with constants yet", function.name))?;
+    if value == Value::Null && type_ == Some(Type::String) {
+        return Err("Null is no text".into());
+    }
+    Ok(Some(match (function.returns, type_) {
+        (Returns::Text, Some(Type::Variant)) | (Returns::Is(Type::Variant), _) => {
+            value.into_variant()
+        }
+        (Returns::SameNumber, _) if matches!(values[..], [Some(Value::Variant(_))]) => {
+            value.into_variant()
+        }
+        _ => value,
+    }))
+}
+
+/// The results that are known to be the same as in Notes.
+fn calculated(name: &str, arguments: &[Option<Value>]) -> Option<Value> {
+    let argument = |index: usize| match arguments.get(index)?.as_ref()? {
+        Value::Variant(value) => Some(&**value),
+        value => Some(value),
+    };
+    let first = argument(0);
+    let is_null = |index| argument(index) == Some(&Value::Null);
+    match name {
+        "INSTR" if is_null(1) || is_null(2) => return None,
+        "STR" | "LEN" | "LENB" if is_null(0) => return None,
+        "TYPENAME" | "DATATYPE" | "VARTYPE" => {}
+        _ if is_null(0) => return Some(Value::Null),
+        _ => {}
+    }
+    let text = |index| match argument(index)? {
+        Value::String(text) => Some(text.as_str()),
+        _ => None,
+    };
+    let number = |index| match argument(index)? {
+        Value::Long(value) => Some(*value),
+        _ => None,
+    };
+    let length = |index| usize::try_from(number(index)?).ok();
+    // Notes counts in units of UTF-16.
+    let units = |index| Some(text(index)?.encode_utf16().collect::<Vec<_>>());
+    let cut = |units: &[u16]| String::from_utf16(units).ok().map(Value::String);
+    Some(match name {
+        "LCASE" => Value::String(text(0)?.chars().map(lower).collect::<Option<_>>()?),
+        "UCASE" => Value::String(text(0)?.chars().map(upper).collect::<Option<_>>()?),
+        "TRIM" | "LTRIM" | "RTRIM" => {
+            let text = text(0)?;
+            // Notes also removes wide spaces.
+            if text.contains('\u{3000}') {
+                return None;
+            }
+            let text = match name {
+                "TRIM" => text.trim_matches(' '),
+                "LTRIM" => text.trim_start_matches(' '),
+                _ => text.trim_end_matches(' '),
+            };
+            Value::String(text.to_string())
+        }
+        "LEN" => Value::Long(i32::try_from(units(0)?.len()).ok()?),
+        "LENB" => Value::Long(i32::try_from(units(0)?.len() * 2).ok()?),
+        "LEFT" => {
+            let units = units(0)?;
+            cut(&units[..length(1)?.min(units.len())])?
+        }
+        "RIGHT" => {
+            let units = units(0)?;
+            cut(&units[units.len().saturating_sub(length(1)?)..])?
+        }
+        "MID" => {
+            let units = units(0)?;
+            let start = length(1)?.checked_sub(1)?.min(units.len());
+            let rest = &units[start..];
+            let count = match arguments.get(2) {
+                None | Some(None) => rest.len(),
+                Some(Some(_)) => length(2)?.min(rest.len()),
+            };
+            cut(&rest[..count])?
+        }
+        "INSTR" => {
+            let start = match arguments.first() {
+                Some(Some(_)) => length(0)?.checked_sub(1)?,
+                _ => 0,
+            };
+            if !matches!(
+                arguments.get(3),
+                None | Some(None | Some(Value::Integer(0)))
+            ) {
+                return None;
+            }
+            let (all, part) = (units(1)?, units(2)?);
+            // Other texts could be compared in another way.
+            if part.is_empty() || !text(1)?.is_ascii() || !text(2)?.is_ascii() {
+                return None;
+            }
+            let mut places = all.windows(part.len()).skip(start);
+            let found = places.position(|place| place == part);
+            Value::Long(found.map_or(0, |found| (start + found + 1) as i32))
+        }
+        "HEX" => Value::String(format!("{:X}", number(0)?)),
+        "OCT" => Value::String(format!("{:o}", number(0)?)),
+        "BIN" => Value::String(format!("{:b}", number(0)?)),
+        "STR" => Value::String(match first? {
+            Value::Integer(value) if *value < 0 => value.to_string(),
+            Value::Long(value) if *value < 0 => value.to_string(),
+            Value::Integer(value) => format!(" {value}"),
+            Value::Long(value) => format!(" {value}"),
+            _ => return None,
+        }),
+        "VAL" => {
+            let digits = text(0)?;
+            let is_number =
+                (1..=9).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit());
+            Value::Double(digits.parse().ok().filter(|_| is_number)?)
+        }
+        "ABS" => match first? {
+            Value::Integer(value) => Value::Integer(value.checked_abs()?),
+            Value::Long(value) => Value::Long(value.checked_abs()?),
+            Value::Double(value) => Value::Double(value.abs()),
+            _ => return None,
+        },
+        "INT" | "FIX" => match first? {
+            value @ (Value::Integer(_) | Value::Long(_)) => value.clone(),
+            Value::Double(value) if name == "INT" => Value::Double(value.floor()),
+            Value::Double(value) => Value::Double(value.trunc()),
+            _ => return None,
+        },
+        "SGN" => match first? {
+            Value::Double(value) if *value == 0.0 => Value::Integer(0),
+            Value::Double(value) => Value::Integer(value.signum() as i16),
+            _ => return None,
+        },
+        "UCHR" => Value::String(char::from_u32(number(0)?.try_into().ok()?)?.into()),
+        "UNI" => match units(0)?[..] {
+            [first, ..] => Value::Long(first.into()),
+            [] => return None,
+        },
+        "TYPENAME" => Value::String(first?.type_name()?.0.to_string()),
+        "DATATYPE" | "VARTYPE" => Value::Integer(first?.type_name()?.1),
+        _ => return None,
+    })
+}
+
+/// Other characters are not known enough. Notes does not change those that
+/// would become two.
+fn lower(character: char) -> Option<char> {
+    match character {
+        '\u{130}' => Some(character),
+        '\0'..='\u{17F}' | '\u{400}'..='\u{527}' => character.to_lowercase().next(),
+        _ => None,
+    }
+}
+
+fn upper(character: char) -> Option<char> {
+    match character {
+        '\u{B5}' | '\u{DF}' | '\u{149}' | '\u{17F}' => Some(character),
+        '\0'..='\u{17F}' | '\u{400}'..='\u{527}' => character.to_uppercase().next(),
+        _ => None,
     }
 }
 

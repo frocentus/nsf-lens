@@ -10,7 +10,7 @@ use super::object::{
     NAMES_SIZE, NAMES_TABLE, PARAMETERS, PROCEDURE_LEN, PROPERTY,
 };
 use super::syntax::{Parameter, Shape};
-use super::types::{Type, Value};
+use super::types::{Type, Value, COMPARED, NULL};
 
 const USE: u16 = 0x18;
 const RECORD: u16 = 0x0A;
@@ -419,10 +419,11 @@ impl<'a> Object<'a> {
                     .bytes
                     .get(position + 0x10..position + 0x18)?;
                 let value = value.try_into().ok()?;
-                let compared = self.u16(position + 0x18)? == 0x800B;
+                let stored = u32::from(self.u16(position + 0x18)?);
                 Export::Constant(match Type::from_number(self.u16(position + 10)?)? {
                     Type::String => Value::String(self.name(self.u16(position + 0x10)?)?),
-                    Type::Boolean if compared => Value::Compared(value != [0; 8]),
+                    Type::Boolean if stored == COMPARED => Value::Compared(value != [0; 8]),
+                    Type::Variant if stored == NULL => Value::Null,
                     type_ => Value::from_bytes(type_, value)?,
                 })
             }

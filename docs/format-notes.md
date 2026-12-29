@@ -1276,7 +1276,7 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | Offset | Contents |
 |---:|---|
 | `0x00` | `01 00 00 02`, `LSOB` |
-| `0x08` | version of the language, two bytes: 3.0; 3.1 with `StrConv`; 4.0 with `Split`, `Join`, `Implode`, `Replace`, `FullTrim`, `StrLeft`, `StrToken`, `ArrayAppend` and similar functions; 5.0 with a conversion to `Boolean` or `Byte`. At least 4.0 with more than 64,512 bytes of code or more than one block of names |
+| `0x08` | version of the language, two bytes: 3.0; 3.1 with `StrConv`; 4.0 with `Split`, `Join`, `Implode`, `Replace`, `FullTrim`, `StrLeft`, `StrToken`, `ArrayAppend` and similar functions; 5.0 with a conversion to `Boolean` or `Byte`; `GetThreadInfo` needs 4.0, too. At least 4.0 with more than 64,512 bytes of code or more than one block of names |
 | `0x0A` | `14 08`, `en`, two zero bytes; `14 0C` with more than 64,512 bytes of code |
 | `0x10` | `u16` 4, `u16` number of symbols |
 | `0x14` | `u16` sizes of the code and of the variables of the script |
@@ -1286,6 +1286,7 @@ The header has `0x204` bytes. Positions are those in the declarations or in the 
 | `0x22` | `u16` position of the last library with `Use` |
 | `0x24` | `u16` positions of the last library of classes, of the last class and of the last constant without a name |
 | `0x2C` | 7 `u16`: first name of each bucket, or `FFFF` |
+| `0x3C` | `Option Compare`: sum of 1 (`NoCase`, `Text`), 2 (`Binary`) and 4 (`NoPitch`); 0 for `Case` and `Pitch` |
 | `0x40`, `0x7C`, `0xB8` | symbols of the script, names from libraries, and classes: `u32` count, `u16` first and last position, then `u16` first and last position for each of 13 buckets |
 | `0x130` | `u16` 1, `u16` 5, `Lotus Product`; `V0.0` at `0x144` |
 | `0x158`, `0x15C`, `0x164`, `0x168` | `u32` sizes of the variables, the code, the declarations and the names again; those above only have the lower 16 bits |
@@ -1378,8 +1379,12 @@ Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7
 - **Included files.** The name behind `%INCLUDE` is added to the names as it is written, at its place in the source. Nothing else tells that there was
   a file. Its declarations and statements follow like others. Files can include others, 16 levels deep. The same file can be included
   several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file.
+- **Constants that are variants.** A constant with the value `Null`, or with the result of a function such as `Len("abc")`, has `0x8000` in its second type: `0x8001` for `Null`,
+  `0x8003` for a `Long`, `0x800B` for a `Boolean`. A text of this kind is `7D` followed by `93` in the code.
+- **Undeclared variables.** Without `Option Declare`, a name that is only read is a variant, too, and is declared like one that is set.
 - **Forward declarations.** `Declare` in `(Forward)`, which Designer writes itself, only adds the names of the parameters. The name of a procedure is added
   where its part begins, in front of its parameters. A function without parameters is different: if it returns an object, `Declare` also adds the class.
+  `Declare Class`, `Declare Type` and `Declare` in a class leave nothing behind except the names of parameters and the line that they take.
 - **Functions that return an object.** The call stands where the object would be, both as an argument and in front of a member, without any
   conversion: `Current(ws).Save` is the call of `Current` and then that of `Save`.
 
@@ -1428,8 +1433,9 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | Code | Instruction |
 |---|---|
 | `00`, `1C` | `End`, `Exit Sub` |
+| `18` | `Stop` |
 | `0A` to `17` | [handling of errors](#labels-and-errors) |
-| `06`, `23` | function of the language with its number, end of a call |
+| `06`, `23` | function of the language with its number, end of a call; also `Yield` and `DoEvents` (3) and the statements that [change a text](#texts-that-are-changed-in-place) |
 | `29`, `2B`, `2C` | call a procedure, make an object, call a method; with the position of the declaration and the number of arguments |
 | `2D`, `2E` | read and set a property |
 | `34`, `36` | `For`, `Next` |
@@ -1459,6 +1465,8 @@ statements behind the first of these `%INCLUDE` always have `1B`.
   of the last parameter in front of it that has one. Where no type is needed, `53` ends with `25`.
 - **Objects of Notes as arguments.** An object that is passed as its base class, or the other way round, needs `9E`, `23 00` and the position of the class of the parameter. So does a variant from a call, an
   item or an element, but not if the argument can be left out.
+- **A space in front of a point.** At the beginning of a statement, it ends the name: `Show .Title` and `doc.Send .Title` are calls, whose argument is a member of the object of `With`, also without
+  any `With` around them. So Notes refuses `doc .Subject = 1`, but not `x = doc .Subject(0)`.
 - **Calls without `Call`.** Parentheses then belong to the first argument: `v.Add(x)` passes the value of `x`, `Call v.Add(x)` the variable. `v.Add()` and `v.Add(x, y)` are
   refused.
 - An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.
@@ -1487,7 +1495,27 @@ A statement behind a label in the same line begins with `1B`.
 
 Notes compiles `doc.Words(1) = "x"`, which sets one value of an item, but stops there with "Illegal use of PROPERTY" when the script runs.
 
+#### Comparison of texts
+
+`Option Compare` only stands in the header; operators and `Select Case` have the same code as without it. The functions that compare texts, such as `InStr`, `Replace`, `Split` and `StrLeft`, get the mode as
+their last argument if the script does not give one: `90`, the sum of the header, `00`. For `Binary` this is 0, except for `StrComp` and `StrCompare`, which get 2.
+
+#### Texts that are changed in place
+
+`Mid(t, 2, 3) = "x"` loads the address of the text, the start and the length as `Long` (`80` if there is no length) and the new text as a `String`; `06 05` follows. It is `06 06` for `MidB`. `LSet` and `RSet` only
+load the address and the text, and have `06 04` and `06 09`. The text can be a variable, an element, a member of an object or type, or an item, whose address is `52`, or `53` … `28` for one of its values.
+Notes refuses properties, constants and numbers.
+
+#### With
+
+`With` makes a variable of the procedure without a name (flags `0x8002`, name `FFFF`), with the type of the object, or a variant if this is not known; for `Me` it is always a variant. The code is that of `Set` of
+this variable, of the statements, which use it like any other object, and of `Set` to `Nothing`. `End With` has no mark of its own. An element behind the object is loaded with `6B`, also where `70` would be used otherwise.
+
 #### Lines that go on
+
+Notes counts each `:` between two statements as a line. All numbers of lines behind it are higher by one, also those that `Erl` returns. These do not count: `:` in a line that goes on in the next one, in an `If` in
+one line, the first one behind the values of a `Case`, and the one behind a label. `compile_script` still names the real line in its messages.
+Behind `Case`, a word with `:` is no label, and an `If` in one line ends at the next `:`.
 
 A statement in several lines has the number of the line of the token that follows it. At the end of the statement, this is the line of its last token. So most
 statements have the number of their last line, but these do not:
@@ -1557,10 +1585,11 @@ A `Type` has `0x54` bytes and a class `0x5C`. They are in the scope of the class
 | `D1` | `Delete` |
 
 - An object that is passed as its base class, or the other way round, needs `9E`, `22 00` and the position of the class. `Me` does not need this.
+- **The name of the class itself.** `C..Method` in the class `C` calls its own method, like the name of a base class calls that of the base class.
 - **Names of results.** In `Function f`, `Me.f` and `Me.f()` are the variable of the result, and `Me.f(1)` is a call. Notes decides about `Call Me.f()` in another way
   the first time than later: the first `Call` of the whole script with this form is a call, and all later ones use the variable. This looks like a fault of Notes. `compile_script` makes the same bytes.
   A method can have the name of a function or statement of the language, such as `Left` or `Date`, but then it needs `Me` or an object in front, also where it sets its result.
-  Outside of classes, Notes refuses such a name for a procedure or parameter. It also refuses `ReDim e.m(1)` if `e` is the element of a `ForAll`.
+  Outside of classes, Notes refuses such a name for a procedure or parameter. A member hides public names of libraries and constants of the classes of Notes in all methods, also in those in front of it. It also refuses `ReDim e.m(1)` if `e` is the element of a `ForAll`.
   If a `Property Get` without `Property Set` stands behind `Function f`, and its result is used there, Notes also takes `x.p.f` for the result of `f`. `compile_script` refuses this.
 - **From libraries.** A class or type has `u16` `0x26` or `0x25`, the position of the library, the position of the class there and `u16` 0 in front. It has no flag `0x10`, but `0x40`, and belongs to the scope at `0xF4` of
   the header. It is added at its first use, followed by its base classes, `New` and `Delete`. Members are only added when they are used first: `1C`, `1D`, `20` (array), `21` (procedure) and `23` (property), each with the position of the class and of the member there.

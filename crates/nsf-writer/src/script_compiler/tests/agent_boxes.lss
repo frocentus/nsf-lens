@@ -1,0 +1,121 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Compare Binary
+Use "Boxes"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Add(text As String)
+Declare Function Kind(v) As String
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim trace As String
+Declare Type Point
+Type Point
+x As Integer
+name As String
+End Type
+'++LotusScript Development Environment:2:2:Add:1:8
+Sub Add(text As String)
+trace = trace & text & "|"
+End Sub
+'++LotusScript Development Environment:2:1:Kind:1:8
+Function Kind(v) As String
+Kind = "null" 
+ If Isnull(v) Then Exit Function
+Kind = "empty" 
+ If Isempty(v) Then Exit Function
+Kind = Typename(v) & " " & Cstr(v)
+End Function
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession, db As NotesDatabase, doc As NotesDocument
+On Error Goto failed
+Set db = session.CurrentDatabase 
+ Set doc = db.CreateDocument
+With doc
+.Form = "Result" 
+ .AgentOrigin = "Agent from the source"
+.LibraryOrigin = LibraryOrigin()
+End With
+Dim abc As String 
+ abc = "Abc"
+Add "compare " & Cstr(Same("Abc", "aBC")) & Cstr(Instr(abc, "b")) & Cstr(Instr(abc, "B")) & Cstr(Strcomp("a", "A"))
+Add "compare " & Cstr(Instr(1, abc, "B", 1)) & Cstr(Strcompare("a", "A")) & Cstr(abc = "ABC") & Cstr(abc Like "abc")
+Add Replace("aAbB", "a", "x") & Bounds()
+Dim v, w As Variant, t As String, fixed As String, all(2) As String, i As Integer, n As Long
+v = Null
+Add Kind(v) & " " & Kind(w) & " " & Kind(v + 1) & " " & Kind(v & "a") & " " & Kind(v = 1) & " " & Kind(v And False) & " " & Kind(NOTHING_AT_ALL)
+If v = Null Then Add "equal" Else Add "not equal"
+If Not v Then Add "yes" Else Add "no"
+Const SHORT = Mid$("constant", 4, 3), SIZE = Abs(-4)
+Add SHORT & SIZE & Cstr(Abs(-3)) & FIRST
+t = "0123456789"
+Mid(t, 3) = "ab" 
+ Mid$(t, 6, 1) = "xyz" 
+ Mid(t, 9, 5) = "long text"
+Add t
+all(1) = "abcdef" 
+ Mid(all(1), 2, 2) = "--" 
+ v = "variant" 
+ Mid(v, 1, 3) = "VAR"
+Add all(1) & v
+fixed = "......" 
+ Lset fixed = "ab" 
+ t = "123456" 
+ Rset t = "xy" 
+ all(2) = "12345" 
+ Lset all(2) = "abcdefgh"
+Add fixed & "<" & t & "<" & all(2)
+Dim box As New Box("Outer")
+Set box.inner = New Box("Inner")
+With box
+.title = "Changed" 
+ Add .title & .Size & .parts(1) & .parts(2)
+With .inner
+Add .Both() & .Size
+.parts(3) = "third" 
+ Mid(.parts(3), 1, 1) = "T"
+Mid(.title, 2, 1) = "N"
+End With
+Add .inner.parts(3) & .inner.title & Cstr(.inner Is box.inner)
+End With
+doc.Subject = "some subject" 
+ doc.Count = 5
+With doc
+Add .Subject(0) & Cstr(.Count(0)) & Cstr(.HasItem("Subject")) & .GetItemValue("Form")(0)
+End With
+Dim p As Point 
+ p.x = 3 
+ p.name = "point" 
+ Mid(p.name, 5, 1) = "T"
+Add Cstr(p.x) & p.name
+fresh = 5 
+ fresh = fresh + other
+Add Kind(fresh) & " " & Kind(other)
+For i = 1 To 3 
+ n = n + i 
+ If i = 2 Then n = n * 10 : Add "two" Else Add "other"
+Next 
+ Add Cstr(n)
+If n = 33 Goto jump
+Add "not here"
+jump: Add "jump" 
+ Doevents
+Select Case n
+Case 1 To 5 : Add "few"
+Case 33 : Add "right" 
+ Add "still"
+Case Else : Add "else"
+End Select
+Add Cstr(Getthreadinfo(1)) & Cstr(Getthreadinfo(1)) & Cstr(Erl)
+i = 0
+Add "before" 
+ n = 1 / i 
+ Add "after"
+n = v + w * 1
+Add "last"
+Goto done
+failed: Add "error " & Cstr(Err) & " in " & Cstr(Erl) & " " & Error$ 
+ Resume Next
+done: doc.Trace = trace 
+ Call doc.Save(True, False)
+End Sub

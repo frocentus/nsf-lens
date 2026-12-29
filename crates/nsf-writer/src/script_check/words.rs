@@ -53,6 +53,16 @@ pub fn is_function(word: &str) -> bool {
     function(word).is_some()
 }
 
+/// Functions that Notes calculates when all their arguments are constants. The
+/// value is then a constant, too.
+pub fn is_calculated(word: &str) -> bool {
+    const CALCULATED: &str = " ABS ACOS ASIN ATN ATN2 BIN COS DATATYPE EXP FIX FRACTION HEX INSTR \
+        INSTRB INSTRBP INSTRC INT LCASE LEFT LEFTB LEFTBP LEFTC LEN LENB LENBP LENC LOG LTRIM MID \
+        MIDB MIDBP MIDC OCT RIGHT RIGHTB RIGHTBP RIGHTC ROUND RTRIM SGN SIN SQR STR TAN TRIM \
+        TYPENAME UCASE UCHR UNI USTRING VAL VARTYPE ";
+    CALCULATED.contains(&format!(" {word} "))
+}
+
 pub fn has_text_form(word: &str) -> bool {
     FUNCTIONS.contains(&format!("{word}$:"))
 }

@@ -1,0 +1,105 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Take(text As String)
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Declare Public Class Animal
+Declare Class Derived As Animal
+Type Record
+name As String
+short As String
+all(3) As String
+End Type
+Class Animal
+Public words As String
+Public others List As String
+Sub Database
+End Sub
+Function Text As String
+End Function
+End Class
+Class Derived As Animal
+Sub Run
+Database : Call Database 
+ Database
+words = Text & Derived..Text() & Animal..Text()
+Mid(words, 2) = "a" 
+ Lset Me.words = "b" 
+ Rset others("c") = "d"
+With Me
+.words = "e" 
+ Mid(.words, 1, 1) = "f"
+End With
+End Sub
+End Class
+Dim texts() As String
+'++LotusScript Development Environment:2:2:Take:1:8
+Sub Take(text As String)
+End Sub
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim t As String, short As String, v, w(2), r As Record, d As New Derived, i As Integer
+Dim doc As NotesDocument, session As New NotesSession, form As NotesForm
+Mid(t, 1) = "a" 
+ Mid$(t, i, 2) = v 
+ Midb(t, 2) = "b" 
+ Midb$(t, 2, 4) = "c"
+Mid(short, i + 1) = t 
+ Mid(v, 2) = "d" 
+ Mid(w(1), 2, 1) = "e" 
+ Mid(v(1), 2) = "f"
+Lset t = "g" 
+ Rset t = v 
+ Lset short = 5 
+ Rset v = "h" 
+ Lset w(i) = t
+Mid(r.name, 2) = "i" 
+ Rset r.all(1) = "k" 
+ Mid(d.words, 1) = "l"
+Lset d.others("m") = "n"
+Redim texts(3) 
+ Mid(texts(2), 1) = "o"
+With session.CurrentDatabase
+Set doc = .CreateDocument
+doc.Send .Title 
+ Take .Title & "a" 
+ v.Show .Title = "b"
+With doc
+.Subject = "p" 
+ .Count = .Count(0) + 1
+Call .Save(True, False) 
+ .RemoveItem "Subject"
+Set form = .ParentDatabase.GetForm("q")
+If .HasItem("r") Then t = .UniversalID Else t = .NoteID
+End With
+End With
+For i = 1 To 2 
+ t = t & i
+If i = 2 Then t = "u" : Else t = "v"
+Next 
+ If t = "w" Goto last
+fresh = 5 
+ other$ = "x" 
+ fresh = fresh + missing
+i = Getthreadinfo(1) + Getthreadinfo(10)
+again: i = i + 1 
+ If i < 3 Goto again
+Select Case i
+Case 1, 2 : t = "y"
+Case 3 To 5 : t = "z" 
+ Doevents
+Case Else : Yield 
+ Stop
+End Select
+While i > 0 
+ i = i - 1 
+ Wend 
+ Do 
+ i = i + 1 
+ Loop Until i > 3
+doc.~$Hidden = "A" 
+ t = doc.~$Hidden(0)
+last: d.Run
+End Sub

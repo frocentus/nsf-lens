@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::builtins::{Pass, Returns};
-use super::classes::{self, Slot};
+use super::classes::{self, Kind, Slot};
 use super::constants::Calculator;
 use super::lexer::Position;
 use super::object::{self, Declarations, Names};
@@ -39,6 +39,7 @@ mod op {
     pub const DO_CALL_ITEM: u8 = 0x27;
     pub const ITEM: u8 = 0x50;
     pub const SET_ITEM: u8 = 0x51;
+    pub const ITEM_ADDRESS: u8 = 0x52;
     pub const SET_INDEXED_ITEM: u8 = 0xD9;
     pub const DO_SET_ITEM: u8 = 0x28;
     pub const INDEXED_ITEM: u8 = 0x53;
@@ -108,6 +109,7 @@ mod op {
     pub const TEXT: u8 = 0x7D;
     pub const VALUE: u8 = 0x7E;
     pub const MISSING: u8 = 0x80;
+    pub const INTEGER: u8 = 0x90;
     pub const EVALUATE: u8 = 0xD4;
     pub const EXECUTE: u8 = 0xD5;
     pub const CONTENT: u8 = 0x9C;
@@ -181,6 +183,16 @@ fn comes_from_object(expression: &Expression) -> bool {
 }
 
 /// Whether this is an element of the array that an element of an item has.
+/// Whether a method of a class of Notes returns a value, or the array with it.
+fn is_of_method(expression: &Expression) -> bool {
+    let value = match expression {
+        Expression::Indexed(array, _) => array,
+        value => value,
+    };
+    matches!(value, Expression::Member(access)
+        if classes::class(access.class).members[access.member].kind == Kind::Method)
+}
+
 fn is_item_element(expression: &Expression) -> bool {
     matches!(expression, Expression::Indexed(array, _) if matches!(**array, Expression::Item(_)))
 }
@@ -263,6 +275,8 @@ struct Generator<'a> {
     line: u16,
     /// The statement that is being written.
     place: Position,
+    /// The hidden variables of all `With` so far.
+    withs: Vec<Symbol>,
     /// The jumps out of the loops around the current statement.
     exits: Vec<(Loop, Vec<usize>)>,
     /// Where the labels of the procedure are, and the jumps to them.
@@ -386,6 +400,7 @@ pub fn generate(
         line: script.uses.last().map_or(0, |&(line, _)| line),
         place: Position::START,
         exits: Vec::new(),
+        withs: Vec::new(),
         labels: Vec::new(),
         label_jumps: Vec::new(),
     };
@@ -537,7 +552,7 @@ impl Generator<'_> {
             StatementKind::Set(variable, value) => {
                 self.address(variable)?;
                 let type_ = match variable.type_ {
-                    Type::Variant => self.object(without_group(value))?,
+                    Type::Variant => self.object_or_null(value)?,
                     _ if matches!(value, Expression::Evaluate(_)) => {
                         return Err(NO_OBJECT.into());
                     }
@@ -728,6 +743,20 @@ impl Generator<'_> {
             }
             StatementKind::For(statement) => self.for_(statement),
             StatementKind::ForAll(statement) => self.for_all(statement),
+            StatementKind::With(variable, object, body) => {
+                self.address(variable)?;
+                match object {
+                    Expression::Me(_) => self.put(op::ME, None, 1),
+                    object => drop(self.object_or_null(object)?),
+                }
+                self.put(op::STORE_OBJECT, None, -2);
+                self.withs.push(variable.symbol);
+                self.block(body)?;
+                self.address(variable)?;
+                self.put(op::NOTHING, None, 1);
+                self.put(op::STORE_OBJECT, None, -2);
+                Ok(())
+            }
             StatementKind::ReDim(resized) => resized.iter().try_for_each(|r| self.resize(r)),
             StatementKind::Erase(erased) => {
                 for value in erased {
@@ -811,6 +840,20 @@ impl Generator<'_> {
                 }
                 Ok(())
             }
+            StatementKind::ChangeText(function, target, numbers, value) => {
+                let before = self.depth;
+                self.text_address(target)?;
+                for number in numbers {
+                    match number {
+                        Some(number) => self.typed(number, Type::Long)?,
+                        None => self.put(op::MISSING, None, 1),
+                    }
+                }
+                self.typed(value, Type::String)?;
+                self.code.extend([op::FUNCTION, *function]);
+                self.depth = before;
+                Ok(())
+            }
             StatementKind::SetErr(number) => {
                 self.typed(number, Type::Integer)?;
                 self.put(op::SET_ERR, None, -1);
@@ -885,7 +928,7 @@ impl Generator<'_> {
             return Ok(());
         }
         if is_set {
-            self.object(without_group(value))?;
+            self.object_or_null(value)?;
             self.code.push(op::STORE_OBJECT);
         } else {
             if let Expression::Group(_) | Expression::Nothing = value {
@@ -895,6 +938,52 @@ impl Generator<'_> {
             self.code.push(op::STORE);
         }
         Ok(())
+    }
+
+    /// Writes what `Set` stores in a variant. Constants that are variants are
+    /// allowed there, such as `Null`.
+    fn object_or_null(&mut self, value: &Expression) -> Result<Option<Type>> {
+        if fold(value)?.is_some_and(|value| value.type_() == Type::Variant) {
+            self.any_value(value)?;
+            return Ok(Some(Type::Variant));
+        }
+        self.object(without_group(value))
+    }
+
+    /// Writes the address of a text or a variant that a statement changes.
+    fn text_address(&mut self, target: &Expression) -> Result<()> {
+        match target {
+            Expression::Variable(target)
+                if matches!(target.type_, Type::String | Type::Variant)
+                    && (target.shape == Shape::Single || !target.indexes.is_empty()) =>
+            {
+                self.address(target)
+            }
+            Expression::Element(variable, indexes) => {
+                self.element(op::ELEMENT_ADDRESS, variable, indexes)?;
+                self.code.push(0);
+                Ok(())
+            }
+            Expression::Item(item) if !is_of_base(&item.object) => {
+                let before = self.depth;
+                self.owner(&item.object)?;
+                let symbol = self.late[item.symbol];
+                let instruction = match item.is_indexed {
+                    true => op::INDEXED_ITEM,
+                    false => op::ITEM_ADDRESS,
+                };
+                self.put(instruction, Some(symbol), CALL_STACK as i16 + 1);
+                if item.is_indexed {
+                    for argument in &item.arguments {
+                        self.any_argument(argument)?;
+                    }
+                    self.code.push(op::DO_SET_ITEM);
+                }
+                self.depth = before + 1;
+                Ok(())
+            }
+            _ => Err("this text cannot be changed in its place, or not yet".into()),
+        }
     }
 
     fn assign(&mut self, variable: &Target, value: &Expression) -> Result<()> {
@@ -1457,7 +1546,7 @@ impl Generator<'_> {
             Value::Integer(value) => match small(i32::from(*value)) {
                 Some(value) => self.code.extend([0x8E, value as u8]),
                 None => {
-                    self.code.push(0x90);
+                    self.code.push(op::INTEGER);
                     object::put(&mut self.code, *value as u16);
                 }
             },
@@ -1481,7 +1570,17 @@ impl Generator<'_> {
                 self.code.push(op::TEXT);
                 object::put(&mut self.code, name);
             }
-            Value::Single(_) | Value::Double(_) | Value::Currency(_) | Value::Compared(_) => {
+            Value::Variant(text) if !value.is_stored() => {
+                self.constant(text)?;
+                self.code.push(Type::Variant.conversion());
+                self.depth -= 1;
+            }
+            Value::Single(_)
+            | Value::Double(_)
+            | Value::Currency(_)
+            | Value::Compared(_)
+            | Value::Null
+            | Value::Variant(_) => {
                 self.stored_constant(value.clone());
             }
         }
@@ -1626,7 +1725,7 @@ impl Generator<'_> {
                 self.code.extend(function.instructions);
                 // Later functions have higher numbers.
                 match function.instructions {
-                    [.., op::FUNCTION, 0x73..=0xFF] => self.declarations.need_version((4, 0)),
+                    [.., op::FUNCTION, 0x72..=0xFF] => self.declarations.need_version((4, 0)),
                     [op::FUNCTION, 0x71, ..] => self.declarations.need_version((3, 1)),
                     _ => {}
                 }
@@ -1642,6 +1741,11 @@ impl Generator<'_> {
                 self.call(name, arguments)?;
                 result.variable = true;
                 result.reference = true;
+            }
+            Expression::Implied(value) => {
+                self.code.push(op::INTEGER);
+                object::put(&mut self.code, u16::from(*value));
+                self.change_stack(1);
             }
             Expression::Missing => return Err("an argument is missing".into()),
             Expression::Nothing => self.put(op::NOTHING, None, 1),
@@ -1770,7 +1874,7 @@ impl Generator<'_> {
             | Expression::Item(_)
             | Expression::Evaluate(_)
             | Expression::Element(..) => Some(self.type_of(expression)?),
-            _ if is_item_element(expression) => Some(Type::Variant),
+            Expression::Indexed(..) => Some(Type::Variant),
             _ => return Err("this is no object, or cannot be compiled as one yet".into()),
         };
         if type_.is_some_and(|type_| type_ != Type::Variant && !type_.is_object()) {
@@ -1818,8 +1922,33 @@ impl Generator<'_> {
     /// of the member is known.
     fn member_owner(&mut self, object: &Expression) -> Result<()> {
         match object {
-            Expression::Variable(target) if !target.indexes.is_empty() => self.address(target),
+            Expression::Variable(target) if !target.indexes.is_empty() => {
+                match self.begins_in_with(object) {
+                    true => self.load(target),
+                    false => self.address(target),
+                }
+            }
             _ => self.owner(object),
+        }
+    }
+
+    /// Whether the first object is that of `With`.
+    fn begins_in_with(&self, mut object: &Expression) -> bool {
+        loop {
+            object = match object {
+                Expression::Variable(target) => match &target.owner {
+                    Some(owner) => owner,
+                    None => return self.withs.contains(&target.symbol),
+                },
+                Expression::Member(access) => &access.object,
+                Expression::Item(item) => &item.object,
+                Expression::Indexed(array, _) => array,
+                Expression::Use(use_) => match &use_.owner {
+                    Owner::Object(object) => object,
+                    _ => return false,
+                },
+                _ => return false,
+            }
         }
     }
 
@@ -2542,6 +2671,9 @@ impl Generator<'_> {
                     self.any_value(argument)?;
                     self.reference(type_);
                 }
+                _ if !by_value && is_of_method(argument) && type_ != self.type_of(argument)? => {
+                    self.converted(argument, type_)?;
+                }
                 Expression::Member(_) | Expression::Indexed(..)
                     if !by_value && type_ != self.type_of(argument)? =>
                 {
@@ -2655,6 +2787,7 @@ impl Generator<'_> {
                 *type_
             }
             Expression::Missing => return Err("an argument is missing".into()),
+            Expression::Implied(_) => Type::Integer,
             // It is only valid where an object is.
             Expression::Nothing => Type::Object(u8::MAX),
             Expression::Member(access) => {
