@@ -1,0 +1,100 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Use "Reports"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Add(text As String)
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim trace As String
+'++LotusScript Development Environment:2:2:Add:1:8
+Sub Add(text As String)
+trace = trace & text & "|"
+End Sub
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession, db As NotesDatabase, doc As NotesDocument, other As NotesDocument
+On Error Goto failed
+Set db = session.CurrentDatabase
+Set doc = db.CreateDocument
+doc.Form = "Result"
+doc.AgentOrigin = "Agent from the source"
+doc.LibraryOrigin = LibraryOrigin()
+Dim report As New Report(doc, "Body"), item As NotesItem, rich As NotesRichTextItem
+report.Title "A title"
+Call report.body.AppendText("some words")
+Set item = report.body
+Add NameOf(item) & " " & NameOf(report.body)
+Set rich = item
+Add rich.GetUnformattedText() & "/" & Cstr(rich.ValueLength = report.Length())
+Dim nav As NotesRichTextNavigator, area As NotesRichTextRange
+Set nav = rich.CreateNavigator
+Set area = rich.CreateRange
+If nav.FindFirstString("words") Then
+Call area.SetBegin(nav)
+Call area.SetEnd(nav)
+Add "found " & area.TextParagraph
+End If
+Dim entries As NotesDateRange
+Set entries = RangeOf("01.03.2024 10:00", "01.03.2024 12:30")
+Add Cstr(entries.EndDateTime.TimeDifference(entries.StartDateTime)) & " " & Cstr(entries Is lastRange)
+Dim logger As New NotesLog("Tests")
+Call logger.OpenNotesLog("", db.FilePath)
+logger.LogActions = True
+Call logger.LogAction("one")
+Add logger.ProgramName & Cstr(logger.NumActions) & Cstr(logger.LogErrors)
+Dim color As NotesColorObject
+Set color = session.CreateColorObject
+Call color.SetRGB(255, 0, 0)
+Add "red " & Cstr(color.Red) & "," & Cstr(color.Green) & "," & Cstr(color.NotesColor)
+Dim stream As NotesStream, parser As NotesDOMParser
+Set stream = session.CreateStream
+Call stream.WriteText("<a><b>text</b><!--note--><c d='1'/></a>")
+stream.Position = 0
+Set parser = session.CreateDOMParser(stream)
+Call parser.Parse
+Dim root As NotesDOMElementNode, child As NotesDOMNode, words As NotesDOMTextNode
+Set root = parser.Document.DocumentElement
+Add Walk(root)
+Set child = root.FirstChild
+Set words = child.FirstChild
+Add words.NodeValue & words.NodeName & words.NodeName & Cstr(words.NodeType)
+Set root = root.LastChild
+Add root.GetAttribute("d") & root.TagName
+Dim notes As NotesNoteCollection, id As String, n As Integer
+doc.Subject = "a"
+Call doc.Save(True, False)
+Set notes = db.CreateNoteCollection(False)
+notes.SelectDocuments = True
+notes.SelectionFormula = {Form = "Result"}
+Call notes.BuildCollection
+id = notes.GetFirstNoteId
+While id <> ""
+n = n + 1
+id = notes.GetNextNoteId(id)
+Wend
+Add "notes " & Cstr(n) & Cstr(notes.Count)
+Dim json As NotesJSONNavigator, element As NotesJSONElement
+Set json = session.CreateJSONNavigator(|{"a": 5, "b": ["x", "y"]}|)
+Set element = json.GetElementByName("a")
+Add element.Name & "=" & Cstr(element.Value) & " " & json.GetElementByPointer("/b/1").Value
+Dim rights As NotesACL, entry As NotesACLEntry
+Set rights = db.ACL
+Set entry = rights.GetFirstEntry
+Add entry.Name & Cstr(entry.Level)
+Dim lands As NotesInternational
+Set lands = session.International
+Add "sep " & lands.DateSep & lands.DecimalSep
+Dim exporter As NotesDXLExporter
+Set exporter = session.CreateDXLExporter
+exporter.OutputDOCTYPE = False
+Add Cstr(Instr(exporter.Export(doc), "A title") > 0)
+Goto done
+failed:
+Add "error " & Cstr(Err) & " in " & Cstr(Erl) & " " & Error$
+Resume done
+done:
+Set other = db.CreateDocument
+Call doc.CopyAllItems(other, True)
+other.Trace = trace
+Call other.Save(True, False)
+End Sub

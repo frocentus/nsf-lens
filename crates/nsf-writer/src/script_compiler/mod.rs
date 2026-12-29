@@ -113,7 +113,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 40] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 43] = scripts![
         "empty",
         "assign",
         "operators",
@@ -154,6 +154,9 @@ mod tests {
         "library_right",
         "library_top",
         "agent_top",
+        "library_reports",
+        "agent_reports",
+        "related",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -354,12 +357,14 @@ mod tests {
     fn refuses_damaged_libraries() {
         let without = script("agent_use", &References::NONE).unwrap_err();
         assert!(without.message.contains("Chain"), "{without}");
-        for (agent, name) in [
-            ("agent_use", "Tools"),
-            ("library_shelter", "Animals"),
-            ("agent_shelter", "Shelter"),
+        for (agent, name, step) in [
+            ("agent_use", "Tools", 1),
+            ("library_shelter", "Animals", 1),
+            ("agent_shelter", "Shelter", 1),
+            // A large one, so not each of its bytes.
+            ("agent_reports", "Reports", 11),
         ] {
-            damage(agent, name);
+            damage(agent, name, step);
         }
     }
 
@@ -370,9 +375,9 @@ mod tests {
 
     /// Compiles a script with a library whose bytes are damaged. They come from
     /// a database, so nothing about them is certain.
-    fn damage(agent: &str, damaged_name: &str) {
+    fn damage(agent: &str, damaged_name: &str, step: usize) {
         let tools = library(damaged_name).unwrap();
-        for at in 0..tools.len() {
+        for at in (0..tools.len()).step_by(step) {
             let mut damaged = tools.clone();
             damaged[at] ^= 0xFF;
             let find = |damaged: &[u8]| {
@@ -422,11 +427,12 @@ mod tests {
                 "another type",
             ),
             ("Exit Forall", ""),
+            ("%REM\n%REM\n%END REM", "in another one"),
             ("Names = 1", "NAMES is a constant"),
             ("x = Names\nDim names", "before its declaration"),
             (
-                "Dim x As NotesRichTextItem\nCall x.AppendText(1)",
-                "APPENDTEXT",
+                "Dim x As NotesRichTextItem\nCall x.AppendWords(1)",
+                "APPENDWORDS",
             ),
             ("Dim doc As NotesUIDocument\nx = doc.Subject", "SUBJECT"),
             ("Dim doc As New NotesUIDocument", "NOTESUIDOCUMENT"),
@@ -522,6 +528,31 @@ mod tests {
         ] {
             let result = compile_script(source, AGENT_MODULE, &REFERENCES);
             assert!(result.is_ok(), "{source}");
+        }
+    }
+
+    #[test]
+    fn refuses_objects_of_other_classes() {
+        let declared = "Dim rich As NotesRichTextItem, item As NotesItem, logger As NotesLog\n\
+            Dim stamp As NotesDateTime, db As NotesDatabase";
+        for (line, message) in [
+            ("Call rich.AppendRTItem(logger)", "this argument"),
+            ("Call db.GetModifiedDocuments(rich)", "this argument"),
+            ("Call rich.AppendRTItem((item))", "this argument"),
+            ("Call rich.AppendRTItem()", "an argument is missing"),
+            ("Call item.AppendRTItem(item)", "APPENDRTITEM"),
+            ("Set logger = rich", "not for this object"),
+            ("Call logger.Unheard", "UNHEARD"),
+        ] {
+            let e = compile(&format!("{declared}\n{line}")).expect_err(line);
+            assert!(e.message.contains(message), "{line}: {e}");
+        }
+        for line in [
+            "Call rich.AppendRTItem(item)",
+            "Set rich = item",
+            "Call db.GetModifiedDocuments()",
+        ] {
+            compile(&format!("{declared}\n{line}")).expect(line);
         }
     }
 

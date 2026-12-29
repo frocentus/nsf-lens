@@ -653,9 +653,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 ### Compiled LotusScript
 
-- **Same bytes:** 65,578 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
-  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 4,815 were refused, although Notes compiles them, and
-  33,690 were refused by both. For 9 with a compiled form of 65,391 to 65,403 bytes, the import into Notes stored nothing, and for 6 the compiler of Notes stopped, so there was nothing to compare.
+- **Same bytes:** 70,972 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by
+  `compile_script`. The compiled forms are the same, except for the padding at the end. Another 4,215 were refused, although Notes compiles them, and
+  33,797 were refused by both. For 35 with a compiled form of 65,391 bytes or more, the import into Notes stored nothing or the compiler of Notes stopped, so there was nothing to compare.
   The random ones only use what the compiler is made for, so this says nothing about existing scripts.
 - **Classes, types, arrays, lists and `Evaluate`:** 32,655 of these scripts were made for them. 17,996 are the same, 13,154 were refused by both and 1,505 only by
   `compile_script`. Notes refuses many random scripts with classes, as the place of each declaration matters.
@@ -696,28 +696,33 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Files of Notes:** scripts that include `lsconst.lss`, `lserr.lss`, `lsprcval.lss`, `lsxbeerr.lss`, `lsxuierr.lss` and `orgconst.lss` are the same as those of Notes, with each of these files
   alone and with several together. The largest one has 123,491 bytes. `lsxsd.lss` is refused at its first `%If`.
 - **Large scripts:** 48 random ones with up to 320 KB are the same, and others at the limits of 64 KB.
-- **Existing scripts with their libraries:** of the 211 agents, 102 can be compiled with the stored libraries and the files of Notes (62 before arrays, classes and `Evaluate`).
-  81 have the stored bytes, two of them except for random bytes in the padding. The other 21 were compiled by an older version, and Notes 14.5 makes the same
-  bytes from all of them as `compile_script`. The remaining 109 are refused. The reasons were counted by a search in the source for what is not supported, and for agents without any of these by the
+- **Classes of Notes:** each of the 1,569 members found first was used in scripts of its own, as were related classes, inherited members and arguments that are left out. With random scripts that use all
+  classes together, 14,007 are the same, 8,558 were refused by both and 603 only by `compile_script`. An agent of 14,512 bytes and a library of 6,281 bytes with rich text, `NotesLog`, dates, colors, a DOM parser, JSON, a note
+  collection, an ACL and the DXL export were compiled without Notes, put into a test copy, signed and run there. All results are right, and texts in the scripts show that both ran from these bytes.
+  Most of the other members were only compiled and never run.
+- **Existing scripts with their libraries:** of the 211 agents, 138 can be compiled with the stored libraries and the files of Notes (102 before the other classes of Notes, 62 before arrays, own classes and `Evaluate`).
+  113 have the stored bytes, five of them except for random bytes in the padding. The other 25 were compiled by an older version, and Notes 14.5 makes the same
+  bytes from all of them as `compile_script`. The remaining 73 are refused. The reasons were counted by a search in the source for what is not supported, and for agents without any of these by the
   first message. An agent can have several:
 
   | Reason | Agents | Only this one was found |
   |---|---:|---:|
-  | other classes of Notes, such as `NotesLog` and `NotesRichTextItem` | 50 | 37 |
-  | `Option Compare`, `Option Base` | 16 | 9 |
-  | `Null` | 10 | 10 |
+  | `Option Compare`, `Option Base` | 16 | 14 |
+  | `Null` | 11 | 11 |
+  | `Declare Class`, `Declare Type` | 11 | 11 |
   | `LCase` with a constant | 6 | 6 |
   | the statement `Mid(…) = …` | 6 | 6 |
-  | `%INCLUDE` of a file that is not there | 5 | 1 |
-  | files | 3 | 0 |
-  | functions of other programs (`Declare … Lib`) | 1 | 0 |
-  | others, each in one to three agents | 27 | 27 |
+  | `~` in names | 3 | 3 |
+  | files | 3 | 1 |
+  | `%INCLUDE` of a file that is not there | 2 | 2 |
+  | functions of other programs (`Declare … Lib`) | 1 | 1 |
+  | others, each in one or two agents | 16 | 16 |
 
 ### Check of LotusScript
 
-- **Judged by Notes:** 98,403 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 57,135 that Notes
-  accepts has a reported mistake. Of the 41,268 that Notes refuses, 36,048 (87 %) have one. The share was 92 % before scripts with classes were added, where Notes refuses much because of the order of declarations.
-- **Classes and arrays:** none of another 16,041 scripts with them, which Notes accepts, has a reported mistake.
+- **Judged by Notes:** 100,044 scripts, own ones and changed ones of templates, were compiled by Notes 14.5 and checked by `ScriptChecker`. None of the 58,296 that Notes
+  accepts has a reported mistake. Of the 41,748 that Notes refuses, 36,559 (88 %) have one. The share was 92 % before scripts with classes were added, where Notes refuses much because of the order of declarations.
+- **Classes and arrays:** none of another 25,000 scripts with them and with all classes of Notes, which Notes accepts, has a reported mistake.
 - **Random damage:** in scripts of templates, single words and characters were removed, changed or added. Notes refused 3,545 of them, and the check 3,505 of these (99 %).
   About 88 % of the messages are in the changed line or next to it. No script that Notes still accepts was reported.
 - **Existing scripts:** 1,154 design files of 33 databases went through `nsf-lens lsp`, with their libraries. No mistake was reported. Half of the answers took less than

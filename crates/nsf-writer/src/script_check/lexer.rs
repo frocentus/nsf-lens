@@ -169,18 +169,20 @@ fn directive(text: &str) -> Option<(String, &str)> {
             .unwrap_or(text.len())
     };
     let len = word(text);
-    let (name, rest) = (text[..len].to_ascii_uppercase(), &text[len..]);
-    if name == "END" {
+    let (mut name, mut rest) = (text[..len].to_ascii_uppercase(), &text[len..]);
+    let is_end = name == "END";
+    if is_end {
         let after = rest.trim_start();
         let len = word(after);
-        return Some((
-            format!("END{}", after[..len].to_ascii_uppercase()),
-            &after[len..],
-        ));
+        name += &after[..len].to_ascii_uppercase();
+        rest = &after[len..];
     }
-    // `%END IF` has to be in two words, but `%ENDREM` is also right.
+    // `%END IF` has to be in two words, but `%ENDREM` is also right. Only a
+    // space can follow `%REM`.
+    let is_apart = rest.is_empty() || rest.starts_with(char::is_whitespace);
     match name.as_str() {
-        "ENDIF" => Some(("?".to_string(), rest)),
+        "ENDIF" if !is_end => Some(("?".to_string(), rest)),
+        "REM" | "ENDREM" if !is_apart => Some(("?".to_string(), rest)),
         _ => Some((name, rest)),
     }
 }

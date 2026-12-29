@@ -241,6 +241,8 @@ pub struct Declarations {
     procedures: Vec<(u16, Scope, Scope)>,
     /// Number and position of the used classes, and their members.
     classes: Vec<(u8, u16, Scope)>,
+    /// The declared members of these: the class, the place in it, and the position.
+    members: Vec<(u8, usize, u16)>,
     class_scope: Scope,
     own_classes: Vec<OwnClass>,
     /// Where the position of an own class is needed.
@@ -305,6 +307,7 @@ impl Declarations {
             module: Scope::default(),
             procedures: Vec::new(),
             classes: Vec::new(),
+            members: Vec::new(),
             class_scope: Scope::default(),
             own_classes: Vec::new(),
             class_uses: Vec::new(),
@@ -868,7 +871,8 @@ impl Declarations {
         let class = classes::class(index);
         let name = names.add(class.name);
         let library = self.class_library(names, class.library);
-        let flags = if class.has_items { 4 } else { 0 };
+        let mark = if class.is_marked { 0x8000 } else { 0 };
+        let flags = mark | if class.has_items { 4 } else { 0 };
         let position = self.start(Place::Classes, 0x10, flags, (name, class.name));
         self.classes.push((index, position, Scope::default()));
         let start = usize::from(position);
@@ -928,10 +932,31 @@ impl Declarations {
         position
     }
 
+    /// The first declaration of a member of a class.
+    pub fn find_member(&self, index: u8, member: usize) -> Option<u16> {
+        let is_wanted = |(class, found, _): &&(u8, usize, u16)| (*class, *found) == (index, member);
+        self.members
+            .iter()
+            .find(is_wanted)
+            .map(|(.., position)| *position)
+    }
+
+    /// The same for the member of a class that others extend. Notes only finds
+    /// it through classes that the script has declared, and declares the member
+    /// again if one of them is missing.
+    pub fn find_inherited(&self, index: u8, base: u8, member: usize) -> Option<u16> {
+        let mut class = index;
+        while class != base {
+            class = classes::base(class)?;
+            self.classes.iter().find(|(known, ..)| *known == class)?;
+        }
+        self.find_member(base, member)
+    }
+
     /// Adds a property or a method of a class.
-    pub fn add_member(&mut self, names: &mut Names, index: u8, member: usize) -> u16 {
+    pub fn add_member(&mut self, names: &mut Names, index: u8, number: usize) -> u16 {
         let class = self.class(names, index);
-        let member = &classes::class(index).members[member];
+        let member = &classes::class(index).members[number];
         let name = (names.add(member.name), member.name);
         let place = self.classes.iter().position(|(known, ..)| *known == index);
         let place = Place::Members(place.unwrap_or_default());
@@ -940,6 +965,7 @@ impl Declarations {
             Kind::Method => {
                 let flags = 0x14 | mark;
                 let position = self.start(place, 0x12, flags, name);
+                self.members.push((index, number, position));
                 self.signature(
                     names,
                     index,
@@ -953,6 +979,7 @@ impl Declarations {
             Kind::Property => 0x410,
         };
         let position = self.start(place, 0x11, flags | mark, name);
+        self.members.push((index, number, position));
         debug_assert_ne!(class, 0);
         put(&mut self.bytes, member.result.number);
         put(&mut self.bytes, member.number);

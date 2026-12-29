@@ -152,6 +152,7 @@ impl Checker<'_> {
             match operator {
                 "IS" => {
                     for side in [&left, &right] {
+                        self.has_result(side);
                         if side.is_one() && side.variable.type_.is_scalar() {
                             self.note(side.from, "'Is' compares objects only");
                         }
@@ -585,13 +586,7 @@ impl Checker<'_> {
                 Err(()) => self.any(value),
             },
             ClassOf::Notes(class) => self.member_of_notes(value, class),
-            ClassOf::Opaque => {
-                if words::is_strange_member(&class, self.word_at(at)) {
-                    self.inform(at, "this property or method is not known in this class");
-                }
-                self.any(value)
-            }
-            ClassOf::Missing => self.any(value),
+            ClassOf::Opaque | ClassOf::Missing => self.any(value),
         }
     }
 
@@ -616,16 +611,19 @@ impl Checker<'_> {
     fn member_of_notes(&mut self, value: Value, class: &'static classes::Class) -> Result<Value> {
         let at = value.name;
         let name = self.word_at(at);
-        let Some(index) = class.member(name) else {
+        let found = classes::find(class.name).and_then(|class| classes::find_member(class, name));
+        let Some((declaring, index)) = found else {
             let value = self.any(value)?;
-            let is_known = words::is_other_member(class.name, name)
-                || words::HAS_OTHER_MEMBERS.contains(&class.name);
-            if !class.has_items && !is_known {
-                self.note(at, "there is no such property or method in this class");
+            // Nothing is known of what a class without members adds to its base.
+            if !class.has_items && !class.members.is_empty() {
+                match words::is_well_known(class.name) {
+                    true => self.note(at, "there is no such property or method in this class"),
+                    false => self.inform(at, "this property or method is not known in this class"),
+                }
             }
             return Ok(value);
         };
-        let member = &class.members[index];
+        let member = &classes::class(declaring).members[index];
         let type_ = match (member.result.class, member.result.type_()) {
             (Some(class), _) => Type::Named(classes::class(class).name.to_string()),
             (None, Some(classes_type)) => type_of(classes_type),
@@ -659,6 +657,12 @@ impl Checker<'_> {
                     classes::Kind::Read => Source::ReadOnly,
                     _ => Source::Property,
                 };
+                // Empty parentheses mean nothing, also with commas.
+                let commas = (self.at + 1..).take_while(|&at| self.is_at(at, ","));
+                let end = self.at + 1 + commas.count();
+                if self.has_arguments() && self.is_at(end, ")") {
+                    self.at = end + 1;
+                }
                 if self.has_arguments() && variable.type_.is_scalar() {
                     self.arguments()?;
                     self.note(at, "this property has no arguments");

@@ -164,7 +164,6 @@ fn accepts_objects_as_values() {
         "Call ui.FieldSetText(\"a\", note)",
         "Call ws.EditDocument(True, (note))",
         "times.DisplayRooms = False",
-        "times.IsNotKnownHere = False",
         "MsgBox (note)",
         "Set v = Evaluate(\"@Now\", note)",
         "Evaluate |FIELD a := 1;\n@True|, note",
@@ -196,6 +195,44 @@ fn accepts_classes_and_arrays() {
     let mistakes = check(&animals.replace("Dim all List", "Dim a(3 To 2), all List"));
     assert_eq!(mistakes.len(), 1, "{mistakes:?}");
     assert!(mistakes[0].1.contains("lower bound"), "{mistakes:?}");
+}
+
+#[test]
+fn knows_the_classes_of_notes() {
+    let declared = "Dim rich As NotesRichTextItem, item As NotesItem, logger As NotesLog\n\
+        Dim element As NotesDOMElementNode, node As NotesDOMNode\n";
+    for line in [
+        "Print rich.Name; rich.ValueLength",
+        "Call rich.AppendRTItem(item)",
+        "Set node = element.FirstChild\nSet element = node",
+        "Call logger.LogAction(\"a\")",
+        "Print element.NodeName; element.TagName",
+        "Print rich.Name() & element.TagName()",
+        "v = doc.Items()(0).Name()",
+    ] {
+        assert_eq!(lines(&format!("{declared}{line}")), [], "{line}");
+    }
+    for (line, place) in [
+        ("Call item.AppendRTItem(item)", "AppendRTItem"),
+        ("Call rich.AppendRTItem()", "AppendRTItem"),
+        ("Set logger = rich", "rich"),
+        ("Print rich.Name(1)", "Name"),
+        ("Call doc.Send()", "Send"),
+    ] {
+        let found = lines(&format!("{declared}{line}"));
+        assert_eq!(found.len(), 1, "{line}: {found:?}");
+        assert_eq!(found[0].0, place, "{line}");
+    }
+    // Other versions of Notes may have more members.
+    let source = "Sub Initialize\n    Dim logger As NotesLog\n    Call logger.Unheard\nEnd Sub\n";
+    let found = check_script(source, &Libraries(&[]));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].severity, Severity::Information);
+
+    let value = "Sub A(ByVal doc As NotesDocument)\nEnd Sub\n";
+    let found = check(value);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains("'ByVal'"), "{found:?}");
 }
 
 #[test]
@@ -251,6 +288,8 @@ fn reads_remarks() {
     assert_eq!(check("%REM\n%REM\n%END REM\n").len(), 1);
     assert_eq!(check("%REM\n").len(), 1);
     assert_eq!(check("%END REM\n").len(), 1);
+    assert_eq!(check("%REM\n%REM: a\n%END REM: b\n%ENDREM\n"), []);
+    assert_eq!(check("%REM: a\n").len(), 1);
 }
 
 #[test]
