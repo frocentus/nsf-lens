@@ -105,7 +105,6 @@ const OTHERS: &[&str] = &[
     "FREEFILE",
     "GETATTR",
     "GETFILEATTR",
-    "GETTHREADINFO",
     "INPUTB",
     "INPUTBP",
     "INSTRB",
@@ -133,13 +132,12 @@ const OTHERS: &[&str] = &[
     "SETFILEATTR",
     "SHELLID",
     "SLEEP",
-    "STRCOMPARE",
 ];
 
 const NOTHING: &[u8] = &[];
 const MISSING: &[u8] = &[0x80];
-/// An integer 0 that was not written in the source.
-const ZERO: &[u8] = &[0x90, 0, 0];
+/// How texts are compared. `Option Compare` can change it.
+pub const COMPARISON: &[u8] = &[0x90, 0, 0];
 
 const INTEGER: Pass = As(Type::Integer);
 const LONG: Pass = As(Type::Long);
@@ -200,7 +198,7 @@ const MESSAGE: Arguments = &[
 const FIND: Arguments = &[
     (STRING, NOTHING),
     (STRING, NOTHING),
-    (INTEGER, ZERO),
+    (INTEGER, COMPARISON),
     (LONG, MISSING),
 ];
 
@@ -217,9 +215,9 @@ const FUNCTIONS: &[Function] = &[
     new("ABS", &[0xA1], ONE_PLAIN, Returns::SameNumber),
     new("ACOS", &[6, 0x0C], ONE_DOUBLE, IS_DOUBLE),
     runs("ARRAYAPPEND", &[6, 0x7E], &[(Reference, NOTHING), (Reference, NOTHING)], VARIANT),
-    runs("ARRAYGETINDEX", &[6, 0x80], &[(Reference, NOTHING), (Date, NOTHING), (INTEGER, ZERO)], VARIANT),
+    runs("ARRAYGETINDEX", &[6, 0x80], &[(Reference, NOTHING), (Date, NOTHING), (INTEGER, COMPARISON)], VARIANT),
     runs("ARRAYREPLACE", &[6, 0x7F], &[(Reference, NOTHING), (Reference, NOTHING), (Reference, NOTHING)], VARIANT),
-    runs("ARRAYUNIQUE", &[6, 0x73], &[(Reference, NOTHING), (INTEGER, ZERO)], VARIANT),
+    runs("ARRAYUNIQUE", &[6, 0x73], &[(Reference, NOTHING), (INTEGER, COMPARISON)], VARIANT),
     runs("ASC", &[6, 0x0D], ONE_STRING, IS_LONG),
     new("ASIN", &[6, 0x0E], ONE_DOUBLE, IS_DOUBLE),
     new("ATN", &[6, 0x0F], ONE_DOUBLE, IS_DOUBLE),
@@ -245,11 +243,12 @@ const FUNCTIONS: &[Function] = &[
     runs("FORMAT", &[6, 0x46], &[(Date, NOTHING), (STRING, MISSING)], Returns::Text),
     new("FRACTION", &[0xA4], ONE_PLAIN, Returns::SameNumber),
     runs("FULLTRIM", &[6, 0x81], ONE_REFERENCE, VARIANT),
+    runs("GETTHREADINFO", &[6, 0x72], &[(Date, NOTHING)], IS_INTEGER),
     new("HEX", &[6, 0x47], ONE_LONG, Returns::Text),
     runs("HOUR", &[6, 0x17], ONE_VALUE, VARIANT),
     runs("IMPLODE", &[6, 0xAD], JOIN, IS_STRING),
     runs("INPUTBOX", &[6, 0x48], &[(STRING, NOTHING), (STRING, MISSING), (STRING, MISSING), (INTEGER, MISSING), (INTEGER, MISSING)], Returns::Text),
-    new("INSTR", &[6, 0x19], &[(LONG, MISSING), (Date, NOTHING), (Date, NOTHING), (INTEGER, ZERO)], IS_LONG),
+    new("INSTR", &[6, 0x19], &[(LONG, MISSING), (Date, NOTHING), (Date, NOTHING), (INTEGER, COMPARISON)], IS_LONG),
     new("INT", &[0xA2], ONE_PLAIN, Returns::SameNumber),
     runs("ISARRAY", &[6, 0x1B], ONE_REFERENCE, IS_INTEGER),
     runs("ISDATE", &[6, 0x1C], ONE_REFERENCE, IS_INTEGER),
@@ -274,7 +273,7 @@ const FUNCTIONS: &[Function] = &[
     runs("NOW", &[6, 0x2C], &[], VARIANT),
     runs("MSGBOX", &[6, 0x2B], MESSAGE, IS_INTEGER),
     new("OCT", &[6, 0x4F], ONE_LONG, Returns::Text),
-    runs("REPLACE", &[6, 0x74], &[(Reference, NOTHING), (Reference, NOTHING), (Reference, NOTHING), (LONG, MISSING), (LONG, MISSING), (INTEGER, ZERO)], VARIANT),
+    runs("REPLACE", &[6, 0x74], &[(Reference, NOTHING), (Reference, NOTHING), (Reference, NOTHING), (LONG, MISSING), (LONG, MISSING), (INTEGER, COMPARISON)], VARIANT),
     new("RIGHT", &[6, 0x50], TEXT_AND_LENGTH, Returns::Text),
     runs("RND", &[6, 0x2D], &[(As(Type::Single), MISSING)], IS_SINGLE),
     new("ROUND", &[6, 0x2E], &[(DOUBLE, NOTHING), (INTEGER, NOTHING)], IS_DOUBLE),
@@ -283,17 +282,18 @@ const FUNCTIONS: &[Function] = &[
     new("SGN", &[6, 0x30], ONE_DOUBLE, IS_INTEGER),
     new("SIN", &[6, 0x32], ONE_DOUBLE, IS_DOUBLE),
     runs("SPACE", &[6, 0x53], ONE_LONG, Returns::Text),
-    runs("SPLIT", &[6, 0x7A], &[(STRING, NOTHING), (STRING, MISSING), (LONG, MISSING), (INTEGER, ZERO)], VARIANT),
+    runs("SPLIT", &[6, 0x7A], &[(STRING, NOTHING), (STRING, MISSING), (LONG, MISSING), (INTEGER, COMPARISON)], VARIANT),
     new("SQR", &[6, 0x33], ONE_DOUBLE, IS_DOUBLE),
     new("STR", &[6, 0x54], ONE_VALUE, Returns::Text),
-    new("STRCOMP", &[6, 0x34], &[(Date, NOTHING), (Date, NOTHING), (INTEGER, ZERO)], VARIANT),
+    runs("STRCOMP", &[6, 0x34], &[(Date, NOTHING), (Date, NOTHING), (INTEGER, COMPARISON)], VARIANT),
+    runs("STRCOMPARE", &[6, 0x34], &[(Date, NOTHING), (Date, NOTHING), (INTEGER, COMPARISON)], VARIANT),
     runs("STRCONV", &[6, 0x71, 0x93], &[(Text, NOTHING), (INTEGER, NOTHING)], VARIANT),
     runs("STRING", &[6, 0x55], LENGTH_AND_TEXT, Returns::Text),
-    new("STRLEFT", &[6, 0xA6], FIND, IS_STRING),
-    new("STRLEFTBACK", &[6, 0xA8], FIND, IS_STRING),
-    new("STRRIGHT", &[6, 0xA7], FIND, IS_STRING),
-    new("STRRIGHTBACK", &[6, 0xA9], FIND, IS_STRING),
-    new("STRTOKEN", &[6, 0xAE], &[(STRING, NOTHING), (STRING, NOTHING), (LONG, NOTHING), (INTEGER, ZERO)], IS_STRING),
+    runs("STRLEFT", &[6, 0xA6], FIND, IS_STRING),
+    runs("STRLEFTBACK", &[6, 0xA8], FIND, IS_STRING),
+    runs("STRRIGHT", &[6, 0xA7], FIND, IS_STRING),
+    runs("STRRIGHTBACK", &[6, 0xA9], FIND, IS_STRING),
+    runs("STRTOKEN", &[6, 0xAE], &[(STRING, NOTHING), (STRING, NOTHING), (LONG, NOTHING), (INTEGER, COMPARISON)], IS_STRING),
     new("TAN", &[6, 0x35], ONE_DOUBLE, IS_DOUBLE),
     runs("TIME", &[6, 0x56], &[], Returns::Text),
     runs("TIMENUMBER", &[6, 0x37], THREE_INTEGERS, VARIANT),

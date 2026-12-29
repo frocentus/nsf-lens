@@ -143,6 +143,10 @@ impl Type {
     }
 }
 
+/// Types behind the values of constants that only exist there.
+pub const COMPARED: u32 = 0x800B;
+pub const NULL: u32 = 0x8001;
+
 /// The value of a constant.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -158,6 +162,10 @@ pub enum Value {
     /// In units of 1/10,000.
     Currency(i64),
     Byte(u8),
+    /// A variant that has no value.
+    Null,
+    /// A variant with a value, as some functions return it.
+    Variant(Box<Value>),
 }
 
 impl Value {
@@ -171,6 +179,29 @@ impl Value {
             Value::Single(_) => Single,
             Value::Currency(_) => Currency,
             Value::Byte(_) => Byte,
+            Value::Null | Value::Variant(_) => Variant,
+        }
+    }
+
+    /// What `TypeName` and `DataType` say about a constant.
+    pub fn type_name(&self) -> Option<(&'static str, i16)> {
+        Some(match self {
+            Value::Integer(_) => ("INTEGER", 2),
+            Value::Long(_) => ("LONG", 3),
+            Value::Double(_) => ("DOUBLE", 5),
+            Value::String(_) => ("STRING", 8),
+            Value::Boolean(_) | Value::Compared(_) => ("BOOLEAN", 11),
+            Value::Null => ("NULL", 1),
+            _ => return None,
+        })
+    }
+
+    /// A variant with this value.
+    pub fn into_variant(self) -> Self {
+        match self {
+            Value::Null | Value::Variant(_) => self,
+            Value::Compared(value) => Value::Variant(Box::new(Value::Boolean(value))),
+            _ => Value::Variant(Box::new(self)),
         }
     }
 
@@ -186,7 +217,8 @@ impl Value {
             Value::Boolean(value) | Value::Compared(value) => {
                 bytes[..2].fill(if *value { 0xFF } else { 0 })
             }
-            Value::String(_) | Value::Byte(_) => {}
+            Value::Variant(value) => return value.bytes(),
+            Value::String(_) | Value::Byte(_) | Value::Null => {}
         }
         bytes
     }
@@ -209,15 +241,22 @@ impl Value {
     pub fn is_stored(&self) -> bool {
         match self {
             Value::Integer(_) | Value::Boolean(_) | Value::String(_) | Value::Byte(_) => false,
+            Value::Variant(value) => !matches!(**value, Value::String(_)),
             Value::Long(value) => i16::try_from(*value).is_err(),
-            Value::Double(_) | Value::Single(_) | Value::Currency(_) | Value::Compared(_) => true,
+            Value::Double(_)
+            | Value::Single(_)
+            | Value::Currency(_)
+            | Value::Compared(_)
+            | Value::Null => true,
         }
     }
 
     /// The type behind the value of a constant.
     pub fn stored_type(&self) -> u32 {
         match self {
-            Value::Compared(_) => 0x800B,
+            Value::Compared(_) => COMPARED,
+            Value::Null => NULL,
+            Value::Variant(value) => 0x8000 | value.stored_type(),
             _ => u32::from(self.type_().code()),
         }
     }
@@ -231,6 +270,7 @@ impl Value {
         first: bool,
     ) -> Result<Type, &'static str> {
         match operator {
+            _ if self.type_() == Variant => Ok(Variant),
             Operator::Concatenate => Ok(String),
             Operator::Divide | Operator::Power => Ok(Double),
             Operator::Multiply => Ok(match self.type_() {
@@ -277,7 +317,8 @@ impl Value {
                     (1..=9).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit());
                 return digits.then(|| text.parse().ok()).flatten();
             }
-            Value::Single(_) | Value::Currency(_) | Value::Byte(_) => return None,
+            Value::Variant(value) => return value.number(),
+            Value::Single(_) | Value::Currency(_) | Value::Byte(_) | Value::Null => return None,
         })
     }
 
@@ -285,6 +326,9 @@ impl Value {
     pub fn convert(&self, type_: Type) -> Result<Value, &'static str> {
         if self.type_() == type_ || type_ == Variant {
             return Ok(self.clone());
+        }
+        if let Value::Variant(value) = self {
+            return value.convert(type_);
         }
         if type_ == String {
             // Others depend on the regional settings, or are not known.
@@ -501,10 +545,40 @@ impl Operator {
         )
     }
 
+    /// The same if one side is a variant. Texts are not compared here, as this
+    /// needs the order of the language.
+    fn fold_variants(self, left: &Value, right: &Value) -> Result<Option<Value>, &'static str> {
+        match self.fold(left, right)? {
+            Some(value) => Ok(Some(value.into_variant())),
+            None => Err("texts cannot be compared here yet"),
+        }
+    }
+
     /// The value for two constants, as the compiler of Notes calculates it. It
     /// does not compare texts.
     pub fn fold(self, left: &Value, right: &Value) -> Result<Option<Value>, &'static str> {
         const LATER: &str = "this operator cannot be used with two constants yet";
+        match (self, left, right) {
+            (Self::Like, ..) => return Err(LATER),
+            (_, Value::Null, Value::Null) => return Ok(Some(Value::Null)),
+            (Self::Concatenate, Value::Null, text) | (Self::Concatenate, text, Value::Null) => {
+                return Ok(Some(text.convert(String)?.into_variant()));
+            }
+            (_, Value::Null, other) | (_, other, Value::Null) => {
+                let is_first = *right == Value::Null;
+                other.convert(match self.is_whole() {
+                    true => Long,
+                    false => other.next_to(Variant, self, is_first)?,
+                })?;
+                return Ok(Some(Value::Null));
+            }
+            (_, Value::Variant(left), Value::Variant(right)) => {
+                return self.fold_variants(left, right)
+            }
+            (_, Value::Variant(left), right) => return self.fold_variants(left, right),
+            (_, left, Value::Variant(right)) => return self.fold_variants(left, right),
+            _ => {}
+        }
         if let (Value::String(left), Value::String(right)) = (left, right) {
             return match self {
                 Self::Add | Self::Concatenate => Ok(Some(Value::String(format!("{left}{right}")))),
@@ -517,7 +591,7 @@ impl Operator {
         }
         let types = (left.type_(), right.type_());
         let known = |type_| matches!(type_, Integer | Long | Double | Boolean | String);
-        if self == Self::Like || !known(types.0) || !known(types.1) {
+        if !known(types.0) || !known(types.1) {
             return Err(LATER);
         }
         let rule = self.rule(types.0, types.1);

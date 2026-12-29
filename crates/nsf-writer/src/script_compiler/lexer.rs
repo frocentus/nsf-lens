@@ -22,6 +22,9 @@ pub struct Position {
     /// The line of the source, from 1. This is what the compiled form knows. For
     /// an included file it is the line of `%INCLUDE`.
     pub number: u16,
+    /// The line where the user finds it. Each `:` between statements counts as a
+    /// line in the number above.
+    pub source: usize,
     /// The number of the included file, and the line in it.
     pub included: Option<(usize, usize)>,
     /// Whether an included file included another one in front of it. Then the
@@ -33,6 +36,7 @@ impl Position {
     /// The place of errors that belong to no line.
     pub const START: Position = Position {
         number: 1,
+        source: 1,
         included: None,
         nested: false,
     };
@@ -47,9 +51,17 @@ pub struct Line {
     /// The first token in each line, and the number of this line. There is
     /// nothing for lines of included files.
     parts: Vec<(usize, u16)>,
+    /// The points with a space in front of them.
+    apart: Vec<usize>,
 }
 
 impl Line {
+    /// Whether a token is a point behind a space. It then does not belong to a
+    /// name at the beginning of a statement.
+    pub fn is_apart(&self, token: usize) -> bool {
+        self.apart.contains(&token)
+    }
+
     /// The line of a token, or of the last one.
     pub fn place_of(&self, token: usize) -> Position {
         let token = token.min(self.tokens.len().saturating_sub(1));
@@ -76,6 +88,8 @@ pub struct Source {
     /// The marks, and the number of lines in front of each.
     pub marks: Vec<(usize, Mark)>,
     files: Vec<String>,
+    /// The `:` that Notes has counted as lines.
+    counted: usize,
     /// The last line with files that include others.
     nested: u16,
 }
@@ -105,7 +119,7 @@ impl Source {
             .included
             .map(|(file, line)| (self.files[file].clone(), line));
         CompileError {
-            line: usize::from(place.number),
+            line: place.source,
             included,
             message: message.to_string(),
         }
@@ -117,26 +131,29 @@ impl Source {
         &mut self,
         text: &str,
         include: &dyn Fn(&str) -> Option<String>,
-        file: Option<(usize, u16)>,
+        file: Option<(usize, Position)>,
         depth: usize,
     ) -> Result<(), CompileError> {
         let mut tokens = Vec::new();
         let mut parts = Vec::new();
+        let mut apart = Vec::new();
         let mut open = None;
         let mut remark = false;
         let mut place = Position::START;
         for (index, text) in text.split('\n').enumerate() {
             place = match file {
-                Some((file, number)) => Position {
-                    number,
+                Some((file, place)) => Position {
+                    number: place.number,
+                    source: place.source,
                     included: Some((file, index + 1)),
-                    nested: self.nested == number,
+                    nested: self.nested == place.number,
                 },
                 None => Position {
-                    number: u16::try_from(index + 1)
+                    number: u16::try_from(index + 1 + self.counted)
                         .ok()
                         .filter(|&number| number < 0xFF00)
                         .ok_or_else(|| CompileError::new(index + 1, TOO_MANY_LINES))?,
+                    source: index + 1,
                     included: None,
                     nested: false,
                 },
@@ -181,7 +198,7 @@ impl Source {
                     if file.is_some() {
                         self.nested = place.number;
                     }
-                    let file = Some((self.files.len() - 1, place.number));
+                    let file = Some((self.files.len() - 1, place));
                     let text = text.replace("\r\n", "\n").replace('\r', "\n");
                     // Old files can have this character at the end.
                     let text = text.strip_suffix('\u{1A}').unwrap_or(&text);
@@ -190,7 +207,7 @@ impl Source {
                 }
             }
             let before = tokens.len();
-            let end = read_line(text, &mut tokens, open.take())
+            let end = read_line(text, &mut tokens, &mut apart, open.take())
                 .map_err(|message| self.error(place, &message))?;
             if tokens.len() > before && file.is_none() {
                 parts.push((before, place.number));
@@ -204,11 +221,14 @@ impl Source {
                 }
             };
             if !continues && !tokens.is_empty() {
-                self.lines.push(Line {
+                let line = Line {
                     place,
                     tokens: std::mem::take(&mut tokens),
                     parts: std::mem::take(&mut parts),
-                });
+                    apart: std::mem::take(&mut apart),
+                };
+                self.divide(line)
+                    .map_err(|message| self.error(place, message))?;
             }
         }
         if remark && file.is_some() {
@@ -224,6 +244,88 @@ impl Source {
     }
 }
 
+impl Source {
+    /// Adds the statements of a line, which `:` divides. Notes counts each of
+    /// these as a line, but not in a line that is continued, and not the first
+    /// one behind `Case`. An `If` with its statements in the same line stays as
+    /// it is.
+    fn divide(&mut self, mut line: Line) -> Result<(), &'static str> {
+        const COLON: Token = Token::Symbol(":");
+        let counts = line.place.included.is_none() && line.parts.len() < 2;
+        let mut is_behind_case = false;
+        while !line.tokens.is_empty() {
+            let is_label = starts_with_label(&line.tokens);
+            if is_label && is_behind_case {
+                return Err("a label cannot stand behind Case");
+            }
+            let start = if is_label { 2 } else { 0 };
+            let word = |index: usize, word: &str| matches!(line.tokens.get(index), Some(Token::Word(found, _)) if found == word);
+            let is_if = word(start, "IF");
+            let then = (start..line.tokens.len()).find(|&index| word(index, "THEN"));
+            let is_case = word(start, "CASE");
+            let has_rest = then.is_some_and(|then| then + 1 < line.tokens.len());
+            let is_short = is_if && has_rest && !is_behind_case;
+            let colon = match is_short {
+                true => None,
+                false => (start..line.tokens.len()).find(|&index| line.tokens[index] == COLON),
+            };
+            let Some(colon) = colon else {
+                self.lines.push(line);
+                return Ok(());
+            };
+            if is_if && then.is_some_and(|then| then + 1 == colon) {
+                return Err("a ':' cannot stand behind Then");
+            }
+            if line.place.included.is_some() {
+                return Err(
+                    "several statements in one line of an included file cannot be compiled yet",
+                );
+            }
+            let rest = line.tokens.split_off(colon + 1);
+            line.tokens.truncate(colon);
+            let mut next = Line {
+                place: line.place,
+                tokens: rest,
+                parts: Vec::new(),
+                apart: line
+                    .apart
+                    .iter()
+                    .filter_map(|token| token.checked_sub(colon + 1))
+                    .collect(),
+            };
+            for &(first, number) in &line.parts {
+                match first.checked_sub(colon + 1) {
+                    Some(first) if first > 0 => next.parts.push((first, number)),
+                    _ if next.parts.is_empty() => next.parts.push((0, number)),
+                    _ => next.parts[0].1 = number,
+                }
+            }
+            if counts && !is_case {
+                self.counted += 1;
+                next.place.number += 1;
+                next.parts.iter_mut().for_each(|(_, number)| *number += 1);
+            }
+            line.parts.retain(|(first, _)| *first <= colon);
+            if let (false, Some(&(_, number))) = (counts, line.parts.last()) {
+                line.place.number = number;
+            }
+            if !line.tokens.is_empty() {
+                self.lines.push(line);
+            }
+            is_behind_case = is_case;
+            line = next;
+        }
+        Ok(())
+    }
+}
+
+/// Whether the first token is a label. Other words of the language are
+/// statements there.
+fn starts_with_label(tokens: &[Token]) -> bool {
+    matches!(tokens, [Token::Word(name, None), Token::Symbol(":"), ..]
+        if !super::parser::is_reserved(name))
+}
+
 /// Returns the name of the file.
 fn read_include(text: &str) -> Result<String, String> {
     const NAME: &str = "the name of the file for %INCLUDE is missing";
@@ -234,7 +336,10 @@ fn read_include(text: &str) -> Result<String, String> {
         return Err(format!("the directive {directive} cannot be compiled yet"));
     }
     let mut tokens = Vec::new();
-    let is_closed = matches!(read_line(&text[len..], &mut tokens, None)?, LineEnd::Closed);
+    let is_closed = matches!(
+        read_line(&text[len..], &mut tokens, &mut Vec::new(), None)?,
+        LineEnd::Closed
+    );
     match (is_closed, &mut tokens[..]) {
         (true, [Token::Text(name)]) if !name.is_empty() => Ok(std::mem::take(name)),
         (true, [Token::Text(name), _, ..]) if !name.is_empty() => {
@@ -267,6 +372,7 @@ const NO_END: &str = "the text has no end";
 fn read_line(
     text: &str,
     tokens: &mut Vec<Token>,
+    apart: &mut Vec<usize>,
     open: Option<OpenText>,
 ) -> Result<LineEnd, String> {
     let mut rest = text;
@@ -278,10 +384,12 @@ fn read_line(
         };
     }
     loop {
+        let before = rest.len();
         rest = rest.trim_start_matches([' ', '\t']);
         let Some(first) = rest.chars().next() else {
             return Ok(LineEnd::Closed);
         };
+        let is_apart = rest.len() < before || before == text.len();
         if first == '\'' {
             return Ok(LineEnd::Closed);
         }
@@ -303,6 +411,26 @@ fn read_line(
             rest = read_number(rest, tokens)?;
         } else if first == '&' && rest[1..].starts_with(['H', 'h', 'O', 'o', 'B', 'b']) {
             rest = read_radix(rest, tokens)?;
+        } else if tokens.last() == Some(&Token::Symbol(".")) && has_escape(rest) {
+            let mut word = String::new();
+            let mut letters = rest.chars();
+            loop {
+                let mut next = letters.clone();
+                match next.next() {
+                    Some('~') => match next.next().filter(char::is_ascii_graphic) {
+                        Some(letter) => word.push(letter),
+                        None => return Err("a character is missing behind ~".into()),
+                    },
+                    Some(letter) if is_letter(letter) => word.push(letter),
+                    _ => break,
+                }
+                letters = next;
+            }
+            rest = letters.as_str();
+            if rest.starts_with(|c| Type::from_suffix(c).is_some() || !c.is_ascii()) {
+                return Err("this name with ~ cannot be compiled yet".into());
+            }
+            tokens.push(Token::Word(word.to_ascii_uppercase(), None));
         } else if first.is_ascii_alphabetic() || first == '_' {
             let len = rest
                 .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -334,11 +462,24 @@ fn read_line(
             tokens.push(Token::Symbol(":"));
         } else if first == '.' {
             rest = &rest[1..];
+            if is_apart {
+                apart.push(tokens.len());
+            }
             tokens.push(Token::Symbol("."));
         } else {
             return Err(format!("'{first}' cannot be compiled yet"));
         }
     }
+}
+
+fn is_letter(letter: char) -> bool {
+    letter.is_ascii_alphanumeric() || letter == '_'
+}
+
+/// Whether a name follows with `~`, which makes the next character a part of it.
+fn has_escape(text: &str) -> bool {
+    let other = text.find(|letter| !is_letter(letter));
+    other.is_some_and(|other| text[other..].starts_with('~'))
 }
 
 /// Reads up to the end of a text and returns what follows, or else the text up

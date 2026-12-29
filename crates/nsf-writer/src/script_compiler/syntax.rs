@@ -216,6 +216,8 @@ pub enum Expression {
     Nothing,
     /// A new object of a class, only behind `Set` and in `Dim`.
     New(Type, Vec<Expression>),
+    /// How a function compares texts, if that is not said in its arguments.
+    Implied(u8),
     /// An argument of a method that is left out between others.
     Missing,
     /// A property or method of an object.
@@ -378,6 +380,8 @@ pub enum StatementKind {
     ),
     For(For),
     ForAll(ForAll),
+    /// The hidden variable for the object, the object, and the statements.
+    With(Target, Expression, Block),
     ReDim(Vec<Resize>),
     /// Each is an array, a list, an element of one, or a variant.
     Erase(Vec<Expression>),
@@ -395,6 +399,9 @@ pub enum StatementKind {
     Resume(Resume),
     /// The number and the text of an error.
     Error(Expression, Option<Expression>),
+    /// `Mid(text, start, length) = text`, `LSet` or `RSet`: the function, the
+    /// text to change, where it changes, and the new text.
+    ChangeText(u8, Expression, Vec<Option<Expression>>, Expression),
     /// `Err = ...`
     SetErr(Expression),
     Exit(Loop),

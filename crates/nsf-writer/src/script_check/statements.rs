@@ -154,7 +154,10 @@ impl Checker<'_> {
         }
         let has_prefix = self.at != from;
         if is_foreign {
-            return self.declare(is_public, names);
+            return match self.word() {
+                "CLASS" | "TYPE" => self.declare_class(from),
+                _ => self.declare(is_public, names),
+            };
         }
         match self.word() {
             "OPTION" if !has_prefix => self.option(),
@@ -271,6 +274,20 @@ impl Checker<'_> {
                 },
             );
         }
+    }
+
+    /// `Declare Class name As base` or `Declare Type name`, which mean nothing.
+    fn declare_class(&mut self, from: usize) -> Result<()> {
+        if self.word_at(from) != "DECLARE" {
+            return self.fail(from, "Declare must stand in front of Public and Private");
+        }
+        let is_class = self.word() == "CLASS";
+        self.at += 1;
+        self.new_name()?;
+        if is_class && self.take_word("AS") {
+            self.new_name()?;
+        }
+        Ok(())
     }
 
     /// `Declare Function name Lib "library" Alias "other" (...) As type`, or a
@@ -629,7 +646,8 @@ impl Checker<'_> {
             }
             self.expect("=")?;
             let value = self.expression()?;
-            let is_known = value.variable.type_ != Type::Unknown;
+            let is_calculated = words::is_calculated(self.word_at(value.name));
+            let is_known = value.variable.type_ != Type::Unknown && !is_calculated;
             if value.source != Source::Other && is_known && !self.is_quiet && self.is_complete {
                 self.note(value.name, "this is no constant");
             }
@@ -1809,6 +1827,8 @@ impl Checker<'_> {
         while let Some(token) = self.tokens.get(at) {
             match &token.kind {
                 Kind::Word(..) if at == from || last_is_point(self, at) => last = None,
+                // `Name .member` is a call with a member of the object of `With`.
+                Kind::Symbol(".") if at > from && token.is_apart => break,
                 Kind::Symbol("." | "..") => last = None,
                 Kind::Symbol("(") => {
                     let begin = at;
@@ -1859,7 +1879,19 @@ impl Checker<'_> {
         let value = self.expression()?;
         self.has_result(&value);
         let is_scalar = |v: &Value| v.is_one() && v.variable.type_.is_scalar();
-        if is_scalar(&target) || is_scalar(&value) {
+        // What is calculated with variants is possible here, also with constants
+        // that are variants.
+        let is_variant = (value.from..self.at).any(|at| {
+            let word = self.word_at(at);
+            word == "NULL"
+                || words::is_calculated(word)
+                || match self.meaning(word) {
+                    Some(Meaning::Constant(..)) => true,
+                    Some(Meaning::Variable(variable)) => !variable.type_.is_scalar(),
+                    _ => false,
+                }
+        });
+        if is_scalar(&target) || is_scalar(&value) && !is_variant {
             let place = if is_scalar(&target) { &target } else { &value };
             self.note(place.name, "'Set' is only for objects");
             return Ok(());

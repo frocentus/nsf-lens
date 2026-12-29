@@ -1,0 +1,43 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Compare Text
+Option Base 1
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+Declare Sub Take(a, Byval b)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Const PLACE = Abs(-4), PART$ = Right$("constant", 3)
+Const FOUND = Abs(-2.5), MISSING = Null
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim t As String, v, two(2, 3) As Integer, n As Integer
+n = Instr(t, "a") 
+ n = Instr(2, t, "a") 
+ n = Instr(2, t, "a", 0)
+n = Strcomp(t, "a") + Strcomp(t, "a", 1) + Strcompare(t, "a")
+v = Split(t, ",") 
+ v = Replace(v, "a", "b") 
+ v = Arrayreplace(v, v, v)
+t = Strleft(t, "a") & Strright(t, "a") & Strleftback(t, "a") & Strrightback(t, "a", 1)
+t = Strtoken(t, "a", 2) & Join(v) 
+ v = Arraygetindex(v, "a") 
+ v = Arrayunique(v)
+If t = "a" Then v = t Like "a*" Else v = t < "b"
+Select Case t
+Case "a" To "b" : n = PLACE
+Case Is > "c" : v = PART$
+End Select
+v = FOUND 
+ v = MISSING 
+ v = Null 
+ v = Not Null 
+ v = Null & "a" 
+ v = Null + 1
+If Isnull(v) Then v = v = Null
+Set v = Null
+Call Take(Null, MISSING)
+End Sub
+'++LotusScript Development Environment:2:2:Take:1:8
+Sub Take(a, Byval b)
+a = b
+End Sub

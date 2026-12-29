@@ -113,7 +113,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 43] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 47] = scripts![
         "empty",
         "assign",
         "operators",
@@ -157,6 +157,10 @@ mod tests {
         "library_reports",
         "agent_reports",
         "related",
+        "library_boxes",
+        "agent_boxes",
+        "compared",
+        "changes",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -400,7 +404,7 @@ mod tests {
     #[test]
     fn refuses_what_is_not_known() {
         for (statements, message) in [
-            ("x = unheard", "UNHEARD is not known"),
+            ("x = freefile", "FREEFILE cannot be compiled"),
             ("Dim a(5) As Integer\nx = a(1, 2)", "number of dimensions"),
             (
                 "Dim a() As Integer\nReDim a(1)\nReDim a(1, 2)",
@@ -458,7 +462,18 @@ mod tests {
             ("On Error 70000 Resume Next", "number of the error"),
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),
-            ("x = 1: y = 2", "several statements"),
+            ("If x Then : y = 2\nEnd If", ""),
+            (
+                "Select Case 1\nCase 1: again: x = 1\nEnd Select",
+                "behind Case",
+            ),
+            ("Dim v\nv .count = 1", ""),
+            ("Dim i As Integer\nMid(i, 1) = \"a\"", ""),
+            ("Mid(\"abc\", 1) = \"a\"", ""),
+            ("With 5\nEnd With", ""),
+            ("Dim d As NotesDocument\nWith d\nx = 1", ""),
+            ("x = .Subject", "only valid here in With"),
+            ("Open \"a\" For Input As 1: x = 1", "OPEN"),
             // There is no compiler for formulas here.
             ("x = Evaluate(\"@Now\")", "no compiler for formulas"),
             ("Evaluate", ""),
@@ -477,13 +492,24 @@ mod tests {
             let error = compile(statements).expect_err(statements);
             assert!(error.message.contains(message), "{statements}: {error}");
         }
-        let lines = compile("x = 1\n\nx = y").expect_err("y is not known");
-        assert_eq!(lines.line, 4);
+        // Notes counts each `:` as a line, but the user does not.
+        for (statements, line) in [
+            ("x = 1\n\nReset", 4),
+            ("x = 1: y = 2\nx = 3: y = 4\nReset", 4),
+            ("x = 1: Reset: y = 2", 2),
+        ] {
+            let error = compile(statements).expect_err(statements);
+            assert_eq!(error.line, line, "{statements}");
+        }
         for source in [
             "%INCLUDE \"a\"",
             "Dim a()\nOption Base 1",
             "Option Base 2",
             "Public names",
+            "Option Compare Loud",
+            "Option Declare\nSub a\nx = unheard\nEnd Sub",
+            "Public Declare Class A\nClass A\nEnd Class",
+            "Class A\nSub b\nx = c\nEnd Sub\nPublic c As Long\nEnd Class",
             "Sub a(b(3))\nEnd Sub",
             "Sub a(ByVal b())\nEnd Sub",
             "Sub a(b() As Long)\nEnd Sub\nSub c(d List As Long)\nCall a(d)\nEnd Sub",

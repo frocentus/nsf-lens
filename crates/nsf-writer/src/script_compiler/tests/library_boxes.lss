@@ -1,0 +1,53 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Option Base 1
+Option Compare Nocase
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Fill(target As Box, Byval count As Integer)
+Declare Function LibraryOrigin As String
+Declare Function Same(a As String, b As String) As Boolean
+Declare Function Bounds As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Declare Class Box
+Declare Private Sub Fill(target As Box, ByVal count As Integer)
+Const FIRST = Left$("Library", 3)
+Const NOTHING_AT_ALL = Null
+Class Box
+Public title As String
+Public parts(3) As String
+Public inner As Box
+Sub New(text As String)
+title = text 
+ Fill Me, 2
+End Sub
+Property Get Size As Integer
+Size = Len(title)
+End Property
+Function Database As String
+Database = "method " & title
+End Function
+Function Both As String
+Both = Database() & "/" & Me.Database
+End Function
+End Class
+'++LotusScript Development Environment:2:2:Fill:1:8
+Sub Fill(target As Box, Byval count As Integer)
+Dim i As Integer
+For i = 1 To count 
+ target.parts(i) = target.title & i 
+ Next
+End Sub
+'++LotusScript Development Environment:2:1:LibraryOrigin:1:8
+Function LibraryOrigin As String
+LibraryOrigin = "Library from the source"
+End Function
+'++LotusScript Development Environment:2:1:Same:1:8
+Function Same(a As String, b As String) As Boolean
+Same = (Instr(a, b) = 1) And (Strcomp(a, b) = 0)
+End Function
+'++LotusScript Development Environment:2:1:Bounds:1:8
+Function Bounds As String
+Dim two(2) As Integer
+Bounds = Cstr(Lbound(two)) & Cstr(Ubound(two))
+End Function

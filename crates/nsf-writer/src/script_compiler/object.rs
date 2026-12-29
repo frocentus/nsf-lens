@@ -264,6 +264,8 @@ pub struct Declarations {
     formulas: Vec<u8>,
     pub initialize: u16,
     pub terminate: u16,
+    /// How texts are compared.
+    pub comparison: u8,
     /// The version of the language that the code needs.
     version: (u8, u8),
     too_large: bool,
@@ -298,7 +300,7 @@ pub const MEMBERS: usize = 0x10;
 const CLASS_LEN: usize = 0x90;
 pub const CLASS_LIBRARY: usize = 0x7E;
 /// There is no name.
-const NO_NAME: u16 = 0xFFFF;
+pub const NO_NAME: u16 = 0xFFFF;
 
 impl Declarations {
     pub fn new() -> Self {
@@ -322,6 +324,7 @@ impl Declarations {
             formulas: Vec::new(),
             initialize: 0,
             terminate: 0,
+            comparison: 0,
             version: OLDEST,
             too_large: false,
         }
@@ -1168,6 +1171,7 @@ pub fn write(
         (0x24, last_library),
         (0x26, declarations.last_class),
         (0x28, declarations.last_constant),
+        (0x3C, declarations.comparison.into()),
     ] {
         set(&mut out, offset, value);
     }

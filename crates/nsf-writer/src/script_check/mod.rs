@@ -10,7 +10,7 @@ mod expressions;
 mod lexer;
 mod scope;
 mod statements;
-mod words;
+pub mod words;
 
 use scope::{Checker, Known, Module};
 

@@ -6,13 +6,14 @@ use std::collections::{HashMap, HashSet};
 use super::builtins::{self, Returns};
 use super::class_constants;
 use super::classes::{self, Kind};
-use super::constants::{stored, Calculator};
+use super::constants::{call, stored, Calculator};
 use super::lexer::{Line, Mark, Position, Source, Token};
 use super::libraries::{Export, Find, Libraries};
-use super::object::{Declarations, Names, Place};
+use super::object::{Declarations, Names, Place, NO_NAME};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
 use super::References;
+use crate::script_check::words;
 
 mod linked;
 mod own;
@@ -176,11 +177,21 @@ const CONVERSIONS: [(&str, Type); 9] = [
     ("CVAR", Type::Variant),
 ];
 
+/// How texts are compared, and the parts of `Option Compare`.
+const NO_CASE: u8 = 1;
+const BINARY: u8 = 2;
+const NO_PITCH: u8 = 4;
+const CASES: u8 = 1;
+const PITCHES: u8 = 2;
+const STRCOMP: &[u8] = &[6, 0x34];
+
 /// Number in the declarations, and flags.
 const VARIABLE: u16 = 3;
 const PROCEDURE: u16 = 7;
 const PARAMETER: u16 = 1;
 const LOCAL: u16 = 2;
+/// The flag of a variable without a name.
+const HIDDEN: u16 = 0x8000;
 /// A variable that is used without `Dim`, but with a suffix.
 const IMPLICIT: u16 = 4;
 /// An array whose bounds are set later.
@@ -338,6 +349,8 @@ pub struct Parser<'a> {
     record_flags: HashMap<u16, u16>,
     /// Where the bounds of a `ReDim` begin, which are no indexes.
     bounds_at: Option<usize>,
+    /// Where nothing more is read for now.
+    end_at: Option<usize>,
     /// Whether the value that is read begins with `Me`.
     is_from_me: bool,
     /// The line of the statement, if that is not the last one.
@@ -349,6 +362,8 @@ pub struct Parser<'a> {
     current: Option<Current>,
     /// The variables of the loops around the statement.
     counting: Vec<Variable>,
+    /// The objects of `With` around the statement.
+    withs: Vec<Variable>,
     /// The first index of arrays, and whether it can still change.
     base: i16,
     has_base: bool,
@@ -362,6 +377,8 @@ pub struct Parser<'a> {
     public_names: Vec<String>,
     public_classes: Vec<String>,
     must_declare: bool,
+    /// What `Option Compare` has said.
+    compared: u8,
     /// How many blocks and expressions are around the current one.
     nesting: usize,
     /// The members and items that were used already.
@@ -392,6 +409,7 @@ enum End {
     If,
     Next,
     ForAll,
+    With,
     Wend,
     Loop,
     Select,
@@ -436,12 +454,14 @@ impl<'a> Parser<'a> {
             fields: HashMap::new(),
             record_flags: HashMap::new(),
             bounds_at: None,
+            end_at: None,
             is_from_me: false,
             mark: None,
             implied: Vec::new(),
             has_call: false,
             current: None,
             counting: Vec::new(),
+            withs: Vec::new(),
             base: 0,
             has_base: false,
             in_bounds: false,
@@ -452,6 +472,7 @@ impl<'a> Parser<'a> {
             public_names: Vec::new(),
             public_classes: Vec::new(),
             must_declare: false,
+            compared: 0,
             nesting: 0,
             used: HashMap::new(),
             last_arguments: None,
@@ -482,7 +503,7 @@ impl<'a> Parser<'a> {
             // `Option Public` is only valid for what follows it.
             let public = public.unwrap_or(self.public);
             match self.peek_word() {
-                Some("OPTION") => self.read_option()?,
+                Some("OPTION") if self.position == 0 => self.read_option()?,
                 Some("DECLARE") => self.skip_forward()?,
                 Some("USE") => self.read_use()?,
                 Some("DIM") => {
@@ -576,9 +597,36 @@ impl<'a> Parser<'a> {
                 }
                 self.position += 1;
             }
+            "COMPARE" => self.read_comparison()?,
             option => return Err(format!("Option {option} cannot be compiled yet")),
         }
         Ok(())
+    }
+
+    fn read_comparison(&mut self) -> Result<()> {
+        // Notes calculates constants of procedures in front of it later.
+        if !self.script.procedures.is_empty() {
+            return Err("Option Compare must stand in front of all procedures".into());
+        }
+        loop {
+            let word = self.word()?;
+            let (value, part) = match word.as_str() {
+                "CASE" => (0, CASES),
+                "NOCASE" | "TEXT" => (NO_CASE, CASES),
+                "PITCH" => (0, PITCHES),
+                "NOPITCH" => (NO_PITCH, PITCHES),
+                "BINARY" => (BINARY, CASES | PITCHES),
+                _ => return Err(format!("Option Compare {word} is not known")),
+            };
+            if self.compared & part != 0 {
+                return Err("Option Compare says this twice".into());
+            }
+            self.compared |= part;
+            self.script.declarations.comparison |= value;
+            if !self.accept(",") {
+                return Ok(());
+            }
+        }
     }
 
     fn read_use(&mut self) -> Result<()> {
@@ -633,6 +681,11 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Whether a library or the classes of Notes have the name.
+    fn is_elsewhere(&self, name: &str) -> bool {
+        self.script.libraries.export(name).is_some() || class_constants::find(name).is_some()
+    }
+
     fn import_name(&mut self, name: &str) -> Result<()> {
         if let Some(Known::Variable(variable)) = self.known(name) {
             // It can be a variable of a base class.
@@ -642,6 +695,10 @@ impl<'a> Parser<'a> {
             }
         }
         if self.known(name).is_some() || self.procedures.contains_key(name) {
+            return Ok(());
+        }
+        // A member of the class hides it.
+        if self.has_member(name) {
             return Ok(());
         }
         let Some(export) = self.script.libraries.export(name) else {
@@ -717,10 +774,22 @@ impl<'a> Parser<'a> {
     /// `Declare Sub Name(...)` for a procedure of the script, which Designer
     /// writes itself.
     fn skip_forward(&mut self) -> Result<()> {
+        let has_prefix = self.position > 0;
         self.position += 1;
         let mut word = self.word()?;
         if matches!(word.as_str(), "PUBLIC" | "PRIVATE") {
             word = self.word()?;
+        }
+        if matches!(word.as_str(), "CLASS" | "TYPE") {
+            if has_prefix {
+                return Err("Declare must stand in front of Public and Private".into());
+            }
+            // Notes finds these without it.
+            self.member_name()?;
+            if word == "CLASS" && self.accept_word("AS") {
+                self.word()?;
+            }
+            return Ok(());
         }
         if !matches!(word.as_str(), "SUB" | "FUNCTION") {
             return Err("this declaration cannot be compiled yet".into());
@@ -729,6 +798,11 @@ impl<'a> Parser<'a> {
         if !self.procedures.contains_key(&name) || self.rest_has("LIB") {
             return Err("functions of other libraries cannot be compiled yet".into());
         }
+        self.skip_parameters()
+    }
+
+    /// Reads what follows the name in a declaration without a body.
+    fn skip_parameters(&mut self) -> Result<()> {
         if !self.accept("(") || self.accept(")") {
             // Only here Notes also takes the class of the result from it.
             let result = self.type_of(None)?;
@@ -1131,6 +1205,15 @@ impl<'a> Parser<'a> {
                 }
                 (None, _) => return Err("the value is not constant".into()),
             };
+            // The name stands for the text itself.
+            let value = match value {
+                Value::Variant(text) if text.type_() == Type::String => *text,
+                Value::Variant(value) => match *value {
+                    Value::Boolean(value) => Value::Compared(value),
+                    _ => return Err("this value cannot have a name yet".into()),
+                },
+                value => value,
+            };
             let (place, flags) = match &self.current {
                 Some(current) => (Place::Locals(current.number), LOCAL),
                 None => (Place::Module, if public { PUBLIC } else { 0 }),
@@ -1426,7 +1509,7 @@ impl<'a> Parser<'a> {
         let [Token::Word(name, None), Token::Symbol(":"), ..] = self.tokens() else {
             return Ok(None);
         };
-        if RESERVED.contains(&name.as_str()) || builtins::is_function(name) {
+        if is_reserved(name) {
             return Err(format!("{name} cannot be a label"));
         }
         let number = self.label(name)?;
@@ -1453,7 +1536,7 @@ impl<'a> Parser<'a> {
             if self.position == 0 {
                 if let Some(kind) = self.read_label()? {
                     statements.push(Statement {
-                        line: Some(line.place),
+                        line: Some(line.place_of(0)),
                         kind,
                     });
                 }
@@ -1503,6 +1586,7 @@ impl<'a> Parser<'a> {
             }
             End::Next => first == Some("NEXT"),
             End::ForAll => first == Some("END") && second == Some("FORALL"),
+            End::With => first == Some("END") && second == Some("WITH"),
             End::Wend => first == Some("WEND"),
             End::Loop => first == Some("LOOP"),
             End::Select => {
@@ -1514,6 +1598,9 @@ impl<'a> Parser<'a> {
     /// Reads one statement, with all lines that belong to it. Declarations have
     /// no code.
     fn statement(&mut self) -> Result<Option<StatementKind>> {
+        if self.is_in_with() {
+            return self.object_statement().map(Some);
+        }
         let Some(word) = self.peek_word().map(str::to_string) else {
             return Err("this statement cannot be compiled yet".into());
         };
@@ -1521,7 +1608,6 @@ impl<'a> Parser<'a> {
         if let Some(recursion) = self.read_recursion(&word)? {
             return Ok(Some(recursion));
         }
-        let next = self.tokens().get(self.position + 1).cloned();
         let statement = match word.as_str() {
             "DIM" => {
                 self.position += 1;
@@ -1531,6 +1617,29 @@ impl<'a> Parser<'a> {
                 self.read_constants(false)?;
                 return Ok(None);
             }
+            "IF" => self.read_if()?,
+            "FOR" => self.read_for()?,
+            "FORALL" => self.read_for_all()?,
+            "WHILE" => self.read_while()?,
+            "DO" => self.read_do()?,
+            "SELECT" => self.read_select()?,
+            "WITH" => self.read_with()?,
+            _ => self.simple_statement(&word)?,
+        };
+        self.has_call |= word == "CALL";
+        Ok(Some(statement))
+    }
+
+    /// Reads a statement without a block. It is apart from the others, as it
+    /// needs much more of the stack.
+    fn simple_statement(&mut self, word: &str) -> Result<StatementKind> {
+        let next = self.tokens().get(self.position + 1).cloned();
+        // This is a call with a member of the object of `With`.
+        let is_apart = self
+            .lines
+            .get(self.line)
+            .is_some_and(|line| line.is_apart(self.position + 1));
+        Ok(match word {
             "LET" => {
                 self.position += 1;
                 self.assignment()?
@@ -1571,9 +1680,6 @@ impl<'a> Parser<'a> {
                     _ => return Err("this cannot be deleted, or not yet".into()),
                 }
             }
-            "IF" => self.read_if()?,
-            "FOR" => self.read_for()?,
-            "FORALL" => self.read_for_all()?,
             "REDIM" => self.read_redim()?,
             "ERASE" => {
                 self.position += 1;
@@ -1588,9 +1694,6 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            "WHILE" => self.read_while()?,
-            "DO" => self.read_do()?,
-            "SELECT" => self.read_select()?,
             "PRINT" => self.read_print()?,
             "EXIT" => {
                 self.position += 1;
@@ -1624,6 +1727,14 @@ impl<'a> Parser<'a> {
             "BEEP" => {
                 self.position += 1;
                 StatementKind::Builtin(&[6, 1], None)
+            }
+            "DOEVENTS" | "YIELD" => {
+                self.position += 1;
+                StatementKind::Builtin(&[6, 3], None)
+            }
+            "STOP" => {
+                self.position += 1;
+                StatementKind::Builtin(&[0x18], None)
             }
             "RANDOMIZE" => {
                 self.position += 1;
@@ -1672,6 +1783,28 @@ impl<'a> Parser<'a> {
                 self.position += 2;
                 StatementKind::SetErr(self.expression()?)
             }
+            "MID" | "MIDB" => {
+                self.name()?;
+                self.expect("(")?;
+                let target = self.changed_text()?;
+                self.expect(",")?;
+                let start = Some(self.expression()?);
+                let length = match self.accept(",") {
+                    true => Some(self.expression()?),
+                    false => None,
+                };
+                self.expect(")")?;
+                self.expect("=")?;
+                let function = if word == "MID" { 5 } else { 6 };
+                StatementKind::ChangeText(function, target, vec![start, length], self.expression()?)
+            }
+            "LSET" | "RSET" => {
+                self.position += 1;
+                let target = self.changed_text()?;
+                self.expect("=")?;
+                let function = if word == "LSET" { 4 } else { 9 };
+                StatementKind::ChangeText(function, target, Vec::new(), self.expression()?)
+            }
             "MSGBOX" | "MESSAGEBOX" => {
                 self.position += 1;
                 let mut arguments = Vec::new();
@@ -1690,28 +1823,27 @@ impl<'a> Parser<'a> {
                 arguments.resize_with(3, || None);
                 StatementKind::MessageBox(arguments)
             }
-            _ if RESERVED.contains(&word.as_str()) => {
+            _ if RESERVED.contains(&word) => {
                 return Err(format!("the statement {word} cannot be compiled yet"))
             }
-            _ if next == Some(Token::Symbol("=")) && !self.is_use(&word, false) => {
+            _ if is_apart && !self.is_procedure(word) => self.object_statement()?,
+            _ if next == Some(Token::Symbol("=")) && !self.is_use(word, false) => {
                 self.assignment()?
             }
-            _ if self.starts_object(next.as_ref()) => self.object_statement()?,
+            _ if !is_apart && self.starts_object(next.as_ref()) => self.object_statement()?,
             _ => {
                 self.position += 1;
-                if !self.procedures.contains_key(&word) {
+                if !self.procedures.contains_key(word) {
                     return Err(format!("{word} cannot be compiled here yet"));
                 }
-                self.script.names.add(&word);
+                self.script.names.add(word);
                 let arguments = match self.peek() {
                     None => Vec::new(),
                     _ => self.arguments("")?,
                 };
-                self.call(word.clone(), arguments)?
+                self.call(word.to_string(), arguments)?
             }
-        };
-        self.has_call |= word == "CALL";
-        Ok(Some(statement))
+        })
     }
 
     fn read_on(&mut self) -> Result<StatementKind> {
@@ -1855,6 +1987,21 @@ impl<'a> Parser<'a> {
         Ok(StatementKind::Set(variable.into(), self.new_value()?))
     }
 
+    /// Reads a text that a statement changes in its place.
+    fn changed_text(&mut self) -> Result<Expression> {
+        if let Some(word) = self.peek_word() {
+            self.import(word)?;
+        }
+        let next = self.tokens().get(self.position + 1);
+        if self.starts_object(next) {
+            return self.operand();
+        }
+        let (name, suffix) = self.name()?;
+        self.import(&name)?;
+        let variable = self.variable(&name, suffix, true)?;
+        Ok(Expression::Variable(variable.into()))
+    }
+
     /// Reads what follows `Set` and the target.
     fn new_value(&mut self) -> Result<Expression> {
         if !self.accept_word("NEW") {
@@ -1921,6 +2068,9 @@ impl<'a> Parser<'a> {
 
     /// Whether `Call` stands in front of a member of an object.
     fn calls_object(&mut self) -> Result<bool> {
+        if self.tokens().get(self.position + 1) == Some(&Token::Symbol(".")) {
+            return Ok(true);
+        }
         let name = self.tokens().get(self.position + 1).cloned();
         let Some(Token::Word(word, None)) = name else {
             return Ok(false);
@@ -1939,12 +2089,14 @@ impl<'a> Parser<'a> {
 
     /// Whether a statement begins with a member of an object, or an element.
     fn starts_object(&self, next: Option<&Token>) -> bool {
-        if self.is_object_of_call(self.position) {
+        if self.is_in_with() || self.is_object_of_call(self.position) {
             return true;
         }
         let open = next == Some(&Token::Symbol("("));
         if self.peek_word().is_some_and(|word| {
-            word == "ME" || self.is_use(word, open) || self.is_base(word, self.position + 1)
+            word == "ME"
+                || self.is_use(word, open)
+                || self.named_class(word, self.position + 1).is_some()
         }) {
             return true;
         }
@@ -1963,12 +2115,45 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Where the name at the beginning of a statement ends, if a point behind
+    /// a space follows: `object.Method .member`. The argument is then a member
+    /// of the object of `With`.
+    fn argument_of_with(&self) -> Option<usize> {
+        let line = self.lines.get(self.line)?;
+        let mut depth = 0;
+        for (index, token) in line.tokens.iter().enumerate().skip(self.position) {
+            match token {
+                Token::Symbol("(") => depth += 1,
+                Token::Symbol(")") => depth -= 1,
+                _ if depth > 0 => {}
+                Token::Symbol(".") if index > self.position && line.is_apart(index) => {
+                    return Some(index);
+                }
+                Token::Symbol(".") => {}
+                Token::Word(..)
+                    if index == self.position || line.tokens[index - 1] == Token::Symbol(".") => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether a name can only be that of a procedure of the script.
+    fn is_procedure(&self, name: &str) -> bool {
+        self.procedures.contains_key(name)
+            && !self.is_use(name, false)
+            && self.known(name).is_none()
+    }
+
     /// Reads `object.member = value`, `array(0) = value` or a call without
     /// `Call`.
     fn object_statement(&mut self) -> Result<StatementKind> {
         self.last_arguments = None;
         let is_from_me = self.peek_word() == Some("ME");
-        let target = self.operand()?;
+        self.end_at = self.argument_of_with();
+        let target = self.operand();
+        self.end_at = None;
+        let target = target?;
         if self.accept("=") {
             let value = self.expression()?;
             return match target {
@@ -2184,7 +2369,11 @@ impl<'a> Parser<'a> {
         self.position += 1;
         let condition = self.expression()?;
         let place = self.here();
-        self.expect_word("THEN")?;
+        // Only this statement can stand here without it.
+        let is_jump = self.peek_word() == Some("GOTO");
+        if !is_jump {
+            self.expect_word("THEN")?;
+        }
         if self.peek().is_some() {
             let has_lines =
                 |token: &Token| matches!(token, Token::Text(text) if text.contains('\n'));
@@ -2192,6 +2381,9 @@ impl<'a> Parser<'a> {
                 return Err("a text with several lines cannot stand in an If with one line".into());
             }
             let then = self.short_statements()?;
+            if is_jump && then.len() > 1 {
+                return Err("THEN is missing".into());
+            }
             let otherwise = match self.accept_word("ELSE") {
                 true => Some((self.here(), self.short_statements()?)),
                 false => None,
@@ -2249,6 +2441,10 @@ impl<'a> Parser<'a> {
             if !self.accept(":") {
                 return Ok(statements);
             }
+            while self.accept(":") {}
+            if self.is_at_end() {
+                return Ok(statements);
+            }
         }
     }
 
@@ -2296,6 +2492,79 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    /// Whether a member of the object of `With` is next.
+    fn is_in_with(&self) -> bool {
+        !self.withs.is_empty() && self.peek() == Some(&Token::Symbol("."))
+    }
+
+    fn read_with(&mut self) -> Result<StatementKind> {
+        self.position += 1;
+        if let Some(word) = self.peek_word() {
+            self.import(word)?;
+        }
+        let object = self.operand()?;
+        let type_ = self.type_of_object(&object)?;
+        self.next_line()?;
+        // Notes has it in a variable without a name.
+        let (size, _) = self.layout(type_);
+        let current = self.current.as_mut().ok_or("")?;
+        let offset = current.size.next_multiple_of(4);
+        current.size = offset + size;
+        let offset = small(offset).ok_or("too many variables")?;
+        let late = self.script.late.len();
+        self.script.late.push(Late::Variable {
+            kind: VARIABLE,
+            place: Place::Locals(current.number),
+            flags: LOCAL | HIDDEN,
+            id: NO_NAME,
+            name: String::new(),
+            rest: [type_.number(), offset, 0],
+        });
+        if type_ != Type::Variant {
+            self.script.elements.push((late, type_));
+        }
+        let variable = Variable {
+            type_,
+            shape: Shape::Single,
+            storage: Storage::Local(offset),
+            symbol: Symbol::Late(late),
+        };
+        self.withs.push(variable);
+        let body = self.block(&End::With)?;
+        self.withs.pop();
+        self.position += 2;
+        Ok(StatementKind::With(variable.into(), object, body))
+    }
+
+    /// The type of an object with members.
+    fn type_of_object(&self, object: &Expression) -> Result<Type> {
+        let type_ = match object {
+            // Notes does not use its class.
+            Expression::Me(_)
+            | Expression::Element(..)
+            | Expression::Indexed(..)
+            | Expression::Item(_) => Some(Type::Variant),
+            Expression::Variable(target) => Some(target.type_),
+            Expression::Member(access) => classes::class(access.class).members[access.member]
+                .result
+                .type_(),
+            Expression::Call(name, _) => match self.procedures.get(name) {
+                Some(Returned::Value(type_)) => Some(*type_),
+                _ => None,
+            },
+            Expression::Use(use_) => match &self.class(use_.class).members[use_.member].kind {
+                MemberKind::Method { result, .. } => *result,
+                MemberKind::Property(property) => property.type_,
+                MemberKind::Variable { .. } => None,
+            },
+            _ => None,
+        };
+        match type_ {
+            Some(type_ @ (Type::Object(_) | Type::Own(_) | Type::Variant)) => Ok(type_),
+            _ => Err("With needs an object".into()),
+        }
+    }
+
     /// The declarations of the loops come behind all others.
     fn add_loop(&mut self, offset: u16) -> usize {
         self.script.late.push(Late::Loop(offset));
@@ -2320,8 +2589,12 @@ impl<'a> Parser<'a> {
         }
         // It is declared in front of all that the values need.
         let late = self.script.late.len();
+        let mut offset = 0;
         if known.is_none() {
             self.script.late.push(Late::Loop(0));
+            let current = self.current.as_mut().ok_or("")?;
+            offset = current.size.next_multiple_of(8);
+            current.size = offset + 72;
         }
         if let Some(word) = self.peek_word() {
             self.import(word)?;
@@ -2344,7 +2617,7 @@ impl<'a> Parser<'a> {
             _ => false,
         };
         let variable = match known {
-            None => self.add_element((id, &name), (type_, by_value), late)?,
+            None => self.add_element((id, &name), (type_, by_value), late, offset)?,
             Some(known) if known.type_ == type_ && known.storage == Storage::Element(by_value) => {
                 known
             }
@@ -2362,20 +2635,19 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    /// Adds the name of a `ForAll` with the memory for the state of the loop.
+    /// Adds the name of a `ForAll` with the place for the state of the loop.
     fn add_element(
         &mut self,
         (id, name): (u16, &str),
         (type_, by_value): (Type, bool),
         late: usize,
+        offset: u32,
     ) -> Result<Variable> {
         if builtins::is_function(name) || self.procedures.contains_key(name) {
             return Err(format!("{name} cannot be the name of ForAll yet"));
         }
         let flag = if by_value { BY_VALUE } else { 0 };
-        let current = self.current.as_mut().ok_or("")?;
-        let offset = current.size.next_multiple_of(8);
-        current.size = offset + 72;
+        let current = self.current.as_ref().ok_or("")?;
         let offset = small(offset).ok_or("too many variables")?;
         let place = Place::Locals(current.number);
         self.script.late[late] = Late::Variable {
@@ -2479,6 +2751,9 @@ impl<'a> Parser<'a> {
             (_, known) => match known {
                 Some(Known::Variable(variable)) => *variable,
                 Some(_) => return Err(format!("{name} is not an array")),
+                None if self.has_member(&name) && self.is_elsewhere(&name) => {
+                    return Err(format!("{name} is used in front of its declaration"));
+                }
                 None => {
                     let flag = if suffix.is_some() { IMPLICIT } else { 0 };
                     let dimensions = Some((bounds.len(), flag));
@@ -2840,6 +3115,11 @@ impl<'a> Parser<'a> {
                 self.expect(")")?;
                 return Ok(Expression::Group(Box::new(expression)));
             }
+            Token::Symbol(".") => {
+                self.position -= 1;
+                let object = self.withs.last().ok_or("'.' is only valid here in With")?;
+                return self.members(Expression::Variable((*object).into()), object.type_);
+            }
             Token::Symbol(symbol) => return Err(format!("'{symbol}' is not expected here")),
             Token::Word(word, suffix) => (word, suffix),
         };
@@ -2847,6 +3127,7 @@ impl<'a> Parser<'a> {
             "TRUE" => return Ok(Expression::Constant(Value::Boolean(true))),
             "FALSE" => return Ok(Expression::Constant(Value::Boolean(false))),
             "NOTHING" => return Ok(Expression::Nothing),
+            "NULL" if suffix.is_none() => return Ok(Expression::Constant(Value::Null)),
             "ME" => {
                 let class = self.current.as_ref().and_then(|current| current.class);
                 let class = class.ok_or("Me is only valid in a class")?;
@@ -2854,9 +3135,8 @@ impl<'a> Parser<'a> {
             }
             _ => {}
         }
-        if self.is_base(&word, self.position) {
+        if let Some(base) = self.named_class(&word, self.position) {
             self.position += 2;
-            let base = self.current_base().ok_or("")?;
             let (object, type_) = self.own_member(Owner::Base, base)?;
             return match type_ {
                 Some(type_) => self.members(object, type_),
@@ -3066,16 +3346,22 @@ impl<'a> Parser<'a> {
         if arguments.len() > function.arguments.len() {
             return Err(format!("{name} has too many arguments"));
         }
-        if !function.runs {
-            let mut constant = true;
-            for argument in arguments.iter().flatten() {
-                constant &= fold(argument)?.is_some();
+        let comparison = self.script.declarations.comparison;
+        // Only this function tells the machine to compare the bytes.
+        let is_known = comparison != BINARY || function.instructions == STRCOMP;
+        let place = |argument: &(_, _)| argument.1 == builtins::COMPARISON;
+        if let (Some(place), true) = (function.arguments.iter().position(place), is_known) {
+            if arguments.len() <= place {
+                arguments.resize_with(place + 1, || None);
             }
-            if constant {
-                return Err(format!("{name} cannot be compiled with constants yet"));
+            if comparison != 0 {
+                arguments[place].get_or_insert(Expression::Implied(comparison));
             }
         }
-        Ok(Expression::Builtin(function, arguments, result))
+        let value = Expression::Builtin(function, arguments, result);
+        // This shows what cannot be calculated.
+        fold(&value)?;
+        Ok(value)
     }
 
     fn known(&self, name: &str) -> Option<&Known> {
@@ -3113,9 +3399,14 @@ impl<'a> Parser<'a> {
             None if builtins::is_function(name) || self.procedures.contains_key(name) => {
                 Err(format!("{name} cannot be compiled here yet"))
             }
+            None if self.has_member(name) => {
+                Err(format!("{name} is used in front of its declaration"))
+            }
             None if self.must_declare => Err(format!("{name} is not declared")),
-            // A misspelled or unsupported function would look the same.
-            None if !target => Err(format!("{name} is not known")),
+            // A function that is not supported would look the same.
+            None if !target && (words::is_reserved(name) || words::is_function(name)) => {
+                Err(format!("{name} cannot be compiled here yet"))
+            }
             None => {
                 let flag = if suffix.is_some() { IMPLICIT } else { 0 };
                 let type_ = suffix.unwrap_or(Type::Variant);
@@ -3133,6 +3424,9 @@ impl<'a> Parser<'a> {
     }
 
     fn peek(&self) -> Option<&'a Token> {
+        if self.end_at == Some(self.position) {
+            return None;
+        }
         self.tokens().get(self.position)
     }
 
@@ -3202,6 +3496,12 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Whether a word of the language cannot be a label.
+pub fn is_reserved(name: &str) -> bool {
+    const STATEMENTS: [&str; 3] = ["DOEVENTS", "MSGBOX", "MESSAGEBOX"];
+    RESERVED.contains(&name) || STATEMENTS.contains(&name) || builtins::is_function(name)
+}
+
 /// The name of the class or `Type` that begins in a line, and whether it is a
 /// class.
 fn class_line(tokens: &[Token]) -> Option<(&str, bool)> {
@@ -3248,6 +3548,10 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
             (Some(left), Some(right)) => operator.fold(&left, &right)?,
             _ => None,
         },
+        Expression::Negate(inner) | Expression::Not(inner) if fold(inner)? == Some(Value::Null) => {
+            Some(Value::Null)
+        }
+        Expression::Builtin(function, arguments, type_) => call(function, arguments, *type_)?,
         Expression::Negate(inner) => match fold(inner)? {
             Some(value) => Some(negate(&value)?),
             None => None,
@@ -3257,6 +3561,10 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
             Some(Value::Long(value)) => Some(Value::Long(!value)),
             Some(Value::Boolean(value)) => Some(Value::Boolean(!value)),
             Some(Value::Compared(value)) => Some(Value::Compared(!value)),
+            Some(Value::Variant(value)) => {
+                fold(&Expression::Not(Box::new(Expression::Constant(*value))))?
+                    .map(Value::into_variant)
+            }
             Some(value @ Value::Double(_)) => match value.convert(Type::Long)? {
                 Value::Long(value) => Some(Value::Long(!value)),
                 _ => None,
@@ -3266,9 +3574,9 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
         },
         Expression::Variable(_)
         | Expression::Convert(..)
-        | Expression::Builtin(..)
         | Expression::Evaluate(_)
         | Expression::Execute(_)
+        | Expression::Implied(_)
         | Expression::Missing
         | Expression::Nothing
         | Expression::Member(_)
@@ -3286,8 +3594,9 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
     })
 }
 
-fn negate(value: &Value) -> Result<Value> {
+pub fn negate(value: &Value) -> Result<Value> {
     let number = match value {
+        Value::Variant(value) => return Ok(negate(value)?.into_variant()),
         Value::Integer(value) => {
             // `&H8000` cannot be negated, but `-32768` is a `Long` and can.
             let value = value.checked_neg();

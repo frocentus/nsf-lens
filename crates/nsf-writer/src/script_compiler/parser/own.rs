@@ -100,7 +100,7 @@ impl Parser<'_> {
                     if matches!(word, "SUB" | "FUNCTION" | "PROPERTY") {
                         in_procedure = false;
                     }
-                } else if !in_procedure {
+                } else if !in_procedure && word_of(tokens.first()) != "DECLARE" {
                     in_procedure = self.find_member_line(class, tokens);
                 }
             }
@@ -304,6 +304,15 @@ impl Parser<'_> {
             .find_map(|class| self.fields.get(&(class, name.to_string())))
     }
 
+    /// Whether the class whose method is read has a member with the name.
+    pub(super) fn has_member(&self, name: &str) -> bool {
+        let class = self.current.as_ref().and_then(|current| current.class);
+        class
+            .filter(|_| !is_word(name))
+            .and_then(|class| self.find_member(class, name))
+            .is_some_and(|(found, member)| self.is_visible(found, member))
+    }
+
     /// The name of a member in its declaration.
     pub(super) fn member_name(&mut self) -> Result<(String, Option<Type>)> {
         match self.peek() {
@@ -392,6 +401,7 @@ impl Parser<'_> {
                     self.expect_word("CLASS")?;
                     break;
                 }
+                Some("DECLARE") if private.is_none() => self.skip_member()?,
                 Some("SUB" | "FUNCTION" | "PROPERTY") => {
                     self.read_procedure(!private.unwrap_or(false), Some(number))?;
                 }
@@ -575,6 +585,22 @@ impl Parser<'_> {
 
     fn record_flags(&self, class: u16) -> u16 {
         self.record_flags.get(&class).copied().unwrap_or_default()
+    }
+
+    /// Reads the declaration of a method or property that comes later. Notes does
+    /// not need it.
+    fn skip_member(&mut self) -> Result<()> {
+        self.position += 1;
+        if matches!(self.peek_word(), Some("PUBLIC" | "PRIVATE")) {
+            self.position += 1;
+        }
+        match self.word()?.as_str() {
+            "SUB" | "FUNCTION" => {}
+            "PROPERTY" if matches!(self.word()?.as_str(), "GET" | "SET") => {}
+            _ => return Err("this declaration cannot be compiled yet".into()),
+        }
+        self.member_name()?;
+        self.skip_parameters()
     }
 
     /// Reads a variable of a class or of a `Type`.
@@ -884,18 +910,17 @@ impl Parser<'_> {
         self.use_method(use_).map(Some)
     }
 
-    pub(super) fn current_base(&self) -> Option<u16> {
-        self.class(self.current.as_ref()?.class?).base
-    }
-
-    /// Whether a name is that of the base class in front of `..`, which begins
-    /// at a token.
-    pub(super) fn is_base(&self, name: &str, at: usize) -> bool {
+    /// The class whose name stands in front of `..`, which begins at a token.
+    /// This can be the base class or the class itself.
+    pub(super) fn named_class(&self, name: &str, at: usize) -> Option<u16> {
         let dots = [Token::Symbol("."), Token::Symbol(".")];
-        self.tokens().get(at..at + 2) == Some(&dots[..])
-            && self
-                .current_base()
-                .is_some_and(|base| self.class(base).name == name)
+        if self.tokens().get(at..at + 2) != Some(&dots[..]) {
+            return None;
+        }
+        let current = self.current.as_ref()?.class?;
+        let classes = [Some(current), self.class(current).base];
+        let mut classes = classes.into_iter().flatten();
+        classes.find(|&class| self.class(class).name == name)
     }
 
     fn is_visible(&self, class: u16, member: usize) -> bool {

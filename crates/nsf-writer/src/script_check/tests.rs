@@ -136,6 +136,24 @@ End Sub
 }
 
 #[test]
+fn accepts_declarations_of_classes_and_calculated_constants() {
+    for source in [
+        "Declare Class Box\nDeclare Private Type Size\nDeclare Public Class Crate As Box\n\
+         Type Size\nwidth As Long\nEnd Type\nClass Box\nEnd Class\nClass Crate As Box\nEnd Class",
+        "Const LENGTH = Len(\"abc\"), PART = UCase$(Left$(\"abc\", 2)), NOTHING_AT_ALL = Null",
+        "Option Compare NoCase\nOption Base 1\nSub Initialize\nDim v, t As String\nSet v = Null\n\
+         Mid(t, 2) = \"a\": LSet t = \"b\": RSet t = \"c\"\nEnd Sub",
+        "Class Box\nPublic title As String\nEnd Class\nSub Add(text As String)\nEnd Sub\nSub Initialize\n\
+         Dim b As New Box, d As NotesDocument\nWith b\n.title = \"a\": Add .title\nEnd With\n\
+         If b.title = \"a\" GoTo last\nd.~$Hidden = \"b\"\nlast: End Sub",
+    ] {
+        assert_eq!(check(source), [], "{source}");
+    }
+    let found = check("Private Declare Class Box\nClass Box\nEnd Class");
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
 fn finds_wrong_names_and_types() {
     wrong("m = 1", "m", "this name is not declared");
     wrong("n = doc.Save(", "(", "')' is missing after this");
