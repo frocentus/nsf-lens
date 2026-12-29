@@ -146,7 +146,10 @@ impl Source {
             }
             let text = text.strip_suffix('\r').unwrap_or(text);
             if remark {
-                remark = !is_directive(text, "%END REM");
+                if is_directive(text, "%REM") {
+                    return Err(self.error(place, "a %REM cannot begin in another one"));
+                }
+                remark = !is_directive(text, "%END REM") && !is_directive(text, "%ENDREM");
                 continue;
             }
             if tokens.is_empty() && open.is_none() {

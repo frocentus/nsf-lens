@@ -154,13 +154,12 @@ These functions are missing. What the existing ones refuse is listed under
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
   ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
-  - strings with a fixed length; functions of other programs (`Declare … Lib`), `%If` and other directives except `%INCLUDE`; files; `Option Compare`
+  - `Declare Class` and `Declare Type`; `Null`; `~` in names; strings with a fixed length; functions of other programs (`Declare … Lib`), `%If` and other directives except `%INCLUDE`; files; `Option Compare`
   - variables that are only read, but never declared or set; constants as the document of `Evaluate`; a formula that the
     [formula compiler](format-notes.md#compiled-formulas) refuses
   - in classes: a member that is used before the variable of its type is declared, and some calls through the name of the function that is running, where Notes takes the result instead
-  - members of classes other than `NotesSession`, `NotesDatabase`, `NotesDocument`, `NotesItem`, `NotesView`, `NotesDocumentCollection`,
-    `NotesDateTime`, `NotesName`, `NotesAgent`, `NotesUIWorkspace`, `NotesUIDatabase`, `NotesUIDocument`, `NotesUIView` and `NotesUIScheduler`, and a
-    few members of these; members of `Button`, `Field` and `Navigator`; events (`On Event`)
+  - members of `Button`, `Field`, `Navigator` and other classes of design elements; events (`On Event`). The compiler knows 1,570 members of the classes of Notes 14.5, but there may
+    be more, as Notes does not list them: they were found by their names. The meaning of the flag `0x8000` of some classes and methods is not known
   - several statements in one line, except behind a label; the statement `Mid(…) = …`; some calculations with constants, such as numbers that become a text, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
   - from script libraries: properties that are not in a class, `ReDim` of an array with several dimensions, and procedures with a type that is not known, also if
@@ -168,7 +167,7 @@ These functions are missing. What the existing ones refuse is listed under
   - names of variables, procedures and items with letters that are not in ASCII, such as `größe`; in texts, all letters are possible
   - more than 64 KB of code, declarations or variables in one script
   - scripts of forms, views and databases, whose compiled form was not examined
-- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
+- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 88 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:
   - wrong types of arguments and assignments in many cases, such as an object of a wrong class behind a member that is not fully known
   - in classes: members and types that are used before their declaration, where Notes refuses the script

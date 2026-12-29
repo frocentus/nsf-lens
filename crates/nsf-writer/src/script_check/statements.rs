@@ -376,6 +376,12 @@ impl Checker<'_> {
             if !is_foreign && parameters.iter().any(|p| p.name == name) {
                 self.note(at, TWICE);
             }
+            if is_by_value && !is_foreign && !self.can_be_value(&variable) {
+                self.note(
+                    at,
+                    "'ByVal' is not possible with objects, types, arrays and lists",
+                );
+            }
             parameters.push(Parameter {
                 name,
                 variable,
@@ -389,6 +395,13 @@ impl Checker<'_> {
             return self.missing("',' or ')'");
         }
         Ok(parameters)
+    }
+
+    fn can_be_value(&self, variable: &Variable) -> bool {
+        let is_whole = !matches!(variable.shape, Shape::One);
+        let is_record = matches!(&variable.type_, Type::Named(name)
+            if matches!(self.class_of(name), ClassOf::Own(_)));
+        !is_whole && !is_record && !self.is_object(&variable.type_)
     }
 
     fn result(&mut self, role: Role, suffix: Option<char>) -> Result<Variable> {

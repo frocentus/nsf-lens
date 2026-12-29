@@ -459,7 +459,11 @@ impl<'a> Checker<'a> {
     }
 
     pub fn is(&self, symbol: &str) -> bool {
-        self.tokens.get(self.at).is_some_and(|t| t.is(symbol))
+        self.is_at(self.at, symbol)
+    }
+
+    pub fn is_at(&self, at: usize, symbol: &str) -> bool {
+        self.tokens.get(at).is_some_and(|t| t.is(symbol))
     }
 
     pub fn is_end(&self) -> bool {
@@ -547,9 +551,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(index) = classes::find(name) {
             let class = classes::class(index);
-            return match class.members.is_empty() {
-                true => ClassOf::Opaque,
-                false => ClassOf::Notes(class),
+            return match classes::has_members(index) {
+                true => ClassOf::Notes(class),
+                false => ClassOf::Opaque,
             };
         }
         match super::words::is_class(name) || !self.is_complete {
@@ -609,7 +613,11 @@ impl<'a> Checker<'a> {
                 },
                 ClassOf::Notes(found) => {
                     return match self.class_of(base) {
-                        ClassOf::Notes(base) => found.base != 0 && found.base == base.guid,
+                        ClassOf::Notes(base) => {
+                            let places = (classes::find(found.name), classes::find(base.name));
+                            matches!(places, (Some(found), Some(base))
+                                if classes::comes_from(found, base))
+                        }
                         ClassOf::Own(_) => false,
                         _ => true,
                     }
