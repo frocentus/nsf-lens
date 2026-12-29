@@ -83,7 +83,7 @@ pub enum Shape {
 pub struct Variable {
     pub type_: Type,
     pub shape: Shape,
-    /// An array whose size cannot change.
+    /// An array whose size cannot change, or the name of a `ForAll`.
     pub is_fixed: bool,
 }
 

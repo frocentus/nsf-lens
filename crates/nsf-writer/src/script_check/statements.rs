@@ -572,7 +572,8 @@ impl Checker<'_> {
             if let [Some(Constant::Number(from)), Some(Constant::Number(to))] =
                 [&sides[0].constant, &sides[sides.len() - 1].constant]
             {
-                if from > to {
+                // `ReDim` finds this out while the script runs.
+                if from > to && have_to_be_constant {
                     self.note(at + 1, "the lower bound is larger than the upper bound");
                 }
             }
@@ -1390,8 +1391,9 @@ impl Checker<'_> {
             return Ok(Some(String::new()));
         }
         if let Some(body) = &mut self.body {
-            let element = Meaning::Variable(Variable::new(element));
-            body.names.insert(name.clone(), element);
+            let mut element = Variable::new(element);
+            element.is_fixed = true;
+            body.names.insert(name.clone(), Meaning::Variable(element));
         }
         Ok(Some(name))
     }
@@ -1531,10 +1533,13 @@ impl Checker<'_> {
 
     fn command(&mut self, at: usize, counts: &str) -> Result<()> {
         let mut count = 0;
+        // Notes takes everything in the parentheses behind it.
+        let is_message = matches!(self.word_at(at), "MSGBOX" | "MESSAGEBOX");
         if !self.is_end() && self.word() != "ELSE" {
             let values = self.values("")?;
             count = values.len();
-            for value in values.iter().flatten().take(1) {
+            let is_checked = !(is_message && self.tokens[at + 1].is("("));
+            for value in values.iter().flatten().take(1).filter(|_| is_checked) {
                 self.number_or_text(value);
             }
         }
@@ -1674,7 +1679,10 @@ impl Checker<'_> {
             let value = self.reference()?;
             // An element of a list can be erased, too.
             let is_variable = matches!(self.tokens[self.at - 1].kind, Kind::Word(..));
-            if is_variable && value.is_one() && value.variable.type_.is_scalar() {
+            // So can the element of a `ForAll`.
+            let is_element = value.variable.is_fixed;
+            let is_scalar = value.is_one() && value.variable.type_.is_scalar();
+            if is_variable && is_scalar && !is_element {
                 self.note(value.name, "only arrays and lists can be erased");
             }
             if !self.take(",") {
@@ -1687,9 +1695,8 @@ impl Checker<'_> {
         self.take_word("PRESERVE");
         loop {
             let at = self.at;
-            let is_member = !self.tokens.get(at + 1).is_some_and(|t| t.is("("))
-                || self.word() == "ME"
-                || self.is(".");
+            let is_member =
+                self.last_parenthesis(at) != at + 1 || self.word() == "ME" || self.is(".");
             let mut known = None;
             if is_member {
                 // The bounds are the arguments after the last name.
@@ -1881,7 +1888,10 @@ impl Checker<'_> {
             return self.missing("the name of a Sub, Function or method");
         }
         let count = self.problems.len();
-        let is_known = self.is_known_name(word) || class_constants::find(word).is_some();
+        // The class of a method of the base class is found below.
+        let is_known = self.is_known_name(word)
+            || self.tokens.get(at + 1).is_some_and(|t| t.is(".."))
+            || class_constants::find(word).is_some();
         let value = self.reference()?;
         if self.is("=") {
             return self.fail(self.at, "a value cannot be set after 'Call'");
