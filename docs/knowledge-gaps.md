@@ -153,7 +153,7 @@ These functions are missing. What the existing ones refuse is listed under
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
-  ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
+  ([format](format-notes.md#compiled-lotusscript)), and the program [uses it](usage.md#compile-lotusscript) for changed scripts. All else is refused with the line and the reason:
   - directives except `%If`, `%REM` and `%INCLUDE`; `LSet` of records; `With` in a static procedure, which Notes compiles wrongly; `Dim` and `Static` behind the `Then` of an `If` in one line
   - a name for a constant that is a number from a function such as `Len`; constants as arguments of `TimeNumber`, `Sin`, `Exp`, `Round` and similar functions; `.Member` as an argument without a `With` around it
   - constants as the document of `Evaluate`; a formula that the

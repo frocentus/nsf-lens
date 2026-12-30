@@ -17,7 +17,7 @@ pub(crate) const CLIENT_LIBRARY: &str = "$JavaScriptLibrary";
 pub(crate) const SERVER_LIBRARY: &str = "$ServerJavaScriptLibrary";
 /// LotusScript, and what the compiler of Notes makes of it.
 pub(crate) const SCRIPT_LIBRARY: &str = "$ScriptLib";
-const SCRIPT_LIBRARY_COMPILED: &str = "$ScriptLib_O";
+pub(crate) const SCRIPT_LIBRARY_COMPILED: &str = "$ScriptLib_O";
 pub(crate) const ACTION: &str = "$AssistAction";
 pub(crate) const ACTION_COMPILED: &str = "$AssistAction_Ex";
 /// The DXL import of Notes gives agents with formulas this name instead, and
@@ -42,12 +42,12 @@ const PART_DATA: usize = 20_000;
 const PARTS: usize = 2;
 const MAX_ITEMS: usize = 255;
 /// Notes stores this much LotusScript in an item.
-const SCRIPT_DATA: usize = 61_310;
+pub(crate) const SCRIPT_DATA: usize = 61_310;
 
 /// The records of an agent: its start, then a formula or script with its size.
 pub(crate) const ACTION_START: [u8; 2] = [0x81, 2];
 const ACTION_FORMULA: u16 = 0xFF84;
-const ACTION_SCRIPT: u16 = 0xFF85;
+pub(crate) const ACTION_SCRIPT: u16 = 0xFF85;
 const ACTION_FORMULA_LEN: usize = 10;
 const ACTION_SCRIPT_LEN: usize = 12;
 
@@ -58,7 +58,8 @@ const ACTION_SCRIPT_LEN: usize = 12;
 /// An element that has this code already stays as it is. The signature of the
 /// others is removed: agents have to be signed again before they run. Numbers
 /// and dates in formulas follow `locale`. JavaScript is not checked. LotusScript
-/// is not compiled: only Notes can do that, and it has to before the code runs.
+/// is not compiled: [`compile_scripts`](crate::compile_scripts) does that after
+/// all changes.
 ///
 /// Returns an error, and never a partial result, if an element is of another
 /// kind or a formula cannot be compiled. Only ODS 55 can be written.

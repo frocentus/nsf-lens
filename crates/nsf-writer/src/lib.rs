@@ -13,6 +13,7 @@ pub mod attach;
 pub mod author;
 mod check;
 mod codes;
+mod compiled;
 pub mod container;
 pub mod create;
 pub mod delete;
@@ -53,6 +54,7 @@ pub use attach::{attach_file, remove_file, NewFile};
 pub use author::record_author;
 pub use check::{check_element_file, check_new_element, TextProblem};
 pub use codes::{design_text_changes, replace_design_codes, TextChanges};
+pub use compiled::{compile_scripts, has_compiled_scripts, CompiledScripts, RefusedScript};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{

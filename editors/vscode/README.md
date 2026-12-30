@@ -54,7 +54,7 @@ would not be saved, either. All wrong formulas are found, but only the first of 
 **LotusScript** is checked as well: in agents and script libraries, in the scripts of forms, views and similar elements, and in `.lss` files on the disk. This
 also works in databases that are open for reading only. Wrong syntax, unknown names, properties and methods, wrong arguments and more are underlined.
 The names of script libraries with `Use` are known. A blue line is only a hint, for example that a library was not found. Such a script can be saved with
-mistakes, but Notes does not compile it. Notes can find [further ones](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#check-lotusscript-while-typing).
+mistakes, but it is not compiled. Notes can find [further ones](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#check-lotusscript-while-typing).
 
 JavaScript is not checked. This needs the program `nsf-lens` from the same release or a newer one.
 
@@ -87,7 +87,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - Fonts of columns have names in the section `styles`, too; `default` and `titles` are for the whole view.
 - New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
   images, style sheets, themes and files. The name of the file is the name of the element.
-- Notes has to compile LotusScript and sign agents before they run; the status bar says so after saving.
+- LotusScript is compiled when you save. If the program cannot do this, the status bar says why, and Notes has to compile it. Agents have to be signed before they run.
 - Close the copy in Notes before you save.
 - Only databases in the format ODS 55 can be edited.
 

@@ -23,7 +23,7 @@ The ZIP file contains:
 |---|---|---|
 | `nsf-lens` | reads databases, and is the server for AI programs and the extension ([commands](usage.md#reading-with-nsf-lens)) | no |
 | `write_design` | writes edited design files into a new copy of a database ([how](usage.md#write-edited-design-files)) | only to build XPages and Java |
-| `sign_design` | signs design elements and compiles LotusScript; only in the file for Windows ([how](usage.md#sign-design-elements)) | yes, 64 bits |
+| `sign_design` | signs design elements, and lets Notes compile LotusScript; only in the file for Windows ([how](usage.md#sign-design-elements)) | yes, 64 bits |
 
 The project is developed and compared with Notes on Windows. On Linux and macOS, only the automatic tests were run.
 
