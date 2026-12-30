@@ -9,10 +9,12 @@ use nsf_core::{Database, Error, FieldKind, Result};
 
 pub mod acl;
 mod action_lines;
+mod agents;
 pub mod attach;
 pub mod author;
 mod check;
 mod codes;
+mod compiled;
 pub mod container;
 pub mod create;
 pub mod delete;
@@ -51,10 +53,12 @@ mod view_formulas;
 mod view_index;
 pub use acl::set_access_control_list;
 pub use action_lines::{change_actions, ActionChanges};
+pub use agents::change_agents;
 pub use attach::{attach_file, remove_file, NewFile};
 pub use author::record_author;
 pub use check::{check_element_file, check_new_element, TextProblem};
 pub use codes::{design_text_changes, replace_design_codes, TextChanges};
+pub use compiled::{compile_scripts, has_compiled_scripts, CompiledScripts, RefusedScript};
 pub use create::{create_document, create_response, Created};
 pub use delete::delete_document;
 pub use design::{
@@ -94,7 +98,9 @@ pub use richtext::{
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
 pub use script_check::{Found, Problem as ScriptProblem, ScriptChecker, Severity, Sources};
-pub use script_compiler::{compile_script, CompileError, References, AGENT_MODULE};
+pub use script_compiler::{
+    compile_script, CompileError, ElementCompiler, ElementPart, References, AGENT_MODULE,
+};
 pub use scripts::{repair_imported_agents, replace_code};
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};

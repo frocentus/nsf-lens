@@ -9,9 +9,9 @@ use std::time::SystemTime;
 
 use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
-    check_element_file, check_file_javascript, check_new_element, create_design, delete_design,
-    documents_from_json, import_documents, record_author, replace_element_file, ImportState,
-    NewDesign, NewKind, NAME_INDEX,
+    check_element_file, check_file_javascript, check_new_element, compile_scripts, create_design,
+    delete_design, documents_from_json, import_documents, record_author, replace_element_file,
+    ImportState, NewDesign, NewKind, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
@@ -142,9 +142,18 @@ const WRITING_TOOLS: [Tool; 5] = [
                       has one for each entry, such as `entry 2 \"Orders\", view \"Orders\", opens in \
                       Right`. Lines can be changed, added, moved and removed; `---- entry 2 \
                       Orders, hide when (formula) ----` is a formula of one. \
+                      Agents with a formula or script have a second file, `.txt`, with the \
+                      section agent for what starts them: `trigger: scheduled`, `schedule: \
+                      every day at 01:00`, `documents: all documents` and so on. The section \
+                      search has conditions such as `form \"Order\"` or `created in the last 7 \
+                      days`, one in a line. An agent without code has the section simple \
+                      actions with lines such as `set field \"Status\" to \"open\"`; wrong lines \
+                      are refused with a list of those that are possible. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, shared column, shared field, \
-                      frameset, outline, agent or script library is created instead. Formulas are compiled, so mistakes are reported.",
+                      frameset, outline, agent or script library is created instead. Formulas \
+                      are compiled, so mistakes are reported. LotusScript is compiled as well; the answer names \
+                      what Notes has to compile instead, with the reason.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],
     },
     Tool {
@@ -689,6 +698,23 @@ impl Tools {
         Ok(())
     }
 
+    /// Compiles the scripts that were changed, and says what was not compiled.
+    fn with_scripts(&self, place: usize, bytes: Vec<u8>) -> Result<(Vec<u8>, String), String> {
+        let now = self.reader.settings()?.now;
+        let db = Database::open(&bytes).map_err(|e| e.to_string())?;
+        let new = compile_scripts(&db, &self.open[place].db, now).map_err(|e| e.to_string())?;
+        let refused = new.refused.iter();
+        let mut notes: String = refused
+            .map(|r| format!("Note: {}\n", printable(&r.to_string())))
+            .collect();
+        if !notes.is_empty() {
+            notes +=
+                "Note: Notes has to compile this LotusScript before it runs, as sign_design does \
+                      with compile=new\n";
+        }
+        Ok((new.bytes.unwrap_or(bytes), notes))
+    }
+
     /// Records the user who changed an element, if the server knows them.
     fn with_author(&self, place: usize, bytes: Vec<u8>, id: u32) -> Result<Vec<u8>, String> {
         if self.reader.user.is_empty() {
@@ -718,6 +744,7 @@ impl Tools {
         let Some(bytes) = new.bytes else {
             return Ok(format!("{path} has these contents already\n"));
         };
+        let (bytes, scripts) = self.with_scripts(place, bytes)?;
         let bytes = self.with_author(place, bytes, id)?;
         self.store(place, &bytes)?;
         let notes = new
@@ -725,7 +752,10 @@ impl Tools {
             .into_iter()
             .chain(javascript_mistakes(path, contents));
         let notes = notes.map(|n| format!("Note: {n}\n"));
-        Ok(format!("{path} was written\n{}", notes.collect::<String>()))
+        Ok(format!(
+            "{path} was written\n{scripts}{}",
+            notes.collect::<String>()
+        ))
     }
 
     fn create_design_file(
@@ -746,6 +776,7 @@ impl Tools {
         let created = create_design(&open.db, &[new], &settings.locale, settings.now);
         let (bytes, ids) =
             created.map_err(|e| refused(database, &format!("{path} was not created"), &e))?;
+        let (bytes, scripts) = self.with_scripts(place, bytes)?;
         let bytes = self.with_author(place, bytes, ids[0])?;
         self.store(place, &bytes)?;
         // The text of a view can have another title.
@@ -755,7 +786,10 @@ impl Tools {
         let notes = kind.next_steps().iter().map(|n| (*n).to_owned());
         let notes = notes.chain(javascript_mistakes(path, contents));
         let notes = notes.map(|n| format!("Note: {n}\n"));
-        Ok(format!("{path} was created\n{}", notes.collect::<String>()))
+        Ok(format!(
+            "{path} was created\n{scripts}{}",
+            notes.collect::<String>()
+        ))
     }
 
     /// One line for each mistake, such as `3:5-9: unknown function`.
@@ -999,7 +1033,7 @@ impl Open {
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
              views/….txt, folders/….txt, shared-columns/….txt, shared-fields/….txt, \
-             framesets/….txt, outlines/….txt, agents/….lss or .formula, and \
+             framesets/….txt, outlines/….txt, agents/….lss, .formula or .txt, and \
              script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)

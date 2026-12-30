@@ -137,8 +137,10 @@ These functions are missing. What the existing ones refuse is listed under
   was changed; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
-- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as
-  schedules of agents.
+- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain.
+- Read private agents, whose notes have the class `0x1200`, and change simple actions of forms and views.
+- Agents after an import from DXL and after saving in Designer differ in `$AssistType` and in letters of `$Flags`. Both run; what else Notes does with these
+  values is not known.
 - In the properties of forms: OLE objects of a certain class, the data connection, and who may create or read documents.
 - `$HeaderArea` differs from the counted paragraphs of the header in two forms of the mail template and in one of `events4.ntf`. The reason is not known.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as
@@ -152,22 +154,21 @@ These functions are missing. What the existing ones refuse is listed under
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
-  ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
-  - `%If` and other directives except `%INCLUDE`; `LSet` of records; `With` in a static procedure, which Notes compiles wrongly; `Dim` and `Static` behind the `Then` of an `If` in one line
+  ([format](format-notes.md#compiled-lotusscript)), and the program [uses it](usage.md#compile-lotusscript) for changed scripts. All else is refused with the line and the reason:
+  - directives except `%If`, `%REM` and `%INCLUDE`; `LSet` of records; `With` in a static procedure, which Notes compiles wrongly; `Dim` and `Static` behind the `Then` of an `If` in one line
   - a name for a constant that is a number from a function such as `Len`; constants as arguments of `TimeNumber`, `Sin`, `Exp`, `Round` and similar functions; `.Member` as an argument without a `With` around it
   - constants as the document of `Evaluate`; a formula that the
     [formula compiler](format-notes.md#compiled-formulas) refuses
   - classes of script libraries that are based on classes of other programs or of Java (`UseLSX`)
   - in classes: a member that is used before the variable of its type is declared, and some calls through the name of the function that is running, where Notes takes the result instead
-  - members of `Button`, `Field`, `Navigator` and other classes of design elements; events (`On Event`). The compiler knows 1,570 members of the classes of Notes 14.5, but there may
+  - members of `Button`, `Field`, `Navigator` and other classes of design elements; events of a variant. The compiler knows 1,570 members of the classes of Notes 14.5, but there may
     be more, as Notes does not list them: they were found by their names. The meaning of the flag `0x8000` of some classes and methods is not known
   - several statements in one line of an included file; some calculations with constants, such as numbers that become a text, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
   - from script libraries: properties that are not in a class, `ReDim` of an array with several dimensions, and procedures with a type that is not known, also if
     only one of their local variables has it; spaces around the name behind `Use`
-  - names of variables, procedures and items with letters that are not in ASCII, such as `größe`; in texts, all letters are possible
+  - names with letters beyond `U+017F` that are not Cyrillic, and with signs such as `€`; in texts, all letters are possible
   - more than 64 KB of code, declarations or variables in one script
-  - scripts of forms, views and databases, whose compiled form was not examined
 - In JavaScript, find names that do not exist, and what only the older engine of the Notes client refuses. Mistakes in regular expressions are not found, either.
 - Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-and-javascript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:

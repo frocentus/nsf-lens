@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use super::builtins::{self, Returns};
 use super::class_constants;
 use super::classes::{self, Kind, OPTIONAL};
-use super::constants::{call, stored, Calculator};
+use super::constants::{call, stored, upper_text, Calculator};
 use super::lexer::{Line, Mark, Position, Source, Token};
-use super::libraries::{Export, Find, Libraries, FIXED};
+use super::libraries::{Export, Find, Libraries, Loaded, FIXED};
 use super::object::{Declarations, Names, Place, NO_NAME};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
@@ -42,7 +42,6 @@ const RESERVED: &[&str] = &[
     "CHARSET",
     "CLASS",
     "CLOSE",
-    "COMPARE",
     "CONST",
     "CURRENCY",
     "DECLARE",
@@ -61,7 +60,6 @@ const RESERVED: &[&str] = &[
     "DOUBLE",
     "ELSE",
     "ELSEIF",
-    "EMPTY",
     "END",
     "EQV",
     "ERASE",
@@ -74,7 +72,6 @@ const RESERVED: &[&str] = &[
     "EXIT",
     "EXPLICIT",
     "FALSE",
-    "FIELDS",
     "FOR",
     "FORALL",
     "FROM",
@@ -132,7 +129,6 @@ const RESERVED: &[&str] = &[
     "RESUME",
     "RETURN",
     "RSET",
-    "RUN",
     "SEEK",
     "SELECT",
     "SENDKEYS",
@@ -247,6 +243,8 @@ pub enum Late {
     Member(u8, usize),
     /// The class of an object, and the member of one that it extends.
     Inherited(u8, u8, usize),
+    /// An event of a class of Notes.
+    Event(u8, usize),
     /// The name of an item.
     Item(u16, String, Option<Type>),
     /// A function of the script language, with its name.
@@ -280,6 +278,8 @@ pub struct Script {
     pub late: Vec<Late>,
     /// The names and lines of the parts of the source.
     pub sections: Vec<(u16, u16)>,
+    /// The name of the globals of the design element, if it has them.
+    pub globals: Option<u16>,
     pub libraries: Libraries,
     /// The line and name of each `Use`.
     pub uses: Vec<(u16, u16)>,
@@ -444,6 +444,8 @@ impl<'a> Parser<'a> {
         References {
             library, formula, ..
         }: References<'a>,
+        globals: Option<&str>,
+        loaded: &Loaded,
     ) -> std::result::Result<Script, (Position, String)> {
         let mut parser = Self {
             find: library,
@@ -461,7 +463,8 @@ impl<'a> Parser<'a> {
                 procedure_names: Vec::new(),
                 late: Vec::new(),
                 sections: Vec::new(),
-                libraries: Libraries::default(),
+                libraries: Libraries::new(loaded),
+                globals: None,
                 uses: Vec::new(),
                 imported: Vec::new(),
                 externals: HashMap::new(),
@@ -500,7 +503,8 @@ impl<'a> Parser<'a> {
             used: HashMap::new(),
             last_arguments: None,
         };
-        match parser.read_module() {
+        let used = globals.map_or(Ok(()), |name| parser.use_globals(name));
+        match used.and_then(|()| parser.read_module()) {
             Ok(()) => Ok(parser.script),
             Err(message) => {
                 let line = parser.lines.get(parser.line).or(parser.lines.last());
@@ -577,7 +581,7 @@ impl<'a> Parser<'a> {
                 name if name.starts_with('(') => {
                     return Err(format!("the part {name} cannot be compiled yet"));
                 }
-                name => self.script.names.add(&name.to_ascii_uppercase()),
+                name => self.script.names.add(&upper_text(name)),
             };
             self.script.sections.push((name, line));
         }
@@ -657,6 +661,16 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
         }
+    }
+
+    /// The globals are used in front of everything else.
+    fn use_globals(&mut self, name: &str) -> Result<()> {
+        let libraries = &mut self.script.libraries;
+        let index = libraries.add(self.find, name)?;
+        let names = &mut self.script.names;
+        libraries.declare(names, &mut self.script.declarations, index);
+        self.script.globals = Some(names.add(name));
+        Ok(())
     }
 
     fn read_use(&mut self) -> Result<()> {
@@ -2014,8 +2028,50 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `On Event Name From object Call procedure`, or `Remove`.
+    fn read_on_event(&mut self) -> Result<StatementKind> {
+        let name = self.word()?;
+        self.script.names.add(&name);
+        self.expect_word("FROM")?;
+        if let Some(word) = self.peek_word() {
+            // Notes writes the position of the member instead of the procedure.
+            if word == "ME" {
+                return Err("Notes makes wrong code for an event of a member behind Me".into());
+            }
+            self.import(word)?;
+        }
+        let object = self.operand()?;
+        let Ok(Type::Object(class)) = self.type_of_object(&object) else {
+            return Err("the class of this object is not known".into());
+        };
+        let class_name = classes::class(class).name;
+        let event = classes::events::find(class_name, &name);
+        let event = event.ok_or_else(|| format!("{class_name} has no known event {name}"))?;
+        let key = (Some(class), format!("on event {name}"));
+        self.use_late(key, Late::Event(class, event));
+        let is_on = match self.word()?.as_str() {
+            "CALL" => true,
+            "REMOVE" => false,
+            word => return Err(format!("{word} is not expected here")),
+        };
+        let mut handler = None;
+        if is_on || !self.is_at_end() {
+            let word = self.word()?;
+            self.import(&word)?;
+            if self.is_use(&word, false) {
+                return Err(format!("{word} is a member of the class"));
+            }
+            self.script.names.add(&word);
+            handler = Some(word);
+        }
+        Ok(StatementKind::OnEvent(object, event, handler, is_on))
+    }
+
     fn read_on(&mut self) -> Result<StatementKind> {
         self.position += 1;
+        if self.accept_word("EVENT") {
+            return self.read_on_event();
+        }
         if self.peek_word() != Some("ERROR") {
             let value = self.expression()?;
             let returns = match self.word()?.as_str() {
@@ -2172,7 +2228,8 @@ impl<'a> Parser<'a> {
         self.import(&name)?;
         let variable = self.variable(&name, suffix, true)?;
         self.expect("=")?;
-        Ok(StatementKind::Set(variable.into(), self.new_value()?))
+        let value = self.new_value(Some(variable.type_))?;
+        Ok(StatementKind::Set(variable.into(), value))
     }
 
     /// Reads a text that a statement changes in its place.
@@ -2190,8 +2247,11 @@ impl<'a> Parser<'a> {
         Ok(Expression::Variable(variable.into()))
     }
 
-    /// Reads what follows `Set` and the target.
-    fn new_value(&mut self) -> Result<Expression> {
+    /// Reads what follows `Set` and the target, whose type can be known.
+    fn new_value(&mut self, target: Option<Type>) -> Result<Expression> {
+        if self.accept_word("BIND") {
+            return self.bind(target);
+        }
         if !self.accept_word("NEW") {
             return self.expression();
         }
@@ -2200,9 +2260,29 @@ impl<'a> Parser<'a> {
         Ok(Expression::New(class, self.new_arguments()?))
     }
 
+    /// Reads the name of an object, and the class if it is there.
+    fn bind(&mut self, target: Option<Type>) -> Result<Expression> {
+        let class = match self.peek_word() {
+            Some(name) => {
+                self.position += 1;
+                classes::find(name).ok_or_else(|| format!("the class {name} is not known"))?
+            }
+            None => match target {
+                Some(Type::Object(class)) => class,
+                _ => return Err("the class behind Bind is missing".into()),
+            },
+        };
+        self.expect("(")?;
+        let name = self.expression()?;
+        self.expect(")")?;
+        self.class_of(Type::Object(class));
+        Ok(Expression::Bind(class, Box::new(name)))
+    }
+
     /// Reads the object for a property, an item or an element.
     fn set_part(&mut self, target: Expression) -> Result<StatementKind> {
-        let value = self.new_value()?;
+        let type_ = self.type_of_object(&target).ok();
+        let value = self.new_value(type_)?;
         match target {
             Expression::Member(access) => {
                 let member = &classes::class(access.class).members[access.member];
@@ -3392,14 +3472,14 @@ impl<'a> Parser<'a> {
             Token::Word(word, suffix) => (word, suffix),
         };
         match word.as_str() {
-            "TRUE" => return Ok(Expression::Constant(Value::Boolean(true))),
-            "FALSE" => return Ok(Expression::Constant(Value::Boolean(false))),
-            "NOTHING" => return Ok(Expression::Nothing),
+            "TRUE" if suffix.is_none() => return Ok(Expression::Constant(Value::Boolean(true))),
+            "FALSE" if suffix.is_none() => return Ok(Expression::Constant(Value::Boolean(false))),
+            "NOTHING" if suffix.is_none() => return Ok(Expression::Nothing),
             "PI" if suffix.is_none() => {
                 return Ok(Expression::Constant(Value::Double(std::f64::consts::PI)))
             }
             "NULL" if suffix.is_none() => return Ok(Expression::Constant(Value::Null)),
-            "ME" => {
+            "ME" if suffix.is_none() => {
                 let class = self.current.as_ref().and_then(|current| current.class);
                 let class = class.ok_or("Me is only valid in a class")?;
                 return self.members(Expression::Me(class), Type::Own(class));
@@ -3874,6 +3954,7 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
         | Expression::Indexed(..)
         | Expression::Is(..)
         | Expression::New(..)
+        | Expression::Bind(..)
         | Expression::Whole(_)
         | Expression::IsElement(_)
         | Expression::ListTag(_)

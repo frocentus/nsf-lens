@@ -5,7 +5,7 @@ use super::types::Value::{self, Integer, Long};
 
 /// Their names and values. Notes 14.5 knows every one of them; there may be
 /// more.
-const CONSTANTS: [(&str, Value); 351] = [
+const CONSTANTS: [(&str, Value); 363] = [
     ("ACLLEVEL_AUTHOR", Integer(3)),
     ("ACLLEVEL_DEPOSITOR", Integer(1)),
     ("ACLLEVEL_DESIGNER", Integer(5)),
@@ -206,6 +206,9 @@ const CONSTANTS: [(&str, Value); 351] = [
     ("NOTELINKS", Integer(7)),
     ("NOTEREFS", Integer(4)),
     ("NUMBERS", Integer(768)),
+    ("OPTIONAL_PEOPLE", Integer(2)),
+    ("OPTIONAL_RESOURCES", Integer(32)),
+    ("OPTIONAL_ROOMS", Integer(8)),
     ("OTHEROBJECT", Integer(1085)),
     ("OUTLINE_CLASS_DATABASE", Integer(2194)),
     ("OUTLINE_CLASS_DOCUMENT", Integer(2190)),
@@ -231,6 +234,12 @@ const CONSTANTS: [(&str, Value); 351] = [
     ("PICKLIST_NAMES", Integer(0)),
     ("PICKLIST_RESOURCES", Integer(2)),
     ("PICKLIST_ROOMS", Integer(1)),
+    ("POLICYSETTINGS_ARCHIVE", Integer(2)),
+    ("POLICYSETTINGS_DESKTOP", Integer(4)),
+    ("POLICYSETTINGS_MAIL", Integer(5)),
+    ("POLICYSETTINGS_REGISTRATION", Integer(0)),
+    ("POLICYSETTINGS_SECURITY", Integer(3)),
+    ("POLICYSETTINGS_SETUP", Integer(1)),
     ("PROMPT_OK", Integer(1)),
     ("PROMPT_OKCANCELCOMBO", Integer(5)),
     ("PROMPT_OKCANCELEDIT", Integer(3)),
@@ -250,6 +259,9 @@ const CONSTANTS: [(&str, Value); 351] = [
     ("REG_MAILSYSTEM_OTHER", Integer(5)),
     ("REG_MAILSYSTEM_POP", Integer(1)),
     ("REPLICA_CANDIDATE", Integer(1245)),
+    ("REQUIRED_PEOPLE", Integer(1)),
+    ("REQUIRED_RESOURCES", Integer(16)),
+    ("REQUIRED_ROOMS", Integer(4)),
     ("RFC822TEXT", Integer(1282)),
     ("RICHTEXT", Integer(1)),
     ("RICHTEXTOPTION_DXL", Integer(0)),

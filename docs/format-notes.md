@@ -443,23 +443,67 @@ ends with a zero byte. Its lines end with `0D 0A`, those of libraries of older v
 `h534Q` for the browser and `.5834Q` for the server. The DXL export of Notes shows a library for the server only as raw data. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8
 zero bytes, text. If a line break (`0D 0A`) is divided between two records, Notes reads two line breaks.
 
-**Agents:** `$AssistInfo` has at 2 what starts the agent (`u16`: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new
-or changed documents, 6 before new mail, 8 start of the server) and at 4 the documents (1 all, 3 new and changed, 4
-selected, 5 all in the view, 6 unread in the view, 8 none). With `H` in `$AssistFlags`, an agent started by the user is not
-in the menu. `$AssistAction_Ex` has the compiled LotusScript, or only `81 02`. The DXL import of Notes 14.5 adds a zero byte to
+**Agents:** `$AssistInfo` has 102 bytes:
+
+| Offset | Contents |
+|---|---|
+| 0 | `u16` 1, or 2 if there is `$OnBehalfOf` |
+| 2 | `u16` what starts the agent: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new or changed documents, 6 before new mail, 8 start of the server |
+| 4 | `u16` documents: 1 all, 2 new, 3 new and changed, 4 selected, 5 all in the view, 6 unread in the view, 8 none; 0 if the trigger says it (2, 3, 5; in Designer also 6) |
+| 6 | `u16` interval: 0 never, 1 minutes, 2 day, 3 week, 4 month |
+| 8 | `u16` number of minutes; 1 for the others |
+| 10 | `u32` local time in hundredths of a second: when it runs, or for minutes from when on |
+| 14 | `u32` for minutes until when (8,640,000 = all day), for a week the day (1 = Sunday), for a month the day; not used for a day |
+| 18, 26 | first and last day, as times without a time of day, or zeros |
+| 34 | `u32` `0x01` not in the menu, `0x02` not on weekends, `0x04` store highlights, `0x10` choose the server when the agent is switched on |
+
+After the settings of an agent for changed documents were open in Designer, its interval is 1 with 0 minutes.
+
+| Item | Contents |
+|---|---|
+| `$AssistTrigger` | the number of the trigger as a text |
+| `$MachineName` | the server, `*` for any, or the user in whose client the agent runs |
+| `$AssistFlags` | `E` switched on, `H` in the list of agents and not in the menu, `s` or `u` with the rights of the signer or of the web user, `T` in a thread of its own, `R` remote debugging, `P` private |
+| `$Flags` | `S` for the triggers 1, 2, 5, 6 and 8, `I` for 3; `q` in the menu of the search bar, `u` web user. The import from DXL leaves out `S` for 2 and 6, and `I` |
+| `$FlagsExt` | `a` can be switched on by users, `F` profile |
+| `$Restricted` | number: 0 may do restricted operations, 1 may not (also without the item), 2 full administration rights |
+| `$PublicAccess` | text `1` |
+| `$OnBehalfOf` | name |
+| `$AssistType` | number: `0xFF00` and more is the kind of the first action as below, such as 65,413 for LotusScript. For simple actions, the import from DXL writes −1, for a formula 65,426 |
+
+Notes does not change `$AssistVersion` when an agent is switched on or off. A private agent is a note of the class `0x1200`.
+
+`$AssistQuery` has the conditions for the documents, after the record `81 06` with four zeros:
+
+| Record | Contents after the header |
+|---|---|
+| `82 FF` | words: `u32` 4 all, 8 any, `0x20` a text such as ` OR `; ten `u32` lengths, texts. Up to eight are used |
+| `83 FF` | field: `u32` 0 text, 1 date, 2 author; `u16` type (`0x0500`, for dates `0x0400`), `u16` comparison (1 after, 2 before, 3 not on, 4 between, 5 not between, 6 on, 7 contains, 8 in the last, 9 in the next, 10 before the last, 11 after the next … days, 12 does not contain), two times, two `f64` with the number of days in the first one, `u16` lengths of name and value, both texts. The names are `_CreationDate`, `_RevisionDate` and `$UpdatedBy` for dates and authors |
+| `87 FF` | like a form: as `89 FF` in the actions below |
+| `88 FF` | in a folder: `u32` 0, `u16` length, name |
+| `89 FF` | with a form: `u32` 0, `u16` number, `u16` length of each name, names |
+
+`$AssistAction_Ex` has the compiled LotusScript, or only `81 02`. The DXL import of Notes 14.5 adds a zero byte to
 this name in agents with a formula, and then no signature of the agent is valid. `$AssistAction` consists of records, `81 02`
 first:
 
 | Record | Contents after the header |
 |---|---|
-| `84 FF` | `u32` flags, `u16` length, compiled formula |
+| `84 FF` | `u32` 0 = changes documents, 1 = selects, 2 = creates; `u16` length, compiled formula |
 | `85 FF` | `u32` flags, `u32` length, LotusScript; in `$AssistAction_Ex` its [compiled form](#compiled-lotusscript) |
 | `82 FF` | `u32` 1 = replace, 2 = append; `u16` lengths of field name and value, both texts |
 | `87 FF` | copy to a database: `u32` 0, `u16` lengths of server and file, both texts |
 | `8C FF`, `8D FF`, `8E FF`, `90 FF` | move to, copy to, remove from a folder, run an agent: `u32` 0, `u16` length, `u16` 0, name |
-| `88 06`, `8A 06`, `8B 06` | delete, mark as read, mark as unread |
-| `83 FF`, `86 FF`, `89 FF`, `8F FF` | reply, send a mail, change fields by form, send an overview |
+| `88 06`, `8A 06`, `8B 06`, `91 06` | delete, mark as read, mark as unread, send the document |
+| `83 FF` | reply: `u32` flags (1 to all, 2 with the document, 8 not to mail from agents, `0x10` once per person), `u16` length, text |
+| `86 FF` | send a mail: `u32` flags (1 with the document, 2 with a link; 8, `0x10`, `0x20`, `0x40`: to, cc, bcc, subject are formulas), five `u16` lengths, then to, cc, bcc, subject and text |
+| `8F FF` | send an overview: `u32` flags (1 with a summary, 2 wait for a number of documents, 8 to `0x40` as above), `u32` this number, `u32` length of the view name, five lengths as above, view name, the five texts |
+| `89 FF` | change fields by form: `u32` 0, `u16` number of fields, `u16` length of the form name; for each field `u16` size with these two bytes, `u16` 1, `u16` lengths of name and value, `u32` 0, name, value as a text list with its type, filled up to an even size; then the form name |
 | `93 FF` | Java; the source is in attached files |
+
+The five texts of a mail end with a zero byte and have an even length; in agents of Designer, the byte that fills them up can be `FF`. Designer ends the
+lines of a text with `0D 0A` and shows nothing for a single `0A`. The import from DXL writes `0A`, or a zero byte for `<break/>`. In the value of
+`82 FF`, `0A` separates lines, and after a zero byte Notes puts wrong characters into the field.
 
 **Files:** `$FileData` has a header `61 00` (`u16` length of the file extension, `u32` size, `u32` number of segments, 8
 zeros and the extension, which most files leave out) and segments `60 00` (`u16` size of the data, `u16` the same as an even
@@ -1389,6 +1433,7 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 | `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class at `0x5C` (or zeros), the library at `0x7E`, the class before it at `0x84`, also of another library, and its number at `0x88` |
 | `0x0F` | [function of another library](#functions-of-other-libraries) |
 | `0x11`, `0x12` | property, method: result, number, class; methods also have the types of the parameters |
+| `0x13`* | [event](#events) of a class |
 | `0x14`* | [`Evaluate`](#evaluate-and-execute) |
 | `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0 or the number of the type if a sign such as `$` stands behind the name, `u16` `0x19`. No table has the first one of a bucket |
 | `0x19`* | padding of 2 bytes |
@@ -1418,6 +1463,10 @@ fixed length has `0x1006`, and its length stands where others have the class. It
   overflow, but `-(-32768)` is not, as `32768` is a `Long`.
 - **Remarks.** Nothing in a `%REM` block counts, also no `%INCLUDE`. `%ENDREM` is the same as `%END REM`. Notes refuses a second `%REM` in the block. Only a space or the end of the line can
   follow these words; `%REM:` is no beginning.
+- **Parts for other systems.** Only `WIN32` and `WINDOWS` are true behind `%If` and `%ElseIf`; every other word is false, also `WIN64`. The lines that are left out count as lines, but nothing else in them
+  does, also no `%REM`. Notes refuses a `%If` in another one, `%EndIf` in one word, and more than one word behind `%If`.
+- **Letters.** Notes takes each character that is not in ASCII for a letter of a name, such as `ß`, `€` or `·`. Each one is changed to upper case alone. `ß`, `µ`, `ŉ` and `ſ` stay as they are, so
+  `Größe` and `GRÖßE` are the same name, but not `GRÖSSE`. In Greek, accents are lost. `compile_script` only knows the letters up to `U+017F` and the Cyrillic ones.
 - **Included files.** The name behind `%INCLUDE` is added to the names as it is written, at its place in the source. Nothing else tells that there was
   a file. Its declarations and statements follow like others. Files can include others, 16 levels deep. The same file can be included
   several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file.
@@ -1465,6 +1514,51 @@ the script runs, and compares the types; the positions do not have to be right a
 | another value of a constant | keeps the old value until it is compiled again |
 | other parameters of a procedure, or another type of a variable | "Type mismatch on external name" |
 | a name that is private now, or not there any more | "Cannot find external name" |
+
+### Forms, views and the database script
+
+`ElementCompiler` in `nsf-writer` makes these. Each script is an object of its own, and Notes compiles them in this order:
+
+| Script | Item | Name in the object |
+|---|---|---|
+| globals of a form or view | `$$Script_O`, `$ViewGlobalScript_O` | `(GLOBALS)` and the title in upper case, cut to 39 characters; in a view with the aliases |
+| events of a form or subform | `$$$FormScript_O` | `$$$FORMSCRIPT_O` |
+| events of a view | `$ViewScript_O` | `$VIEWSCRIPT_O` |
+| database script | `$DBScript_O` | `$DBSCRIPT` |
+| actions | `$SCRIPTOBJ_n` | `$V5ACTIONS` |
+| events of a field | `$Name_O` | `$$` and the name of the field |
+| buttons | in `$Body` | `$BODY` |
+
+- **Globals** are like a script library that all other scripts of the element use without writing it. Its name for this is `(Globals)` and the title as it is written, also cut. Only public names can be used.
+  In the declarations it is a library like others. The code begins with `D2` and its name, without a line in front, and `1D 00 00` follows. If the script has a `Use` itself, the code begins with
+  `3A 03 00`, `1D 00 00`; then the libraries follow as usual, the first one without `3A 00 00`.
+- **Numbers of libraries.** Notes counts them for the whole element and not for each script. The libraries of the globals and of the events of the form or view stay loaded and keep their numbers. Of those that an
+  action, a field or a button uses, only libraries that use others stay. A library that is already loaded has the number and position of the last one that has used it, which can
+  be the form or view itself or another library behind it. Designer compiles only the script that was changed, so its numbers can be others, also ones with 32 bits.
+- **Without globals,** the import from DXL does not compile the scripts of forms and fields, but stores only their source. If the element also has an action or button with a script, it compiles all of them.
+- **Names of the modules.** The last alias stands for a library, and in the name of the globals of a form. A view has its whole title there, with all aliases and `|` between them. Without an alias, it is the title.
+- **Shared actions.** The copy of a shared action in a form or view has the compiled code of the current shared action, also if the source in the copy is an older one. It is compiled without the globals.
+- **Places.** Objects in items such as `$$Script_O` or `$SCRIPTOBJ_n` are padded to an even length, those in `$ScriptLib_O` are not. In `$SCRIPTOBJ_n`, `n` counts all actions, also those without a script.
+  The object of a button is in the record `B1 FF` behind that of the hotspot: `u16` length, `u32` size of the object, 4 zero bytes, object.
+- **Fields that were deleted.** Their scripts and compiled code can stay in a form. Notes does not need them.
+- Objects that Designer has stored can also have other names of this kind.
+
+### Events
+
+`BindEvents`, which Designer writes itself, connects an object with the procedures: `Set Source = Bind(Objectname_)`, then `On Event Click From Source Call Click`.
+
+| Offset | Contents |
+|---:|---|
+| 0 | `u16` `0x13`, `u16` position of the event before it of the same class, `u16` name, `u16` 0 |
+| 8 | `u16` number of the event, `u16` 0, `u16` number of parameters without the object itself, `u16` 0 |
+| `0x10` | only with parameters: `u16` number of the following values without the padding, 4 zero bytes, then the types of the parameters, with the position of the class behind the type of an object. Then `0x19`, if needed for a multiple of 4 bytes |
+
+The declaration of the class has the position of the last event at `0x82`. In the code, the object is followed by `CB`, `u16` number of the event, `u16` 0 and the position of the procedure. For `Remove`, it is `CD`, with 0 if no
+procedure is named. `Bind` is the reference to the variable, the text, `CA`, the position of the class, and `A6`.
+
+- The procedure has to be a `Sub` with the object and the parameters of the event. `ByVal` makes no difference.
+- **A fault of Notes:** `On Event … From Me.member` in a class compiles, but the code has the position of the member where that of the procedure should be. `compile_script` refuses this.
+- For a variant as the source, Notes writes `CC` with the name of the event. `compile_script` does not make this.
 
 ### Functions of other libraries
 

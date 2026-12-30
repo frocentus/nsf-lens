@@ -457,6 +457,21 @@ mod tests {
         );
         assert!(text("write_design_file", write(db, agent, "@All", true)).is_err());
         text("delete_design_element", read(agent)).unwrap();
+        // LotusScript is compiled, and the answer says so if this fails.
+        let library = "script-libraries/Tools.lss";
+        let made = text(
+            "write_design_file",
+            write(db, library, "Dim n As Long", true),
+        );
+        assert_eq!(made, Ok(format!("{library} was created\n")));
+        let failed = text(
+            "write_design_file",
+            write(db, library, "Dim n As Longer", false),
+        );
+        let failed = failed.unwrap();
+        let start = format!("{library} was written\nNote: Tools, line 1 (Dim n As Longer): ");
+        assert!(failed.starts_with(&start), "{failed}");
+        assert!(failed.contains("\nNote: Notes has to compile"), "{failed}");
         assert!(text("read_design_file", read(agent)).is_err());
 
         let find = json!({ "database": db, "formula": "N = 3" });

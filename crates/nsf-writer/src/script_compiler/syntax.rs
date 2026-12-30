@@ -212,6 +212,8 @@ pub enum Expression {
     Builtin(&'static Function, Vec<Option<Expression>>, Option<Type>),
     /// The name of a function in the script.
     Call(String, Vec<Expression>),
+    /// `Bind` with the name of an object, only behind `Set`.
+    Bind(u8, Box<Expression>),
     /// `Nothing`, which is no object.
     Nothing,
     /// A new object of a class, only behind `Set` and in `Dim`.
@@ -366,6 +368,9 @@ pub enum StatementKind {
     SetProperty(Use, Expression),
     UseMethod(Use),
     Delete(Expression),
+    /// `On Event` with the object, the number of the event, and the
+    /// procedure. Without `true`, it is removed.
+    OnEvent(Expression, usize, Option<String>, bool),
     CallMember(Access),
     /// A call of a member that is only known while the script runs.
     CallItem(Item),

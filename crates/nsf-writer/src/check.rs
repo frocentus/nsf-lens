@@ -8,14 +8,14 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use nsf_core::{
-    cell_mark, read_marks, CodeLanguage, Database, DesignKind, Error, Formula, Locale, Result,
-    Timedate,
+    cell_mark, read_marks, AgentOptions, CodeLanguage, Database, DesignKind, Error, Formula,
+    Locale, Result, Timedate,
 };
 
 use crate::action_lines::is_of_actions;
 use crate::codes::design_text_changes;
 use crate::edit::find_note;
-use crate::element::replace_element_file;
+use crate::element::{is_settings, replace_element_file};
 use crate::form_lines::{begins_table, can_be_new, can_have_styles, has_other_tables};
 use crate::form_options::IMAGE_FORMULA;
 use crate::view_formulas::ROW_FUNCTIONS;
@@ -62,7 +62,10 @@ pub fn check_element_file(
         return Ok(Vec::new());
     }
     let (old, is_code) = match &source.codes[..] {
-        [code] if matches!(source.kind, DesignKind::Agent | DesignKind::ScriptLibrary) => {
+        [code]
+            if matches!(source.kind, DesignKind::Agent | DesignKind::ScriptLibrary)
+                && !is_settings(&source, number) =>
+        {
             (code.source.clone(), true)
         }
         _ => {
@@ -109,7 +112,10 @@ pub fn check_element_file(
     };
     // A mistake in a heading makes everything around it wrong.
     // Those of framesets and outlines have the line in the message.
-    let has_places = matches!(source.kind, DesignKind::Frameset | DesignKind::Outline);
+    let has_places = matches!(
+        source.kind,
+        DesignKind::Frameset | DesignKind::Outline | DesignKind::Agent
+    );
     let is_known = |line: &str| {
         has_places
             || old_lines.contains(&line.trim_end())
@@ -162,6 +168,7 @@ pub fn check_new_element(
         | NewKind::Folder
         | NewKind::SharedColumn
         | NewKind::Frameset
+        | NewKind::SimpleAgent
         | NewKind::Outline => blocks(&lines),
         _ => Vec::new(),
     };
@@ -233,6 +240,14 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
                 }
                 (0, false)
             }
+            None if section == AgentOptions::ACTIONS_HEADING => {
+                let line = line.trim_end();
+                match line.strip_prefix("    ") {
+                    None if line.starts_with("run formula") => (4, false),
+                    Some(line) if line.ends_with(" formula:") => (8, false),
+                    _ => continue,
+                }
+            }
             None if section != "columns" => continue,
             None => match line.trim_end() {
                 "selection:" | "  hidden when:" => (4, false),
@@ -242,7 +257,7 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
         };
         let is_inside = |line: &&&str| match indent {
             0 => heading(line).is_none(),
-            _ => line.trim().is_empty() || line.starts_with("    "),
+            _ => line.trim().is_empty() || line.starts_with(&" ".repeat(indent)),
         };
         let count = lines[at..].iter().take_while(is_inside).count();
         let inside = lines[at..at + count].iter();

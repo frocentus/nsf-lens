@@ -360,12 +360,19 @@ fn lower(character: char) -> Option<char> {
     }
 }
 
-fn upper(character: char) -> Option<char> {
+/// The character in upper case, as far as it is known what Notes does.
+pub fn upper(character: char) -> Option<char> {
     match character {
         '\u{B5}' | '\u{DF}' | '\u{149}' | '\u{17F}' => Some(character),
         '\0'..='\u{17F}' | '\u{400}'..='\u{527}' => character.to_uppercase().next(),
         _ => None,
     }
+}
+
+/// A name in upper case. Characters whose upper case is not known stay.
+pub fn upper_text(name: &str) -> String {
+    let upper = |character| upper(character).unwrap_or(character);
+    name.chars().map(upper).collect()
 }
 
 /// The type of an expression of constants.

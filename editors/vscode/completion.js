@@ -828,6 +828,159 @@ const ACTION_FORMULAS = {
   'parent label': 'calculates the text of the menu',
   value: '"1" sets the mark of a checkbox',
 };
+/** Options of agents, as those of views. */
+const AGENT = {
+  enabled: ['whether it runs', YES_NO, 'yes'],
+  trigger: [
+    'what starts it',
+    {
+      scheduled: 'at some times, see schedule',
+      'action menu selection': 'a person, in the menu Actions',
+      'agent list selection': 'other agents and formulas; it is not in the menu',
+      'before new mail arrives': '',
+      'after new mail has arrived': '',
+      'documents are created or modified': '',
+      'documents are pasted': '',
+      'server start': '',
+    },
+    'action menu selection',
+  ],
+  schedule: [
+    'when it runs',
+    {
+      'every 30 minutes': 'or another number of minutes or hours',
+      'every hour': '',
+      'every 2 hours, from 08:00 to 17:00': 'only between these times',
+      'every day at 01:00': '',
+      'every Monday at 01:00': 'or another day of the week',
+      'every month on day 1 at 01:00': '',
+      never: 'only when other agents start it',
+    },
+    'needed for the trigger scheduled',
+  ],
+  weekends: ['whether it runs on Saturday and Sunday', YES_NO, 'yes'],
+  'first day': ['such as 2027-01-31', {}, 'at once'],
+  'last day': ['such as 2027-12-31', {}, 'without an end'],
+  'runs on': [
+    'a server, or a user for an agent that runs in the client',
+    { 'any server': '', 'choose when enabled': 'Notes asks for it', '"CN=Server/O=Org"': 'a name' },
+    'needed for the trigger scheduled',
+  ],
+  documents: [
+    'which documents it gets',
+    {
+      'all documents': 'in the database',
+      'new and modified documents since the last run': '',
+      'selected documents': '',
+      'all documents in the view': '',
+      'unread documents in the view': '',
+      none: 'it finds them itself',
+    },
+    'selected documents in the menu, else all documents',
+  ],
+  formula: [
+    'what a formula does with its documents',
+    { 'modifies documents': '', 'creates documents': 'copies with the changes', 'selects documents': 'in the view' },
+    'modifies documents',
+  ],
+  'store highlights': ['words that were found are marked in the documents', YES_NO, 'no'],
+  'background thread': ['people can go on working in the client', YES_NO, 'no'],
+  'in search bar menu': ['', YES_NO, 'no'],
+  'run as web user': ['with the rights of the person in the browser', YES_NO, 'no'],
+  'run on behalf of': ['a name, whose rights the agent has', { '"CN=Name/O=Org"': '' }, 'who signed it'],
+  'remote debugging': ['', YES_NO, 'no'],
+  'restricted operations': [
+    'such as files and the network',
+    { 'not allowed': '', allowed: '', 'allowed with full administration rights': '' },
+    'not allowed',
+  ],
+  'public access': ['people without access can start it, too', YES_NO, 'no'],
+  'user activation': ['people who are no designers can enable it', YES_NO, 'no'],
+  profile: ['people can choose documents with a profile', YES_NO, 'no'],
+};
+/** The conditions for documents. */
+const CONDITIONS = {
+  'field "Status" contains "open"': 'the text of a field',
+  'field "Status" does not contain "open"': '',
+  'author contains "CN=Name"': '',
+  'author does not contain "CN=Name"': '',
+  'form "Name"': 'or several, with commas in between',
+  'like form "Name"': 'with values of fields in lines below it',
+  'folder "Name"': 'the documents in a folder or view',
+  'all of the words "a", "b"': '',
+  'any of the words "a", "b"': '',
+  'text " OR "': 'between two conditions; without it, all have to be true',
+  ...each(
+    ['created', 'modified'].flatMap((what) =>
+      [
+        'on 2027-01-31',
+        'not on 2027-01-31',
+        'after 2027-01-31',
+        'before 2027-01-31',
+        'between 2027-01-01 and 2027-01-31',
+        'not between 2027-01-01 and 2027-01-31',
+        'in the last 7 days',
+        'in the next 7 days',
+        'before the last 7 days',
+        'after the next 7 days',
+      ].map((when) => `${what} ${when}`),
+    ),
+    '',
+  ),
+};
+const OF_MAIL = {
+  to: ['who gets it, between quotes', '"'],
+  cc: ['between quotes', '"'],
+  bcc: ['between quotes', '"'],
+  subject: ['between quotes', '"'],
+  'to formula': ['a formula in the lines below', undefined],
+  'cc formula': ['a formula in the lines below', undefined],
+  'bcc formula': ['a formula in the lines below', undefined],
+  'subject formula': ['a formula in the lines below', undefined],
+  body: ['the text in the lines below', undefined],
+};
+/** The simple actions, with the lines that they can have below them. */
+const SIMPLE = {
+  'set field "Status" to "open"': ['a new value'],
+  'append to field "Status" "open"': ['one more value'],
+  'modify fields by form "Name"': ['several fields, in lines such as "Status": "open" below it'],
+  'copy to database "a.nsf"': ['or with a server: "a.nsf" on "Server/Org"'],
+  'copy to folder "Name"': [''],
+  'move to folder "Name"': [''],
+  'remove from folder "Name"': [''],
+  'delete from database': [''],
+  'mark document read': [''],
+  'mark document unread': [''],
+  'run agent "Name"': [''],
+  'run formula': ['the formula is in the lines below'],
+  'run formula, creates documents': ['the formula is in the lines below'],
+  'run formula, selects documents': ['the formula is in the lines below'],
+  'reply to sender': ['', 'reply'],
+  'reply to all': ['', 'reply'],
+  'send document': ['as a mail; it needs the field SendTo'],
+  'send mail message': ['', 'mail'],
+  'send newsletter summary': ['a mail with links to several documents', 'newsletter'],
+};
+const BELOW = {
+  reply: {
+    body: OF_MAIL.body,
+    'include document': ['', 'yes'],
+    'once per person': ['', 'yes'],
+    'also to mail from agents': ['', 'yes'],
+  },
+  mail: { ...OF_MAIL, 'include document': ['', 'yes'], 'include link': ['', 'yes'] },
+  newsletter: {
+    ...OF_MAIL,
+    view: ['whose columns the summary has', '"'],
+    'include summary': ['', 'yes'],
+    'at least': ['how many documents there have to be', '5 documents'],
+  },
+};
+const AGENT_SECTIONS = {
+  agent: 'what starts the agent, and on which documents it runs',
+  search: 'conditions for the documents',
+  'simple actions': 'what it does, without a formula or script',
+};
 const WITH_ACTIONS = ['forms', 'subforms', 'pages', 'views', 'folders', 'shared-actions'];
 /** Properties of fonts and paragraphs; only one of a group is possible. */
 const FONT = [
@@ -1202,10 +1355,36 @@ function nameKind(before, call, place) {
   return kind && `${kind}s`;
 }
 
+/** The same in the simple actions: below `run formula` and lines such as `to formula:`. */
+function simpleFormulaAt(lines, line, section) {
+  const heads = [
+    [4, /^run formula/],
+    [8, /^    \S+ formula:$/],
+  ];
+  for (const [depth, head] of heads) {
+    const isInside = (n) => n >= section.first && n < section.end && lines[n].startsWith(' '.repeat(depth));
+    let first = line;
+    while (isInside(first)) {
+      first -= 1;
+    }
+    if (first < line && first >= section.first && head.test(lines[first])) {
+      let end = line;
+      while (isInside(end)) {
+        end += 1;
+      }
+      return { first: first + 1, end, place: lines[first] };
+    }
+  }
+  return undefined;
+}
+
 /** The formula that a line of a design text belongs to. */
 function formulaAt(lines, line, section) {
   if (/\(formula\)$/.test(section.name)) {
     return { first: section.first, end: section.end, place: section.name };
+  }
+  if (section.name === 'simple actions') {
+    return simpleFormulaAt(lines, line, section);
   }
   if (section.name !== 'columns' || !lines[line].startsWith('    ')) {
     return undefined;
@@ -1261,6 +1440,10 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasLines && isHeading) {
     return lineHeadings({ lines, line, before, after, sections, kind });
   }
+  const isAgent = language !== 'nsf-formula' && kind === 'agents';
+  if (isAgent && isHeading) {
+    return agentHeadings({ lines, line, before, after, sections });
+  }
   if ((isForm || hasActions || isSharedField) && isHeading) {
     return headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind });
   }
@@ -1277,6 +1460,11 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   }
   if (!section) {
     return [];
+  }
+  if (isAgent) {
+    return section.name === 'agent'
+      ? inOptions({ lines, before, after, section, invoked, options: AGENT })
+      : inSteps({ lines, line, before, after, section, invoked, names });
   }
   if (hasLines && section.name === LINES[kind].section) {
     return inLines({ lines, line, before, after, section, names, invoked, kind });
@@ -1351,6 +1539,87 @@ function piecesOf(lines) {
   );
 }
 
+function agentHeadings({ lines, line, before, after, sections }) {
+  const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
+  const isFree = ([name]) => !sections.some((s) => s.name === name);
+  return Object.entries(AGENT_SECTIONS)
+    .filter(isFree)
+    .map(([name, detail]) => ({
+      label: name,
+      detail,
+      insert: `${gap}---- ${name} ----\n`,
+      filter: `---- ${name} ----`,
+      kind: 'heading',
+      before: before.length,
+      after: after.length,
+    }));
+}
+
+/** Names that can be between the quotes of a condition or simple action. */
+const NAMES_AFTER = [
+  [/^(?:set|append to) field "([^"]*)$/, 'fields'],
+  [/^field "([^"]*)$/, 'fields'],
+  [/^    "([^"]*)$/, 'fields'],
+  [/^(?:modify fields by|like) form "([^"]*)$/, 'forms'],
+  [/^form (?:"[^"]*", ?)*"([^"]*)$/, 'forms'],
+  [/^(?:folder|(?:move to|copy to|remove from) folder|    view:) "([^"]*)$/, 'views'],
+  [/^run agent "([^"]*)$/, 'agents'],
+];
+
+/** The conditions or the simple actions of an agent, one in a line, and the lines below one. */
+function inSteps({ lines, line, before, after, section, invoked, names }) {
+  for (const [place, kind] of NAMES_AFTER) {
+    const typed = place.exec(before);
+    if (typed) {
+      const rest = /^[^"]*/.exec(after)[0];
+      return unique(
+        (names[kind] || []).map(({ name, kind: detail }) => ({
+          label: name,
+          detail,
+          insert: name.replace(/"/g, '""'),
+          kind: 'name',
+          before: typed[1].length,
+          after: rest.length,
+        })),
+      );
+    }
+  }
+  if (before === '' && !invoked) {
+    return [];
+  }
+  const range = { kind: 'heading', before: before.length, after: after.length };
+  if (!before.startsWith(' ')) {
+    const isSearch = section.name === 'search';
+    const all = isSearch ? Object.entries(CONDITIONS).map(([k, v]) => [k, [v]]) : Object.entries(SIMPLE);
+    return all.map(([label, [detail]]) => ({ label, detail, insert: label, ...range }));
+  }
+  if (!/^    [^:]*$/.test(before) || before.startsWith('     ')) {
+    return [];
+  }
+  // The action that these lines belong to.
+  let first = line;
+  while (first > section.first && (lines[first] === '' || lines[first].startsWith(' '))) {
+    first -= 1;
+  }
+  const [, below] = (Object.hasOwn(SIMPLE, lines[first]) && SIMPLE[lines[first]]) || [];
+  let end = line;
+  while (end < section.end && (lines[end] === '' || lines[end].startsWith(' '))) {
+    end += 1;
+  }
+  const others = lines.slice(first + 1, end).filter((_, i) => first + 1 + i !== line);
+  const own = others.map((l) => (/^    (\S[^:]*):/.exec(l) || [])[1]);
+  return Object.entries(BELOW[below] || {})
+    .filter(([name]) => !own.includes(name) && !own.includes(name.replace(/ formula$/, '')))
+    .filter(([name]) => !own.includes(`${name} formula`))
+    .map(([label, [detail, value]]) => ({
+      label,
+      detail,
+      insert: value === undefined ? `    ${label}:\n        ` : `    ${label}: ${value}`,
+      filter: `    ${label}`,
+      ...range,
+    }));
+}
+
 /** Formulas that a field can get, and the list of fields. */
 function headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind }) {
   const range = { before: before.length, after: after.length };
@@ -1365,8 +1634,9 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     ...range,
   });
   // Behind a formula or script, a list would be a part of it.
-  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript)\)$/.test(s.name));
+  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript|JavaScript)\)$/.test(s.name));
   const items = [];
+  const places = [];
   const hasFields = isForm || kind === 'shared-fields';
   if (hasFields && !names.has('fields') && !isLate) {
     items.push(item('fields', 'the types of the fields'));
@@ -1389,6 +1659,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     if (![...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `))) {
       items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
       items.push(item(`${place} (LotusScript)`, 'a script for the click'));
+      places.push(place);
     }
   }
   for (const [place, detail] of hasStyles ? piecesOf(lines) : []) {
@@ -1412,7 +1683,10 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   for (const { title, parts } of actionsOf(lines)) {
     const hasCommand = parts.some((part) => Object.hasOwn(COMMANDS, part));
     const has = (event) => names.has(`action ${title}, ${event} (formula)`.toLowerCase());
-    const hasClick = hasCommand || has('click') || names.has(`action ${title} (lotusscript)`.toLowerCase());
+    const start = `action ${title}, on`.toLowerCase();
+    const hasEvents = [...names].some((n) => n.startsWith(start) && n.endsWith(' (javascript)'));
+    const hasScript = hasEvents || names.has(`action ${title} (lotusscript)`.toLowerCase());
+    const hasClick = hasCommand || has('click') || hasScript;
     for (const [event, detail] of Object.entries(ACTION_FORMULAS)) {
       const isPossible = { click: !hasClick, 'parent label': title.includes('\\') }[event];
       if (isPossible !== false && !has(event)) {
@@ -1421,6 +1695,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     }
     if (!hasClick) {
       items.push(item(`action ${title} (LotusScript)`, 'a script for the click'));
+      places.push(`action ${title}`);
     }
   }
   for (const { name, kind } of hasFields ? fields : []) {
@@ -1437,7 +1712,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     }
   }
   const own = { names: sections.map((s) => s.name), fields: hasFields ? fields.map((f) => f.name) : [] };
-  for (const [heading, detail] of eventHeadings({ kind, ...own })) {
+  for (const [heading, detail] of eventHeadings({ kind, places, ...own })) {
     items.push({ ...item(heading, detail), later: true });
   }
   return items;

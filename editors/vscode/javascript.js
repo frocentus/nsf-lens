@@ -617,9 +617,10 @@ const EVENTS = {
 
 /**
  * The headings of sections for events without JavaScript, each with a hint. `names`
- * are those of the present sections. A button or an action has to have some.
+ * are those of the present sections. `places` are buttons and actions without code, such
+ * as `button Go`; others need JavaScript already.
  */
-function eventHeadings({ kind, names, fields }) {
+function eventHeadings({ kind, names, fields, places = [] }) {
   const present = new Set(names.map((name) => name.toLowerCase()));
   const found = [];
   const add = (events, place) => {
@@ -637,7 +638,8 @@ function eventHeadings({ kind, names, fields }) {
   }
   fields.forEach((name) => add(EVENTS.field, `field ${name}, `));
   const more = names.map((n) => /^((?:button|hotspot|action) .+), on\w+(?: \(client\))? \(JavaScript\)$/.exec(n));
-  new Set(more.filter(Boolean).map((m) => m[1])).forEach((place) => add(EVENTS.button, `${place}, `));
+  const own = more.filter(Boolean).map((m) => m[1]);
+  new Set([...own, ...places]).forEach((place) => add(EVENTS.button, `${place}, `));
   return found;
 }
 

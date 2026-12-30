@@ -118,7 +118,6 @@ impl ScriptChecker {
         let read = lexer::read(source);
         let mut checker = Checker::new(&read.tokens);
         checker.problems = read.problems;
-        checker.is_complete = !read.has_conditions;
         checker.own = Module::read(&read.tokens);
         checker.load(&read.includes, sources, &self.known);
         checker.check_module();

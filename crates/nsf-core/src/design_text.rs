@@ -1,5 +1,6 @@
 //! Design elements as text, as `nsf-lens design` writes them to files.
 
+use crate::agents::AgentOptions;
 use crate::design::{CodeLanguage, DesignCode, DesignSource, HEADER_END};
 use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
@@ -441,6 +442,19 @@ fn text(
     }
     if let Some(options) = &element.options {
         section(options.heading(), &options.text());
+    }
+    if let Some(agent) = &element.agent {
+        section(AgentOptions::HEADING, &agent.text());
+        for (heading, text) in [
+            (AgentOptions::SEARCH_HEADING, agent.search_text()),
+            (AgentOptions::ACTIONS_HEADING, agent.actions_text()),
+        ] {
+            if !text.is_empty() {
+                section(heading, &text);
+            }
+        }
+        // The code is a file of its own.
+        return out;
     }
     let styles = styles.iter().map(|s| s.to_string());
     let styles = styles.collect::<Vec<_>>().join("\n");

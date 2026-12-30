@@ -983,29 +983,6 @@ impl ActionChanges {
         let names = scripts.map(|n| format!("$SCRIPTOBJ_{}", first + n));
         names.collect()
     }
-
-    /// Has Notes to compile LotusScript of actions after the changes?
-    pub fn needs_compiler(&self, db: &Database, source: &DesignSource) -> Result<bool> {
-        let shared = match self.lines.iter().any(|l| l.shared.is_some()) {
-            true => shared_actions(db)?,
-            false => Vec::new(),
-        };
-        let has_script = |number: u16| {
-            let mut all = shared.iter();
-            all.any(|a| a.has_script() && a.number() == Some(number))
-        };
-        let is_script = |c: &(CodeLanguage, String)| c.0 == CodeLanguage::LotusScript;
-        let old = source.actions.as_ref();
-        let mut lines = self.lines.iter().enumerate();
-        Ok(lines.any(|(i, line)| match line.old {
-            Some(n) => {
-                n != i && old.is_some_and(|a| a.actions.get(n).is_some_and(Action::has_script))
-            }
-            None => {
-                line.code.as_ref().is_some_and(is_script) || line.shared.is_some_and(has_script)
-            }
-        }))
-    }
 }
 
 #[cfg(test)]

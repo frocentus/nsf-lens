@@ -85,25 +85,14 @@ impl FormChanges {
         *self == Self::default()
     }
 
-    /// Whether a field with LotusScript is removed, so that the rest has to be
-    /// compiled again.
-    pub fn removes_script(&self, source: &DesignSource) -> bool {
-        let codes = source.codes.iter();
-        let mut scripts = codes.filter(|c| c.language == CodeLanguage::LotusScript);
-        scripts.any(|c| {
-            let field = c.place.strip_prefix("field ");
-            field.is_some_and(|name| self.removed_fields.iter().any(|f| f == name))
-        })
-    }
-
     /// The pieces of all new and changed lines.
     fn parts(&self) -> Vec<&LinePart> {
         let edited = self.edited_lines.iter().map(|l| &l.1);
         flat(self.lines.iter().map(|l| &l.parts).chain(edited).flatten())
     }
 
-    /// Whether a new button has LotusScript, which Notes has to compile.
-    pub fn adds_script(&self) -> bool {
+    /// Whether a new button has LotusScript.
+    fn adds_script(&self) -> bool {
         let mut buttons = self.parts().into_iter().filter_map(|p| match p {
             LinePart::Button(button) => button.click.as_ref(),
             _ => None,
@@ -1817,9 +1806,7 @@ pub(crate) mod tests {
         let removed = changes(&[("B: [B] [C]", "B: [C]"), (line, "\n"), (formula, "")]);
         let removed = removed.unwrap().form;
         assert_eq!(removed.removed_fields, ["B"]);
-        assert!(removed.notes().is_empty() && !removed.removes_script(&source));
-        source.codes[0].language = CodeLanguage::LotusScript;
-        assert!(removed.removes_script(&source));
+        assert!(removed.notes().is_empty());
     }
 
     #[test]

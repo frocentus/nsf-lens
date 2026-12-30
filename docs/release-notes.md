@@ -24,6 +24,9 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
   formulas have a name now, so export these forms again
 - Images and horizontal rules in forms, subforms and pages: the text shows them; add, move and remove them, and change their size, place, caption and
   colors, also images by a formula
+- LotusScript is compiled without Notes when it is changed: agents, script libraries, and the scripts of forms, views and shared actions. The program names what Notes has to compile instead,
+  with the line and the reason. Agents have to be signed as before
+- LotusScript is checked for mistakes, in Visual Studio Code while typing
 - Fixed: actions that were added with LotusScript lacked the hidden procedure that connects the click with the script
 - Visual Studio Code: suggestions for these styles, options and properties
 

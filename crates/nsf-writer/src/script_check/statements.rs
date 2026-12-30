@@ -11,6 +11,7 @@ use super::scope::{
 };
 use super::words;
 use crate::script_compiler::class_constants;
+use crate::script_compiler::classes::events;
 
 /// A block that needs an end, and where it begins.
 struct Block {
@@ -1786,7 +1787,8 @@ impl Checker<'_> {
             }
             "EVENT" => {
                 self.at += 1;
-                if self.word().is_empty() {
+                let event = self.word();
+                if event.is_empty() {
                     return self.missing("the name of an event");
                 }
                 self.at += 1;
@@ -1809,8 +1811,23 @@ impl Checker<'_> {
                     return self.missing("the name of a Sub");
                 }
                 self.at += 1;
-                if self.is_complete && self.meaning(name).is_none() {
-                    self.note(at, "there is no Sub with this name");
+                let class = match &value.variable.type_ {
+                    Type::Named(class) if value.is_one() => class.as_str(),
+                    _ => "",
+                };
+                match self.meaning(name) {
+                    None if self.is_complete => self.note(at, "there is no Sub with this name"),
+                    Some(Meaning::Procedure(procedure)) => {
+                        // The first parameter is the object itself.
+                        let count = events::find(class, event)
+                            .map(|index| events::event(index).parameters.len() + 1);
+                        if procedure.role != Role::Sub {
+                            self.note(at, "this has to be a Sub");
+                        } else if count.is_some_and(|count| count != procedure.parameters.len()) {
+                            self.note(at, "the Sub has not the parameters of this event");
+                        }
+                    }
+                    _ => {}
                 }
                 Ok(())
             }

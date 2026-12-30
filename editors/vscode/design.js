@@ -156,7 +156,8 @@ class Design {
     const files = rows(list.text).map((row) => row.split('\t'));
     for (const [path, , title] of files) {
       const kind = NAMED[path.split('/')[0]];
-      if (kind && title) {
+      // Agents have a file for their code and one for their options.
+      if (kind && title && !names[kind].some((n) => n.name === title)) {
         names[kind].push({ name: title });
       }
     }

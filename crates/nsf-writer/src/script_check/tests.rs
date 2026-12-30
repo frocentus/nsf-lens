@@ -311,6 +311,66 @@ fn reads_remarks() {
 }
 
 #[test]
+fn reads_only_what_is_for_windows() {
+    for source in [
+        "%If WIN32\nDim n As Integer\n%Else\nDim n As Long, Dim\n%End If\n",
+        "%If MAC 'not here\n%REM\n%ElseIf Windows\nDim n As Long\n%Else\n|\n%End If\n",
+    ] {
+        assert_eq!(check(source), [], "{source}");
+    }
+    let unknown = "%If MAC\nDim n\n%End If\nSub Initialize\n    n = 1\nEnd Sub\n";
+    assert_eq!(check(&format!("Option Declare\n{unknown}")).len(), 1);
+    for source in [
+        "%If WIN32\n",
+        "%If WIN32\n%If MAC\n%End If\n",
+        "%If WIN32\n%Else\n%Else\n%End If\n",
+        "%If WIN32 Or MAC\n%End If\n",
+        "%If\n%End If\n",
+        "%Else\n",
+    ] {
+        assert_eq!(check(source).len(), 1, "{source}");
+    }
+}
+
+#[test]
+fn knows_names_with_other_letters() {
+    let source = |name: &str| {
+        format!(
+            "Option Declare\nDim größe·1 As Integer\n\
+             Sub Initialize\n    {name} = 1\nEnd Sub\n"
+        )
+    };
+    assert_eq!(check(&source("GRÖßE·1")), []);
+    assert_eq!(check(&source("GRÖSSE·1")).len(), 1);
+}
+
+#[test]
+fn checks_the_procedures_of_events() {
+    let source = |handler: &str, call: &str| {
+        format!(
+            "Dim timer1 As NotesTimer\n{handler}\nSub Initialize\n    \
+             Set timer1 = Bind NotesTimer(\"a\")\n    {call}\nEnd Sub\n"
+        )
+    };
+    const CALL: &str = "On Event Alarm From timer1 Call Wake";
+    let wake = "Sub Wake(Source As NotesTimer)\nEnd Sub";
+    assert_eq!(check(&source(wake, CALL)), []);
+    // Nothing is known about this event.
+    let other = "On Event Unknown From timer1 Call Wake";
+    assert_eq!(check(&source(wake, other)), []);
+    for handler in [
+        "Sub Wake\nEnd Sub",
+        "Sub Wake(Source As NotesTimer, n As Integer)\nEnd Sub",
+        "Function Wake(Source As NotesTimer)\nEnd Function",
+        "Sub Sleep1(Source As NotesTimer)\nEnd Sub",
+    ] {
+        let found = check(&source(handler, CALL));
+        assert_eq!(found.len(), 1, "{handler}");
+        assert_eq!(found[0].0, "Wake");
+    }
+}
+
+#[test]
 fn a_mistake_hides_no_other() {
     let found = lines("n = = 1\ns = 1\nm = 2\nEnd If");
     let places: Vec<&str> = found.iter().map(|(place, _)| place.as_str()).collect();
@@ -398,12 +458,12 @@ fn finds_public_names_of_two_scripts() {
 #[test]
 fn reads_the_scripts_of_a_form() {
     let text = "title: Order\n\n---- text ----\nmissing = 1\n\n---- globals (LotusScript) ----\n\
-                Option Declare\nDim total As Double\n\n---- field A, default value (formula) ----\n\
+                Option Declare\nPublic total As Double\nDim own As Double\n\n---- field A, default value (formula) ----\n\
                 missing = 1\n\n---- button Sum, click (LotusScript) ----\nOption Declare\n\
-                Sub Click(Source As Button)\n    total = 1\n    missing = 1\nEnd Sub\n\n";
+                Sub Click(Source As Button)\n    total = 1\n    missing = 1\n    own = 1\nEnd Sub\n\n";
     let found = ScriptChecker::default().check_design(text, &Libraries(&[]));
     let place = found.iter().map(|p| (p.line, p.start, p.end));
-    assert_eq!(place.collect::<Vec<_>>(), [(16, 4, 11)]);
+    assert_eq!(place.collect::<Vec<_>>(), [(17, 4, 11), (18, 4, 7)]);
 }
 
 #[test]

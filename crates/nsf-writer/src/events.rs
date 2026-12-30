@@ -6,7 +6,7 @@ use nsf_core::{
     ResolvedNote, Result, Timedate,
 };
 
-use crate::codes::{in_items, CLIENT_EVENT, CLIENT_EVENT_DATA, EVENT, EVENT_DATA};
+use crate::codes::{divide_records, CLIENT_EVENT, CLIENT_EVENT_DATA, EVENT, EVENT_DATA};
 use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, u16_of, Encoded, Image};
 use crate::form_lines::field_name;
@@ -312,7 +312,7 @@ pub fn add_events(
             items.add(&source, event)?;
         }
         for (index, records, is_odd) in items.changed() {
-            record.replace_at(index, &source.title, in_items(records, is_odd))?;
+            record.replace_at(index, &source.title, divide_records(records, is_odd))?;
         }
         if !items.new.is_empty() {
             let number = image.all_name_numbers(&[(HTML_CODE, FieldKind::RichText)])?;
@@ -321,7 +321,7 @@ pub fn add_events(
                 flags: 0,
                 kind: FieldKind::RichText,
                 summary: Some(false),
-                values: in_items(groups, false),
+                values: divide_records(groups, false),
                 files: Vec::new(),
             };
             record.add_value(HTML_CODE, number[0].0, number[0].1, new)?;

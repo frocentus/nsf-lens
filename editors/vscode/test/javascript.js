@@ -186,6 +186,17 @@ const tests = {
     const found = suggestFormula(place).find((i) => i.label === 'field B, onChange (JavaScript)');
     assert.strictEqual(found.insert, '---- field B, onChange (JavaScript) ----\n');
   },
+  'headings for new buttons and actions'() {
+    const lists = '---- buttons ----\nGo: 3cm wide\n\n---- actions ----\naction 1: "New"\naction 2: "Edit" (edit)\naction 3: "Old"\n';
+    const old = '---- action Old, onClick (JavaScript) ----\na();\n';
+    const place = at(`title: A\n\n---- text ----\n[Go]\n\n${lists}\n${old}\n--▮`, 'nsf-design', { kind: 'forms' });
+    const found = suggestFormula(place).map((i) => i.label);
+    const has = ['button Go, onClick (JavaScript)', 'button Go, onClick (client) (JavaScript)', 'action New, onClick (JavaScript)', 'action Old, onFocus (JavaScript)'];
+    const others = ['action Edit, onClick (JavaScript)', 'action Old, click (formula)', 'action Old (LotusScript)', 'action Old, onClick (JavaScript)', 'fields'];
+    has.forEach((heading) => assert.ok(found.includes(heading), heading));
+    others.forEach((heading) => assert.ok(!found.includes(heading), heading));
+    assert.strictEqual(new Set(found).size, found.length);
+  },
   'texts, comments and patterns'() {
     assert.strictEqual(mask('a "b" // c').code, 'a " "     ');
     assert.strictEqual(mask('a = /["]/; b').code, 'a = /   /; b');

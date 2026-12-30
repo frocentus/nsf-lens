@@ -729,6 +729,10 @@ impl Checker<'_> {
         }
         let counts = words::function(name).unwrap_or("9");
         let mut count = 0;
+        if name == "BIND" && !self.word().is_empty() {
+            // The name of a class can be in front of the value.
+            self.at += 1;
+        }
         if self.has_arguments() {
             // An alias or element has to be there as it is.
             let arguments = self.arguments()?;
