@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use super::java::JavaOrigin;
 use super::lexer::Kind;
 use super::scope::{
     Checker, ClassOf, Constant, Meaning, Named, Parameter, Procedure, Reported, Result, Role,
@@ -43,6 +44,8 @@ pub struct Value {
     /// The first token, and the one with the name.
     pub from: usize,
     pub name: usize,
+    /// What is known of an object for Java, only for suggestions.
+    pub java: Option<Box<JavaOrigin>>,
 }
 
 impl Value {
@@ -54,6 +57,7 @@ impl Value {
             callee: None,
             from: at,
             name: at,
+            java: None,
         }
     }
 
@@ -331,15 +335,20 @@ impl Checker<'_> {
         let mut value;
         if self.is(".") {
             // Notes does not mind if there is no `With`.
-            let type_ = self.with.last().cloned().unwrap_or(Type::Unknown);
+            let (type_, java) = self.with.last().cloned().unwrap_or((Type::Unknown, None));
             value = Value::new(type_, from);
+            value.set_java(java, None);
         } else {
             value = self.name()?;
+            self.follow_name(&mut value);
         }
         value.from = from;
         while self.is(".") && !self.is_stopped() {
             self.at += 1;
-            value = self.member_of(value)?;
+            value = match self.java.is_some() {
+                true => self.member_with_java(value)?,
+                false => self.member_of(value)?,
+            };
         }
         Ok(value)
     }
@@ -543,6 +552,17 @@ impl Checker<'_> {
             }
         }
         Ok(value.with(element, source))
+    }
+
+    fn member_with_java(&mut self, object: Value) -> Result<Value> {
+        let at = self.at;
+        self.find_java_member(&object, at);
+        let value = self.member_of(object.clone());
+        let java = self.follow_member(&object, at);
+        let mut value = value?;
+        value.set_java(java, None);
+        self.follow_own_member(&object, &mut value, at);
+        Ok(value)
     }
 
     /// The member after a point.

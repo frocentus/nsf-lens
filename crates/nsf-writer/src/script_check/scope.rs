@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::java::{Followed, JavaValue};
 use super::lexer::{self, Kind, Token};
 use super::{Found, Problem, Severity, Sources};
 use crate::script_compiler::classes;
@@ -289,11 +290,13 @@ pub struct Checker<'a> {
     /// The class whose lines are read.
     pub class: Option<String>,
     /// The objects of `With`.
-    pub with: Vec<Type>,
+    pub with: Vec<(Type, Option<JavaValue>)>,
     /// In a statement, the names in front end here, as values follow.
     pub stop: Option<usize>,
     /// How deep the expression or statement is that is read.
     pub depth: usize,
+    /// Only for suggestions.
+    pub java: Option<Box<Followed<'a>>>,
 }
 
 /// The mistake has been reported.
@@ -320,6 +323,7 @@ impl<'a> Checker<'a> {
             with: Vec::new(),
             stop: None,
             depth: 0,
+            java: None,
         }
     }
 

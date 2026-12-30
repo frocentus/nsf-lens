@@ -46,7 +46,7 @@
           "items": { "type": "string" },
           "default": [],
           "scope": "machine",
-          "description": "Folders with files for %INCLUDE in LotusScript, such as the program folder of Notes. Full paths."
+          "description": "Folders with files for %INCLUDE in LotusScript, such as the program folder of Notes. Its Java classes are suggested, too. Full paths."
         }
       }
     },

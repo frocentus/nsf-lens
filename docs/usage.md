@@ -339,7 +339,7 @@ to the disk. Files of working copies can be edited and saved. It starts the serv
 nsf-lens lsp
 ```
 
-This is a server for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
+This server also [suggests Java classes](#suggest-java-in-lotusscript). It is for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
 input and output; it uses no network and changes nothing. The extension for Visual Studio Code does this itself. In other editors, enter this
 command as the server for `.lss` files, with the language `lotusscript`, and for `.js`, `.jss` and `.xsp` files. Only the extension was tested.
 
@@ -370,6 +370,32 @@ reported. Unknown names are not, as pages and libraries can add them.
   a script is not known. If that can be the reason for a mistake, none is reported.
 
 In the library, the type for LotusScript is `ScriptChecker` of `nsf-writer`; `check_file_javascript` checks the JavaScript of a file.
+
+#### Suggest Java in LotusScript
+
+In LotusScript with `UseLSX "*javacon"` or a script library with Java code, the server suggests what can follow, and shows the types:
+
+| Place | Suggestions |
+|---|---|
+| `session.GetClass("` | the public classes, first those of the script libraries |
+| `class.CreateObject("` | the signatures of the constructors, such as `(I)V` |
+| `class.GetMethod("`, and behind the name | the methods, and the signatures of this method |
+| `class.GetProperty("` | the public fields |
+| behind the point of a `JavaObject` | its methods and fields, also those that it inherits |
+| behind the point of a `JavaClass` | its static methods and fields, and the members that LotusScript adds |
+| behind the point of `JavaSession`, `JavaMethod`, `JavaError` and so on | their members |
+
+- **Script libraries:** the classes come from the libraries with Java code that the script loads with `Use`, also through other libraries. For a script in a file, these are the `.jar` files in the directory
+  of the library, as `nsf-lens design` writes them.
+- **Java of Notes:** its classes come from the file `jvm\lib\modules` in one of the directories of `--include`. Name the program folder of Notes there; without it, only the classes of the script libraries are suggested.
+  Notes with Java 8 does not have this file.
+- **Not suggested** are the classes in the directory `ndext` of Notes, such as `lotus.domino`, those in packages that Java does not offer to others, and names that LotusScript cannot have, such as `_name`.
+- **Which class an object has** must follow from the script: a fixed text or constant in `GetClass`, a variable that is set to such an object, or the result of a method. Variables of the module and of own classes, functions, and `With` are followed, too.
+  There are no suggestions for parameters, for elements of arrays and lists, and for objects from other script libraries. If two procedures set a variable to different classes, only
+  the procedure itself counts.
+- An object can have more methods than the suggested ones, for example if a method returns an `Object`. Notes looks at the object itself.
+- Java can still refuse a suggested method. With Notes 14.5, this happens for objects of Java whose own class is not public: `list.subList(0, 1)` works, but not `size()` of its result.
+- Only names and types are read from the classes, not their code.
 
 ### Use databases with AI programs
 

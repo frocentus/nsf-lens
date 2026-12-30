@@ -48,10 +48,24 @@ async function test() {
   }
   assert.strictEqual(document.languageId, 'nsf-design');
   await testColors(files);
+  await testJava();
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('nsfLens.open') && commands.includes('nsfLens.search'));
   await assert.rejects(async () => vscode.workspace.fs.writeFile(first, Buffer.from('x')));
   return `${files.length} files are the same; ${await testWriting(files.map(inside))}`;
+}
+
+/** What the server suggests in a script. */
+async function testJava() {
+  const content = 'Sub Initialize\nDim s As New JavaSession\ns.\nEnd Sub\n';
+  const { uri } = await vscode.workspace.openTextDocument({
+    language: 'lotusscript',
+    content: `UseLSX "*javacon"\n${content}`,
+  });
+  const place = new vscode.Position(3, 2);
+  const { items } = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, place);
+  const found = items.find((item) => item.label === 'GetClass');
+  assert.strictEqual(found?.kind, vscode.CompletionItemKind.Method);
 }
 
 /** Formulas in the text of a view have the colors of formulas. */

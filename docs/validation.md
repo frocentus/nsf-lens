@@ -831,6 +831,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **In Visual Studio Code:** the test of the extension opens scripts, types a mistake, and gets it underlined; it disappears after the correction.
 - Not tested: other editors, and scripts for older versions of Notes.
 
+### Suggestions for Java
+
+- **Members of classes:** Notes 14.5 listed the methods and properties of 80 classes with `GetClassMethods` and `GetClassProperties`: 78 of its Java, 70 of these at random, and two own ones. All 1,706 methods are suggested with the same signatures, and nothing else,
+  apart from those that the Java compiler adds. The same is true for the 265 properties. Two further ones are left out on purpose: they are inherited from a class that is not public, and Notes cannot read them.
+- **What Notes accepts:** agents showed that names of classes can have points, that capital letters do not matter, that objects have static and inherited methods, and that Notes looks at the class of the object itself. All 295 words of the
+  language that were tried, such as `End`, can be methods behind a point.
+- **Reading:** 1,468 classes of Java were packed into archives in five ways, and led to the same suggestions each time. Damaged archives and `modules` files do not make the reader fail.
+- **Time:** the first list of all 5,233 classes of Java took less than 0.2 seconds, other suggestions up to 2 ms.
+- **In Visual Studio Code:** `s.GetC` and `("ArrayLis` were typed, and the suggestions accepted: `s.GetClass("java/util/ArrayList")`.
+- Not tested: other editors, and versions of Notes other than 14.5.
+
 ### Check of JavaScript
 
 The check was compared with two engines: V8 (Node.js 22) for the browser, and the one for the server in Notes 14.5.

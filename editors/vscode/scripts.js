@@ -1,7 +1,8 @@
 'use strict';
 // Underlines mistakes in LotusScript and JavaScript while the user types: in files,
-// in scripts of a database and in the texts of forms and views. `nsf-lens lsp` finds them,
-// with the messages of the Language Server Protocol.
+// in scripts of a database and in the texts of forms and views. For LotusScript, also
+// suggests Java classes and their members. `nsf-lens lsp` finds all this, with the
+// messages of the Language Server Protocol.
 
 const { spawn } = require('child_process');
 const os = require('os');
@@ -16,6 +17,21 @@ const isScript = ({ languageId, uri }) =>
   ANYWHERE.includes(languageId) ||
   (uri.scheme === 'nsf' && (['nsf-design', 'javascript'].includes(languageId) || uri.path.endsWith('.xsp')));
 
+/** Where scripts with Java can be. */
+const WITH_JAVA = [{ language: 'lotusscript' }, { language: 'nsf-design' }];
+
+/** The numbers in the protocol are higher by one than those in the editor. */
+function toItem({ label, kind, detail, documentation, sortText, textEdit }) {
+  const item = new vscode.CompletionItem(label, kind - 1);
+  const { start, end } = textEdit.range;
+  item.detail = detail;
+  item.documentation = documentation;
+  item.sortText = sortText;
+  item.insertText = textEdit.newText;
+  item.range = new vscode.Range(start.line, start.character, end.line, end.character);
+  return item;
+}
+
 class Scripts {
   /** @param {() => { path: string, options: string[] }} program */
   constructor(program) {
@@ -25,6 +41,9 @@ class Scripts {
     this.starts = 0;
     /** The documents that the server knows. */
     this.open = new Map();
+    /** What waits for an answer, by the number of the question. */
+    this.asked = new Map();
+    this.questions = 1;
   }
 
   start() {
@@ -41,6 +60,7 @@ class Scripts {
     });
     child.stdin.on('error', () => {});
     const end = () => {
+      this.forget(child);
       if (this.child === child) {
         this.child = undefined;
         this.shown.clear();
@@ -55,6 +75,43 @@ class Scripts {
     this.send({ id: 1, method: 'initialize', params: { processId: process.pid, rootUri: null, capabilities } });
     this.send({ method: 'initialized', params: {} });
     vscode.workspace.textDocuments.forEach((document) => this.opened(document));
+  }
+
+  /** The answer of the server, or undefined if there is none. */
+  ask(method, params) {
+    this.questions += 1;
+    const id = this.questions;
+    const { child } = this;
+    return new Promise((resolve) => {
+      this.asked.set(id, { child, resolve });
+      this.send({ id, method, params });
+    });
+  }
+
+  answered({ id, result }) {
+    const question = this.asked.get(id);
+    this.asked.delete(id);
+    question?.resolve(result);
+  }
+
+  /** A server that has ended does not answer any more. */
+  forget(child) {
+    for (const [id, question] of this.asked) {
+      if (question.child === child) {
+        this.answered({ id });
+      }
+    }
+  }
+
+  async provideCompletionItems(document, position, token) {
+    const uri = document.uri.toString();
+    if (!this.child || !this.open.has(uri)) {
+      return undefined;
+    }
+    const { line, character } = position;
+    const params = { textDocument: { uri }, position: { line, character } };
+    const items = await this.ask('textDocument/completion', params);
+    return token.isCancellationRequested ? undefined : items?.map(toItem);
   }
 
   send(message) {
@@ -75,6 +132,8 @@ class Scripts {
       data = data.subarray(after);
       if (this.child === child && message.method === 'textDocument/publishDiagnostics') {
         this.show(message.params);
+      } else if (message.id !== undefined) {
+        this.answered(message);
       }
     }
   }
@@ -149,6 +208,7 @@ class Scripts {
     this.open.clear();
     this.shown.clear();
     if (child) {
+      this.forget(child);
       // It ends with its input.
       child.stdin.end();
     }
@@ -170,8 +230,10 @@ class Scripts {
 function register(program) {
   const scripts = new Scripts(program);
   vscode.workspace.textDocuments.forEach((document) => scripts.opened(document));
+  const { registerCompletionItemProvider } = vscode.languages;
   return [
     scripts,
+    registerCompletionItemProvider(WITH_JAVA, scripts, '.', '"', '/'),
     vscode.workspace.onDidOpenTextDocument((document) => scripts.opened(document)),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
       if (contentChanges.length > 0) {

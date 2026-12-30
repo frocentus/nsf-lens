@@ -1061,6 +1061,7 @@ impl Checker<'_> {
             return;
         }
         self.find_labels(&mut body);
+        self.forget_java();
         self.body = Some(body);
         let mut blocks: Vec<Block> = Vec::new();
         loop {
@@ -1279,14 +1280,15 @@ impl Checker<'_> {
             }
             "WITH" => {
                 self.at += 1;
-                self.with.push(Type::Unknown);
+                self.with.push((Type::Unknown, None));
                 self.open(blocks, BlockKind::With, from, |s| {
                     let value = s.expression()?;
                     if value.variable.type_.is_scalar() && value.is_one() {
                         s.note(value.name, "this is no object");
                     }
                     s.with.pop();
-                    s.with.push(value.variable.type_);
+                    let java = s.java_of(&value);
+                    s.with.push((value.variable.type_, java));
                     Ok(None)
                 })
             }
@@ -2009,6 +2011,7 @@ impl Checker<'_> {
         self.at += 1;
         let value = self.expression()?;
         self.has_result(&value);
+        self.keep_java(&target, &value);
         let is_scalar = |v: &Value| v.is_one() && v.variable.type_.is_scalar();
         // What is calculated with variants is possible here, also with constants
         // that are variants.
