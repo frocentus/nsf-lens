@@ -9,7 +9,7 @@ use nsf_core::{
 };
 
 use crate::codes::{compiled_items, compiled_scripts, rich_text};
-use crate::design::design_changed;
+use crate::design::{add_own_items, design_changed};
 use crate::edit::{
     check_version, encode_text, encode_value, find_note, next_time, refuse, store_in, u16_of,
     FieldValue, Image,
@@ -21,6 +21,7 @@ mod buttons;
 mod compare;
 mod embedded;
 mod grid;
+mod header;
 mod images;
 mod pieces;
 mod plan;
@@ -33,6 +34,9 @@ pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
 pub use embedded::{EmbeddedChange, EmbeddedProperties};
 pub use grid::has_other_tables;
+pub use header::HeaderEnd;
+pub(crate) use header::{check_header, header_look, is_same_end, take_header};
+use header::{header_size, place_header};
 pub use images::{ImageChange, ImageProperties};
 pub(crate) use pieces::is_code_of_piece;
 pub use pieces::{NewPiece, PieceKind};
@@ -72,6 +76,8 @@ pub struct FormChanges {
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
     pub removed_formulas: Vec<(String, FieldFormula)>,
+    /// Where the header area ends.
+    pub header: HeaderEnd,
 }
 
 impl FormChanges {
@@ -261,11 +267,12 @@ const FORMULAS: [(&str, FieldFormula); 4] = [
 ];
 
 const PARAGRAPH: u16 = 0x81;
-const TABLE_BEGIN: u16 = 0xA3;
-const TABLE_END: u16 = 0xA5;
-const REGION_END: u16 = 0xFFE7;
+/// Around the header area, and around the rest of the form.
+const HEADER_BEGIN: u16 = 0xFFE6;
+const HEADER_FINISH: u16 = 0xFFE7;
 /// How many paragraphs belong to the header.
 const HEADER_SIZE: &str = "$HeaderArea";
+const TYPE_NUMBER: u16 = 0x0300;
 const STYLE: u16 = 0x83;
 const BEGIN: u16 = 0xDD;
 const END: u16 = 0xDE;
@@ -278,7 +285,16 @@ const CONTROL: u16 = 0xFFF7;
 const HINT: u16 = 0xFFE9;
 const HTML: u16 = 0xFF7A;
 /// Records that begin a table, a hotspot, a section and so on.
-const BEGINS: [u16; 8] = [0xA3, 0xCF, 0xFFA9, 0xFFAD, 0xFF7E, 0xFFCC, 0xFFE6, 0xB7];
+const BEGINS: [u16; 8] = [
+    0xA3,
+    0xCF,
+    0xFFA9,
+    0xFFAD,
+    0xFF7E,
+    0xFFCC,
+    HEADER_BEGIN,
+    0xB7,
+];
 
 /// Where a field has the sizes of its parts, in the order of the parts.
 const FIELD_SIZES: [usize; 6] = [18, 20, 24, 26, 28, 30];
@@ -377,7 +393,7 @@ pub fn change_forms(
             plan.rename_piece(old, new)?;
         }
         body.change_lines(&mut plan, &source, changes, new_parts)?;
-        let new_bodies = plan.finish(&bodies);
+        let new_bodies = place_header(title, plan.finish(&bodies), changes.header)?;
 
         // The last one first, so that the numbers still fit.
         let mut new: BTreeMap<usize, Vec<Vec<u8>>> = BTreeMap::new();
@@ -424,15 +440,26 @@ pub fn change_forms(
         // Now the numbers of the items no longer matter.
         let old_bodies: Vec<&[u8]> = bodies.iter().map(|b| b.1).collect();
         let new_parts: Vec<&[u8]> = new_bodies.iter().map(|b| b.1).collect();
-        let sizes = (header_size(&old_bodies), header_size(&new_parts));
+        let sizes = (header_size(db, &old_bodies), header_size(db, &new_parts));
         let stored = items.iter().find(|i| named(i, HEADER_SIZE));
-        if let (Some(item), true) = (stored, sizes.0 != sizes.1) {
-            let name = name_of(item).unwrap_or(HEADER_SIZE);
-            record.replace_data(name, |data| {
-                let size = f64::from_le_bytes(data.try_into().ok()?);
-                let new = size + sizes.1 as f64 - sizes.0 as f64;
-                Some(new.max(0.0).to_le_bytes().to_vec())
-            })?;
+        match stored.map(|item| name_of(item).unwrap_or(HEADER_SIZE)) {
+            Some(name) if sizes.1 == 0 && sizes.0 != 0 => {
+                record.take_items(&[name]);
+            }
+            Some(name) if sizes.0 != sizes.1 => {
+                record.replace_data(name, |data| {
+                    let size = f64::from_le_bytes(data.try_into().ok()?);
+                    let new = size + sizes.1 as f64 - sizes.0 as f64;
+                    Some(new.max(0.0).to_le_bytes().to_vec())
+                })?;
+            }
+            None if sizes.1 > 0 => {
+                let size = (sizes.1 as f64).to_le_bytes().to_vec();
+                let sequence = record.sequence_number();
+                let item = (HEADER_SIZE, TYPE_NUMBER, 0, size);
+                add_own_items(&mut image, &mut record, &[item], sequence)?;
+            }
+            _ => {}
         }
         faces.store(&mut record, &mut image, title)?;
         if let Some((name, list)) = list {
@@ -1105,26 +1132,6 @@ fn put_size(title: &str, body: &mut [u8], number: usize, size: usize) -> Result<
     let size = u16::try_from(size).map_err(|_| refuse(title, "a formula is too long"))?;
     body[FIELD_SIZES[number]..][..2].copy_from_slice(&size.to_le_bytes());
     Ok(())
-}
-
-/// The number of paragraphs and tables in the header of a form, which stays at its place
-/// when people scroll. It is 0 without one. Notes also counts those of subforms.
-fn header_size(bodies: &[&[u8]]) -> usize {
-    let (mut size, mut tables) = (0, 0_usize);
-    let records = bodies.iter().flat_map(|b| walk_cd(b).records);
-    for record in records {
-        match record.signature {
-            PARAGRAPH if tables == 0 => size += 1,
-            TABLE_BEGIN => {
-                size += usize::from(tables == 0);
-                tables += 1;
-            }
-            TABLE_END => tables = tables.saturating_sub(1),
-            REGION_END => return size,
-            _ => {}
-        }
-    }
-    0
 }
 
 pub(crate) fn compile_text(
@@ -1827,7 +1834,7 @@ pub(crate) mod tests {
         };
         let begin =
             |n: u8| long("", 0xFFE6, &[&[0, 0, 1, 0, n, 0][..], &[0; 36]].concat()).unwrap();
-        let end = |n: u8| long("", REGION_END, &[&[n, 0][..], &[0; 36]].concat()).unwrap();
+        let end = |n: u8| long("", HEADER_FINISH, &[&[n, 0][..], &[0; 36]].concat()).unwrap();
         let body = [
             begin(1),
             line("One"),
@@ -1864,7 +1871,11 @@ pub(crate) mod tests {
                 "{removed}"
             );
         }
-        assert!(change(&raw, id, &text.replace("Two\n", "Two\nNew\n")).is_err());
+        for (at, new) in [("Two\n", "Two\nNew\n"), ("One\n", "New\nOne\n")] {
+            let edited = text.replace(at, new);
+            let new = change(&raw, id, &edited).unwrap();
+            assert_eq!(plain(&source(&new, id)), edited);
+        }
     }
 
     #[test]

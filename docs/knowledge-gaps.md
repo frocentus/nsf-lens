@@ -139,8 +139,8 @@ These functions are missing. What the existing ones refuse is listed under
   for browsers.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as
   schedules of agents.
-- In the properties of forms: the header area, OLE objects of a certain class, the data connection,
-  and who may create or read documents. In a form with a header area, lines can be changed and removed, but only added in tables.
+- In the properties of forms: OLE objects of a certain class, the data connection, and who may create or read documents.
+- `$HeaderArea` differs from the counted paragraphs of the header in two forms of the mail template and in one of `events4.ntf`. The reason is not known.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
 - In forms, add lines in sections and hotspots, and embedded elements other than views and outlines; rename fields with LotusScript; add buttons with

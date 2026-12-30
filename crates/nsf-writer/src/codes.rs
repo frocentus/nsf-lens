@@ -13,8 +13,8 @@ use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
 use crate::events::{take_new_events, NewEvent};
 use crate::form_lines::{
-    compare, is_code_of_piece, take_new_sections, take_styles, take_tables, FormChanges,
-    StyleChanges, TableChange,
+    check_header, compare, header_look, is_code_of_piece, is_same_end, take_header,
+    take_new_sections, take_styles, take_tables, FormChanges, StyleChanges, TableChange,
 };
 use crate::form_options::{
     check_image_formula, take_image_formula, take_options, NewOptions, IMAGE_FORMULA,
@@ -137,10 +137,12 @@ pub fn design_text_changes(
         tables: Vec::new(),
         actions: None,
         options: None,
+        header_lines: None,
         ..source.clone()
     };
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
+    let (edited, header_end) = take_header(source, &edited).map_err(error)?;
     let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
     let (edited, events) = take_new_events(source, &edited).map_err(error)?;
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
@@ -195,7 +197,10 @@ pub fn design_text_changes(
     let (new_head, tables) = take_tables(source, new_head).map_err(error)?;
     let (new_head, styles) = take_styles(source, &new_head).map_err(error)?;
     let options = take_options(source, &new_head, image_formula.as_deref());
-    let (new_head, options) = options.map_err(error)?;
+    let look = header_look(source, &new_head);
+    let (new_head, mut options) = options.map_err(error)?;
+    let header = check_header(source, &mut options, look, header_end);
+    let header = header.map_err(error)?;
     let of_image = source.codes.iter().map(|c| c.heading() == IMAGE_FORMULA);
     let of_image: Vec<bool> = of_image.collect();
     let mut present = of_image.iter().zip(&parts);
@@ -224,6 +229,9 @@ pub fn design_text_changes(
         let changed: Vec<usize> = changed.map(|(i, _)| i).collect();
         let changes = compare(source, &head, new_head, sections, &missing, &changed);
         (out.form, out.codes) = changes.map_err(error)?;
+        if !out.form.is_empty() || !is_same_end(source, header) {
+            out.form.header = header;
+        }
     }
     for (i, (code, text)) in source.codes.iter().zip(&parts).enumerate() {
         let Some(text) = text.filter(|text| !same_text(&code.source, text)) else {

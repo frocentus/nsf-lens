@@ -1,6 +1,6 @@
 //! Design elements as text, as `nsf-lens design` writes them to files.
 
-use crate::design::{CodeLanguage, DesignCode, DesignSource};
+use crate::design::{CodeLanguage, DesignCode, DesignSource, HEADER_END};
 use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
@@ -461,11 +461,19 @@ fn text(
     if !styles.is_empty() && columns.is_none() {
         section("styles", &styles);
     }
-    if !element.text.is_empty() {
-        match element.styles.is_empty() {
-            true => section("text", &element.text),
-            false => section("text", &element.styled_text()),
+    if !element.text.is_empty() || element.header_lines.is_some() {
+        let mut text = match element.styles.is_empty() {
+            true => element.text.clone(),
+            false => element.styled_text(),
+        };
+        if let Some(lines) = element.header_lines {
+            let end = text.split_inclusive('\n').take(lines).map(str::len).sum();
+            let (header, rest) = text.split_at(end);
+            let header = header.trim_end_matches('\n');
+            let begin = if lines == 0 { "" } else { "\n" };
+            text = format!("{header}{begin}{HEADER_END}\n{rest}");
         }
+        section("text", &text);
     }
     if !element.fields.is_empty() {
         let mut fields = String::new();

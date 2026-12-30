@@ -159,6 +159,7 @@ paragraph middle: centered, space after 2
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline, whose look is in the section [`embedded elements`](#the-section-embedded-elements). If it is there again, a number follows, such as `[view: Orders (2)]` |
 | `[computed view: v1]`, `[computed outline: o1]` | an embedded view or outline whose name comes from the formula in the section `computed view v1, value (formula)` or `computed outline o1, value (formula)` |
 | `[pop-up: Help]` | the text that a pop-up shows |
+| `[end of header area]` | the lines in front of it are the [header area](usage.md#header-area-of-forms) of the form, which stays when people scroll |
 | `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
 | <code>&#124;&#124;</code>, <code>&#124;</code> in front of a text or alone | the first cell of a row, the next cell. More lines of a cell have no mark |
 | <code>&#124;&gt;</code>, <code>&#124;v</code> | a cell that is merged with the one at its right or below it. The last cell, at the bottom right, has the contents |
@@ -477,6 +478,7 @@ known.
 - [Properties of fields](usage.md#properties-of-fields): change, add, remove.
 - [Buttons](usage.md#buttons-in-forms): change, add, remove, move.
 - [Fonts and paragraph styles](usage.md#fonts-and-paragraph-styles-of-forms): change, name, add, assign.
+- [Header area](usage.md#header-area-of-forms) of forms: add, change, move, remove.
 - [Tables](usage.md#tables-in-forms): change their look and that of their cells; add and remove tables, rows, columns and lines in cells; merge cells.
 - [Embedded views and outlines](usage.md#embedded-views-and-outlines): change, add, remove, move.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
@@ -691,12 +693,12 @@ names what Notes knows about an element and the text does not show.
 | Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
 | Text of help documents and others | fonts and paragraph styles |
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
-| Sections, layers, headers and footers | the title and the state of a section; where these areas begin and end |
+| Sections and layers | the title and the state of a section; where these areas begin and end |
 | Images | the frame around them; areas that can be clicked on, except for their formulas and scripts; the database of an image from another one; images in layout regions |
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; outlines without a name; formulas for target frames |
 | Fields | what a field of the type rich text lite can contain, and its help text |
-| Forms | the size and look of the header area and where it ends in the text, when an object is launched, the data connection, access rights and encryption keys for new documents |
+| Forms | when an object is launched, the data connection, access rights and encryption keys for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |

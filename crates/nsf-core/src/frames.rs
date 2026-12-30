@@ -199,6 +199,7 @@ pub struct FrameCaption {
 }
 
 pub(crate) const FRAMESET: u16 = 0xFFF0;
+pub(crate) const FRAME: u16 = 0xFFF1;
 const FRAMESET_HEADER: usize = 46;
 const FRAME_HEADER: usize = 32;
 /// More than Notes can show, and enough to protect the stack.

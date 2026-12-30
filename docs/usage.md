@@ -1140,6 +1140,7 @@ sets it back. Without the whole section, all options stay as they are.
 | `inherit values` | `no`, `yes`: formulas of new documents use the values of the selected one | forms |
 | `inherit document` | `no`, or `link in Body`, `rich text in Body`, `collapsed in Body` for a rich text field with this name | forms |
 | `open in edit mode` | `no`, `yes` | forms |
+| `header area` | `none`, or its height and look; see [header area of forms](#header-area-of-forms) | forms |
 | `open in frame` | `none`, or a frame and its frameset as in `"Content" in "Main"` | forms, pages |
 | `launch` | `nothing`, `first attachment`, `first document link`, `first OLE object`, `URL` (the address in the field `URL`): what a document opens at once | forms |
 | `context pane` | `none`, `link`, `parent`: the document that is shown below | forms |
@@ -1178,6 +1179,37 @@ sets it back. Without the whole section, all options stay as they are.
 - Whether a field with the name after `in` exists is not checked, as it can be in a subform.
 
 In the library, the function is `change_form_options`.
+
+#### Header area of forms
+
+The first lines of a form can stay at their place while people scroll through the others. The line `[end of header area]` in the section `text`
+is behind the last one of them, and `header area` in the section `form` has the look of the area:
+
+```text
+---- form ----
+type: document
+background: white
+header area: 100px high, no scroll bars, fixed size, border 2px, border color gray
+
+---- text ----
+Order [Number]
+Status: [Status]
+[end of header area]
+Remarks: [Remarks]
+```
+
+| Look | |
+|---|---|
+| height, always at the beginning | `100px high`, `30% high` (1% to 90% of the window) or `as high as its contents` |
+| scroll bars | `no scroll bars`, `scroll bars`; without them, they are there if needed |
+| border | `border 2px`, `3D border`, `border color red` |
+| `fixed size` | people cannot move the border |
+
+- **Add:** the line `[end of header area]` is enough. The area then looks as Designer makes it: `100px high, no scroll bars, 3D border`.
+- **Move:** put the line somewhere else. It is alone in its line, outside of tables, sections and hotspots, and between two paragraphs.
+- **Remove:** remove the line, and write `header area: none`. The lines of the area stay in the form.
+- Subforms and pages have no header area.
+- **Texts from older versions have to be exported again** if the form has a header area, as they do not have the line that ends it.
 
 #### Options of views
 

@@ -6,6 +6,7 @@ use crate::form_items::{
     computed_image_item, frame_item, frame_text, image_item, image_text, launch_item, launch_text,
     print_font, print_font_text, print_item, print_text, COMPUTED, NONE, NOTHING, PRINT_FONT,
 };
+use crate::header_area;
 use crate::text_styles::{color_number, color_text, parse_color, FontStyle};
 use crate::view_options::{is_yes, one_of, value_name, value_of, yes_or_no};
 use crate::{DesignKind, ViewOptions};
@@ -19,7 +20,7 @@ const ALL: u8 = FORM | SUBFORM | PAGE;
 
 /// All options with what they are if the text does not name them, whether the text
 /// always has them, and the elements that have them.
-const OPTIONS: [(&str, &str, bool, u8); 47] = [
+const OPTIONS: [(&str, &str, bool, u8); 48] = [
     ("type", "document", true, FORM),
     (DEFAULT, "no", false, FORM),
     (BACKGROUND, "white", true, WINDOW),
@@ -37,6 +38,7 @@ const OPTIONS: [(&str, &str, bool, u8); 47] = [
     ("inherit values", "no", false, FORM),
     (INHERIT, "no", false, FORM),
     ("open in edit mode", "no", false, FORM),
+    (HEADER, NONE, false, FORM),
     (FRAME, NONE, false, WINDOW),
     (LAUNCH, NOTHING, false, FORM),
     ("context pane", "none", false, FORM),
@@ -76,6 +78,7 @@ const OVERRIDE: &str = "background override";
 const IN_DESIGNER: &str = "background in Designer";
 const FEW_COLORS: &str = "background with 16 colors";
 const THEME: &str = "system theme";
+const HEADER: &str = "header area";
 const FRAME: &str = "open in frame";
 const LAUNCH: &str = "launch";
 const COPYING: &str = "printing and copying";
@@ -154,6 +157,9 @@ const THEME_NAMES: [(&str, [u8; 2]); 3] = [
 /// When something is launched: for new documents, editing and reading.
 const LAUNCH_BITS: (usize, u8) = (5, 0x07);
 /// `$KeepPrivate`.
+/// Whether the header area is as high as its contents.
+const LIKE_CONTENTS: (usize, u8) = (20, 0x01);
+
 const COPYING_NAMES: [(&str, u8); 2] = [("no", b'1'), ("only send again", b'2')];
 /// The letter in `$HFFlags` for no header on the first page.
 const NOT_ON_FIRST: char = '1';
@@ -228,6 +234,8 @@ pub struct FormOptions {
     /// The items `$BackgroundR5`, and whether there is an image for version 4.
     pub image: Vec<u8>,
     pub has_old_image: bool,
+    /// The item `$RegionFrameset`, which has the look of the header area.
+    pub header_area: Vec<u8>,
     /// The items `$AutoLaunch` and `$FrameInfo`.
     pub launch: Vec<u8>,
     pub frame: Vec<String>,
@@ -294,6 +302,7 @@ impl FormOptions {
             links: Vec::new(),
             image: Vec::new(),
             has_old_image: false,
+            header_area: Vec::new(),
             launch: Vec::new(),
             frame: Vec::new(),
             printed: [Vec::new(), Vec::new()],
@@ -306,6 +315,10 @@ impl FormOptions {
     /// for a formula.
     pub const IMAGE: &'static str = IMAGE;
     pub const COMPUTED: &'static str = COMPUTED;
+    /// The look of the header area, what it is without one, and that of a new one.
+    pub const HEADER: &'static str = HEADER;
+    pub const NO_HEADER: &'static str = NONE;
+    pub const NEW_HEADER: &'static str = header_area::USUAL;
     /// Tells whether this is the default form of the database.
     pub const DEFAULT: &'static str = DEFAULT;
 
@@ -409,6 +422,10 @@ impl FormOptions {
             DEFAULT => Some(yes_or_no(self.is_default)),
             BACKGROUND => color_at(&self.info[BACKGROUND_COLOR..]),
             IMAGE => self.has_image().then(|| image_text(&self.image)),
+            HEADER => (!self.header_area.is_empty()).then(|| {
+                let (at, bit) = LIKE_CONTENTS;
+                header_area::text(&self.header_area, self.info[at] & bit != 0)
+            }),
             FRAME => (!self.frame.is_empty()).then(|| frame_text(&self.frame)),
             LAUNCH => (!self.launch.is_empty()).then(|| launch_text(&self.launch)),
             COPYING => letter(&COPYING_NAMES, &self.keep_private),
@@ -538,6 +555,12 @@ impl FormOptions {
             IMAGE => {
                 let item = image_item(value)?;
                 self.put_image(item);
+            }
+            HEADER => {
+                let (item, is_like_contents) = header_area::item(value, &self.header_area)?;
+                self.header_area = item;
+                let (at, bit) = LIKE_CONTENTS;
+                self.put(at, bit, if is_like_contents { bit } else { 0 });
             }
             FRAME => self.frame = frame_item(value)?,
             LAUNCH => {

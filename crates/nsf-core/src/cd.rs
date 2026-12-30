@@ -51,15 +51,14 @@ pub struct CdRecord<'a> {
 
 /// Records that begin and end something that can have several paragraphs:
 /// tables, nested tables, hotspots and sections, links and subforms, HTML, an
-/// unknown one, and layout regions.
-const CONTAINERS: [(u16, u16); 8] = [
+/// unknown one, and layout regions. The header area of a form is none of them.
+const CONTAINERS: [(u16, u16); 7] = [
     (0xA3, 0xA5),
     (0xCF, 0xD1),
     (0xFFA9, 0xAA),
     (0xFFAD, 0xAE),
     (0xFF7E, 0x7F),
     (0xFFCC, 0xFFCD),
-    (0xFFE6, 0xFFE7),
     (0xB7, 0xB9),
 ];
 
