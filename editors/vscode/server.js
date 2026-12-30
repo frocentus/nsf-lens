@@ -11,19 +11,23 @@ const TIMEOUT = 120000;
 /** The server for one database, started when it is needed. */
 class Server {
   /**
-   * @param {() => string} program
+   * @param {() => { path: string, options: string[] }} program
    * @param {string} database full path
    */
   constructor(program, database) {
     this.program = program;
     this.database = database;
     this.child = undefined;
+    /** The program and options of the child. */
+    this.started = '';
     this.waiting = new Map();
     this.last = 0;
   }
 
   start() {
-    const child = spawn(this.program(), ['mcp', '--write', this.database], {
+    const { path, options } = this.program();
+    this.started = JSON.stringify([path, options]);
+    const child = spawn(path, ['mcp', '--write', ...options, this.database], {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -78,6 +82,12 @@ class Server {
 
   /** Calls a tool; returns the first content of its answer. */
   async call(name, args) {
+    const { path, options } = this.program();
+    if (this.child && this.waiting.size === 0 && this.started !== JSON.stringify([path, options])) {
+      // The user has changed the settings.
+      this.stop();
+      this.child = undefined;
+    }
     if (!this.child) {
       this.start();
     }

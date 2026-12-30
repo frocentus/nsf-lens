@@ -348,6 +348,8 @@ the classes of Notes, a wrong number of arguments, types that do not fit, and mu
 - **`Use`:** The names of script libraries are known, also those of libraries that they use themselves. For a script in a database, they come from the same database;
   a library that is not there is a mistake. For a file, the server looks for `<name>.lss` in the same directory and in `../script-libraries`, as
   [`nsf-lens design`](#write-the-design-as-files) writes them. If a library is not found there, a hint says so, and unknown names are not reported.
+- **`%INCLUDE`:** For a script in a file, the server looks in the same directory and in those below it. Then come the directories of `--include`, which can be given
+  several times: `nsf-lens lsp --include "C:\Program Files\HCL\Notes"`. If the file is not found, a hint says so.
 - Libraries that are open in the editor count with their unsaved text.
 - In a file of a form or view, all scripts know the public names of the globals. Behind `%If`, only the parts for Windows are checked, as Notes compiles only these there.
 - Hints also mark names that the server does not know, but that Notes could accept.
@@ -374,7 +376,7 @@ nsf-lens mcp C:\Databases
 
 This is a server for the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). An AI program or editor starts it
 and talks to it on the standard input and output; it uses no network. The arguments are databases or directories with
-databases, and nothing else can be read. `--region` and `--user` are the same as for other commands.
+databases, and nothing else can be read, except files for `%INCLUDE` in the directories of [`--include`](#compile-lotusscript). `--region` and `--user` are the same as for other commands.
 
 In Claude Code, for example:
 
@@ -1612,8 +1614,12 @@ Notes has to compile this LotusScript, for instance by sign_design compile=new
 - The number of the line is that in the text of the script after writing, without heading. The line itself follows in parentheses.
 - Other elements that use a changed library keep their compiled code. If the library declares something differently than before, compile them
   again with `compile=all`, see below. Those that have no compiled code and no signature yet, because the library was missing, are compiled as well.
-- Files for `%INCLUDE` are not available here, so Notes has to compile such scripts. The same goes for an `Evaluate` with a number or date that depends on the settings
-  of the computer.
+- **Files for `%INCLUDE`** are not in the database. Name the folder that has them, for example the program folder of Notes with `lsconst.lss`:
+  `includes=<folder>` for `write_design`, `--include <directory>` for `nsf-lens mcp` and `nsf-lens lsp`, and the setting `nsfLens.includeFolders` in Visual Studio Code. All of them take several
+  folders; the first one that has the file counts. As in Notes, a name without an extension gets `.lss`. Names that lead out of the folder, such as `..\a.lss` or `C:\a.lss`, are not read.
+  The folder has to have the same files as that of the Notes that would compile the script otherwise.
+- Notes reads these files in the code page of the computer. If a file has letters beyond ASCII that get into the compiled code, Notes has to compile the script. In remarks, they do not matter.
+- Notes also has to compile an `Evaluate` with a number or date that depends on the settings of the computer.
 - Copies of a shared action in forms and views get the compiled code of the current shared action, as in Notes, also if their own source is older.
 - Agents have to be [signed](#sign-design-elements) before they run, and so do forms and views if security alerts are to be avoided.
 

@@ -1,0 +1,34 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Class Holder
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:10
+Class Holder
+Public m As Variant
+Function g(a As Variant) As Variant
+g = a
+End Function
+Property Get p As Variant
+p = m
+End Property
+Sub Try(o As Holder)
+Dim x As Variant, y As Variant
+x = ArrayAppend(g(y), Me.g(y))
+x = ArrayAppend(o.g(y), o.p)
+x = ArrayAppend(p, (p))
+x = ArrayAppend(o.m, m)
+x = ArrayGetIndex(g(y), g(y))
+x = ArrayReplace(p, g(y), o.m)
+x = FullTrim(g(y)): x = ArrayUnique(o.p)
+x = UBound(g(y)) + LBound(o.p, 1)
+End Sub
+End Class
+
+'++LotusScript Development Environment:2:2:Initialize:1:10
+Sub Initialize
+Dim h As New Holder
+Call h.Try(h)
+End Sub

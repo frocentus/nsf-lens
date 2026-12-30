@@ -762,6 +762,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   because a library was not compiled, and 26 because of `%INCLUDE`. Most of the new objects are the same as the stored ones, except for the padding. Eleven have the same length, but another value in one or two declarations, with the check value that
   follows from it; for most of them, this value is 0 in all objects that the import from DXL makes. One database has 17 objects of older versions of Notes. Buttons were only compared by the length of `$Body`, which is
   divided at other places in three elements. The stored code of deleted fields and actions was not made again.
+  With the program folder of Notes for `%INCLUDE`, 541 of the 697 elements were compiled. Of the other 156, 143 use a library that was not compiled.
+- **`:` between statements:** two agents that differed led to two corrections. 28 agents with `:` in all kinds of statements, also in included files and behind `%If`, were written with
+  `write_design` and compiled by Notes from this source: the code is the same, except for the padding. Results of methods and properties of own classes
+  as arguments: 576 scripts, 539 are the same, and 37 were refused by both.
+- **Files for `%INCLUDE`:** an agent with `lsconst.lss` was written with `includes=`, signed, and ran in Notes with the right values and the right line in `Erl`. `sign_design compile=all` made
+  the same code. How Notes finds and reads such files was tried with own files: names, code pages, ends of lines, and files that include others.
 - Not tested: other versions of Notes, and agents on a server.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.

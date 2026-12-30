@@ -17,7 +17,7 @@ const isScript = ({ languageId, uri }) =>
   (uri.scheme === 'nsf' && (['nsf-design', 'javascript'].includes(languageId) || uri.path.endsWith('.xsp')));
 
 class Scripts {
-  /** @param {() => string} program */
+  /** @param {() => { path: string, options: string[] }} program */
   constructor(program) {
     this.program = program;
     this.shown = vscode.languages.createDiagnosticCollection('nsf-lens-scripts');
@@ -29,7 +29,8 @@ class Scripts {
 
   start() {
     this.starts += 1;
-    const child = spawn(this.program(), ['lsp'], {
+    const { path, options } = this.program();
+    const child = spawn(path, ['lsp', ...options], {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
@@ -153,7 +154,7 @@ class Scripts {
     }
   }
 
-  /** The user has chosen another program. */
+  /** The user has chosen another program or other folders. */
   restart() {
     this.stop();
     this.starts = 0;
@@ -180,7 +181,7 @@ function register(program) {
     vscode.workspace.onDidSaveTextDocument((document) => scripts.saved(document)),
     vscode.workspace.onDidCloseTextDocument((document) => scripts.closed(document)),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('nsfLens.program')) {
+      if (event.affectsConfiguration('nsfLens')) {
         scripts.restart();
       }
     }),

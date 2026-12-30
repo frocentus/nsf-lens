@@ -341,7 +341,39 @@ async function testScripts(root, files) {
     await shown(inside.uri, (found) => found.length === 0);
     checked += 1;
   }
+  await testIncludes(root, files, folder);
   return checked;
+}
+
+/** Files for `%INCLUDE` from the folders in the settings. */
+async function testIncludes(root, files, folder) {
+  const settings = vscode.workspace.getConfiguration('nsfLens');
+  const includes = path.join(folder, 'includes');
+  fs.mkdirSync(includes);
+  fs.writeFileSync(path.join(includes, 'numbers.lss'), 'Const ANSWER = 42\n');
+  const script = 'Option Declare\n%INCLUDE "numbers"\nSub Initialize\n  Print ANSWER\nEnd Sub\n';
+  const uri = vscode.Uri.file(path.join(folder, 'including.lss'));
+  fs.writeFileSync(uri.fsPath, script);
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+  const name = files.find((file) => /^agents\/.*\.lss$/.test(file));
+  const agent = name && (await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, name)));
+
+  const isMissing = (found) => found.length > 0 && found[0].message.includes('numbers');
+  await shown(uri, isMissing);
+  await settings.update('includeFolders', [includes], vscode.ConfigurationTarget.Global);
+  await shown(uri, (found) => found.length === 0);
+  if (agent) {
+    // The program for databases has started again, and knows the folder too.
+    await vscode.window.showTextDocument(agent);
+    await change(agent, script);
+    await shown(agent.uri, (found) => found.length === 0);
+    assert.ok(await agent.save());
+    const saved = Buffer.from(await vscode.workspace.fs.readFile(agent.uri)).toString('utf8');
+    assert.ok(saved.includes('%INCLUDE "numbers"'));
+  }
+  await settings.update('includeFolders', undefined, vscode.ConfigurationTarget.Global);
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+  await shown(uri, isMissing);
 }
 
 /** JavaScript for the server and for browsers: colors, mistakes and suggestions. */

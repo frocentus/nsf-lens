@@ -1469,7 +1469,9 @@ fixed length has `0x1006`, and its length stands where others have the class. It
   `Größe` and `GRÖßE` are the same name, but not `GRÖSSE`. In Greek, accents are lost. `compile_script` only knows the letters up to `U+017F` and the Cyrillic ones.
 - **Included files.** The name behind `%INCLUDE` is added to the names as it is written, at its place in the source. Nothing else tells that there was
   a file. Its declarations and statements follow like others. Files can include others, 16 levels deep. The same file can be included
-  several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file.
+  several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file. It looks for a relative name in
+  its program folder, also if the name is in an included file, and not next to that file. It reads the files in the ANSI code page of Windows: UTF-8 gives wrong letters, and a file
+  with a byte order mark is refused.
 - **Constants that are variants.** A constant with the value `Null`, or with the result of a function such as `Len("abc")`, has `0x8000` in its second type: `0x8001` for `Null`,
   `0x8003` for a `Long`, `0x800B` for a `Boolean`. A text of this kind is `7D` followed by `93` in the code.
 - **Undeclared variables.** Without `Option Declare`, a name that is only read is a variant, too, and is declared like one that is set.
@@ -1693,9 +1695,10 @@ this variable, of the statements, which use it like any other object, and of `Se
 
 #### Lines that go on
 
-Notes counts each `:` between two statements as a line. All numbers of lines behind it are higher by one, also those that `Erl` returns. These do not count: `:` in a line that goes on in the next one, in an `If` in
-one line, the first one behind the values of a `Case`, the one behind a label, and all in a line that has a statement like `a.b() = 1`.
-The first statement of a procedure always has its line, also if it is the same as before. `compile_script` still names the real line in its messages.
+Statements with `:` between them are in the same line, so the second one has `1B`. A `:` at the end of a line does nothing.
+The import from DXL is different: it changes the source before it compiles it. It writes most of these statements in lines of their own, and removes a `:` at the end, so
+the lines behind it have other numbers there, also those that `Erl` returns. The stored source always fits the numbers.
+The first statement of a procedure always has its line, also if it is the same as before.
 Behind `Case`, a word with `:` is no label, and an `If` in one line ends at the next `:`.
 
 A statement in several lines has the number of the line of the token that follows it. At the end of the statement, this is the line of its last token. So most

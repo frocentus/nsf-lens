@@ -19,6 +19,8 @@
 //!   `.formula`, or `.txt` with simple actions), views, folders, shared columns and
 //!   shared fields. The user starts new agents in the menu if a file `.txt` with the
 //!   same name does not say something else.
+//! - `includes=<folder>`: files for `%INCLUDE` in LotusScript, such as the program
+//!   folder of Notes; can be given several times.
 //! - `missing=delete`: delete the elements whose files are missing.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
@@ -43,7 +45,7 @@ use nsf_writer::{
     create_design, delete_design, design_text_changes, has_other_tables, record_author,
     replace_code, replace_compiled_source, replace_design_codes, replace_design_files,
     replace_element_file, replace_view_formulas, views_with_shared_column, ColumnPlace,
-    CompiledSource, NewDesign, NewKind, TextChanges,
+    CompiledSource, IncludeFolders, NewDesign, NewKind, RefusedScript, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -102,6 +104,7 @@ struct Options {
     user: Option<String>,
     mode: Mode,
     plugins: Vec<PathBuf>,
+    includes: Vec<PathBuf>,
     /// Whether new files become new elements.
     add: bool,
     /// Whether elements without their files are deleted.
@@ -130,6 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         user: None,
         mode: Mode::Refuse,
         plugins: Vec::new(),
+        includes: Vec::new(),
         add: false,
         delete: false,
     };
@@ -141,6 +145,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(("new", "add")) => options.add = true,
             Some(("missing", "delete")) => options.delete = true,
             Some(("build", folder)) => options.mode = Mode::Build(folder.into()),
+            Some(("includes", folder)) if Path::new(folder).is_dir() => {
+                options.includes.push(folder.into());
+            }
+            Some(("includes", folder)) => return Err(format!("there is no folder {folder}").into()),
             Some(("plugins", folder)) => {
                 options.plugins.push(std::env::current_dir()?.join(folder))
             }
@@ -150,8 +158,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [source, output, folder, names @ ..] = &args[..] else {
         return Err(
             "usage: write_design <source> <new file> <folder> [by=<user>] \
-             [classes=keep | build=<Notes folder>] [plugins=<folder>]... [new=add] \
-             [missing=delete] [<file>]..."
+             [classes=keep | build=<Notes folder>] [plugins=<folder>]... \
+             [includes=<folder>]... [new=add] [missing=delete] [<file>]..."
                 .into(),
         );
     };
@@ -438,12 +446,18 @@ fn write(
     if !added.is_empty() {
         image = create(image, db, &added, options)?;
     }
-    let scripts = compile_scripts(&Database::open(&image)?, db, now()?)?;
+    let includes = IncludeFolders::new(options.includes.clone());
+    let include = |name: &str| includes.read(name);
+    let scripts = compile_scripts(&Database::open(&image)?, db, &include, now()?)?;
     if !scripts.compiled.is_empty() {
         println!("LotusScript compiled: {}", scripts.compiled.join(", "));
     }
     for script in &scripts.refused {
         println!("not compiled: {script}");
+    }
+    let is_missing = |r: &RefusedScript| r.message.contains("for %INCLUDE is missing");
+    if scripts.refused.iter().any(is_missing) {
+        println!("includes=<folder> names a folder with files for %INCLUDE");
     }
     if !scripts.refused.is_empty() {
         println!("Notes has to compile this LotusScript, for instance by sign_design compile=new");

@@ -133,7 +133,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 51] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 53] = scripts![
         "empty",
         "assign",
         "operators",
@@ -183,6 +183,8 @@ mod tests {
         "changes",
         "library_outside",
         "agent_outside",
+        "agent_colons",
+        "agent_method_results",
         "files",
         "others",
     ];
@@ -339,6 +341,12 @@ mod tests {
             assert!(found.starts_with(error), "{source}, {text}: {found}");
         }
         assert!(compile("%include |inner| 'why", "Const A = 1\r\n\u{1A}").is_ok());
+        // All statements of an included file are in the line of `%INCLUDE`.
+        let divided = compile("%INCLUDE \"inner\"", "Dim a: Dim b\nDim c:").unwrap();
+        assert_eq!(
+            divided,
+            compile("%INCLUDE \"inner\"", "Dim a\nDim b\nDim c").unwrap()
+        );
     }
 
     #[test]
@@ -595,7 +603,7 @@ mod tests {
             ("Dim a List As String\nx = a(1, 2)", "one index"),
             ("Dim a List As String\nx = UBound(a)", "whole array"),
             ("Dim a(5)\nx = IsElement(a(1))", "IsElement"),
-            ("x = ListTag(\"a\")", ""),
+            ("x = ListTag(\"inner\")", ""),
             ("Dim i As Integer\nErase i", "erased"),
             ("Dim x\nForall v In Split(x)\nEnd Forall", "ForAll"),
             ("x = 1\nForall v In x\nEnd Forall\ny = v", "ForAll"),
@@ -642,12 +650,12 @@ mod tests {
                 "behind Case",
             ),
             ("Dim v\nv .count = 1", ""),
-            ("Dim i As Integer\nMid(i, 1) = \"a\"", ""),
-            ("Mid(\"abc\", 1) = \"a\"", ""),
+            ("Dim i As Integer\nMid(i, 1) = \"inner\"", ""),
+            ("Mid(\"abc\", 1) = \"inner\"", ""),
             ("With 5\nEnd With", ""),
             ("Dim d As NotesDocument\nWith d\nx = 1", ""),
             ("x = .Subject", "only valid here in With"),
-            ("Open \"a\" For Input", ""),
+            ("Open \"inner\" For Input", ""),
             ("Write #1,", "a value is missing"),
             ("Dim t As String\nFor t = 1 To 2\nNext", "cannot count"),
             ("Dim t As String * 0", ""),
@@ -664,8 +672,8 @@ mod tests {
             ("Dim d As NotesDocument\nSet d = Evaluate(d.a(0))", "object"),
             ("If 1 Then Print {a\nb}", "one line"),
             ("Print {a\nb", ""),
-            ("Dim d As NotesDocument\nPrint d.HasItem(\"a\")(0)", "index"),
-            ("x = 1.5 & \"a\"", "string"),
+            ("Dim d As NotesDocument\nPrint d.HasItem(\"inner\")(0)", "index"),
+            ("x = 1.5 & \"inner\"", "string"),
             ("x = -&H8000", "too large"),
             ("Const A = -&H8000", "too large"),
             ("If x Then", ""),
@@ -674,17 +682,17 @@ mod tests {
             let error = compile(statements).expect_err(statements);
             assert!(error.message.contains(message), "{statements}: {error}");
         }
-        // Notes counts each `:` as a line, but the user does not.
+        // A `:` between statements does not count as a line.
         for (statements, line) in [
-            ("x = 1\n\nx = 1.5 & \"a\"", 4),
-            ("x = 1: y = 2\nx = 3: y = 4\nx = 1.5 & \"a\"", 4),
-            ("x = 1: x = 1.5 & \"a\": y = 2", 2),
+            ("x = 1\n\nx = 1.5 & \"inner\"", 4),
+            ("x = 1: y = 2\nx = 3: y = 4\nx = 1.5 & \"inner\"", 4),
+            ("x = 1: x = 1.5 & \"inner\": y = 2", 2),
         ] {
             let error = compile(statements).expect_err(statements);
             assert_eq!(error.line, line, "{statements}");
         }
         for source in [
-            "%INCLUDE \"a\"",
+            "%INCLUDE \"inner\"",
             "Dim a()\nOption Base 1",
             "Option Base 2",
             "Declare Static Function A Lib \"own\" As Long",

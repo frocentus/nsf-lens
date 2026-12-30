@@ -11,7 +11,7 @@ use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
     check_element_file, check_file_javascript, check_new_element, compile_scripts, create_design,
     delete_design, documents_from_json, import_documents, record_author, replace_element_file,
-    ImportState, NewDesign, NewKind, NAME_INDEX,
+    ImportState, IncludeFolders, NewDesign, NewKind, RefusedScript, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
@@ -53,6 +53,8 @@ pub struct Tools {
     roots: Vec<PathBuf>,
     reader: Reader,
     write: bool,
+    /// Where files for `%INCLUDE` are.
+    includes: IncludeFolders,
     open: Vec<Open>,
 }
 
@@ -377,8 +379,18 @@ impl Tools {
             roots: roots.iter().map(full).collect::<Result<_, _>>()?,
             reader,
             write,
+            includes: IncludeFolders::default(),
             open: Vec::new(),
         })
+    }
+
+    /// Also use files for `%INCLUDE` from these directories.
+    pub fn with_includes(mut self, folders: Vec<PathBuf>) -> Result<Self, String> {
+        if let Some(wrong) = folders.iter().find(|f| !f.is_dir()) {
+            return Err(format!("there is no directory {}", wrong.display()));
+        }
+        self.includes = IncludeFolders::new(folders);
+        Ok(self)
     }
 
     pub fn instructions(&self) -> String {
@@ -702,11 +714,19 @@ impl Tools {
     fn with_scripts(&self, place: usize, bytes: Vec<u8>) -> Result<(Vec<u8>, String), String> {
         let now = self.reader.settings()?.now;
         let db = Database::open(&bytes).map_err(|e| e.to_string())?;
-        let new = compile_scripts(&db, &self.open[place].db, now).map_err(|e| e.to_string())?;
+        let include = |name: &str| self.includes.read(name);
+        let new = compile_scripts(&db, &self.open[place].db, &include, now);
+        let new = new.map_err(|e| e.to_string())?;
+        let is_missing = |r: &RefusedScript| r.message.contains("for %INCLUDE is missing");
+        let is_missing = new.refused.iter().any(is_missing);
         let refused = new.refused.iter();
         let mut notes: String = refused
             .map(|r| format!("Note: {}\n", printable(&r.to_string())))
             .collect();
+        if is_missing {
+            notes += "Note: Files for %INCLUDE come from the directories of --include, in Visual \
+                      Studio Code from those of nsfLens.includeFolders\n";
+        }
         if !notes.is_empty() {
             notes +=
                 "Note: Notes has to compile this LotusScript before it runs, as sign_design does \

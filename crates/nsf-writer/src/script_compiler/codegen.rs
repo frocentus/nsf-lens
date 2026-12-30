@@ -2621,7 +2621,10 @@ impl Generator<'_> {
             }
             (
                 Pass::Reference,
-                Expression::Call(..) | Expression::Member(_) | Expression::Indexed(..),
+                Expression::Call(..)
+                | Expression::Use(_)
+                | Expression::Member(_)
+                | Expression::Indexed(..),
             ) => drop(self.any_value(argument)?),
             (Pass::Plain | Pass::Address | Pass::Characters, _) => drop(self.value(argument)?),
             (Pass::Reference, _) => self.content(argument)?,
@@ -2651,6 +2654,7 @@ impl Generator<'_> {
                     argument,
                     Expression::Variable(_)
                         | Expression::Call(..)
+                        | Expression::Use(_)
                         | Expression::Member(_)
                         | Expression::Element(..)
                 );

@@ -9,15 +9,15 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
 use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass};
 use nsf_writer::{
-    check_design_javascript, check_file_javascript, Found, ScriptChecker, ScriptProblem, Severity,
-    Sources,
+    check_design_javascript, check_file_javascript, include_path, Found, IncludeFolders,
+    ScriptChecker, ScriptProblem, Severity, Sources,
 };
 use serde_json::{json, Value};
 
@@ -40,6 +40,7 @@ const STACK: usize = 16 << 20;
 pub fn serve(
     input: impl BufRead + Send + 'static,
     output: impl Write + Send,
+    includes: IncludeFolders,
 ) -> Result<(), String> {
     let (sender, messages) = channel();
     std::thread::spawn(move || {
@@ -52,7 +53,8 @@ pub fn serve(
     });
     std::thread::scope(|scope| {
         let server = std::thread::Builder::new().stack_size(STACK);
-        let server = server.spawn_scoped(scope, move || Server::new(output).run(&messages));
+        let server =
+            server.spawn_scoped(scope, move || Server::new(output, includes).run(&messages));
         let server = server.map_err(|e| e.to_string())?;
         server.join().map_err(|_| "the server has an error")?
     })
@@ -128,6 +130,8 @@ struct Libraries {
 
 struct Server<W> {
     output: W,
+    /// Where files for `%INCLUDE` are, too.
+    includes: IncludeFolders,
     is_initialized: bool,
     is_shut_down: bool,
     documents: Vec<Document>,
@@ -138,9 +142,10 @@ struct Server<W> {
 }
 
 impl<W: Write> Server<W> {
-    fn new(output: W) -> Self {
+    fn new(output: W, includes: IncludeFolders) -> Self {
         Self {
             output,
+            includes,
             is_initialized: false,
             is_shut_down: false,
             documents: Vec::new(),
@@ -340,6 +345,7 @@ impl<W: Write> Server<W> {
             place: &document.place,
             documents: &self.documents,
             databases: &self.databases,
+            includes: &self.includes,
         };
         // An unexpected mistake of the program must not end it.
         let text = &document.text;
@@ -425,6 +431,7 @@ struct Neighbours<'a> {
     place: &'a Place,
     documents: &'a [Document],
     databases: &'a RefCell<HashMap<PathBuf, Libraries>>,
+    includes: &'a IncludeFolders,
 }
 
 impl Neighbours<'_> {
@@ -505,14 +512,16 @@ impl Sources for Neighbours<'_> {
     }
 
     fn include(&self, name: &str) -> Found {
-        let Place::File(file) = self.place else {
-            return Found::Unknown;
+        let file = match self.place {
+            Place::File(file) => file.parent(),
+            _ => None,
         };
-        // Scripts can come from others, so they must not lead to other computers.
-        let path = Path::new(name);
-        let is_near = path.components().all(|c| matches!(c, Component::Normal(_)));
-        let path = file.parent().filter(|_| is_near).map(|d| d.join(path));
-        let source = path.and_then(|p| self.read(p));
+        let near = file.and_then(|folder| self.read(include_path(folder, name)?));
+        let source = near.or_else(|| {
+            // Notes reads the character set of Windows, whose letters look alike here.
+            let bytes = self.includes.read(name)?;
+            Some(bytes.into_iter().map(char::from).collect())
+        });
         source.map_or(Found::Unknown, Found::Source)
     }
 }
@@ -640,6 +649,10 @@ mod tests {
 
     /// The answers to messages after `initialize`, and how the server ended.
     fn talk(messages: &[Value]) -> (Vec<Value>, Result<(), String>) {
+        talk_with(messages, IncludeFolders::default())
+    }
+
+    fn talk_with(messages: &[Value], includes: IncludeFolders) -> (Vec<Value>, Result<(), String>) {
         let begin = json!({ "id": 0, "method": "initialize", "params": {} });
         let all = std::iter::once(&begin).chain(messages);
         let input: String = all
@@ -647,7 +660,7 @@ mod tests {
             .map(|m| format!("Content-Length: {}\r\nContent-Type: x\r\n\r\n{m}", m.len()))
             .collect();
         let output = Output::default();
-        let ended = serve(std::io::Cursor::new(input), output.clone());
+        let ended = serve(std::io::Cursor::new(input), output.clone(), includes);
         let bytes = output.0.lock().unwrap().clone();
         let mut answers = &bytes[..];
         let answers = std::iter::from_fn(|| read_message(&mut answers));
@@ -876,7 +889,15 @@ mod tests {
         for name in ["../far.lss", "//computer/share/far.lss", "none.lss"] {
             let (answers, _) = talk(&[open(&uri, "lotusscript", &script(name))]);
             let found = mistakes(&answers, &uri);
-            assert!(found.iter().all(|m| m.3 == 3), "{name}: {found:?}");
+            assert_eq!(found.len(), 1, "{name}");
+            assert_eq!((found[0].0, found[0].3), (1, 3), "{name}");
+        }
+        // The directories of the user come after that, also for databases.
+        let includes = || IncludeFolders::new(vec![folder.0.clone()]);
+        for uri in [&uri, &folder.uri("nsf", "a.nsf/agents/a.lss")] {
+            let document = open(uri, "lotusscript", &script("far"));
+            let (answers, _) = talk_with(&[document], includes());
+            assert_eq!(mistakes(&answers, uri), [(3, 16, 19, 1)]);
         }
     }
 

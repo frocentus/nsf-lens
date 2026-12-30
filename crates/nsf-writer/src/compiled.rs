@@ -1,6 +1,6 @@
 //! Compile the LotusScript of design elements after a change, without Notes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use nsf_core::{
@@ -110,9 +110,13 @@ impl std::fmt::Display for RefusedScript {
 /// them has no compiled code and no signature, because the library was missing,
 /// it gets its code now, too, with `changed` as the time of this change. For the
 /// others, this is no further change. All of them have to be signed after that.
+///
+/// `include` returns the contents of a file for `%INCLUDE`, such as
+/// [`IncludeFolders::read`](crate::IncludeFolders::read).
 pub fn compile_scripts(
     db: &Database,
     before: &Database,
+    include: &dyn Fn(&str) -> Option<Vec<u8>>,
     changed: Timedate,
 ) -> Result<CompiledScripts> {
     check_version(db, "LotusScript")?;
@@ -126,7 +130,7 @@ pub fn compile_scripts(
     if wanted.is_empty() {
         return Ok(out);
     }
-    let compiler = Compiler::new(db, &notes, &wanted)?;
+    let compiler = Compiler::new(db, &notes, &wanted, include)?;
     let mut new = compiler.compile_all(wanted);
     for (_, outcome) in &mut new {
         out.refused.append(&mut outcome.refused);
@@ -658,7 +662,12 @@ struct Library {
     object: Option<Vec<u8>>,
 }
 
-struct Compiler {
+struct Compiler<'a> {
+    include: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// How letters beyond ASCII in included files are read.
+    letters: Cell<Letters>,
+    /// Whether an included file has such letters.
+    has_letters: Cell<bool>,
     libraries: RefCell<Vec<Library>>,
     /// The scripts of the shared actions by their numbers.
     shared_actions: HashMap<u16, String>,
@@ -670,8 +679,35 @@ struct Compiler {
     problem: RefCell<Option<String>>,
 }
 
-impl Compiler {
-    fn new(db: &Database, notes: &[ResolvedNote], waiting: &[Element]) -> Result<Self> {
+/// Notes reads included files in the character set of Windows, which is not known
+/// here. So such letters are read in two ways, none of them right. If the
+/// result is the same, they make no difference, as in remarks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Letters {
+    Latin,
+    Cyrillic,
+}
+
+impl Letters {
+    fn read(self, bytes: &[u8]) -> String {
+        let letter = |byte: &u8| match (byte.is_ascii(), self) {
+            (true, _) => char::from(*byte),
+            (_, Self::Latin) => char::from_u32(0x80 + u32::from(*byte)).unwrap_or_default(),
+            (_, Self::Cyrillic) => {
+                char::from_u32(0x410 + u32::from(*byte & 0x3F)).unwrap_or_default()
+            }
+        };
+        bytes.iter().map(letter).collect()
+    }
+}
+
+impl<'a> Compiler<'a> {
+    fn new(
+        db: &Database,
+        notes: &[ResolvedNote],
+        waiting: &[Element],
+        include: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Result<Self> {
         let names = db.bucket_descriptor_block()?;
         let mut shared_actions = HashMap::new();
         let is_form =
@@ -714,6 +750,9 @@ impl Compiler {
             });
         }
         Ok(Self {
+            include,
+            letters: Cell::new(Letters::Latin),
+            has_letters: Cell::default(),
             libraries: RefCell::new(libraries),
             shared_actions,
             waiting: RefCell::new(waiting.iter().map(|e| e.note.rrv_identifier).collect()),
@@ -830,7 +869,37 @@ impl Compiler {
         }
     }
 
+    /// The text of a file for `%INCLUDE`.
+    fn included(&self, name: &str) -> Option<String> {
+        let bytes = (self.include)(name)?;
+        if !bytes.is_ascii() {
+            self.has_letters.set(true);
+        }
+        if bytes.contains(&0) {
+            let message = format!("the file \"{name}\" for %INCLUDE is no text");
+            self.problem.borrow_mut().get_or_insert(message);
+            return None;
+        }
+        Some(self.letters.get().read(&bytes))
+    }
+
     fn compile(&self, element: &Element) -> Outcome {
+        self.letters.set(Letters::Latin);
+        self.has_letters.set(false);
+        let mut out = self.compile_once(element);
+        if self.has_letters.get() && !out.objects.is_empty() {
+            self.letters.set(Letters::Cyrillic);
+            if self.compile_once(element).objects != out.objects {
+                let message = "an included file has letters beyond ASCII, which computers can \
+                               read in different ways";
+                out = Outcome::default();
+                out.refused.push(element.refusal(None, message));
+            }
+        }
+        out
+    }
+
+    fn compile_once(&self, element: &Element) -> Outcome {
         let mut out = Outcome::default();
         if let Some(problem) = element.problem {
             out.refused.push(element.refusal(None, problem));
@@ -839,8 +908,8 @@ impl Compiler {
         let library = |name: &str| self.library(name);
         let references = References {
             library: &library,
+            include: &|name| self.included(name),
             formula: &compile_formula,
-            ..References::NONE
         };
         let is_shared = element.source.kind == DesignKind::SharedActions;
         let mut compiler = ElementCompiler::new(&element.name, references);
@@ -1046,7 +1115,7 @@ mod tests {
     }
 
     fn compile(raw: &[u8], before: &[u8]) -> CompiledScripts {
-        compile_scripts(&open(raw), &open(before), LATER).unwrap()
+        compile_scripts(&open(raw), &open(before), &|_| None, LATER).unwrap()
     }
 
     /// The contents of an item, which can be divided.
@@ -1152,6 +1221,37 @@ mod tests {
             compiled.collect::<Vec<_>>(),
             [false, false, true, false, false, false]
         );
+    }
+
+    #[test]
+    fn included_files_are_read() {
+        let empty = create_database("Test", TIME).unwrap();
+        let script = "%INCLUDE \"names\"\nSub Initialize\nPrint NUMBER\nEnd Sub\n";
+        let (raw, ids) = add(&empty, &[("Run", script)]);
+        let compile = |file: &'static [u8]| {
+            let include = |name: &str| (name == "names").then(|| file.to_vec());
+            compile_scripts(&open(&raw), &open(&empty), &include, LATER).unwrap()
+        };
+        let new = compile(b"Const NUMBER = 5\r\n");
+        assert!(is_compiled(&new.bytes.unwrap(), ids[0]));
+        // Letters of an unknown character set are possible in remarks only.
+        let new = compile(b"' \xE4\nConst NUMBER = 5\r\n");
+        assert_eq!(new.compiled, ["Run"]);
+        for (file, end) in [
+            (&b"Const NUMBER = \"\xE4\"\n"[..], "read in different ways"),
+            (
+                b"Const NUMBER = 5\nConst GR\xD6SSE = 1",
+                "read in different ways",
+            ),
+            (b"Const NUMBER = 5\0", "for %INCLUDE is no text"),
+        ] {
+            let messages = messages(&compile(file));
+            assert!(messages[0].ends_with(end), "{messages:?}");
+        }
+        let new = super::tests::compile(&raw, &empty);
+        let message =
+            "Run, line 1 (%INCLUDE \"names\"): the file \"names\" for %INCLUDE is missing";
+        assert_eq!(messages(&new), [message]);
     }
 
     /// An agent gets its code when its library is there.
