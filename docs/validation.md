@@ -695,6 +695,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **New events compared with Notes:** the same events in the same form, page, subform and shared field were imported by Notes and written by `write_design`. The records are the same, except for
   their order, padding bytes, and languages that Notes lists twice. In four templates, the DXL export of Notes shows 18,602 of 19,166 events with the same code; the other 564 belong to fields
   that it leaves out, with and without the new events. `nfixup` reports nothing for eight databases with new events in every element.
+- **New buttons and actions:** 319 forms, subforms, pages, views and folders of 50 databases got a new action with JavaScript, and those with a text a new button, too. The text
+  has them with their code, and after they were removed again it is the same as before. The records have the kinds, flags and order of those that Designer stored in the templates.
+  Not tested yet: how Notes and Designer show them.
 
 ### Compiled LotusScript
 

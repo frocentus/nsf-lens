@@ -674,7 +674,9 @@ With `(client)` the script runs in the Notes client, without it in browsers. For
 | `button <name>`, `hotspot <text>`, `action <title>` | `onClick`, `onFocus`, `onBlur`, `onHelp`, events of the mouse and the keyboard | `onClick` |
 
 - The events of the mouse and the keyboard are `onClick`, `onDblClick`, `onMouseDown`, `onMouseUp`, `onMouseOver`, `onMouseMove`, `onMouseOut`, `onKeyDown`, `onKeyPress` and `onKeyUp`.
-- A button, hotspot or action needs JavaScript for another event already. A field has to be there before: write a new one first, then its JavaScript.
+- [New buttons](#buttons-in-forms) and [new actions](#actions-of-forms-and-views) can have JavaScript at once, and so can a button without code. If they have a formula or LotusScript,
+  remove them and add new ones. A hotspot needs JavaScript for another event already.
+- A field has to be there before: write a new one first, then its JavaScript.
 - An event cannot be removed. Its code can be replaced by a comment.
 - All contents of a shared field can have up to 63 KB, as in Notes.
 - If the client already runs LotusScript or a formula for an event, JavaScript for it is refused, as Notes only runs one of them.
@@ -1081,7 +1083,7 @@ Check: 3cm wide, rounded
 | To | Edit |
 |---|---|
 | change how it looks | its line in `buttons` and [those below](design-text.md#the-section-buttons) |
-| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)` or `button Name (LotusScript)` |
+| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)`, `button Name (LotusScript)` or [`button Name, onClick (JavaScript)`](#javascript-for-events) |
 | add one that looks as usual | the same, with the line `Name:` |
 | move a button | its brackets; its properties and its code go with it |
 | rename a button | the name in the brackets, in `buttons` and in the heading of its code. This is also its new label if it has no line `label:` |
@@ -1095,7 +1097,7 @@ Check: 3cm wide, rounded
 
 These changes are refused:
 
-- New buttons with JavaScript, a formula for a button that has a script, and the other way round.
+- Another kind of code, such as a formula for a button that has a script.
 - Buttons in lines with a link or a pop-up whose text has brackets, and in empty table cells.
 - The font color `system color`, which buttons do not have in Notes.
 
@@ -1481,7 +1483,7 @@ FIELD Status := "done"; ""
 | To | Edit |
 |---|---|
 | change what is shown | the title and the properties in the line |
-| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)` or `action <title> (LotusScript)` |
+| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)`, `action <title> (LotusScript)` or [`action <title>, onClick (JavaScript)`](#javascript-for-events) |
 | add a command of Notes or a shared action | only the line, with `edit` or `shared action 2` in parentheses |
 | move an action | its line; its sections can stay where they are |
 | rename an action | the title in the line. The headings can have the old or the new title |
@@ -1530,8 +1532,8 @@ FIELD Status := "done"; ""
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, Notes has to
   [compile it](#compile-lotusscript) again; the program tells this.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
-- JavaScript, simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added. An action with JavaScript
-  can get [more of it](#javascript-for-events).
+- Simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
+- An action has either a formula, LotusScript or JavaScript. To change that, remove it and add a new one.
 
 #### XPages, custom controls and Java
 

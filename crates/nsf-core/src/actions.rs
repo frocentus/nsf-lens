@@ -189,6 +189,8 @@ pub enum ActionClick {
     Formula(Vec<u8>),
     /// The source as it is stored.
     LotusScript(Vec<u8>),
+    /// The records of its events, and behind them those with their languages.
+    JavaScript(Vec<u8>),
     /// A command of Notes, such as `edit`.
     Command,
 }
@@ -205,6 +207,8 @@ const KIND_SCRIPT: u16 = 2;
 /// The commands of Notes since version 8, and the older ones.
 const KIND_NEW_COMMAND: u16 = 4;
 const KIND_COMMAND: u16 = 5;
+/// Records with JavaScript follow.
+const KIND_JAVASCRIPT: u16 = 7;
 const NEW_COMMAND: u32 = 0x4000_0000;
 /// In the bar and in the menu, and hidden nowhere.
 const PLAIN_FLAGS: u32 = 0x019F;
@@ -393,6 +397,7 @@ impl Action {
         let (kind, flags, data) = match (&click, command) {
             (ActionClick::Formula(data), None) => (KIND_FORMULA, 0, &data[..]),
             (ActionClick::LotusScript(data), None) => (KIND_SCRIPT, 0, &data[..]),
+            (ActionClick::JavaScript(_), None) => (KIND_JAVASCRIPT, 0, &[][..]),
             (ActionClick::Command, Some((.., true))) => (KIND_COMMAND, 0, &[0; 4][..]),
             (ActionClick::Command, Some(_)) => (KIND_NEW_COMMAND, NEW_COMMAND, &[0; 4][..]),
             (ActionClick::Command, None) => {
@@ -417,6 +422,17 @@ impl Action {
                 PROPERTY,
                 &[1, 0, 0xD5, 0, 2, 0, 0, 0, 0, 0, 0, 0],
             ));
+        }
+        if let ActionClick::JavaScript(events) = &click {
+            let walk = walk_cd(events);
+            if events.is_empty() || walk.unread > 0 {
+                return Err("the events of an action are not readable".into());
+            }
+            records.extend(
+                walk.records
+                    .iter()
+                    .map(|r| Record::new(r.signature, r.body)),
+            );
         }
         let mut out = Self { records };
         out.set_title(title)?;

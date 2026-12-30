@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nsf_core::{decode_lmbcs, ButtonLook, DesignSource, TextPart, TextPartKind};
 
 use super::*;
+use crate::events::event_records;
 
 pub(super) const STYLE_DEFINITION: u16 = 0xFF82;
 pub(super) const STYLE_FORMULA: u16 = 0xFFBB;
@@ -253,16 +254,26 @@ impl<'b, 'a> Plan<'b, 'a> {
                 edits.push((find(*signature), next, record));
             }
         }
-        if let Some(text) = &change.click {
+        if change.click.is_some() || !change.events.is_empty() {
             let is_begin = |i: &usize| is_hotspot(&parts[*i]);
             let begin = range.clone().find(is_begin).unwrap_or(range.start);
             if parts[begin].signature != HOTSPOTS[0] || u16_of(parts[begin].body, 6) != 0 {
                 return self.fail(format!("the button {name} has another code already"));
             }
-            let click = Some((CodeLanguage::Formula, &text[..]));
+            let click = match &change.click {
+                Some(text) => (CodeLanguage::Formula, &text[..]),
+                None => (CodeLanguage::JavaScript, ""),
+            };
             let (title, locale) = (self.title, new_parts.locale);
-            let new = buttons::hotspot(title, name, click, locale, new_parts.changed)?;
-            edits.push((Some(begin), begin, new.0));
+            let new = buttons::hotspot(title, name, Some(click), locale, new_parts.changed)?;
+            let [events, languages] = event_records(&change.events);
+            edits.push((Some(begin), begin, [new.0, events].concat()));
+            // Its end depends on the kind of the code.
+            let end = own.end;
+            if parts.get(end).map(|p| p.signature) != Some(buttons::FORMULA_HOTSPOT.1) {
+                return self.fail(format!("the button {name} is not readable"));
+            }
+            edits.push((Some(end), end, [short(new.1, &[]), languages].concat()));
         }
         for (present, place, record) in edits {
             match present {

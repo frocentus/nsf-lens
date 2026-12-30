@@ -9,6 +9,7 @@ use nsf_core::{
 
 use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Encoded, Image};
+use crate::events::{event_of_new, event_records, is_button_event, NewEvent};
 use crate::form_lines::font_family;
 use crate::lotusscript::{designer_source, with_click};
 use crate::record::Record;
@@ -42,6 +43,8 @@ struct ActionLine {
     formulas: Vec<(String, Option<String>)>,
     /// What a new action does.
     code: Option<(CodeLanguage, String)>,
+    /// JavaScript of a new action, instead of another code.
+    events: Vec<NewEvent>,
     /// The number of a shared action that is added.
     shared: Option<u16>,
 }
@@ -120,6 +123,9 @@ impl ActionLine {
             (Some(action), _) => action.clone(),
             (None, code) => {
                 let click = match code {
+                    None if !self.events.is_empty() => {
+                        ActionClick::JavaScript(event_records(&self.events).concat())
+                    }
                     None => ActionClick::Command,
                     Some((CodeLanguage::Formula, text)) if text.is_empty() => {
                         ActionClick::Formula(Vec::new())
@@ -510,7 +516,10 @@ fn code_section(
         return Ok(Some(section("", place)));
     }
     let event = place.rsplit_once(", ").map(|p| p.1);
-    let is_event = |e: &str| e == "click" || Action::is_optional(e);
+    let is_event = |e: &str| match language {
+        CodeLanguage::JavaScript => is_button_event(e),
+        _ => e == "click" || Action::is_optional(e),
+    };
     match event.map_or(language == CodeLanguage::LotusScript, is_event) {
         true => Err(format!(
             "the section '{heading}' belongs to no action in the section 'actions'"
@@ -773,22 +782,37 @@ fn new_codes(mut sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<(
             _ => false,
         };
         let title = one_line(&line.title);
-        line.code = match sections.iter().position(is_click) {
-            Some(at) => {
-                let section = sections.remove(at);
-                Some((section.language, section.code()?))
-            }
-            None if Action::is_separator(&line.properties)? => {
-                Some((CodeLanguage::Formula, String::new()))
-            }
-            None => {
-                return Err(format!(
+        let is_event = |s: &CodeSection| s.language == CodeLanguage::JavaScript;
+        let (events, others): (Vec<_>, Vec<_>) = sections.into_iter().partition(is_event);
+        sections = others;
+        for section in events {
+            let place = format!("action {title}");
+            let code = section.code()?;
+            let event = event_of_new(&section.heading, &place, &section.event, code)?;
+            line.events.push(event);
+        }
+        line.code =
+            match sections.iter().position(is_click) {
+                Some(_) if !line.events.is_empty() => return Err(
+                    "an action can only have one of these: a formula, LotusScript or JavaScript"
+                        .into(),
+                ),
+                Some(at) => {
+                    let section = sections.remove(at);
+                    Some((section.language, section.code()?))
+                }
+                None if !line.events.is_empty() => None,
+                None if Action::is_separator(&line.properties)? => {
+                    Some((CodeLanguage::Formula, String::new()))
+                }
+                None => {
+                    return Err(format!(
                     "a new action needs a command of Notes, such as 'edit', or a section '---- \
-                     action {title}, click (formula) ----' or '---- action {title} (LotusScript) \
-                     ----'"
+                     action {title}, click (formula) ----', '---- action {title} (LotusScript) \
+                     ----' or '---- action {title}, onClick (JavaScript) ----'"
                 ))
-            }
-        };
+                }
+            };
     }
     add_formulas(sections, line)
 }
@@ -1095,6 +1119,80 @@ mod tests {
         assert_eq!(names[at + 1], "$Body");
         assert!(!names.contains(&"$Signature"));
         assert_eq!(items[at].type_flags & (ITEM_SIGN | ITEM_SUMMARY), ITEM_SIGN);
+    }
+
+    #[test]
+    fn actions_with_javascript() {
+        let (raw, id) = database();
+        let long = "text('\u{e4}');\n".repeat(9_000) + "end();";
+        let text = format!(
+            "title: Form\n\n\
+             ---- actions ----\n\
+             action 1: \"Web, 1\" (image \"a.gif\", hidden in Notes, opens in \"Main\")\n\
+             action 2: \"Both\"\n\n\
+             ---- action Web, 1, onClick (JavaScript) ----\na();\n\nb();\n\n\
+             ---- action Web, 1, onFocus (JavaScript) ----\n{long}\n\n\
+             ---- action Web, 1, hide when (formula) ----\n@IsNewDoc\n\n\
+             ---- action Both, onClick (client) (JavaScript) ----\nc();\n\n\
+             ---- action Both, onClick (JavaScript) ----\nd();\n"
+        );
+        let new = change(&raw, id, &text).unwrap();
+        let shown = source(&new, id).text(None);
+        for part in text.split("\n\n----").skip(2) {
+            assert!(shown.contains(part.trim_end()), "{shown}");
+        }
+        assert!(shown.contains("action 1: \"Web, 1\" (image \"a.gif\""));
+        assert_eq!(change(&new, id, &shown).unwrap(), new);
+
+        // The order of the records is that of Designer.
+        let db = Database::open(&new).unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let note = find_note(&db, id, "").unwrap();
+        let items = db.note_items(&note);
+        let own = items.iter();
+        let own = own.filter(|i| names.name(i.name_id) == Some(ACTIONS));
+        let mut kinds: Vec<u16> = own
+            .flat_map(|i| nsf_core::walk_cd(i.data()).records)
+            .map(|r| r.signature)
+            .skip_while(|s| *s != 0xFFBE)
+            .collect();
+        kinds.dedup();
+        let expected = [
+            0xFFBE, 0xFFF6, 0xFFF2, 0xFFF9, 0xFFDC, 0xFFF9, 0xFFDC, 0xFF5F, 0xFFBE, 0xFF66, 0xFF65,
+            0xFFF9, 0xFFDC, 0xFF5F,
+        ];
+        assert_eq!(kinds, expected);
+
+        // More of it later, and without the first one.
+        let more = "\n---- action Both, onBlur (JavaScript) ----\ne();\n";
+        let edited = change(&new, id, &(shown + more)).unwrap();
+        let shown = source(&edited, id).text(None);
+        assert!(shown.contains(more), "{shown}");
+        let start = shown.find("---- action Web").unwrap();
+        let end = shown.find("---- action Both").unwrap();
+        let without = format!("{}{}", &shown[..start], &shown[end..]);
+        let line = without.lines().find(|l| l.contains("\"Web, 1\"")).unwrap();
+        let without = without.replace(&format!("{line}\n"), "");
+        let shown = source(&change(&edited, id, &without).unwrap(), id).text(None);
+        assert!(!shown.contains("Web") && shown.contains(more), "{shown}");
+
+        for (from, to, expected) in [
+            (
+                "action Both, onClick (JavaScript)",
+                "action Both, onLoad (JavaScript)",
+                "no such event",
+            ),
+            (
+                "action Both, onClick (JavaScript)",
+                "action Both, click (formula)",
+                "only have one",
+            ),
+            ("\"Both\"\n", "\"Both\" (edit)\n", "cannot be added"),
+        ] {
+            let error = change(&raw, id, &text.replace(from, to)).map(|_| to);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains(expected), "{to}: {error}");
+        }
     }
 
     #[test]

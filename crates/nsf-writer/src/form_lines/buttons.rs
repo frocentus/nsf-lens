@@ -4,6 +4,7 @@ use nsf_core::{encode_lmbcs, ButtonLook, CodeLanguage, FontStyle, Locale, Result
 
 use super::{compile_text, long, short, BEGIN, COLOR, END, HTML};
 use crate::edit::refuse;
+use crate::events::{event_records, NewEvent};
 use crate::lotusscript::{designer_source, with_click};
 
 pub(super) const BUTTON: u16 = 0xFFAB;
@@ -11,7 +12,7 @@ pub(super) const BUTTON: u16 = 0xFFAB;
 pub(super) const HEAD: usize = 12;
 pub(super) const BACKGROUND: u16 = 0x72;
 pub(super) const PURPOSE: u16 = 0x62;
-const FORMULA_HOTSPOT: (u16, u16) = (0xFFA9, 0xAA);
+pub(super) const FORMULA_HOTSPOT: (u16, u16) = (0xFFA9, 0xAA);
 const SCRIPT_HOTSPOT: (u16, u16) = (0xFFAD, 0xAE);
 /// The kind of a hotspot that is a button.
 const KIND: u16 = 3;
@@ -19,6 +20,7 @@ const KIND: u16 = 3;
 pub(super) const AROUND: (&[u8], &[u8]) = (&[0, 0, 0xAD, 0xFF], &[0, 0, 0xAE, 0]);
 const HAS_FORMULA: u32 = 0x10;
 const HAS_SCRIPT: u32 = 0x100;
+const HAS_JAVASCRIPT: u32 = 0x20_0000;
 const USUAL_FLAGS: u32 = 8;
 
 const USUAL_FONT: &str = "sans-serif 10";
@@ -30,6 +32,8 @@ pub struct ButtonChange {
     pub properties: ButtonProperties,
     /// A formula for a button that has no code.
     pub click: Option<String>,
+    /// JavaScript for a button that has no code.
+    pub events: Vec<NewEvent>,
 }
 
 /// A button to add to a form or page.
@@ -39,6 +43,8 @@ pub struct NewButton {
     pub properties: ButtonProperties,
     /// A formula or LotusScript.
     pub click: Option<(CodeLanguage, String)>,
+    /// JavaScript instead of them.
+    pub events: Vec<NewEvent>,
 }
 
 /// Properties of a button with their new values.
@@ -94,6 +100,8 @@ pub(super) fn hotspot(
     let fail = |detail: String| refuse(title, format!("button {name}: {detail}"));
     let (kinds, flags, code) = match click {
         None => (FORMULA_HOTSPOT, 0, Vec::new()),
+        // It is in the records that follow.
+        Some((CodeLanguage::JavaScript, _)) => (SCRIPT_HOTSPOT, HAS_JAVASCRIPT, Vec::new()),
         Some((CodeLanguage::LotusScript, text)) => {
             let script = designer_source(&with_click(text)).map_err(fail)?;
             let script = [&encode_lmbcs(&script)[..], &[0]].concat();
@@ -143,13 +151,18 @@ impl NewButton {
         let mut look = ButtonLook::new("");
         let applied = self.properties.apply(&mut look, faces);
         applied.map_err(|e| refuse(title, format!("button {}: {e}", self.name)))?;
-        let click = self.click.as_ref().map(|c| (c.0, &c.1[..]));
+        let click = match self.events.is_empty() {
+            true => self.click.as_ref().map(|c| (c.0, &c.1[..])),
+            false => Some((CodeLanguage::JavaScript, "")),
+        };
+        let [events, languages] = event_records(&self.events);
         let (begin, end) = hotspot(title, &self.name, click, locale, changed)?;
-        let mut records = vec![begin, long(title, BUTTON, &look.button)?];
+        let mut records = vec![begin, events, long(title, BUTTON, &look.button)?];
         for (signature, body) in parts(&look) {
             records.push(record(title, signature, body)?);
         }
         records.push(short(end, &[]));
+        records.push(languages);
         records.insert(0, short(BEGIN, AROUND.0));
         records.push(short(END, AROUND.1));
         Ok(records.concat())
@@ -160,7 +173,7 @@ impl NewButton {
 mod tests {
     use crate::design_text_changes;
     use crate::form_lines::tests::{change, form, plain, source, FORM, TIME};
-    use crate::replace_design_codes;
+    use crate::{replace_design_codes, replace_element_file};
     use nsf_core::{Database, Result};
 
     const BUTTONS: &str = "
@@ -287,6 +300,98 @@ End Sub
         let edited = change(&new, id, &(text + code)).unwrap();
         let text = plain(&source(&edited, id));
         assert!(text.contains(code), "{text}");
+    }
+
+    #[test]
+    fn buttons_with_javascript() {
+        let (new, id, text) = with_buttons();
+        let write = |raw: &[u8], id: u32, text: &str| {
+            let db = Database::open(raw).unwrap();
+            let locale = nsf_core::Locale::us();
+            let new = replace_element_file(&db, id, 0, text.as_bytes(), &locale, TIME)?;
+            Result::Ok(new.bytes.unwrap())
+        };
+        let long = "text('\u{e4}');\n".repeat(9_000) + "end();";
+        let codes = [
+            ("onClick (client)", "a();"),
+            ("onClick", "b();\n\nc();"),
+            ("onFocus", &long),
+        ];
+        let sections = codes
+            .map(|(event, code)| format!("\n---- button Web, {event} (JavaScript) ----\n{code}\n"));
+        let with_button = text
+            .replace("[Empty]\n", "[Empty] [Web]\n")
+            .replace("\nEmpty: ", "\nWeb: 3cm wide\nEmpty: ");
+        let edited = write(&new, id, &(with_button.clone() + &sections.concat())).unwrap();
+        let found = source(&edited, id);
+        assert_eq!(found.codes.len(), source(&new, id).codes.len() + 3);
+        for (event, code) in codes {
+            let heading = format!("button Web, {event} (JavaScript)");
+            let new = found.codes.iter().find(|c| c.heading() == heading);
+            assert_eq!(new.map(|c| &c.source[..]), Some(code), "{heading}");
+        }
+        assert!(plain(&found).contains("\nWeb: 3cm wide\n"));
+
+        // As Designer stores it.
+        let db = Database::open(&edited).unwrap();
+        let note = db.enumerate_notes().unwrap().notes;
+        let note = note.iter().find(|n| n.rrv_identifier == id).unwrap();
+        let data: Vec<u8> = db
+            .note_items(note)
+            .iter()
+            .flat_map(|i| i.data().to_vec())
+            .collect();
+        let has = |part: &[u8]| data.windows(part.len()).any(|w| w == part);
+        assert!(has(&[
+            0xAD, 0xFF, 12, 0, 3, 0, 8, 0, 0x20, 0, 0, 0, 0x66, 0xFF, 32, 0, 0, 0, 0, 0, 1, 0, 4,
+        ]));
+        assert!(has(&[
+            0xAE, 2, 0x5F, 0xFF, 16, 0, 1, 0, 0xD5, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0x5F, 0xFF,
+        ]));
+
+        // It can get more, and be moved and removed.
+        let text = found.text(None);
+        let more = "\n---- button Web, onBlur (JavaScript) ----\nd();\n";
+        let edited = write(&edited, id, &(text.clone() + more)).unwrap();
+        let shown = source(&edited, id).text(None);
+        assert!(shown.contains(more));
+        let text = source(&edited, id).text(None);
+        let moved = text.replace(" [Web]", "").replace("Title ", "Title [Web] ");
+        let moved = write(&edited, id, &moved).unwrap();
+        assert!(source(&moved, id).text(None).contains("Title [Web] [Save]"));
+        assert!(source(&moved, id).text(None).contains(more));
+
+        for (section, expected) in [
+            ("button Web, onLoad (JavaScript)", "has no such event"),
+            (
+                "button Web, onFocus (client) (JavaScript)",
+                "in the Notes client, but onClick",
+            ),
+            ("button Web, click (formula)", "can only have one"),
+            ("button Web (LotusScript)", "can only have one"),
+            (
+                "button Save, onClick (JavaScript)",
+                "only a button without code",
+            ),
+        ] {
+            let text = format!("{with_button}{}\n---- {section} ----\n1\n", sections[0]);
+            let error = write(&new, id, &text).map(|_| section).unwrap_err();
+            assert!(error.to_string().contains(expected), "{section}: {error}");
+        }
+    }
+
+    /// Those without code get some, and another end.
+    #[test]
+    fn empty_buttons_get_javascript() {
+        let (new, id, text) = with_buttons();
+        let codes = "\n---- button Empty, onClick (JavaScript) ----\na();\n\n\
+                     ---- button Empty, onBlur (JavaScript) ----\nb();\n";
+        let text = text.replace("cancel\n", "OK\n") + codes;
+        let edited = change(&new, id, &text).unwrap();
+        assert_eq!(plain(&source(&edited, id)), text);
+        let both = text + "\n---- button Empty, click (formula) ----\n1\n";
+        let error = change(&new, id, &both).map(|_| ()).unwrap_err();
+        assert!(error.to_string().contains("can only have one"), "{error}");
     }
 
     #[test]

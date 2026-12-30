@@ -159,8 +159,44 @@ fn new_event(
         (_, place) if source.codes.iter().any(|c| is_event_of(c, place)) => {
             ("a button or an action", OF_BUTTON)
         }
+        // They would become a part of the script in front of them.
+        (_, "") if EVENTS.iter().any(|e| Some(e.0) == name.split(" (").next()) => {
+            return Err(format!(
+                "{heading}: this element has no events with JavaScript"
+            ));
+        }
+        (_, place) if place.starts_with("hotspot ") && is_button_event(name) => {
+            return Err(format!(
+                "{heading}: only hotspots that have JavaScript already can get more of it"
+            ));
+        }
         _ => return Ok(None),
     };
+    let event = find_event(heading, place, name, (of, possible))?;
+    if let Some(field) = place.strip_prefix("field ") {
+        let is_known = source.fields.iter().any(|f| f.name == field)
+            || text.lines().any(|l| {
+                l.strip_prefix(field)
+                    .is_some_and(|rest| rest.starts_with(": "))
+            });
+        if !is_known {
+            return Err(format!("{heading}: there is no field {field}"));
+        }
+    }
+    if let Some(other) = other_code(source, &event) {
+        return Err(format!(
+            "{heading}: this event has {other} already, and Notes only runs one of them"
+        ));
+    }
+    Ok(Some(event))
+}
+
+fn find_event(
+    heading: &str,
+    place: &str,
+    name: &str,
+    (of, possible): (&str, Possible),
+) -> std::result::Result<NewEvent, String> {
     let client = name.strip_suffix(" (client)");
     let numbers = client.map_or(possible.0, |_| possible.1);
     let event = EVENTS.iter().find(|e| e.0 == client.unwrap_or(name));
@@ -173,28 +209,45 @@ fn new_event(
             names.join(", ")
         ));
     };
-    if let Some(field) = place.strip_prefix("field ") {
-        let is_known = source.fields.iter().any(|f| f.name == field)
-            || text.lines().any(|l| {
-                l.strip_prefix(field)
-                    .is_some_and(|rest| rest.starts_with(": "))
-            });
-        if !is_known {
-            return Err(format!("{heading}: there is no field {field}"));
-        }
-    }
-    let event = NewEvent {
+    Ok(NewEvent {
         place: place.to_owned(),
         number: event.1,
         client: event.2.filter(|_| client.is_some()),
         code: String::new(),
-    };
-    if let Some(other) = other_code(source, &event) {
-        return Err(format!(
-            "{heading}: this event has {other} already, and Notes only runs one of them"
-        ));
+    })
+}
+
+/// Whether a button can have an event with this name, such as `onClick (client)`.
+pub(crate) fn is_button_event(name: &str) -> bool {
+    event_of_new("", "", name, String::new()).is_ok()
+}
+
+/// An event of a new button or action. `name` is as in its heading, such as `onClick`.
+pub(crate) fn event_of_new(
+    heading: &str,
+    place: &str,
+    name: &str,
+    code: String,
+) -> std::result::Result<NewEvent, String> {
+    let of = ("a button or an action", OF_BUTTON);
+    let event = find_event(heading, place, name, of)?;
+    Ok(NewEvent { code, ..event })
+}
+
+/// The records of the events of a new button or action, and those with their languages.
+pub(crate) fn event_records(events: &[NewEvent]) -> [Vec<u8>; 2] {
+    let mut parts = Vec::new();
+    for event in events {
+        let end = parts.len();
+        let event = NewEvent {
+            // Here, the languages follow at once.
+            place: String::new(),
+            ..event.clone()
+        };
+        insert(&mut parts, 0, end, &event);
     }
-    Ok(Some(event))
+    let (events, languages): (Vec<Part>, Vec<Part>) = parts.into_iter().partition(Part::is_event);
+    [events, languages].map(|parts| parts.into_iter().flat_map(|p| p.data).collect())
 }
 
 fn is_event_of(code: &DesignCode, place: &str) -> bool {
@@ -775,6 +828,10 @@ mod tests {
             ("onLoad (JavaScript)", "b();"),
         ];
         assert!(refused("C", &twice).contains("is there twice"));
+        let message = refused("C", &[("hotspot X, onClick (JavaScript)", "a();")]);
+        assert!(message.contains("only hotspots that have"), "{message}");
+        let message = refused("C", &[("action X, onClick (JavaScript)", "a();")]);
+        assert!(message.contains("belongs to no action"), "{message}");
         // A button with a formula cannot have a script, too.
         assert!(!refused("C", &[("button F, onFocus (JavaScript)", "a();")]).is_empty());
     }

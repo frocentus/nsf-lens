@@ -614,7 +614,7 @@ has a formula with HTML attributes at 20.
 | Record | Contents after the header |
 |---|---|
 | `BB FF` | hides paragraphs: `u16` number of the style, formula at 10 |
-| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
+| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript, `0x20'0000` JavaScript that follows in records of its own, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
 | `7E FF` | computed subform of older versions: the same |
 | `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple action, 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
 | `5E FF` | more about an action: `u16` 1 = checkbox, 2 = separator at 4, `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |

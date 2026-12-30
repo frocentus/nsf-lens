@@ -13,6 +13,7 @@ use super::pieces;
 use super::tables::begun;
 use super::*;
 use crate::codes::same_text;
+use crate::events::{event_of_new, is_button_event};
 
 const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
@@ -168,7 +169,8 @@ fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
             true => event == CLICK,
             false => known(&FORMULAS, event).is_some(),
         };
-    if is_present && !is_possible {
+    let is_event = is_button && language == CodeLanguage::JavaScript && is_button_event(event);
+    if is_present && !is_possible && !is_event {
         return None;
     }
     Some(NewSection {
@@ -1366,16 +1368,22 @@ fn add_click(
         _ => false,
     };
     if let Some(button) = new.iter_mut().find(|b| b.name == *name) {
-        if !is_possible {
+        let is_event = section.language == CodeLanguage::JavaScript;
+        if !is_possible && !is_event {
             return Err(format!(
                 "'{heading}' cannot be added: a new button can have a section '---- button {name}, \
-                 click (formula) ----' or '---- button {name} (LotusScript) ----'"
+                 click (formula) ----', '---- button {name} (LotusScript) ----' or '---- button \
+                 {name}, onClick (JavaScript) ----'"
             ));
         }
-        if button.click.is_some() {
-            return Err(format!(
-                "the button {name} has both a formula and LotusScript"
-            ));
+        if button.click.is_some() || !is_event && !button.events.is_empty() {
+            return Err(only_one(name));
+        }
+        if is_event {
+            let place = format!("button {name}");
+            let event = event_of_new(heading, &place, &section.event, section.text.clone())?;
+            button.events.push(event);
+            return Ok(());
         }
         button.click = Some((section.language, section.text));
         return Ok(());
@@ -1389,21 +1397,40 @@ fn add_click(
         .codes
         .iter()
         .any(|c| owner(source, c) == Some((Owner::Button, old.to_owned())));
-    if has_code || !is_possible || section.language != CodeLanguage::Formula {
+    let is_event = section.language == CodeLanguage::JavaScript;
+    if has_code || !is_event && (!is_possible || section.language != CodeLanguage::Formula) {
         return Err(format!(
-            "'{heading}' cannot be added: only a button without code can get a formula"
+            "'{heading}' cannot be added: only a button without code can get a formula or \
+             JavaScript"
         ));
     }
-    let text = Some(section.text);
-    match out.buttons.iter_mut().find(|b| b.name == old) {
-        Some(change) => change.click = text,
-        None => out.buttons.push(ButtonChange {
-            name: old.to_owned(),
-            click: text,
-            ..ButtonChange::default()
-        }),
+    let place = match out.buttons.iter().position(|b| b.name == old) {
+        Some(place) => place,
+        None => {
+            out.buttons.push(ButtonChange {
+                name: old.to_owned(),
+                ..ButtonChange::default()
+            });
+            out.buttons.len() - 1
+        }
+    };
+    let change = &mut out.buttons[place];
+    match is_event {
+        true => {
+            let place = format!("button {name}");
+            let event = event_of_new(heading, &place, &section.event, section.text.clone())?;
+            change.events.push(event);
+        }
+        false => change.click = Some(section.text.clone()),
+    }
+    if change.click.is_some() && !change.events.is_empty() {
+        return Err(only_one(name));
     }
     Ok(())
+}
+
+fn only_one(button: &str) -> String {
+    format!("the button {button} can only have one of these: a formula, LotusScript or JavaScript")
 }
 
 fn check_new_name(entry: &Entry) -> Outcome<()> {
@@ -1446,6 +1473,7 @@ fn new_button(entry: &Entry) -> Outcome<NewButton> {
         name: entry.name.to_owned(),
         properties,
         click: None,
+        events: Vec::new(),
     })
 }
 
@@ -1615,6 +1643,7 @@ fn button_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Opt
         name: old.name.to_owned(),
         properties,
         click: None,
+        events: Vec::new(),
     }))
 }
 
