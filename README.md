@@ -24,7 +24,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
 - Browse the design as a folder in Visual Studio Code, and edit it in working copies, with suggestions and
-  underlined mistakes, also in LotusScript, with an [extension](editors/vscode/README.md)
+  underlined mistakes, also in LotusScript and JavaScript, with an [extension](editors/vscode/README.md)
 - Let AI programs read databases, with a server for the Model Context Protocol (MCP), and change working copies
 
 **Writing** (ODS 55 only, always to a new file)
@@ -32,7 +32,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Create empty databases, set or change access control list and icon
 - Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
 - Bring the whole design to the state of a template
-- Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, actions, options,
+- Write edited files of the design back: images, style sheets, formulas, LotusScript and JavaScript, actions, options,
   columns, fonts and formats of views, calendars, the properties of forms and their header area, and their lines, fonts, paragraph styles, fields, buttons, tables,
   computed texts, subforms, images, horizontal rules, embedded views and outlines, framesets and outlines, schedules, conditions and simple actions of agents
 - Compile changed LotusScript without Notes, as far as the program knows what it uses; the rest is named, for Notes to compile

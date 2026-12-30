@@ -71,10 +71,12 @@ def main():
             info.create_system = 3
             info.compress_type = zipfile.ZIP_DEFLATED
             out.writestr(info, program.read_bytes())
-        for document in ["README.md", "NOTICE.md", "LICENSE-APACHE", "LICENSE-UNICODE"]:
+        for document in ["README.md", "NOTICE.md", "LICENSE-APACHE", "LICENSE-UNICODE", "editors/vscode/README.md"]:
             out.write(ROOT / document, f"{folder}/{document}")
         for document in sorted((ROOT / "docs").glob("*.md")):
             out.write(document, f"{folder}/docs/{document.name}")
+        for part in sorted((ROOT / "docs/tutorial").iterdir()):
+            out.write(part, f"{folder}/docs/tutorial/{part.name}")
         out.writestr(f"{folder}/LICENSES-LIBRARIES.txt", licenses(target))
     print(file, file.stat().st_size)
 

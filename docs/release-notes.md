@@ -4,31 +4,23 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 
 **New in this version**
 
-- Forms, subforms and pages: fonts and paragraph styles have names at the top of the text, so that one line changes the look of the
-  whole form
-- Views and folders: all common options can be changed as text, such as colors, alternate rows, grid, margins, row height, unread
-  marks, hierarchy, unique keys and index settings
-- Columns of views: fonts with names as in forms, icons, colors, links, formats of numbers and dates, a second column for the sorting by a click, and all
-  other common properties
-- Calendars: change their formats, time slots, colors, fonts and buttons as text, and turn lists into calendars and back
-- Actions of forms, subforms, pages, views and folders: change, add, remove and move them, with icons, menus, commands of Notes and shared
-  actions, and change the look of their bar
-- Fields of forms: change all common properties as text, such as several values, hint, size, border, tab order, formats of numbers and
-  dates, lookup of names, encryption, and lists as check boxes, radio buttons and combo boxes; add fields with choices
-- Forms, subforms and pages: change their properties as text, such as type, colors, menu, inheritance, versions, conflicts and access
-- Buttons in forms, subforms and pages: declare them in a section of their own and place them with their name in the text; change their
-  size, font, colors and purpose, add, move and remove them, with a formula or LotusScript
-- Tables in forms, subforms and pages: change their width, columns, tabs, frame, colors and names, and give looks to cells; add and remove
-  tables, rows, columns and lines in cells, and merge cells. The text of forms with tables has new marks for tables and cells, so export them again
-- Computed texts and subforms, also those by a formula: add, move, rename and remove them in the text of forms. The headings of their
-  formulas have a name now, so export these forms again
-- Images and horizontal rules in forms, subforms and pages: the text shows them; add, move and remove them, and change their size, place, caption and
-  colors, also images by a formula
-- LotusScript is compiled without Notes when it is changed: agents, script libraries, and the scripts of forms, views and shared actions. The program names what Notes has to compile instead,
+- **LotusScript is compiled without Notes** when it is changed: agents, script libraries, and the scripts of forms, views and shared actions. The program names what Notes has to compile instead,
   with the line and the reason. Agents have to be signed as before
-- LotusScript is checked for mistakes, in Visual Studio Code while typing
-- Fixed: actions that were added with LotusScript lacked the hidden procedure that connects the click with the script
-- Visual Studio Code: suggestions for these styles, options and properties
+- **JavaScript:** give it to events of forms, pages, fields, buttons and actions, for the Notes client and for browsers, and create libraries for browsers and the server
+- **Agents:** a new text file shows and changes when they start, their schedule, documents, conditions, simple actions and security, also for new agents
+- **Framesets and outlines** can be changed and created as text, with their contents, targets, captions and formulas
+- **Embedded views and outlines** in forms and pages: show, add, change, move and remove them, also those with a single category
+- **Shared columns and shared fields** can be created and changed as text, and used in views and forms. The default form and the default view can be chosen
+- Forms: their header area, background image, what they launch, the frame they open in, and headers and footers for printing
+- Visual Studio Code: mistakes in LotusScript and JavaScript are underlined while typing. JavaScript has colors and suggestions, such as the fields of the form and the methods of the classes, and
+  all of the new properties are suggested, too
+- `nsf-lens lsp` checks both languages in other editors
+- A [tutorial](https://github.com/frocentus/nsf-lens/blob/main/docs/tutorial.md) with pictures and a sample database
+- Fixed: after lines were removed from the header area of a form, its stored number of paragraphs was wrong
+
+**Before you go on with older texts:** export designs with framesets, or with forms that have a header area, again before you edit them. Their texts have new headings and marks.
+
+Notes 14.5 does not run JavaScript in the actions of views; use a formula or LotusScript there.
 
 Update both, the program and the extension.
 

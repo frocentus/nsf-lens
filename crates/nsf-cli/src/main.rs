@@ -279,8 +279,8 @@ enum Command {
         #[command(flatten)]
         reader: Reader,
     },
-    /// Check LotusScript while it is written in an editor, with the Language
-    /// Server Protocol (LSP) on the standard input and output.
+    /// Check LotusScript and JavaScript while they are written in an editor, with the
+    /// Language Server Protocol (LSP) on the standard input and output.
     ///
     /// The editor starts this command itself.
     Lsp {

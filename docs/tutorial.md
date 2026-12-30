@@ -200,7 +200,7 @@ write_design C:\Databases\orders.nsf C:\Databases\orders-new.nsf C:\Databases\ed
 The second part adds a header area, a list inside of the form, agents, a script, buttons, actions and a frameset. It takes about an hour and goes on with the working copy of step 4.
 If you do not have it any more, create a new one from the database with the changes.
 
-> This part needs a version after 0.3.0. As long as there is no newer release, [build it from the source](installation.md#build-from-source).
+> This part needs version 0.4.0 or later.
 
 New elements begin as empty files: right-click a folder below `orders.work.nsf`, such as `views`, choose **New File…** and enter the name with its ending.
 Write or paste the text and save.
