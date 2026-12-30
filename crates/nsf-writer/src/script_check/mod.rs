@@ -7,11 +7,13 @@
 //! are not reported if a script library cannot be read.
 
 mod expressions;
+pub mod java;
 mod lexer;
 mod scope;
 mod statements;
 pub mod words;
 
+use java::{JavaSpot, JavaTypes};
 use scope::{Checker, Known, Module};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,31 +81,11 @@ impl ScriptChecker {
     /// `forms/Order.txt`, where each script is a section of its own.
     pub fn check_design(&self, text: &str, sources: &dyn Sources) -> Vec<Problem> {
         self.known.next_round();
-        let lines: Vec<&str> = text.split('\n').collect();
-        let mut scripts = Vec::new();
-        let mut at = 0;
-        while at < lines.len() {
-            let name = heading(lines[at]);
-            at += 1;
-            let from = at;
-            while at < lines.len() && heading(lines[at]).is_none() {
-                at += 1;
-            }
-            let is_script = |n: &&str| n.ends_with("(LotusScript)") || *n == "LotusScript";
-            if let Some(name) = name.filter(is_script) {
-                scripts.push((name, from, lines[from..at].join("\n")));
-            }
-        }
-        let is_globals = |name: &str| name.starts_with("globals (") || name.starts_with("globals,");
-        let globals = scripts.iter().filter(|(name, ..)| is_globals(name));
-        let globals: Vec<&str> = globals.map(|(.., script)| script.as_str()).collect();
-        let part = PartOfDesign {
-            globals: globals.join("\n"),
-            sources,
-        };
+        let scripts = Scripts::read(text);
+        let part = scripts.part(sources);
         let mut problems = Vec::new();
-        for (name, from, script) in &scripts {
-            let found = match is_globals(name) {
+        for (name, from, script) in &scripts.list {
+            let found = match is_script_of_globals(name) {
                 true => self.check(script, sources),
                 false => self.check(script, &part),
             };
@@ -114,6 +96,29 @@ impl ScriptChecker {
         }
         problems.truncate(MOST);
         problems
+    }
+
+    /// What could be written at a place of a script to use Java. Lines count
+    /// from 0, and characters in units of UTF-16.
+    pub fn java_in_script(
+        &self,
+        source: &str,
+        (line, character): (usize, usize),
+        sources: &dyn Sources,
+        types: &dyn JavaTypes,
+    ) -> Option<JavaSpot> {
+        java::spot(source, line, character, sources, &self.known, types)
+    }
+
+    /// The same for a design file, such as `forms/Order.txt`.
+    pub fn java_in_design(
+        &self,
+        text: &str,
+        (line, character): (usize, usize),
+        sources: &dyn Sources,
+        types: &dyn JavaTypes,
+    ) -> Option<JavaSpot> {
+        java::spot_in_design(text, line, character, sources, &self.known, types)
     }
 
     fn check(&self, source: &str, sources: &dyn Sources) -> Vec<Problem> {
@@ -129,6 +134,47 @@ impl ScriptChecker {
         problems.truncate(MOST);
         problems
     }
+}
+
+/// The scripts in a design file.
+struct Scripts<'a> {
+    /// The heading and the first line of each, and its text.
+    list: Vec<(&'a str, usize, String)>,
+}
+
+impl<'a> Scripts<'a> {
+    fn read(text: &'a str) -> Self {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut list = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let name = heading(lines[at]);
+            at += 1;
+            let from = at;
+            while at < lines.len() && heading(lines[at]).is_none() {
+                at += 1;
+            }
+            let is_script = |n: &&str| n.ends_with("(LotusScript)") || *n == "LotusScript";
+            if let Some(name) = name.filter(is_script) {
+                list.push((name, from, lines[from..at].join("\n")));
+            }
+        }
+        Self { list }
+    }
+
+    fn part<'b>(&self, sources: &'b dyn Sources) -> PartOfDesign<'b> {
+        let globals = self.list.iter();
+        let globals = globals.filter(|(name, ..)| is_script_of_globals(name));
+        let globals: Vec<&str> = globals.map(|(.., script)| script.as_str()).collect();
+        PartOfDesign {
+            globals: globals.join("\n"),
+            sources,
+        }
+    }
+}
+
+fn is_script_of_globals(name: &str) -> bool {
+    name.starts_with("globals (") || name.starts_with("globals,")
 }
 
 pub(crate) fn heading(line: &str) -> Option<&str> {

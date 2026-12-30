@@ -57,7 +57,13 @@ In **JavaScript** for browsers and for the server, in scripts of forms and pages
 - **Names in quotation marks:** fields, forms, views and agents, for example in `getItemValueString("`, `getView("` and `@DbLookup(`.
 - **Functions:** of the same script and of the script libraries, with their arguments. Those of libraries that a script on the server does not import are at the end.
 
-For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.
+In **LotusScript**, there are suggestions for [Java](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest-java-in-lotusscript) (LS2J), but not for anything else yet:
+
+- **Texts:** in `GetClass("`, the classes of the script libraries that the script uses, and of the Java of Notes; in `CreateObject("`, `GetMethod("` and `GetProperty("`, the names and signatures of the class.
+- **Members:** after the point of a `JavaObject` or `JavaClass`, the methods and fields with their types, if the script says which class it is.
+- For the classes of Java itself, such as `java/util/ArrayList`, the program folder of Notes has to be in the setting `nsfLens.includeFolders`.
+
+In large databases, the names appear after some seconds.
 
 ## Mistakes
 
@@ -125,7 +131,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 
 3. If `nsf-lens` is not in the `PATH`, enter its full path in the setting `nsfLens.program`.
 4. If your LotusScript includes files with `%INCLUDE`, such as `lsconst.lss`, enter their folders in the setting `nsfLens.includeFolders`, for example
-   `C:\Program Files\HCL\Notes`. They are then used when scripts are checked and compiled.
+   `C:\Program Files\HCL\Notes`. They are then used when scripts are checked and compiled. The program folder of Notes also brings the suggestions for its Java classes.
 
 To pack the extension yourself, run `node pack.js nsf-lens.vsix` in this directory. It needs nothing but Node.js.
 

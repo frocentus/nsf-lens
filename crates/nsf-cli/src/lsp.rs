@@ -1,11 +1,12 @@
 //! `nsf-lens lsp`: a language server, with which editors show mistakes in
-//! LotusScript and JavaScript while they are written. The messages are those of the Language
-//! Server Protocol 3.17, on the standard input and output.
+//! LotusScript and JavaScript while they are written, and suggest Java classes and
+//! their members in LotusScript. The messages are those of the Language Server
+//! Protocol 3.17, on the standard input and output.
 //!
 //! Script libraries are looked for in the database of an address such as
 //! `nsf:/C:/Databases/orders.nsf/agents/Clean.lss`, or next to a file.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -16,13 +17,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass};
 use nsf_writer::{
-    check_design_javascript, check_file_javascript, include_path, Found, IncludeFolders,
-    ScriptChecker, ScriptProblem, Severity, Sources,
+    check_design_javascript, check_file_javascript, include_path, Found, IncludeFolders, JavaSpot,
+    JavaTypes, ScriptChecker, ScriptProblem, Severity, Sources,
 };
 use serde_json::{json, Value};
 
 use crate::attachments::safe_path;
 use crate::design::{directory, element_files, elements_of, FilePaths};
+use crate::java_classes::{ClassFiles, JavaClasses};
+use crate::java_suggestions::{property, result, suggest};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -122,11 +125,25 @@ struct Library {
     /// Nothing for libraries in another language.
     source: Option<String>,
     is_java: bool,
+    /// The compiled classes of Java.
+    classes: Vec<Rc<ClassFiles>>,
 }
 
+/// When a file was changed, and its size.
+type State = (Option<SystemTime>, u64);
+
 struct Libraries {
-    state: (Option<SystemTime>, u64),
+    state: State,
     list: Rc<Vec<Library>>,
+}
+
+/// Where classes of Java are from.
+#[derive(Default)]
+struct Java {
+    /// The Java virtual machine of Notes, if it was looked for.
+    machine: OnceCell<Option<Rc<ClassFiles>>>,
+    /// Files `.jar` on the disk.
+    archives: RefCell<HashMap<PathBuf, (State, Rc<ClassFiles>)>>,
 }
 
 struct Server<W> {
@@ -140,6 +157,7 @@ struct Server<W> {
     waiting: VecDeque<String>,
     checker: ScriptChecker,
     databases: RefCell<HashMap<PathBuf, Libraries>>,
+    java: Java,
 }
 
 impl<W: Write> Server<W> {
@@ -153,6 +171,7 @@ impl<W: Write> Server<W> {
             waiting: VecDeque::new(),
             checker: ScriptChecker::default(),
             databases: RefCell::default(),
+            java: Java::default(),
         }
     }
 
@@ -208,6 +227,7 @@ impl<W: Write> Server<W> {
                         "capabilities": {
                             "positionEncoding": "utf-16",
                             "textDocumentSync": { "openClose": true, "change": 1, "save": true },
+                            "completionProvider": { "triggerCharacters": [".", "\"", "/"] },
                         },
                         "serverInfo": { "name": "nsf-lens", "version": env!("CARGO_PKG_VERSION") },
                     });
@@ -226,6 +246,10 @@ impl<W: Write> Server<W> {
                 "shutdown" => {
                     self.is_shut_down = true;
                     self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": null }))?;
+                }
+                "textDocument/completion" => {
+                    let result = self.complete(params).unwrap_or_default();
+                    self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
                 }
                 _ => self.refuse(id, UNKNOWN_METHOD, "there is no such method")?,
             }
@@ -338,16 +362,51 @@ impl<W: Write> Server<W> {
         }
     }
 
-    fn check(&mut self, uri: &str) -> std::io::Result<()> {
-        let Some(document) = self.documents.iter().find(|d| d.uri == uri) else {
-            return Ok(());
-        };
-        let sources = Neighbours {
+    fn neighbours<'a>(&'a self, document: &'a Document) -> Neighbours<'a> {
+        Neighbours {
             place: &document.place,
             documents: &self.documents,
             databases: &self.databases,
             includes: &self.includes,
+            java: &self.java,
+            classes: None,
+        }
+    }
+
+    /// What could be written at a place of a document.
+    fn complete(&self, params: &Value) -> Option<Vec<Value>> {
+        let uri = params["textDocument"]["uri"].as_str()?;
+        let document = self.documents.iter().find(|d| d.uri == uri)?;
+        let number = |name: &str| usize::try_from(params["position"][name].as_u64()?).ok();
+        let position = (number("line")?, number("character")?);
+        let sources = Neighbours {
+            classes: Some(RefCell::default()),
+            ..self.neighbours(document)
         };
+        let text = &document.text;
+        let find = || {
+            let spot = match document.contents {
+                Contents::LotusScript => {
+                    let checker = &self.checker;
+                    checker.java_in_script(text, position, &sources, &sources)
+                }
+                Contents::Design => {
+                    let checker = &self.checker;
+                    checker.java_in_design(text, position, &sources, &sources)
+                }
+                Contents::JavaScript => None,
+            }?;
+            let line = text.split('\n').nth(position.0)?;
+            Some(suggestions(&spot, line, position, &sources.java_classes()))
+        };
+        catch_unwind(AssertUnwindSafe(find)).ok()?
+    }
+
+    fn check(&mut self, uri: &str) -> std::io::Result<()> {
+        let Some(document) = self.documents.iter().find(|d| d.uri == uri) else {
+            return Ok(());
+        };
+        let sources = self.neighbours(document);
         // An unexpected mistake of the program must not end it.
         let text = &document.text;
         let found = catch_unwind(AssertUnwindSafe(|| match document.contents {
@@ -433,6 +492,9 @@ struct Neighbours<'a> {
     documents: &'a [Document],
     databases: &'a RefCell<HashMap<PathBuf, Libraries>>,
     includes: &'a IncludeFolders,
+    java: &'a Java,
+    /// The classes in the script libraries that were found, if they matter.
+    classes: Option<RefCell<Vec<Rc<ClassFiles>>>>,
 }
 
 impl Neighbours<'_> {
@@ -453,6 +515,7 @@ impl Neighbours<'_> {
             return Found::Missing;
         };
         if library.is_java {
+            self.add_classes(&library.classes);
             return Found::Java;
         }
         let place = Place::Database(database.to_owned(), library.path.clone());
@@ -477,6 +540,57 @@ impl Neighbours<'_> {
         let mut databases = self.databases.borrow_mut();
         databases.insert(database.to_owned(), libraries);
         Some(list)
+    }
+
+    fn add_classes(&self, new: &[Rc<ClassFiles>]) {
+        if let Some(classes) = &self.classes {
+            let mut classes = classes.borrow_mut();
+            for files in new {
+                if !classes.iter().any(|c| Rc::ptr_eq(c, files)) {
+                    classes.push(files.clone());
+                }
+            }
+        }
+    }
+
+    /// The files `.jar` in a directory, read again if they were changed.
+    fn archives(&self, directory: &Path) -> Vec<Rc<ClassFiles>> {
+        let files = std::fs::read_dir(directory).into_iter().flatten().flatten();
+        let mut paths: Vec<_> = files.map(|f| f.path()).collect();
+        paths.retain(|p| p.extension().is_some_and(|e| e == "jar"));
+        paths.sort();
+        let read = |path: PathBuf| {
+            let state = std::fs::metadata(&path).ok()?;
+            if !state.is_file() || state.len() > MAX_SIZE as u64 {
+                return None;
+            }
+            let state = (state.modified().ok(), state.len());
+            let mut archives = self.java.archives.borrow_mut();
+            if let Some((known, files)) = archives.get(&path) {
+                if *known == state {
+                    return Some(files.clone());
+                }
+            }
+            let files = Rc::new(ClassFiles::of_archive(std::fs::read(&path).ok()?)?);
+            archives.insert(path, (state, files.clone()));
+            Some(files)
+        };
+        paths.into_iter().filter_map(read).collect()
+    }
+
+    /// The classes that the script can use, as far as it is read.
+    fn java_classes(&self) -> JavaClasses {
+        let machine = self.java.machine.get_or_init(|| {
+            // Scripts often include files from the program folder of Notes.
+            let folders = self.includes.folders().iter();
+            let mut found = folders.filter_map(|f| ClassFiles::of_machine(&f.join("jvm")));
+            found.next().map(Rc::new)
+        });
+        let own = self.classes.as_ref().map(|c| c.borrow().clone());
+        JavaClasses {
+            own: own.unwrap_or_default(),
+            machine: machine.clone(),
+        }
     }
 
     fn read(&self, path: PathBuf) -> Option<String> {
@@ -511,7 +625,14 @@ impl Sources for Neighbours<'_> {
                 let mut directories = directory.map(Path::to_owned).into_iter().chain(other);
                 let find = |directory: PathBuf| match self.read(directory.join(&name)) {
                     Some(source) => Some(Found::Source(source)),
-                    None => has_java(&directory.join(&java)).then_some(Found::Java),
+                    None => {
+                        let directory = directory.join(&java);
+                        let found = has_java(&directory).then_some(Found::Java)?;
+                        if self.classes.is_some() {
+                            self.add_classes(&self.archives(&directory));
+                        }
+                        Some(found)
+                    }
                 };
                 directories.find_map(find).unwrap_or(Found::Unknown)
             }
@@ -532,6 +653,51 @@ impl Sources for Neighbours<'_> {
         });
         source.map_or(Found::Unknown, Found::Source)
     }
+}
+
+impl JavaTypes for Neighbours<'_> {
+    fn result(&self, class: &str, method: &str, count: usize, is_static: bool) -> Option<String> {
+        result(&self.java_classes(), class, method, count, is_static)
+    }
+
+    fn property(&self, class: &str, name: &str) -> Option<String> {
+        property(&self.java_classes(), class, name)
+    }
+}
+
+/// The suggestions for a place as the protocol wants them.
+fn suggestions(
+    spot: &JavaSpot,
+    line: &str,
+    (at, character): (usize, usize),
+    classes: &JavaClasses,
+) -> Vec<Value> {
+    let units = line.encode_utf16().skip(spot.start);
+    let before: Vec<u16> = units.take(character.saturating_sub(spot.start)).collect();
+    let before = String::from_utf16_lossy(&before);
+    let list = suggest(&spot.place, classes, &before).into_iter();
+    let item = |s: crate::java_suggestions::Suggestion| {
+        let mut item = json!({
+            "label": s.text,
+            "kind": s.kind as u8,
+            "sortText": format!("{:03}{}", s.rank, s.text.to_lowercase()),
+            "textEdit": {
+                "range": {
+                    "start": { "line": at, "character": spot.start },
+                    "end": { "line": at, "character": spot.end },
+                },
+                "newText": s.text,
+            },
+        });
+        if !s.detail.is_empty() {
+            item["detail"] = s.detail.into();
+        }
+        if !s.forms.is_empty() {
+            item["documentation"] = s.forms.join("\n").into();
+        }
+        item
+    };
+    list.map(item).collect()
 }
 
 /// Whether this is a directory with the files of a library with Java code.
@@ -555,6 +721,10 @@ fn read_libraries(database: &Path) -> Option<Vec<Library>> {
                 continue;
             }
             let files = element_files(&db, &note, &element, &mut Vec::new());
+            let is_archive = |names: &[String]| names.last().is_some_and(|n| n.ends_with(".jar"));
+            let archives = files.iter().filter(|(names, _)| is_archive(names));
+            let classes = archives.filter_map(|(_, data)| ClassFiles::of_archive(data.clone()));
+            let classes = classes.map(Rc::new).collect();
             let files: Vec<_> = files
                 .iter()
                 .map(|(names, _)| paths.next(kind, names))
@@ -570,6 +740,7 @@ fn read_libraries(database: &Path) -> Option<Vec<Library>> {
                     .map_or(String::new(), |f| format!("{kind}/{}", f.join("/"))),
                 source: code.map(|c| c.source.clone()),
                 is_java: element.flags.contains('j'),
+                classes,
             });
         }
         Some(list)
@@ -858,6 +1029,97 @@ mod tests {
         ];
         let (answers, _) = talk(&[&both[..], &[change(&library, 2, &new)]].concat());
         assert_eq!(mistakes(&answers, &uri), [(3, 9, 14, 1)]);
+    }
+
+    /// The suggestions at the `^` of a script, in their order.
+    fn suggested(uri: &str, script: &str, includes: IncludeFolders) -> Vec<Value> {
+        let before = &script[..script.find('^').unwrap()];
+        let line = before.matches('\n').count();
+        let character = before.rsplit('\n').next().unwrap().len();
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": character },
+        });
+        let ask = json!({ "id": 7, "method": "textDocument/completion", "params": params });
+        let document = open(uri, "lotusscript", &script.replace('^', ""));
+        let (answers, _) = talk_with(&[document, ask], includes);
+        let answer = answers.iter().find(|a| a["id"] == 7).unwrap();
+        let mut list = answer["result"].as_array().unwrap().clone();
+        list.sort_by_key(|i| i["sortText"].as_str().unwrap().to_owned());
+        list
+    }
+
+    fn labels(list: &[Value]) -> Vec<&str> {
+        let labels = list.iter().map(|i| i["label"].as_str().unwrap());
+        labels.collect()
+    }
+
+    #[test]
+    fn suggests_java() {
+        use crate::java_classes::tests::{corner, module_info, modules, SHAPES};
+
+        let folder = Folder::new("lsp-java");
+        let shapes = folder.0.join("script-libraries/Shapes");
+        std::fs::create_dir(&shapes).unwrap();
+        std::fs::write(shapes.join("%%object%%.jar"), SHAPES).unwrap();
+        // Like the program folder of Notes.
+        std::fs::create_dir_all(folder.0.join("jvm/lib")).unwrap();
+        let (info, class) = (module_info(), corner());
+        let machine = modules(&[
+            ("m", "", "module-info", "class", &info),
+            ("m", "open", "Corner", "class", &class),
+        ]);
+        std::fs::write(folder.0.join("jvm/lib/modules"), machine).unwrap();
+        // The library with Java is used by another one.
+        let tools = "Option Public\nUse \"Shapes\"\n";
+        std::fs::write(folder.0.join("script-libraries/Tools.lss"), tools).unwrap();
+
+        let uri = folder.uri("file", "agents/a.lss");
+        let ask = |line: &str| {
+            let script = format!(
+                "Use \"Tools\"\nSub Initialize\nDim s As New JavaSession, o As JavaObject\n\
+                 Set o = s.GetClass(\"Shape\").CreateObject(\"()V\")\n{line}\nEnd Sub\n"
+            );
+            suggested(&uri, &script, IncludeFolders::new(vec![folder.0.clone()]))
+        };
+        let classes = ask("Print s.GetClass(\"Sh^ip\").ClassName");
+        assert_eq!(labels(&classes), ["Shape", "Shape$Corner", "open/Corner"]);
+        assert_eq!(
+            classes[0]["textEdit"],
+            json!({
+                "range": {
+                    "start": { "line": 4, "character": 18 },
+                    "end": { "line": 4, "character": 22 },
+                },
+                "newText": "Shape",
+            })
+        );
+        assert_eq!(classes[0]["kind"], 7);
+        assert_eq!(
+            labels(&ask("Print s.GetClass(\"open.^\")"))[2],
+            "open.Corner"
+        );
+        let members = ask("Print o.next.self().^");
+        assert_eq!(members[0]["label"], "area");
+        assert_eq!(members[0]["documentation"], "int area(int)\nint area()");
+        assert_eq!(
+            labels(&ask(
+                "Print s.GetClass(\"open/Corner\").CreateObject(\"^\")"
+            )),
+            ["()V"]
+        );
+        assert_eq!(ask("Print x.^"), [] as [Value; 0]);
+        assert_eq!(ask("Print ^"), [] as [Value; 0]);
+        // An unknown document, or a place that does not exist.
+        for params in [
+            json!({ "textDocument": { "uri": "x" }, "position": { "line": 0, "character": 0 } }),
+            json!({ "textDocument": { "uri": &uri }, "position": { "line": 99, "character": 9 } }),
+            json!({}),
+        ] {
+            let ask = json!({ "id": 7, "method": "textDocument/completion", "params": params });
+            let (answers, _) = talk(&[open(&uri, "lotusscript", "s.\n"), ask]);
+            assert_eq!(answers[0]["result"], json!([]));
+        }
     }
 
     #[test]
