@@ -33,7 +33,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Copy forms, views and agents from another database, replace existing ones with a newer version, or delete them
 - Bring the whole design to the state of a template
 - Write edited files of the design back: images, style sheets, formulas and scripts of forms, views and agents, actions, options,
-  columns, fonts and formats of views, calendars, the properties of forms, and their lines, fonts, paragraph styles, fields, buttons, tables,
+  columns, fonts and formats of views, calendars, the properties of forms and their header area, and their lines, fonts, paragraph styles, fields, buttons, tables,
   computed texts, subforms, images, horizontal rules, embedded views and outlines, framesets and outlines
 - Create files, script libraries, agents, views, folders, framesets, outlines, shared columns and shared fields from new text files, and delete elements
 - Create documents and response documents

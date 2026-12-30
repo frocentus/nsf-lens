@@ -218,7 +218,7 @@
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [
-        { "name": "keyword.control.nsf-design", "match": "^(?:\\{[^{}]*\\})?\\[table [^\\]]*\\]$|^\\[end of table\\]$" },
+        { "name": "keyword.control.nsf-design", "match": "^(?:\\{[^{}]*\\})?\\[table [^\\]]*\\]$|^\\[end of (?:table|header area)\\]$" },
         { "name": "keyword.control.nsf-design", "match": "^\\|\\|?[>v]?(?=[ {]|$)" },
         { "match": "(?:\\{\\{)+[\\p{L}\\d_-]*\\}?" },
         { "name": "entity.name.tag.nsf-design", "match": "\\{\\p{L}[\\p{L}\\d_-]*\\}" }

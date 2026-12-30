@@ -133,6 +133,9 @@ const WRITING_TOOLS: [Tool; 5] = [
                       so on. Tables, rows and cells can be added and removed; all rows have the \
                       same number of cells, and `|>` or `|v` merges a cell with the one at its \
                       right or below it, which has the contents. \
+                      The lines of a form above the line `[end of header area]` stay when people \
+                      scroll; `header area: 100px high, no scroll bars` in the section form is \
+                      the look of this area, and `header area: none` without that line removes it. \
                       In framesets, the section frames has a line for each area, such as \
                       `columns 200px *` with `frame Left, page \"Menu\", links open in Right` \
                       below it, 4 spaces further to the right; in outlines, the section entries \

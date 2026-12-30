@@ -477,8 +477,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - In the window of Notes, a form showed the image that a formula selects, opened in its frame, launched an attachment, and had its header and footer in the
   print preview. Notes puts the ban on printing into new documents: it then refuses to copy, and has no command to print.
   Designer 14.5 shows the image, launch, frame, header, footer and ban of three such forms, and saved other values in them.
-- The number of paragraphs in the header area is the same as in the records in 14 of 17 forms of templates. The others have more or fewer, so only the difference
-  is written when lines are removed.
+- **Header areas:** Designer added, changed and removed one in a copy of a form; the format notes describe the bytes that changed. The number of paragraphs is the same as in the
+  records in 16 of 19 forms of templates. The others have more or fewer, so only the difference is written when lines change.
+- All 12 header areas of the mail template were removed and added again. The texts were the same as before, and so were the records of 8 forms. In the
+  other 4, an empty paragraph that the text does not show was in the other part afterwards.
+- In three rounds, 310 forms of nine templates got a header area with a random look and end, then another one with new lines around it, and lost it again.
+  Places in sections, hotspots and paragraphs with several lines were refused; the texts of all others were as written.
+- `nfixup` reports nothing about a database with four forms that got theirs this way, and the DXL export of Notes shows both parts of each form.
+- In the window of Notes, these headers stay while the rest scrolls, with the height, border and color of the text; one border could be moved, and a fixed one could not.
+  Designer shows the same properties. After it added a line to a header with a subform, `$HeaderArea` was one more, as the program counts it.
+- In Visual Studio Code, a header area was removed, added with a suggestion and given another look.
 
 ### Properties of fields
 

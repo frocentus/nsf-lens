@@ -34,6 +34,7 @@ mod frames;
 mod text_styles;
 pub use frames::{ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSize};
 mod header;
+mod header_area;
 mod html;
 mod item;
 mod lmbcs;
@@ -91,7 +92,7 @@ pub use database::{
 pub use design::{
     is_computed_name, is_table_line, AgentSettings, CodeLanguage, DesignCode, DesignField,
     DesignKind, DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM,
-    COMPUTED_TEXT, TABLE_END,
+    COMPUTED_TEXT, HEADER_END, TABLE_END,
 };
 pub use embedded::{DesignEmbedded, EmbeddedKind, EmbeddedLook};
 pub use eml::Mail;

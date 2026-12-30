@@ -632,6 +632,19 @@ const tests = {
     assert.deepStrictEqual(labels(two, 'forms', INVOKED), ['new']);
     assert.ok(choose('new', two, 'forms', INVOKED).includes('\nnew: '));
   },
+  'header areas'() {
+    const form = (text, look = '') => `title: F\n\n---- form ----\ntype: document\n${look}\n---- text ----\n${text}\n`;
+    const name = 'end of header area';
+    assert.ok(choose(name, form('A\n[▮\nB')).includes(`\nA\n[${name}]\nB\n`));
+    assert.ok(choose(name, form('A\n[end▮]\nB')).includes(`\nA\n[${name}]\nB\n`));
+    const others = ['[▮', 'A\nB [▮', `A\n[${name}]\n[▮`, 'A\n[table t]\n|| A\n[▮\n[end of table]'];
+    for (const text of others) {
+      assert.ok(!labels(form(text)).includes(name), text);
+    }
+    assert.ok(!labels(form('A\n[▮'), 'pages').includes(name) && !labels(form('A\n[▮'), 'subforms').includes(name));
+    assert.ok(labels(form('A', 'h▮')).includes('header area'));
+    assert.ok(labels(form('A', 'header area: ▮')).includes('30% high, border 2px'));
+  },
   'arguments of a function'() {
     const help = (text) => signature(at(text, 'formula')) || {};
     assert.strictEqual(help('@Left(@Trim(A); ▮').label, '@Left(text; number or part)');

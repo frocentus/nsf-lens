@@ -509,9 +509,26 @@ Others are in items of their own:
   attributes, color, size), `u16` length of the text at 41, and the text. Behind the name of the typeface, there can be the rest of an older one.
 - `$HFFlags`: `1` no header and footer on the first page
 
-A form can have a header area that stays when people scroll. Then `$Body` has two parts, each between the records `E6 FF` and `E7 FF`
-with its number (`u16`, at 8 and at 4): 1 the header, 2 all others. `$HeaderArea` is the number of paragraphs in the header. A table counts as one,
-and a subform with its own paragraphs. `$RegionFrameset` has the height and borders, as a frameset with the frames `HeaderRegion` and `BodyRegion`.
+A form can have a header area that stays when people scroll. Then `$Body` has two parts, each between the records `E6 FF` (46 bytes) and
+`E7 FF` (42 bytes) with its number (`u16`, at 8 and at 4): 1 the header, 2 all others. At 4 of `E6 FF`, there is `1`; the other bytes are 0.
+Nothing is between the parts or behind the second one. A header never ends with a table: an empty paragraph follows. `$HeaderArea` is the
+number of paragraphs `81` in the header that are not in tables; a subform counts with its own ones.
+
+`$RegionFrameset` has the height and borders, as a frameset with the records `EF FF`, `F0 FF`, and `F1 FF` and `F6 FF` for each of the frames
+`HeaderRegion` and `BodyRegion`. The places count from the beginning of the record:
+
+| Record | Offset | Contents |
+|---|---|---|
+| `F0 FF` | 8 | `1` border in 3D |
+| `F0 FF` | 14, 16 | width of the border in pixels |
+| `F0 FF` | 50 | unit of the height: 1 pixels, 2 percent |
+| `F0 FF` | 52 | height |
+| `F1 FF` | 10 | `1` border in 3D |
+| `F1 FF` | 11 | `1` people cannot move the border |
+| `F1 FF` | 12 | scroll bars: 1 yes, 2 no, 3 if needed |
+| `F1 FF` | 28 | color of the border: `1`, then red, green, blue |
+
+If the area is as high as its contents (`$Info` at 20), the height stays stored.
 
 ### Fields of forms
 

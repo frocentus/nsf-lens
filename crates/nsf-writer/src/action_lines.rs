@@ -375,6 +375,7 @@ pub(crate) fn new_view_actions(text: &str) -> Outcome<EditedActions> {
         embedded: Vec::new(),
         tables: Vec::new(),
         text: String::new(),
+        header_lines: None,
         places: Vec::new(),
         parts: Vec::new(),
         options: None,

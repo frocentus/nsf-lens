@@ -9,9 +9,9 @@ use crate::field_looks::FieldLook;
 use crate::form_options::FormOptions;
 use crate::formula::Formula;
 use crate::frames::{
-    caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAMESET,
+    caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAME, FRAMESET,
 };
-use crate::item::{FieldKind, NoteItem};
+use crate::item::{FieldKind, NoteItem, ITEM_NO_TYPE_WORD};
 use crate::lmbcs::decode_lmbcs;
 use crate::outline::{read_outline, OutlineEntry};
 use crate::pictures::{
@@ -33,6 +33,10 @@ const TEXT: u16 = 0xFF85;
 const PARAGRAPH: u16 = 0x81;
 /// The line of a form behind the last cell of a table.
 pub const TABLE_END: &str = "[end of table]";
+/// Ends the header area of a form, alone in its line.
+pub const HEADER_END: &str = "[end of header area]";
+/// Around the header area, and around the rest of such a form.
+pub(crate) const REGIONS: [u16; 2] = [0xFFE6, 0xFFE7];
 const TABLES: [u16; 2] = [0xA3, 0xCF];
 const CELLS: [u16; 2] = [0xA4, 0xD0];
 const TABLE_ENDS: [u16; 2] = [0xA5, 0xD1];
@@ -62,7 +66,6 @@ const LINK: u16 = 0xFF7E;
 const RESOURCES: [u16; 3] = [0xFFF6, 0xFF71, 0xFF78];
 const TARGET_FRAME: u16 = 0xFFF2;
 const EMBEDDED_VIEW: u16 = 0xFFED;
-const FRAME: u16 = 0xFFF1;
 const ACTION: u16 = 0xFFBE;
 const ACTION_EXTENSION: u16 = 0xFF5E;
 const EVENT: u16 = 0xFFF9;
@@ -284,6 +287,8 @@ pub struct DesignSource {
     /// `[table name]` begins a table, and [`TABLE_END`] ends it. In it, `||` begins the
     /// first cell of a row and `|` the others.
     pub text: String,
+    /// How many of its lines are in the header area, if the form has one.
+    pub header_lines: Option<usize>,
     /// Where paragraphs can be added to it.
     pub places: Vec<TextPlace>,
     /// Where the pieces of its lines come from.
@@ -402,35 +407,7 @@ impl Database {
                 reader.out.problems.push(problem.into());
             }
         }
-        let text = std::mem::take(&mut reader.text);
-        let leading = text.len() - text.trim_start().len();
-        let find = |record: usize| {
-            let mut found = items.0.iter().enumerate().filter_map(|(item, i)| {
-                let start = record.checked_sub(i.2.data().as_ptr() as usize)?;
-                (start < i.2.data().len()).then_some((item, start))
-            });
-            found.next()
-        };
-        let pieces = std::mem::take(&mut reader.parts);
-        let has_styles = [DesignKind::Form, DesignKind::Subform, DesignKind::Page].contains(&kind);
-        let looks = match has_styles {
-            true if !text.trim().is_empty() => {
-                let looks = reader.name_styles(&pieces, &text, &items.style_names());
-                reader.out.styles = looks.0;
-                looks.1
-            }
-            _ => vec![PieceStyles::default(); pieces.len()],
-        };
-        reader.out.parts = text_parts(&text, pieces, &looks, find);
-        for (len, record, is_after) in std::mem::take(&mut reader.places) {
-            let place = find(record.start).map(|(item, start)| TextPlace {
-                lines: text.get(leading..len).unwrap_or_default().lines().count(),
-                item,
-                start: start + if is_after { record.len } else { 0 },
-            });
-            reader.out.places.extend(place);
-        }
-        reader.out.text = text.trim().to_owned();
+        reader.finish_text(&items);
         let parts = items.named("$V5ACTIONS").map(|i| i.2.data());
         let parts: Vec<&[u8]> = parts.collect();
         reader.out.actions = (!parts.is_empty())
@@ -607,6 +584,7 @@ impl<'a> Items<'a> {
         };
         out.image = data("$BackgroundR5");
         out.has_old_image = self.has("$Background");
+        out.header_area = data("$RegionFrameset");
         out.launch = data("$AutoLaunch");
         out.printed = [data("$Header"), data("$Footer")];
         let own_text = |name: &str| {
@@ -714,6 +692,24 @@ const CODE_ITEMS: [(&str, &str, &str); 28] = [
 ];
 
 impl DesignSource {
+    /// The text of a form whose items `$Body` have these contents, with its places. The
+    /// number of an item in [`TextPlace::item`] is the one in this list.
+    pub fn of_form(bodies: &[&[u8]]) -> Self {
+        let item = |data| {
+            (
+                "$Body",
+                FieldKind::RichText,
+                NoteItem::new(0, ITEM_NO_TYPE_WORD, data),
+            )
+        };
+        let items = Items(bodies.iter().map(|data| item(*data)).collect());
+        let mut out = Self::empty(DesignKind::Form, String::new());
+        let mut reader = Contents::new(&mut out);
+        reader.read(&items, "$Body");
+        reader.finish_text(&items);
+        out
+    }
+
     /// An element of which only the kind and the title are known.
     pub fn empty(kind: DesignKind, title: String) -> Self {
         Self {
@@ -729,6 +725,7 @@ impl DesignSource {
             embedded: Vec::new(),
             tables: Vec::new(),
             text: String::new(),
+            header_lines: None,
             places: Vec::new(),
             parts: Vec::new(),
             agent: None,
@@ -1117,6 +1114,8 @@ struct Contents<'a, 'd> {
     /// Places for new paragraphs: the length of the text before them, a record,
     /// and whether they are after it.
     places: Vec<(usize, CodeLocation, bool)>,
+    /// The length of the text in the header area of a form.
+    header: Option<usize>,
     parts: Vec<Piece>,
     /// The number of the present paragraph style.
     style: u16,
@@ -1224,6 +1223,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             event: None,
             frames: Vec::new(),
             places: Vec::new(),
+            header: None,
             parts: Vec::new(),
             style: 0,
             definitions: Definitions::new(),
@@ -1272,6 +1272,13 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
             for record in &walk.records {
                 let is_own = name == "$Body" && self.picture_part(record);
+                if name == "$Body" && REGIONS.contains(&record.signature) {
+                    // The first one that ends is the header.
+                    if record.signature == REGIONS[1] && self.header.is_none() {
+                        self.header = Some(self.text.len());
+                    }
+                    continue;
+                }
                 if name == "$Body" && nesting.is_in_cell() {
                     self.place_in_cell(record);
                 }
@@ -1305,6 +1312,42 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.end_hotspot();
         }
         self.ended = None;
+    }
+
+    /// Now all of the text is known.
+    fn finish_text(&mut self, items: &Items<'_>) {
+        let text = std::mem::take(&mut self.text);
+        let leading = text.len() - text.trim_start().len();
+        let find = |record: usize| {
+            let mut found = items.0.iter().enumerate().filter_map(|(item, i)| {
+                let start = record.checked_sub(i.2.data().as_ptr() as usize)?;
+                (start < i.2.data().len()).then_some((item, start))
+            });
+            found.next()
+        };
+        let pieces = std::mem::take(&mut self.parts);
+        let has_styles =
+            [DesignKind::Form, DesignKind::Subform, DesignKind::Page].contains(&self.out.kind);
+        let looks = match has_styles {
+            true if !text.trim().is_empty() => {
+                let looks = self.name_styles(&pieces, &text, &items.style_names());
+                self.out.styles = looks.0;
+                looks.1
+            }
+            _ => vec![PieceStyles::default(); pieces.len()],
+        };
+        self.out.parts = text_parts(&text, pieces, &looks, find);
+        let lines = |len: usize| text.get(leading..len).unwrap_or_default().lines().count();
+        self.out.header_lines = self.header.map(lines);
+        for (len, record, is_after) in std::mem::take(&mut self.places) {
+            let place = find(record.start).map(|(item, start)| TextPlace {
+                lines: lines(len),
+                item,
+                start: start + if is_after { record.len } else { 0 },
+            });
+            self.out.places.extend(place);
+        }
+        self.out.text = text.trim().to_owned();
     }
 
     /// Collect the records of an image or a horizontal rule. Returns whether this is one.

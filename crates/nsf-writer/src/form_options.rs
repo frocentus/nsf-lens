@@ -342,6 +342,7 @@ fn own_items(options: &FormOptions) -> Vec<OptionItem> {
         text("$HFFlags", &options.print_flags),
         frame,
         rich_text("$BackgroundR5", &options.image),
+        rich_text("$RegionFrameset", &options.header_area),
         rich_text("$AUTOLAUNCH", &options.launch),
         rich_text("$Header", &options.printed[0]),
         rich_text("$Footer", &options.printed[1]),

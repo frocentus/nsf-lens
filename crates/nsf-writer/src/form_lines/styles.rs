@@ -68,6 +68,13 @@ impl StyledLine {
         let before = self.fonts.iter().take_while(|f| f.0 <= at);
         before.last().map_or(DEFAULT_STYLE, |f| &f.1)
     }
+
+    /// Whether this is a cell with nothing or only blanks. The text does not show the font
+    /// and the paragraph style of those.
+    fn is_blank_cell(&self) -> bool {
+        let blank = cell_mark(&self.text).map(|bars| self.text[bars..].trim().is_empty());
+        blank == Some(true) && self.fonts.is_empty() && self.paragraph == DEFAULT_STYLE
+    }
 }
 
 impl StyleChanges {
@@ -121,9 +128,10 @@ impl StyleChanges {
                 || !inside.any(|(at, name)| {
                     (part.start + 1..end).contains(at) && name != line.font_at(part.start)
                 });
+            let is_shown = !line.is_blank_cell();
             is_whole
-                && same(name(part.font), line.font_at(part.start))
-                && same(name(part.paragraph), &line.paragraph)
+                && (!is_shown || same(name(part.font), line.font_at(part.start)))
+                && (!is_shown || same(name(part.paragraph), &line.paragraph))
                 && same(name(part.cell), &line.cell)
         })
     }
@@ -932,7 +940,11 @@ impl<'a> Plan<'_, 'a> {
                     return self.fail(format!("'{piece}': '{{{name}}}' cannot be inside of it"));
                 }
             }
-            if part.font.is_none() {
+            let Some(own) = part.font.and_then(|n| source.styles.get(n)) else {
+                continue;
+            };
+            let own = &own.name[..];
+            if line.is_blank_cell() && own != DEFAULT_STYLE && changes.font(own).is_some() {
                 continue;
             }
             let Some(record) = self.number(part) else {
@@ -1128,11 +1140,16 @@ impl<'a> Plan<'_, 'a> {
             let own = { own }.find_map(|p| {
                 let at = self.number(p)?;
                 let marks = [CELLS, TABLE_ENDS].concat();
-                (!marks.contains(&parts[at].signature)).then_some(at)
+                (!marks.contains(&parts[at].signature)).then_some((at, p.paragraph))
             });
-            let Some(at) = own else {
+            let Some((at, shown)) = own else {
                 continue;
             };
+            let shown = shown.and_then(|n| source.styles.get(n));
+            let is_kept = shown.map_or(true, |s| changes.paragraph(&s.name).is_some());
+            if line.is_blank_cell() && is_kept {
+                continue;
+            }
             let Some((style, _)) = changes.paragraph(&line.paragraph) else {
                 continue;
             };
@@ -1199,6 +1216,10 @@ mod tests {
 
     /// A form with a title in the middle, two lines in one paragraph and a cell.
     fn form() -> (Vec<u8>, u32) {
+        form_with_cell(1, "Cell")
+    }
+
+    fn form_with_cell(style: u8, cell: &str) -> (Vec<u8>, u32) {
         let raw = create_database("Test", TIME).unwrap();
         let db = Database::open(&raw).unwrap();
         let mut image = Image::new(&db, Some(TIME)).unwrap();
@@ -1221,8 +1242,8 @@ mod tests {
                 0xA4,
                 &[0, 1, 0, 0, 0, 0, 0, 0, 0x55, 0, 0x11, 0x11, 1, 1, 0, 0],
             ),
-            paragraph(1),
-            text(plain, "Cell"),
+            paragraph(style),
+            text(plain, cell),
             short(0xA5, &[]),
             paragraph(1),
             text(plain, "End"),
@@ -1239,6 +1260,19 @@ mod tests {
         ];
         let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
         (image.finish().unwrap(), id)
+    }
+
+    #[test]
+    fn blank_cells_keep_their_style() {
+        let (raw, id) = form_with_cell(2, "\t");
+        let (new, _) = changed(&raw, id, &[("End\n", "End\nMore\n")]);
+        let db = Database::open(&new).unwrap();
+        let source = source_of(&db, id).unwrap();
+        let mut parts = source.parts.iter().filter(|p| p.paragraph.is_some());
+        let blank =
+            |p: &&nsf_core::TextPart| source.text.lines().nth(p.line).unwrap().starts_with('|');
+        let part = parts.find(blank).unwrap();
+        assert_eq!(source.styles[part.paragraph.unwrap()].name, "p2");
     }
 
     fn text_of(raw: &[u8], id: u32) -> String {

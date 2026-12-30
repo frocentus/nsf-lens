@@ -403,6 +403,18 @@ const FORM_LINES = {
     'forms',
   ],
   'open in edit mode': ['', YES_NO, 'no', 'forms'],
+  'header area': [
+    'above the line [end of header area] in the text; it stays when people scroll',
+    {
+      none: '',
+      '100px high, no scroll bars, 3D border': 'as Designer makes it',
+      '30% high, border 2px': 'its border can be moved',
+      'as high as its contents, no scroll bars, fixed size': '',
+      '100px high, no scroll bars, fixed size, border 1px, border color gray': '',
+    },
+    'none',
+    'forms',
+  ],
   'open in frame': [
     'a frame and its frameset',
     { none: '', '"Frame" in "Frameset"': 'such as "Content" in "Main"' },
@@ -1278,7 +1290,8 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inCells({ lines, line, before, section, invoked });
   }
   if (hasStyles && section.name === 'text') {
-    return inText({ lines, line, before, after, sections, section, fields, names, isForm });
+    const canHaveHeader = kind === 'forms';
+    return inText({ lines, line, before, after, sections, section, fields, names, isForm, canHaveHeader });
   }
   if (hasStyles && section.name === 'buttons') {
     return inButtons({ lines, line, before, after, sections, section, fields, invoked });
@@ -1987,7 +2000,7 @@ function newPieces({ lines, own, typed, isForm }) {
 }
 
 /** After a `[` in the text of a form or page: fields and buttons that are not in it yet. */
-function inText({ lines, line: own, before, after, sections, section, fields, names, isForm }) {
+function inText({ lines, line: own, before, after, sections, section, fields, names, isForm, canHaveHeader }) {
   const open = /\[([^\][]*)$/.exec(before);
   if (!open) {
     return [];
@@ -2112,6 +2125,11 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
       insert: `table table${number}]\n|| \n| \n|| \n| \n[end of table]`,
       kind: 'type',
     });
+  }
+  const isOutside = cellsAround(lines, section.first, own) === 0;
+  if (canHaveHeader && start === '[' && isOutside && !isPresent(HEADER_END) && own > section.first) {
+    const detail = 'the lines above it stay when people scroll';
+    items.push({ label: HEADER_END, detail, kind: 'type', later: true });
   }
   return unique(items).map((item) => ({ insert: `${item.label}]`, ...item, ...range }));
 }
@@ -2396,6 +2414,8 @@ function inTables({ lines, line, before, after, sections, section, invoked }) {
     }));
 }
 
+/** The line of the text that ends the header area of a form, without its brackets. */
+const HEADER_END = 'end of header area';
 const BEGUN = /^(?:\{[^}]*\})*\[table ([\w-]+)\]\s*$/;
 
 /** The names of the tables in the text. */
