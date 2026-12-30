@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::classes;
+use super::constants::upper_text as upper;
 use super::object::{
     Declarations, Names, Place, CLASS_LIBRARY, CLASS_SCOPE, DECLARATIONS, DECLARATIONS_SIZE,
     DECLARATIONS_TABLE, HEADER_LEN, IMPORTED_CLASS_SCOPE, LOCALS, MEMBERS, MODULE_SCOPE, NAMES,
@@ -224,7 +225,7 @@ impl<'a> Object<'a> {
                 && code[3] == 0xD2
                 && self
                     .name(u16::from_le_bytes([code[4], code[5]]))
-                    .is_some_and(|name| name.to_uppercase() == library)
+                    .is_some_and(|name| upper(&name) == library)
         })
     }
 
@@ -592,12 +593,17 @@ pub struct Linked {
     library: Library,
     /// Notes counts the libraries in the order in which it links them.
     pub number: u16,
-    /// The library that uses this one, and the position of this there.
-    pub through: Option<(usize, u16)>,
+    /// The number of the library that uses this one, and the position of this
+    /// there.
+    pub through: Option<(u16, u16)>,
     /// The position in the script, as soon as it has one.
     pub position: Option<u16>,
+    /// Whether the `Use` of another library was read after that of the script.
+    is_used_later: bool,
     /// Whether the `Use` was read. Its classes are known before that.
     is_used: bool,
+    /// Whether a script before this one has loaded it.
+    is_loaded: bool,
 }
 
 /// All libraries behind the `Use` of a script.
@@ -611,9 +617,103 @@ pub struct Libraries {
     numbers: u16,
     /// Whether the script itself has a number, as the first one gets it.
     has_number: bool,
+    /// The number of the script itself, if it has one.
+    number: u16,
+    /// What the scripts before this one have loaded.
+    loaded: Vec<LoadedLibrary>,
+}
+
+/// What stays loaded between the scripts of a design element.
+#[derive(Debug, Clone, Default)]
+pub struct Loaded {
+    numbers: u16,
+    libraries: Vec<LoadedLibrary>,
+}
+
+#[derive(Debug, Clone)]
+struct LoadedLibrary {
+    name: String,
+    number: u16,
+    through: Option<(u16, u16)>,
+    /// The globals have a number before a script uses them.
+    is_loaded: bool,
+}
+
+impl Loaded {
+    /// After the globals, which can have a number of their own.
+    pub fn keep_script(&mut self, module: &str, libraries: &Libraries) {
+        self.keep_all(libraries);
+        for library in &mut self.libraries {
+            library.through = None;
+            library.is_loaded = false;
+        }
+        if libraries.has_number {
+            self.libraries.push(LoadedLibrary {
+                name: module.to_string(),
+                number: libraries.number,
+                through: None,
+                is_loaded: false,
+            });
+        }
+    }
+
+    /// After a script that stays loaded itself, so that the libraries belong to
+    /// it.
+    pub fn keep_all(&mut self, libraries: &Libraries) {
+        self.numbers = libraries.numbers;
+        let used = libraries.linked.iter().filter(|linked| linked.is_used);
+        self.libraries = used
+            .map(|linked| LoadedLibrary {
+                name: linked.name.clone(),
+                number: linked.number,
+                // The last one that has used it counts.
+                through: match linked.position {
+                    Some(position) if !linked.is_used_later => Some((libraries.number, position)),
+                    _ => linked.through,
+                },
+                is_loaded: true,
+            })
+            .collect();
+    }
+
+    /// After another script. Only the libraries that use others stay loaded,
+    /// and those that they use.
+    pub fn keep_some(&mut self, libraries: &Libraries) {
+        self.numbers = libraries.numbers;
+        let users = libraries.linked.iter();
+        let users = users.filter(|linked| linked.is_used && !linked.library.uses.is_empty());
+        let mut kept: Vec<String> = Vec::new();
+        for user in users {
+            let uses = user.library.uses.iter();
+            kept.extend(uses.map(|(name, _)| upper(name)));
+            kept.push(user.name.clone());
+        }
+        for linked in libraries.linked.iter().filter(|linked| linked.is_used) {
+            let mut known = self.libraries.iter_mut();
+            if let Some(known) = known.find(|known| known.name == linked.name) {
+                known.through = linked.through;
+                known.is_loaded = true;
+            } else if kept.contains(&linked.name) {
+                self.libraries.push(LoadedLibrary {
+                    name: linked.name.clone(),
+                    number: linked.number,
+                    through: linked.through,
+                    is_loaded: true,
+                });
+            }
+        }
+    }
 }
 
 impl Libraries {
+    pub fn new(loaded: &Loaded) -> Self {
+        Self {
+            numbers: loaded.numbers,
+            loaded: loaded.libraries.clone(),
+            ..Self::default()
+        }
+    }
+
     fn next_number(&mut self) -> u16 {
         self.numbers += 1;
         self.numbers
@@ -625,7 +725,7 @@ impl Libraries {
         self.count_uses(index);
         if !self.has_number {
             self.has_number = true;
-            self.next_number();
+            self.number = self.next_number();
         }
         self.count(index);
         Ok(index)
@@ -638,7 +738,7 @@ impl Libraries {
     }
 
     fn load(&mut self, find: &Find<'_>, name: &str, depth: usize) -> Result<usize, String> {
-        let upper = name.to_uppercase();
+        let upper = upper(name);
         if let Some(index) = self.linked.iter().position(|known| known.name == upper) {
             return Ok(index);
         }
@@ -651,13 +751,16 @@ impl Libraries {
         self.check_names(&upper, &library)?;
         let uses = library.uses.clone();
         let index = self.linked.len();
+        let loaded = self.loaded.iter().find(|known| known.name == upper);
         self.linked.push(Linked {
-            name: upper,
             library,
-            number: 0,
-            through: None,
+            number: loaded.map_or(0, |known| known.number),
+            through: loaded.and_then(|known| known.through),
             position: None,
+            is_used_later: false,
             is_used: false,
+            is_loaded: loaded.is_some_and(|known| known.is_loaded),
+            name: upper,
         });
         for (name, _) in uses {
             self.load(find, &name, depth + 1)?;
@@ -671,14 +774,19 @@ impl Libraries {
             return;
         }
         for (name, position) in self.linked[index].library.uses.clone() {
-            let upper = name.to_uppercase();
+            let upper = upper(&name);
             let Some(used) = self.linked.iter().position(|known| known.name == upper) else {
                 continue;
             };
             self.count_uses(used);
             self.count(index);
             self.count(used);
-            self.linked[used].through = Some((index, position));
+            if !self.linked[index].is_loaded {
+                let through = (self.linked[index].number, position);
+                let used = &mut self.linked[used];
+                used.through = Some(through);
+                used.is_used_later = used.position.is_some();
+            }
         }
     }
 
@@ -742,7 +850,7 @@ impl Libraries {
             match self.linked.get(library)?.library.classes.get(&position)? {
                 LibraryClass::Own { .. } => return Some((library, position)),
                 LibraryClass::Imported((name, _), other) => {
-                    let upper = name.to_uppercase();
+                    let upper = upper(name);
                     let index = self.linked.iter().position(|known| known.name == upper);
                     (library, position) = (index?, *other);
                 }
@@ -758,9 +866,9 @@ impl Libraries {
         let from = &self.linked.get(library)?.library;
         if let LibraryClass::Imported((name, use_), _) = from.classes.get(&position)? {
             if !from.uses.iter().any(|(_, loaded)| loaded == use_) {
-                let (upper, use_) = (name.to_uppercase(), *use_);
+                let (upper, use_) = (upper(name), *use_);
                 let index = self.linked.iter().position(|known| known.name == upper)?;
-                self.linked[index].through = Some((library, use_));
+                self.linked[index].through = Some((self.linked[library].number, use_));
             }
         }
         let at = self.resolve(library, position)?;
@@ -891,9 +999,7 @@ impl Libraries {
             return;
         }
         let linked = &self.linked[index];
-        let through = linked.through.map_or((0, 0), |(user, position)| {
-            (self.linked[user].number, position)
-        });
+        let through = linked.through.unwrap_or_default();
         let name = names.add(&linked.name);
         let position = declarations.add_use(name, linked.number, through);
         self.linked[index].position = Some(position);

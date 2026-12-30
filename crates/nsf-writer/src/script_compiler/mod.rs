@@ -8,12 +8,17 @@ pub mod class_constants;
 pub(crate) mod classes;
 mod codegen;
 mod constants;
+mod element;
 mod lexer;
 mod libraries;
 mod object;
 mod parser;
 mod syntax;
 pub(crate) mod types;
+
+pub(crate) use constants::upper_text;
+pub use element::{ElementCompiler, ElementPart};
+pub(crate) use lexer::PLATFORMS;
 
 /// Why a script cannot be compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,20 +87,35 @@ pub fn compile_script(
     module: &str,
     references: &References,
 ) -> Result<Vec<u8>, CompileError> {
+    let loaded = libraries::Loaded::default();
+    compile(source, module, references, None, &loaded).map(|(object, _)| object)
+}
+
+/// Compiles a script that also uses the globals of its design element, if it is
+/// in one that has them. `loaded` is what is known from the scripts before it.
+fn compile(
+    source: &str,
+    module: &str,
+    references: &References,
+    globals: Option<&str>,
+    loaded: &libraries::Loaded,
+) -> Result<(Vec<u8>, libraries::Libraries), CompileError> {
     let read = lexer::read(source, references.include)?;
     let error = |(place, message): (lexer::Position, String)| read.error(place, &message);
-    let mut script = parser::Parser::read(&read, module, *references).map_err(error)?;
+    let mut script =
+        parser::Parser::read(&read, module, *references, globals, loaded).map_err(error)?;
     let parts = std::mem::take(&mut script.sections);
     let names = std::mem::take(&mut script.procedure_names);
     let code = codegen::generate(&mut script, &names).map_err(error)?;
-    object::write(
+    let object = object::write(
         &script.names,
         script.declarations,
         &code,
         script.globals_size,
         &parts,
     )
-    .map_err(|_| CompileError::new(source.lines().count(), "the script is too large"))
+    .map_err(|_| CompileError::new(source.lines().count(), "the script is too large"))?;
+    Ok((object, script.libraries))
 }
 
 #[cfg(test)]
@@ -303,8 +323,8 @@ mod tests {
             (outer, "Const A = _", "line 2: inner, line 1: the last line"),
             (
                 outer,
-                "%If WIN32",
-                "line 2: inner, line 1: the directive %IF",
+                "%Rem2 x",
+                "line 2: inner, line 1: the directive %REM2",
             ),
             ("\n%INCLUDE \"c.lss\"", "", "line 2: the file \"c.lss\""),
             ("%INCLUDE inner", "", "line 1: the name of the file"),
@@ -359,6 +379,155 @@ mod tests {
                 Ok(expected)
             );
         }
+    }
+
+    macro_rules! elements {
+        ($($part:expr, $name:literal;)*) => {
+            &[$((
+                $part,
+                include_str!(concat!("tests/element_", $name, ".lss")),
+                include_bytes!(concat!("tests/element_", $name, ".bin")) as &[u8],
+            )),*]
+        };
+    }
+
+    /// The scripts of an element, in the order of Notes.
+    type Element = &'static [(ElementPart<'static>, &'static str, &'static [u8])];
+    const FORM: Element = elements![
+        ElementPart::Globals, "order_globals";
+        ElementPart::Form, "order_form";
+        ElementPart::Action, "order_action";
+        ElementPart::Action, "order_action_two";
+        ElementPart::Field("a"), "order_field_a";
+        ElementPart::Field("b"), "order_field_b";
+        ElementPart::Button, "order_button";
+    ];
+    const VIEW: Element = elements![
+        ElementPart::Globals, "orders_globals";
+        ElementPart::View, "orders_view";
+        ElementPart::Action, "orders_action";
+    ];
+    /// The button uses a library that another one has used after the form.
+    const LINKED: Element = elements![
+        ElementPart::Globals, "linked_globals";
+        ElementPart::Form, "linked_form";
+        ElementPart::Button, "linked_button";
+    ];
+    const DATABASE: Element = elements![ElementPart::Database, "db_db";];
+
+    #[test]
+    fn makes_the_scripts_of_elements() {
+        for (title, scripts) in [
+            ("Order of today", FORM),
+            ("Orders|Alle", VIEW),
+            ("Linked", LINKED),
+            ("db", DATABASE),
+        ] {
+            let mut compiler = ElementCompiler::new(title, REFERENCES);
+            for (number, (part, source, expected)) in scripts.iter().enumerate() {
+                let object = compiler
+                    .compile(*part, source)
+                    .unwrap_or_else(|e| panic!("{title}, {part:?}: {e}"));
+                let first = object.iter().zip(*expected).position(|(a, b)| a != b);
+                assert_eq!(first, None, "{title}, script {number}, {part:?}");
+                assert_eq!(object.len(), expected.len(), "{title}, {part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hides_the_private_names_of_globals() {
+        let mut compiler = ElementCompiler::new("Order", References::NONE);
+        let globals = "Dim own As Integer\nPublic total As Integer";
+        compiler.compile(ElementPart::Globals, globals).unwrap();
+        let mut form = |line: &str| {
+            let source = format!("Option Declare\nSub Initialize\n{line}\nEnd Sub");
+            compiler.compile(ElementPart::Form, &source)
+        };
+        assert!(form("Print total").is_ok());
+        assert!(form("Print own").is_err());
+    }
+
+    #[test]
+    fn leaves_out_parts_for_other_systems() {
+        const WANTED: &str = "Print 1";
+        let wanted = compile(WANTED).unwrap();
+        let lines = |source: &str| {
+            // The numbers of the lines are in the code.
+            let empty = source.split('\n').map(|line| match line == WANTED {
+                true => WANTED,
+                false => "",
+            });
+            compile(&empty.collect::<Vec<_>>().join("\n")).unwrap()
+        };
+        assert_eq!(lines(WANTED), wanted);
+        for source in [
+            "%If WIN32\nPrint 1\n%Else\nno code\n%End If",
+            "%if Windows 'here\nPrint 1\n%elseif WIN32\nno code\n%end if",
+            "%If MAC\nno code\n%ElseIf WIN32\nPrint 1\n%Else\nno code\n%End If",
+            "%If WIN64\nPrint |\n%Else\nPrint 1\n%End If",
+            "%If UNIX\n%REM\n%Include \"none\"\n%End If\nPrint 1",
+        ] {
+            assert_eq!(compile(source), Ok(lines(source)), "{source}");
+        }
+        for source in [
+            "%If WIN32\nPrint 1",
+            "%If WIN32\n%EndIf",
+            "%If WIN32\n%If MAC\n%End If\n%End If",
+            "%If WIN32\n%Else\n%Else\n%End If",
+            "%If WIN32 Or MAC\n%End If",
+            "%If\n%End If",
+            "%End If",
+        ] {
+            assert!(compile(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn knows_the_upper_case_of_names() {
+        let make = |name: &str| {
+            let source = format!("Dim größe As Integer\n{name} = 1");
+            compile(&format!("{source}\nPrint größe"))
+        };
+        assert_eq!(make("GRÖßE"), make("größe"));
+        // `ß` stays, so this is another variable.
+        assert_ne!(make("GRÖSSE"), make("größe"));
+        // It is not known what Notes does with others.
+        assert!(compile("Dim 名 As Integer").is_err());
+    }
+
+    #[test]
+    fn checks_the_procedures_of_events() {
+        let handle = |handler: &str, statement: &str| {
+            let source = format!(
+                "Dim timer1 As NotesTimer\nDim other\n{handler}\nEnd {}\n\
+                 Sub Initialize\n{statement}\nEnd Sub",
+                handler.split(' ').next().unwrap_or_default()
+            );
+            compile_script(&source, AGENT_MODULE, &References::NONE)
+        };
+        const WAKE: &str = "Sub Wake(Source As NotesTimer)";
+        const CALL: &str = "On Event Alarm From timer1 Call Wake";
+        assert!(handle(WAKE, CALL).is_ok());
+        for (handler, statement) in [
+            ("Sub Wake", CALL),
+            ("Sub Wake(Source As NotesDocument)", CALL),
+            ("Sub Wake(Source As NotesTimer, a)", CALL),
+            ("Function Wake(Source As NotesTimer)", CALL),
+            (WAKE, "On Event Alarm From timer1 Call Sleep1"),
+            (WAKE, "On Event Click From timer1 Call Wake"),
+            (WAKE, "On Event Alarm From other Call Wake"),
+            (WAKE, "Set timer1 = Bind(1.5)"),
+        ] {
+            assert!(
+                handle(handler, statement).is_err(),
+                "{handler}, {statement}"
+            );
+        }
+        // Notes makes code that takes the member for the procedure.
+        let member = "Class a\nt As NotesTimer\nSub b\nOn Event Alarm From Me.t Call Wake\n\
+                      End Sub\nEnd Class\nSub Wake(Source As NotesTimer)\nEnd Sub";
+        assert!(compile_script(member, AGENT_MODULE, &References::NONE).is_err());
     }
 
     #[test]
@@ -416,6 +585,8 @@ mod tests {
             ("Dim a(5) As Integer\nReDim a(6)", "bounds of A"),
             ("Dim a(5 To 4)", "bounds"),
             ("i = 3\nDim a(i)", "not constant"),
+            ("Print True%", "TRUE"),
+            ("Set x = Nothing%", "NOTHING"),
             ("Dim a(5) As Integer\nx = a & 1", "whole array"),
             ("Dim a(40000)", ""),
             ("Dim a(1)(2)", ""),
