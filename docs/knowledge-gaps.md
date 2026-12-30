@@ -143,7 +143,7 @@ These functions are missing. What the existing ones refuse is listed under
   and who may create or read documents. In a form with a header area, lines can be changed and removed, but only added in tables.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in sections and hotspots, embedded views and outlines; rename fields with LotusScript; add buttons with
+- In forms, add lines in sections and hotspots, and embedded elements other than views and outlines; rename fields with LotusScript; add buttons with
   JavaScript.
 - In fields of forms: what a field of the type rich text lite can contain, and the types `rich text lite` and `formula` for new fields.
 - In tables of forms: remove cells with hotspots, as the text does not show them; change the image of a frame, and let a

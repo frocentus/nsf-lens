@@ -18,6 +18,7 @@ const names = {
   agents: [{ name: '(Clean)' }],
   subforms: [{ name: 'Address' }],
   images: [{ name: 'logo.gif' }, { name: 'back.png' }],
+  outlines: [{ name: 'Menu' }],
   sharedColumns: [{ name: 'Total' }, { name: 'c.Total', kind: 'alias' }],
   sharedFields: [{ name: 'Country' }],
   frames: [{ name: 'Content' }],
@@ -56,7 +57,16 @@ function choose(label, text, kind, more) {
   return lines.join('\n');
 }
 
-const PIECES = ['computed', 'image', 'computed image', 'horizontal rule'];
+const PIECES = [
+  'computed',
+  'image',
+  'computed image',
+  'horizontal rule',
+  'view',
+  'outline',
+  'computed view',
+  'computed outline',
+];
 const INVOKED = { invoked: true };
 
 const FORM = `title: Order
@@ -455,7 +465,54 @@ const tests = {
     assert.ok(!labels(form('[computed: x]', `\n---- ${heading} ----\n1\n\n-▮`)).includes(heading));
     const names = labels(form('[computed subform: s1]', '\n---- computed subform s1, value (formula) ----\n"▮'));
     assert.deepStrictEqual(names, ['Address']);
+    for (const [kind, name] of [['view', 'By "Date"\\All'], ['outline', 'Menu']]) {
+      const formula = `\n---- computed ${kind} x1, value (formula) ----\n"▮`;
+      assert.deepStrictEqual(labels(form(`[computed ${kind}: x1]`, formula)), [name]);
+    }
   },
+  'embedded elements'() {
+    const page = (text) => `title: F\n\n---- text ----\n${text}\n`;
+    assert.strictEqual(choose('outline', page('[out▮'), 'pages'), page('[outline: '));
+    assert.strictEqual(choose('Menu', page('[outline: ▮'), 'pages'), page('[outline: Menu]'));
+    assert.strictEqual(
+      choose('Menu', page('[outline: Menu]\n[outline: ▮'), 'pages'),
+      page('[outline: Menu]\n[outline: Menu (2)]'),
+    );
+    assert.deepStrictEqual(labels(page('[view: ▮')), ['By "Date"\\All']);
+    const code = '\n---- computed view view1, value (formula) ----\n""\n';
+    assert.strictEqual(choose('computed view', page('[computed v▮')), page('[computed view: view1]') + code);
+    const found = labels(page('[view: A]\n[computed view: b]\n[outline: C]\n\n-▮'));
+    for (const heading of [
+      'embedded elements',
+      'view A, single category (formula)',
+      'computed view b, value (formula)',
+      'computed view b, single category (formula)',
+    ]) {
+      assert.ok(found.includes(heading), heading);
+    }
+    assert.ok(!found.some((l) => l.startsWith('outline C')), found);
+    assert.ok(!labels(page('A\n\n-▮')).includes('embedded elements'));
+
+    const list = (own) => page(`[view: A]\n[outline: C]\n\n---- embedded elements ----\n${own}`);
+    assert.deepStrictEqual(labels(list('v▮')), ['view A', 'outline C']);
+    assert.deepStrictEqual(labels(list('view A: 100% wide\no▮')), ['outline C']);
+    let words = labels(list('view A: 8cm wide, ▮'));
+    assert.ok(!words.includes('100% wide') && words.includes('5cm high') && words.includes('action bar'));
+    words = labels(list('outline C: 20 characters wide, ▮'));
+    assert.ok(!words.includes('6cm wide') && words.includes('flat') && !words.includes('action bar'), words);
+    assert.ok(labels(list('view A: 8cm wide\n    ▮')).includes('double click frame'));
+    const below = (line) => labels(list(`outline C: 8cm wide\n    opened: all\n    ${line}`));
+    assert.ok(!below('▮').includes('opened') && below('▮').includes('top level label'));
+    assert.ok(below('target frame: ▮').includes('Content'));
+    assert.ok(below('title font: Ar▮').includes('Arial'));
+    assert.deepStrictEqual(below('title: ▮'), ['none', 'simple', 'hierarchical']);
+    assert.ok(below('sublevel background: ▮').includes('none'));
+    assert.deepStrictEqual(below('twistie image: ▮'), ['logo.gif', 'back.png']);
+    assert.ok(below('background image: "logo.gif", ▮').includes('tiled'));
+    assert.ok(below('title label: ▮').includes('bottom right'));
+    assert.deepStrictEqual(below('target: ▮'), []);
+  },
+
   images() {
     const form = (text, images, rest = '') =>
       `title: F\n\n---- text ----\n${text}\n\n---- images ----\n${images}\n${rest}`;

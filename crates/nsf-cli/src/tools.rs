@@ -120,6 +120,11 @@ const WRITING_TOOLS: [Tool; 5] = [
                       with `---- computed image i1, value (formula) ----`; the section images \
                       has their sizes and captions, such as `logo.gif: 3cm wide, 1cm high`. \
                       `[horizontal rule: 50% wide, 0.1cm high, red, flat]` is a line. \
+                      `[view: Orders]` and `[outline: Menu]` are embedded elements, \
+                      `[computed view: v1]` one with `---- computed view v1, value (formula) \
+                      ----`; the section embedded elements has their look, such as `view \
+                      Orders: 100% wide, 5cm high, scrollbars`, and `---- view Orders, single \
+                      category (formula) ----` shows only one category. \
                       The section styles names the fonts and paragraph styles, and marks \
                       such as {title} in the section text use them. \
                       A table is between `[table t1]` and `[end of table]`; `||` begins a row and \

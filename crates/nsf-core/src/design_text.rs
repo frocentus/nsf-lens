@@ -1,6 +1,7 @@
 //! Design elements as text, as `nsf-lens design` writes them to files.
 
 use crate::design::{CodeLanguage, DesignCode, DesignSource};
+use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::pictures::DesignImage;
@@ -393,6 +394,18 @@ fn image_lines(images: &[DesignImage]) -> String {
     out
 }
 
+/// The views and outlines in the text, always with their size.
+fn embedded_lines(elements: &[DesignEmbedded]) -> String {
+    let mut out = String::new();
+    for element in elements {
+        out += &format!("{}: {}\n", element.listed(), element.look.words());
+        for (key, value) in element.lines() {
+            out += &format!("    {key}: {}\n", one_line(&value));
+        }
+    }
+    out
+}
+
 pub(crate) fn one_line(text: &str) -> String {
     let is_space = |c: char| c.is_whitespace() || c == '\0';
     text.split(is_space)
@@ -489,6 +502,9 @@ fn text(
     let images = image_lines(&element.images);
     if !images.is_empty() {
         section("images", &images);
+    }
+    if !element.embedded.is_empty() {
+        section("embedded elements", &embedded_lines(&element.embedded));
     }
     if !element.tables.is_empty() {
         let mut tables = String::new();

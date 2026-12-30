@@ -562,6 +562,13 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     if let Some(line) = in_text_of_table(lines, detail) {
         return Some(line);
     }
+    let looks = ["embedded elements", "images"];
+    if let Some(line) = looks
+        .iter()
+        .find_map(|s| look_in(lines, section(s)?, detail))
+    {
+        return Some(line);
+    }
     let line = by_heading.or_else(quoted);
     if line.is_some() {
         return line;
@@ -601,6 +608,34 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     };
     let line = line.map(|l| property_in(lines, l.0, detail).unwrap_or(l.0));
     line.or_else(|| bracket(name))
+}
+
+/// The line of an image or embedded element for messages such as `view Orders: …` and `the image
+/// logo.gif has no place`, or the one below it that has a key or value which the message quotes.
+fn look_in(lines: &[&str], heading_at: usize, detail: &str) -> Option<usize> {
+    let what = heading(lines[heading_at])?.trim_end_matches('s');
+    let about = detail.strip_prefix(&format!("the {what} "));
+    let is_it = |line: &str| {
+        let mut names = line.match_indices(':').map(|m| &line[..m.0]);
+        let is_name = |name: &str| match about {
+            Some(rest) => rest.strip_prefix(name).is_some_and(|r| r.starts_with(' ')),
+            None => detail.starts_with(&format!("{name}: ")),
+        };
+        !line.starts_with([' ', '\t']) && names.any(is_name)
+    };
+    let end = (heading_at + 1..lines.len()).find(|n| heading(lines[*n]).is_some());
+    let mut list = heading_at + 1..end.unwrap_or(lines.len());
+    let at = match detail.contains(" twice") {
+        true => list.rfind(|n| is_it(lines[*n])),
+        false => list.find(|n| is_it(lines[*n])),
+    }?;
+    let quoted = detail.split('\'').nth(1).filter(|_| about.is_none());
+    let own = |n: &usize| quoted.is_some_and(|q| lines[*n].contains(q));
+    if own(&at) {
+        return Some(at);
+    }
+    let mut below = (at + 1..lines.len()).take_while(|n| lines[*n].starts_with([' ', '\t']));
+    Some(below.find(own).unwrap_or(at))
 }
 
 /// The line below a field that has a value which the message quotes.
@@ -826,7 +861,27 @@ mod tests {
             one(&[("Title\n", "Title [subform: X]\n")]).0,
             "Title <[subform: X]>"
         );
-        assert_eq!(one(&[("Title\n", "[view: X]\n")]).0, "<[view: X]>");
+        // Embedded views.
+        let view = FORM.replacen("Title\n", "[view: X]\n", 1);
+        assert_eq!(check(&raw, id, &view), []);
+        let look = |line: &str| {
+            let section = format!("\n\n---- embedded elements ----\n{line}\n\n---- tables");
+            one(&[("Title\n", "[view: X]\n"), ("\n\n---- tables", &section)]).0
+        };
+        assert_eq!(look("view X: 5 wide"), "view X: <5 wide>");
+        assert_eq!(
+            look("view X: 5cm wide\n    border: solid\n    on the web: Java"),
+            "    on the web: <Java>"
+        );
+        assert_eq!(
+            look("view X: 5cm wide\n    colour: red"),
+            "    <colour: red>"
+        );
+        assert_eq!(look("view Y: 5cm wide"), "<view Y: 5cm wide>");
+        assert_eq!(
+            look("view X: 5cm wide\nview X: 6cm wide"),
+            "<view X: 6cm wide>"
+        );
         let twice = "[computed: x] [computed: x]\n";
         assert_eq!(with_code(twice, "1"), "[computed: x] <[computed: x]>");
         assert_eq!(with_code("Title\n", "1"), format!("<{}>", code.trim()));

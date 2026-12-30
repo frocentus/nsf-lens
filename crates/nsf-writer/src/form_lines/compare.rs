@@ -1,9 +1,11 @@
 //! Find out what was edited in the text of a form.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use nsf_core::{
-    cell_mark, ButtonLook, DesignKind, DesignSource, ImageLook, RuleLook, TextPartKind, RULE_TEXT,
+    cell_mark, ButtonLook, DesignKind, DesignSource, EmbeddedKind, EmbeddedLook, ImageLook,
+    RuleLook, TextPartKind, RULE_TEXT,
 };
 
 use super::grid::{grids, is_structure, Grid};
@@ -16,10 +18,17 @@ const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
 const BUTTONS_HEADING: &str = "---- buttons ----";
 const IMAGES_HEADING: &str = "---- images ----";
+const EMBEDDED_HEADING: &str = "---- embedded elements ----";
+/// What errors call the pieces with properties.
+const IMAGE: &str = "image";
+const EMBEDDED: &str = "embedded element";
 /// Designer does not allow longer names.
 const MAX_NAME: usize = 32;
 /// More lines than this are not compared with each other.
 const MAX_COMPARED: usize = 4_000_000;
+
+/// The line with the name of an embedded element, if it is not the one in the text.
+const ELEMENT: &str = "element";
 
 /// The event of a button with a formula.
 const CLICK: &str = "click";
@@ -105,7 +114,8 @@ pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
     has_parts(source)
         && (new_section(source, heading).is_some()
             || source.kind != DesignKind::SharedField
-                && [BUTTONS_HEADING, IMAGES_HEADING].contains(&&format!("---- {heading} ----")[..]))
+                && [BUTTONS_HEADING, IMAGES_HEADING, EMBEDDED_HEADING]
+                    .contains(&&format!("---- {heading} ----")[..]))
 }
 
 /// Whether the text of the element has fields or buttons that can be changed.
@@ -118,13 +128,16 @@ fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
     if source.kind == DesignKind::SharedField && !heading.starts_with("field ") {
         return None;
     }
-    let end = format!(", {} (formula)", pieces::VALUE);
-    if let Some(name) = heading.strip_suffix(&end).and_then(pieces::piece_of) {
+    let of_piece = heading.strip_suffix(" (formula)");
+    let of_piece = of_piece.and_then(|h| h.rsplit_once(", "));
+    let of_piece =
+        of_piece.and_then(|(place, event)| Some((pieces::piece_of_section(place, event)?, event)));
+    if let Some((name, event)) = of_piece {
         let is_present = source.codes.iter().any(|c| c.heading() == heading);
         return (!is_present).then(|| NewSection {
             of: Owner::Piece,
             name,
-            event: pieces::VALUE.to_owned(),
+            event: event.to_owned(),
             language: CodeLanguage::Formula,
             heading: heading.to_owned(),
             text: String::new(),
@@ -178,6 +191,7 @@ struct Sections<'a> {
     fields: Option<Vec<&'a str>>,
     buttons: Vec<&'a str>,
     images: Vec<&'a str>,
+    embedded: Vec<&'a str>,
 }
 
 fn sections(text: &str) -> Sections<'_> {
@@ -189,7 +203,11 @@ fn sections(text: &str) -> Sections<'_> {
     let buttons = buttons.filter(|b| text.max(fields).map_or(true, |t| t < *b));
     let images = lines.iter().rposition(|l| *l == IMAGES_HEADING);
     let images = images.filter(|i| text.max(fields).max(buttons).map_or(true, |t| t < *i));
-    let last = images.unwrap_or(lines.len());
+    let before = text.max(fields).max(buttons).max(images);
+    let embedded = lines.iter().rposition(|l| *l == EMBEDDED_HEADING);
+    let embedded = embedded.filter(|e| before.map_or(true, |t| t < *e));
+    let after_images = embedded.unwrap_or(lines.len());
+    let last = images.unwrap_or(after_images);
     let end = buttons.unwrap_or(last);
     let head = text.or(fields).unwrap_or(end);
     Sections {
@@ -197,7 +215,8 @@ fn sections(text: &str) -> Sections<'_> {
         text: text.map(|t| lines[t + 1..fields.unwrap_or(end)].to_vec()),
         fields: fields.map(|f| lines[f + 1..end].to_vec()),
         buttons: buttons.map_or(Vec::new(), |b| lines[b + 1..last].to_vec()),
-        images: images.map_or(Vec::new(), |i| lines[i + 1..].to_vec()),
+        images: images.map_or(Vec::new(), |i| lines[i + 1..after_images].to_vec()),
+        embedded: embedded.map_or(Vec::new(), |e| lines[e + 1..].to_vec()),
     }
 }
 
@@ -213,16 +232,21 @@ struct Entry<'a> {
 
 impl Entry<'_> {
     fn what(&self) -> &'static str {
-        match pieces::image_of(self.name) {
-            Some(_) if self.of == Owner::Piece => "image",
-            _ => self.of.what(),
+        match self.of {
+            Owner::Piece if pieces::image_of(self.name).is_some() => IMAGE,
+            Owner::Piece if pieces::embedded_kind(self.name).is_some() => EMBEDDED,
+            of => of.what(),
         }
     }
 
     /// The name that the lists have.
-    fn listed_name(&self) -> &str {
-        let image = pieces::image_of(self.name).filter(|_| self.of == Owner::Piece);
-        image.unwrap_or(self.name)
+    fn listed_name(&self) -> Cow<'_, str> {
+        match self.what() {
+            IMAGE => pieces::image_of(self.name).unwrap_or(self.name).into(),
+            // Such as `view Orders`.
+            EMBEDDED => self.name.replacen(": ", " ", 1).into(),
+            _ => self.name.into(),
+        }
     }
 
     /// The label of a button is its name if no line tells something else.
@@ -259,7 +283,10 @@ impl Entry<'_> {
             }
             let known: Vec<&str> = match self.of {
                 Owner::Button => ButtonLook::keys().collect(),
-                Owner::Piece => ImageLook::keys().collect(),
+                Owner::Piece => match pieces::embedded_kind(self.name) {
+                    Some(kind) => kind.keys(),
+                    None => ImageLook::keys().collect(),
+                },
                 Owner::Field => (["description", "choice"].into_iter())
                     .chain(FieldLook::keys())
                     .collect(),
@@ -290,20 +317,14 @@ impl Entry<'_> {
     }
 }
 
-fn entries<'a>(lines: &[&'a str], of: Owner) -> Outcome<Vec<Entry<'a>>> {
+/// `what` is one of the entries.
+fn entries<'a>(lines: &[&'a str], of: Owner, what: &str) -> Outcome<Vec<Entry<'a>>> {
     let is_button = of == Owner::Button;
     let mut out: Vec<Entry<'a>> = Vec::new();
     for line in lines.iter().filter(|l| !l.is_empty()) {
         if line.starts_with([' ', '\t']) {
             let last = out.last_mut();
-            let last = last.ok_or_else(|| {
-                let what = if of == Owner::Piece {
-                    "image"
-                } else {
-                    of.what()
-                };
-                format!("'{}' belongs to no {what}", line.trim())
-            })?;
+            let last = last.ok_or_else(|| format!("'{}' belongs to no {what}", line.trim()))?;
             last.details.push(line.trim());
             continue;
         }
@@ -314,6 +335,10 @@ fn entries<'a>(lines: &[&'a str], of: Owner) -> Outcome<Vec<Entry<'a>>> {
                 .ok_or_else(|| match is_button {
                     true => format!(
                         "'{line}' is no button; a line such as 'Send: 3cm wide' is expected"
+                    ),
+                    false if what == EMBEDDED => format!(
+                        "'{line}' is no embedded element; a line such as 'view Orders: 100% wide, \
+                         5cm high' is expected"
                     ),
                     false => format!(
                         "'{line}' is no image; a line such as 'logo.gif: 5cm wide, 2cm high' is \
@@ -356,32 +381,41 @@ fn piece_entries<'a>(
     pieces.map(entry).collect()
 }
 
-/// Give the images in the text the properties of the section `images`. `known` are the lines
-/// that can stay there without their image.
-fn add_images<'a>(
+/// Give the images or embedded elements in the text the properties of their section. `known`
+/// are the lines that can stay there without them.
+fn add_looks<'a>(
     pieces: &mut [Entry<'a>],
-    images: Vec<Entry<'a>>,
+    what: &str,
+    looks: Vec<Entry<'a>>,
     known: &[Entry<'_>],
 ) -> Outcome<()> {
-    for (i, image) in images.iter().enumerate() {
+    for (i, image) in looks.iter().enumerate() {
         let name = image.name;
-        if images[..i].iter().any(|other| other.name == name) {
+        if looks[..i].iter().any(|other| other.name == name) {
             return Err(format!(
-                "the image {name} is there twice in the section 'images'"
+                "the {what} {name} is there twice in the section '{what}s'"
             ));
         }
         let mut found = pieces.iter_mut();
-        match found.find(|p| pieces::image_of(p.name) == Some(name)) {
+        match found.find(|p| p.what() == what && p.listed_name() == name) {
             Some(piece) => {
                 piece.kind = image.kind;
                 piece.details.clone_from(&image.details);
             }
             None if known.contains(image) => {}
             None => {
+                let piece = match what {
+                    IMAGE => format!("image: {name}"),
+                    // As the kinds have at most two words, the name comes after them.
+                    _ => match name.strip_prefix("computed ") {
+                        Some(rest) => format!("computed {}", rest.replacen(' ', ": ", 1)),
+                        None => name.replacen(' ', ": ", 1),
+                    },
+                };
                 return Err(format!(
-                    "the image {name} has no place: add a line with [image: {name}] in the \
-                     section 'text', or remove it from the section 'images'"
-                ))
+                    "the {what} {name} has no place: add a line with [{piece}] in the section \
+                     'text', or remove it from the section '{what}s'"
+                ));
             }
         }
     }
@@ -771,28 +805,33 @@ pub(crate) fn compare(
         new.fields.unwrap_or_default(),
     );
     let (mut old_fields, mut new_fields) = (
-        entries(&old_fields, Owner::Field)?,
-        entries(&new_fields, Owner::Field)?,
+        entries(&old_fields, Owner::Field, "field")?,
+        entries(&new_fields, Owner::Field, "field")?,
     );
     if !has_fields && !new_fields.is_empty() {
         return Err("a page cannot have fields".into());
     }
     if source.kind == SharedField {
         check_single(&old.text, &new.text, &old_fields, &new_fields)?;
-        if !new.buttons.is_empty() || !new.images.is_empty() {
-            return Err("a shared field cannot have buttons or images".into());
+        if !new.buttons.is_empty() || !new.images.is_empty() || !new.embedded.is_empty() {
+            return Err("a shared field cannot have buttons, images or embedded elements".into());
         }
     }
     // The buttons are placed in the same way.
-    old_fields.extend(entries(&old.buttons, Owner::Button)?);
-    new_fields.extend(entries(&new.buttons, Owner::Button)?);
+    old_fields.extend(entries(&old.buttons, Owner::Button, "button")?);
+    new_fields.extend(entries(&new.buttons, Owner::Button, "button")?);
     let (old_text, new_text) = (old.text.unwrap_or_default(), new.text.unwrap_or_default());
     let mut old_pieces = piece_entries(source, old_text.iter().copied());
     let mut new_pieces = piece_entries(source, new_text.iter().copied());
-    let old_images = entries(&old.images, Owner::Piece)?;
-    let new_images = entries(&new.images, Owner::Piece)?;
-    add_images(&mut new_pieces, new_images, &old_images)?;
-    add_images(&mut old_pieces, old_images, &[])?;
+    for (what, old, new) in [
+        (IMAGE, &old.images, &new.images),
+        (EMBEDDED, &old.embedded, &new.embedded),
+    ] {
+        let old = entries(old, Owner::Piece, what)?;
+        let new = entries(new, Owner::Piece, what)?;
+        add_looks(&mut new_pieces, what, new, &old)?;
+        add_looks(&mut old_pieces, what, old, &[])?;
+    }
     old_fields.extend(old_pieces);
     new_fields.extend(new_pieces);
     let count = |list: &[Entry], name: &str| list.iter().filter(|f| f.name == name).count();
@@ -826,7 +865,7 @@ pub(crate) fn compare(
                      line 'label: {}'",
                     field.name, field.name
                 ),
-                false if field.what() == "image" => format!(
+                false if [IMAGE, EMBEDDED].contains(&field.what()) => format!(
                     "[{0}] is there twice: the second one is [{0} (2)], and so on",
                     field.name
                 ),
@@ -1038,7 +1077,7 @@ pub(crate) fn compare(
                 match old.of {
                     Owner::Field => out.renamed.push((a.clone(), b.clone())),
                     Owner::Button => {}
-                    Owner::Piece if old.what() == "image" => {}
+                    Owner::Piece if [IMAGE, EMBEDDED].contains(&old.what()) => {}
                     Owner::Piece => out.renamed_pieces.push((a.clone(), b.clone())),
                 }
                 new_names.push((old.of, a, b));
@@ -1075,6 +1114,8 @@ pub(crate) fn compare(
 
     let mut new_codes = Vec::new();
     let mut without = Vec::new();
+    // New formulas for the only category of embedded views, by the old names.
+    let mut categories: Vec<(String, String)> = Vec::new();
     for (i, code) in source.codes.iter().enumerate() {
         let Some((of, name)) = owner(source, code) else {
             if missing.contains(&i) {
@@ -1122,6 +1163,9 @@ pub(crate) fn compare(
                     new_codes.push((i, section.text));
                 }
             }
+            (None, true) if of == Owner::Piece && code.event == pieces::CATEGORY => {
+                categories.push((name.to_owned(), String::new()));
+            }
             (None, true) if of != Owner::Field => return not_there(code),
             (None, true) => {
                 let event = known(&FORMULAS, &code.event);
@@ -1150,8 +1194,10 @@ pub(crate) fn compare(
             Owner::Field => fields.push(new_field(field)?),
             Owner::Piece => {
                 let mut piece = pieces::new_piece(field.name)?;
-                if field.what() == "image" {
-                    piece.image = new_image(field)?;
+                match field.what() {
+                    IMAGE => piece.image = new_image(field)?,
+                    EMBEDDED => piece.embedded = new_embedded(field)?,
+                    _ => {}
                 }
                 let is_subform = [PieceKind::Subform, PieceKind::ComputedSubform];
                 if is_subform.contains(&piece.kind) && source.kind == DesignKind::Page {
@@ -1173,8 +1219,11 @@ pub(crate) fn compare(
     for (old, new) in both.chain(renamed) {
         match old.of {
             Owner::Button => out.buttons.extend(button_change(source, old, new)?),
-            Owner::Piece if old.what() == "image" => {
+            Owner::Piece if old.what() == IMAGE => {
                 out.images.extend(image_change(source, old, new)?);
+            }
+            Owner::Piece if old.what() == EMBEDDED => {
+                out.embedded.extend(embedded_change(source, old, new)?);
             }
             _ => {}
         }
@@ -1186,13 +1235,36 @@ pub(crate) fn compare(
         added_codes.into_iter().partition(|s| s.of == Owner::Piece);
     for section in of_pieces {
         let piece = pieces.iter_mut().find(|p| p.0 == section.name);
+        let is_category = section.event == pieces::CATEGORY;
+        if is_category && piece.is_none() && count(&new_fields, &section.name) > 0 {
+            let old = new_names.iter();
+            let mut old = old.filter(|r| r.0 == Owner::Piece && r.2 == section.name);
+            let name = old.next().map_or(section.name, |r| r.1.clone());
+            categories.push((name, section.text));
+            continue;
+        }
         let Some((_, piece)) = piece else {
             return Err(format!(
                 "{}: the section 'text' has no [{}]",
                 section.heading, section.name
             ));
         };
-        piece.formula = section.text;
+        match is_category {
+            true => piece.embedded.category = Some(section.text),
+            false => piece.formula = section.text,
+        }
+    }
+    for (name, formula) in categories {
+        match out.embedded.iter_mut().find(|e| e.name == name) {
+            Some(change) => change.properties.category = Some(formula),
+            None => out.embedded.push(EmbeddedChange {
+                name,
+                properties: EmbeddedProperties {
+                    category: Some(formula),
+                    ..EmbeddedProperties::default()
+                },
+            }),
+        }
     }
     let mut formulas = pieces.iter().filter(|p| p.1.formula.is_empty());
     if let Some((name, place)) = formulas.find_map(|p| Some((&p.0, pieces::place_of(&p.0)?))) {
@@ -1439,6 +1511,85 @@ fn image_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Opti
     }))
 }
 
+/// The name of an embedded element, if it is not computed.
+fn element<'e>(entry: &'e Entry) -> Option<&'e str> {
+    let usual = pieces::element_of(entry.name)?;
+    Some(match entry.property(ELEMENT) {
+        "" => usual,
+        own => own,
+    })
+}
+
+/// Try the properties, to find mistakes.
+fn check_embedded(entry: &Entry, mut look: EmbeddedLook, new: &EmbeddedProperties) -> Outcome<()> {
+    if element(entry).is_none() && !entry.property(ELEMENT).is_empty() {
+        return Err(format!(
+            "the embedded element {} has no fixed name",
+            entry.listed_name()
+        ));
+    }
+    let applied = new.apply(&mut look, &mut |_| Ok(5));
+    applied.map_err(|e| format!("{}: {e}", entry.listed_name()))
+}
+
+fn usual_embedded(entry: &Entry) -> EmbeddedLook {
+    let kind = pieces::embedded_kind(entry.name);
+    EmbeddedLook::new(kind.unwrap_or(EmbeddedKind::View))
+}
+
+/// The properties of an embedded element, except its name.
+fn embedded_keys(entry: &Entry) -> Vec<&'static str> {
+    let kind = pieces::embedded_kind(entry.name);
+    let mut keys = kind.map_or(Vec::new(), |k| k.keys());
+    keys.retain(|k| *k != ELEMENT);
+    keys
+}
+
+fn new_embedded(entry: &Entry) -> Outcome<EmbeddedProperties> {
+    entry.check_details()?;
+    let element = [(ELEMENT, entry.property(ELEMENT))].into_iter();
+    let keys = embedded_keys(entry).into_iter();
+    let others = element.chain(keys.map(|key| (key, entry.property(key))));
+    let properties = EmbeddedProperties {
+        words: (!entry.kind.is_empty()).then(|| entry.kind.to_owned()),
+        others: others
+            .filter(|p| !p.1.is_empty())
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect(),
+        category: None,
+    };
+    check_embedded(entry, usual_embedded(entry), &properties)?;
+    Ok(properties)
+}
+
+/// What is different in the lines of an embedded element that stays.
+fn embedded_change(
+    source: &DesignSource,
+    old: &Entry,
+    new: &Entry,
+) -> Outcome<Option<EmbeddedChange>> {
+    new.check_details()?;
+    // With another name in the text only, it keeps the properties.
+    let is_listed = !new.kind.is_empty() || !new.details.is_empty() || old.name == new.name;
+    let keys = embedded_keys(new).into_iter().filter(|_| is_listed);
+    let others = keys.filter(|key| old.property(key) != new.property(key));
+    let others = others.map(|key| (key.to_owned(), new.property(key).to_owned()));
+    let name = element(new).filter(|new| element(old) != Some(new));
+    let name = name.map(|name| (ELEMENT.to_owned(), name.to_owned()));
+    let properties = EmbeddedProperties {
+        words: (is_listed && old.kind != new.kind).then(|| new.kind.to_owned()),
+        others: name.into_iter().chain(others).collect(),
+        category: None,
+    };
+    let look = source.embedded.iter().find(|e| e.piece == old.name);
+    let look = look.map_or_else(|| usual_embedded(old), |e| e.look.clone());
+    check_embedded(new, look, &properties)?;
+    Ok((!properties.is_empty()).then(|| EmbeddedChange {
+        name: old.name.to_owned(),
+        properties,
+    }))
+}
+
 /// What is different in the lines of a button that stays.
 fn button_change(source: &DesignSource, old: &Entry, new: &Entry) -> Outcome<Option<ButtonChange>> {
     new.check_details()?;
@@ -1588,7 +1739,7 @@ pub(super) fn new_shared_field(name: &str, text: &str) -> Outcome<NewField> {
             None => return Err(format!("'{line}' is not understood")),
         }
     }
-    let fields = entries(&found.fields.unwrap_or_default(), Owner::Field)?;
+    let fields = entries(&found.fields.unwrap_or_default(), Owner::Field, "field")?;
     let [entry] = &fields[..] else {
         return Err(format!(
             "a shared field needs a section '{FIELDS_HEADING}' with a single field, such as \

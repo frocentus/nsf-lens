@@ -1,11 +1,13 @@
-//! Computed texts, subforms and images in the text of a form or page.
+//! Computed texts, subforms, images and embedded views and outlines in the text of a form or page.
 
 use nsf_core::{
-    encode_lmbcs, is_computed_name, resource_name, set_html, FontStyle, ImageLook, Locale, Result,
-    Timedate, COMPUTED, COMPUTED_IMAGE, COMPUTED_SUBFORM, COMPUTED_TEXT, EMBEDDED_IMAGE, IMAGE,
+    encode_lmbcs, is_computed_name, resource_name, set_html, EmbeddedKind, EmbeddedLook, FontStyle,
+    ImageLook, Locale, Result, Timedate, COMPUTED, COMPUTED_IMAGE, COMPUTED_SUBFORM, COMPUTED_TEXT,
+    EMBEDDED_IMAGE, IMAGE,
 };
 
 use super::buttons::{record, AROUND};
+use super::embedded::{embedded, EmbeddedProperties};
 use super::images::{image, ImageProperties};
 use super::{compile_text, enclosed, long, short, Look, BEGIN, END, HTML, TEXT};
 use crate::edit::refuse;
@@ -25,32 +27,41 @@ const RESOURCE_HEAD: usize = 30;
 
 /// The event of the formulas for the text or the name.
 pub(super) const VALUE: &str = "value";
+/// That of the only category that an embedded view shows.
+pub(super) const CATEGORY: &str = "single category";
 
 /// The kinds of pieces with a name, as they begin in brackets.
 const SUBFORM: &str = "subform";
-const KINDS: [&str; 8] = [
+const VIEW: &str = "view";
+const COMPUTED_VIEW: &str = "computed view";
+const COMPUTED_OUTLINE: &str = "computed outline";
+const KINDS: [&str; 10] = [
     COMPUTED,
     COMPUTED_SUBFORM,
     SUBFORM,
-    "view",
+    VIEW,
     "outline",
+    COMPUTED_VIEW,
+    COMPUTED_OUTLINE,
     IMAGE,
     COMPUTED_IMAGE,
     EMBEDDED_IMAGE,
 ];
 const IMAGES: [&str; 3] = [IMAGE, COMPUTED_IMAGE, EMBEDDED_IMAGE];
 
-/// A computed text, a subform or an image to add to a form or page.
+/// A computed text, a subform, an image or an embedded view or outline to add to a form or page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPiece {
     pub kind: PieceKind,
-    /// The name of the subform or image resource. For the others, it is only the one in the
+    /// The name of the subform, image resource, view or outline. For the others, it is only the one in the
     /// text.
     pub name: String,
-    /// The text, or the name of the subform or resource.
+    /// The text, or the name of the subform, resource, view or outline.
     pub formula: String,
     /// The properties of an image.
     pub image: ImageProperties,
+    /// Those of a view or outline.
+    pub embedded: EmbeddedProperties,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +71,8 @@ pub enum PieceKind {
     ComputedSubform,
     Image,
     ComputedImage,
+    /// An embedded view or outline, and whether its name is computed.
+    Embedded(EmbeddedKind, bool),
 }
 
 impl PieceKind {
@@ -85,7 +98,9 @@ pub(super) fn pieces_in(line: &str) -> Vec<&str> {
 pub(super) fn place_of(piece: &str) -> Option<String> {
     match split(piece)? {
         (COMPUTED, name) => Some(format!("{COMPUTED_TEXT} {name}")),
-        (kind @ (COMPUTED_SUBFORM | COMPUTED_IMAGE), name) => Some(format!("{kind} {name}")),
+        (kind @ (COMPUTED_SUBFORM | COMPUTED_IMAGE | COMPUTED_VIEW | COMPUTED_OUTLINE), name) => {
+            Some(format!("{kind} {name}"))
+        }
         _ => None,
     }
 }
@@ -93,7 +108,14 @@ pub(super) fn place_of(piece: &str) -> Option<String> {
 /// The piece that a formula belongs to.
 pub(super) fn piece_of(place: &str) -> Option<String> {
     let text = place.strip_prefix(COMPUTED_TEXT).map(|n| (COMPUTED, n));
-    let mut others = [COMPUTED_SUBFORM, COMPUTED_IMAGE].into_iter();
+    let kinds = [
+        COMPUTED_SUBFORM,
+        COMPUTED_IMAGE,
+        COMPUTED_VIEW,
+        COMPUTED_OUTLINE,
+        VIEW,
+    ];
+    let mut others = kinds.into_iter();
     let other = || others.find_map(|kind| Some((kind, place.strip_prefix(kind)?)));
     let (kind, name) = text.or_else(other)?;
     Some(format!("{kind}: {}", name.strip_prefix(' ')?))
@@ -104,14 +126,39 @@ pub(crate) fn is_code_of_piece(place: &str) -> bool {
     piece_of(place).is_some()
 }
 
+/// The piece that a new section with this event could belong to.
+pub(super) fn piece_of_section(place: &str, event: &str) -> Option<String> {
+    let piece = piece_of(place)?;
+    let is_possible = match event {
+        VALUE => place_of(&piece).is_some(),
+        CATEGORY => embedded_kind(&piece) == Some(EmbeddedKind::View),
+        _ => false,
+    };
+    is_possible.then_some(piece)
+}
+
 /// Whether a piece needs a line of its own.
 pub(super) fn is_alone(piece: &str) -> bool {
-    split(piece).is_some_and(|p| p.0 != COMPUTED && !IMAGES.contains(&p.0))
+    split(piece).is_some_and(|p| [SUBFORM, COMPUTED_SUBFORM].contains(&p.0))
 }
 
 /// The name of an image without its kind.
 pub(super) fn image_of(piece: &str) -> Option<&str> {
     split(piece).filter(|p| IMAGES.contains(&p.0)).map(|p| p.1)
+}
+
+/// Which kind of embedded element it is, if it is one.
+pub(super) fn embedded_kind(piece: &str) -> Option<EmbeddedKind> {
+    let (kind, _) = split(piece)?;
+    let mut kinds = [EmbeddedKind::View, EmbeddedKind::Outline].into_iter();
+    kinds.find(|k| [k.text(), k.computed()].contains(&kind))
+}
+
+/// The name of an embedded element that no line tells, or nothing if it is computed.
+pub(super) fn element_of(piece: &str) -> Option<&str> {
+    let kind = embedded_kind(piece)?;
+    let name = split(piece).filter(|p| p.0 == kind.text());
+    name.map(|p| resource_name(p.1))
 }
 
 /// The name of the resource of an image that no line tells, or nothing for those without a
@@ -124,9 +171,7 @@ pub(super) fn resource_of(piece: &str) -> Option<&str> {
 /// Whether both are the same piece if only the name is another one.
 pub(super) fn can_be_renamed(old: &str, new: &str) -> bool {
     let kinds = split(old).map(|p| p.0).zip(split(new).map(|p| p.0));
-    kinds.is_some_and(|(old, new)| {
-        old == new && ([COMPUTED, COMPUTED_SUBFORM].contains(&old) || IMAGES.contains(&old))
-    })
+    kinds.is_some_and(|(old, new)| old == new && old != SUBFORM)
 }
 
 /// The ID for HTML that keeps the name of a computed text.
@@ -144,12 +189,15 @@ pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
         SUBFORM => PieceKind::Subform,
         IMAGE => PieceKind::Image,
         COMPUTED_IMAGE => PieceKind::ComputedImage,
-        _ => {
-            return Err(format!(
-                "'[{piece}]' cannot be added: only computed texts, subforms and images from \
-                 resources are possible"
-            ))
-        }
+        kind => match embedded_kind(piece) {
+            Some(embedded) => PieceKind::Embedded(embedded, kind == embedded.computed()),
+            None => {
+                return Err(format!(
+                    "'[{piece}]' cannot be added: only computed texts, subforms, views, outlines \
+                     and images from resources are possible"
+                ))
+            }
+        },
     };
     let is_automatic = |begin: char| {
         let number = name.strip_prefix(begin).unwrap_or_default();
@@ -167,11 +215,12 @@ pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
     Ok(NewPiece {
         kind,
         name: match kind {
-            PieceKind::Image => resource_name(name).to_owned(),
+            PieceKind::Image | PieceKind::Embedded(_, false) => resource_name(name).to_owned(),
             _ => name.to_owned(),
         },
         formula: String::new(),
         image: ImageProperties::default(),
+        embedded: EmbeddedProperties::default(),
     })
 }
 
@@ -208,6 +257,21 @@ impl NewPiece {
             }
             self.image.apply(&mut new, face).map_err(fail)?;
             return image(title, &new);
+        }
+        if let PieceKind::Embedded(kind, is_computed) = self.kind {
+            let fail = |e: String| refuse(title, format!("[{}: {name}]: {e}", kind.text()));
+            let mut new = EmbeddedLook::new(kind);
+            match is_computed {
+                true => new.set_formula(&compiled(kind.computed())?),
+                false => new.set_element(name),
+            }
+            .map_err(fail)?;
+            self.embedded.apply(&mut new, face).map_err(fail)?;
+            let category = self.embedded.apply_category(&mut new, locale, changed);
+            category.map_err(fail)?;
+            // As in Notes, it is between two empty texts.
+            let empty = long(title, TEXT, &look.font)?;
+            return Ok([&empty[..], &embedded(title, &new)?, &empty].concat());
         }
         let mut inside = match self.kind {
             PieceKind::ComputedText => {
@@ -254,7 +318,9 @@ impl NewPiece {
                     short(end, &[]),
                 ]
             }
-            PieceKind::Image | PieceKind::ComputedImage => return Ok(Vec::new()),
+            PieceKind::Image | PieceKind::ComputedImage | PieceKind::Embedded(..) => {
+                return Ok(Vec::new())
+            }
         };
         inside.insert(0, short(BEGIN, AROUND.0));
         inside.push(short(END, AROUND.1));
@@ -472,8 +538,8 @@ mod tests {
                 "has to be alone in its line",
             ),
             (
-                &[("End\n", "[view: X]\n")],
-                "only computed texts, subforms and images",
+                &[("End\n", "[embedded image: X]\n")],
+                "only computed texts, subforms, views, outlines and images",
             ),
             (
                 &[

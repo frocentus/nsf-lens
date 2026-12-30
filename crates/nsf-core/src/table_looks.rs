@@ -942,7 +942,7 @@ pub enum Fill {
 }
 
 impl Fill {
-    fn read(body: &[u8]) -> Option<Self> {
+    pub(crate) fn read(body: &[u8]) -> Option<Self> {
         let [flags, _, red, green, blue, ..] = *body else {
             return None;
         };
@@ -953,7 +953,7 @@ impl Fill {
         })
     }
 
-    fn bytes(self) -> [u8; 6] {
+    pub(crate) fn bytes(self) -> [u8; 6] {
         match self {
             Self::Color(color) => exact(color),
             Self::System => [9, 0, 0, 0, 0, 0],
@@ -961,7 +961,7 @@ impl Fill {
         }
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         Ok(match (text, parse_color(text)) {
             ("transparent", _) => Self::Transparent,
             (_, Some(None)) => Self::System,

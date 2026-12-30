@@ -21,6 +21,7 @@ const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
 const BUTTONS_HEADING: &str = "---- buttons ----";
 const IMAGES_HEADING: &str = "---- images ----";
+const EMBEDDED_HEADING: &str = "---- embedded elements ----";
 pub(super) const FONTS: &str = "$Fonts";
 /// The names of styles that one field gets. Notes allows 32 KB.
 const MAX_NAME_LIST: usize = 30_000;
@@ -323,7 +324,13 @@ pub(crate) fn take_styles(
         let last = lines.iter().rposition(|l| *l == heading);
         last.filter(|l| first.map_or(true, |f| f < *l))
     };
-    let last = [FIELDS_HEADING, BUTTONS_HEADING, IMAGES_HEADING].into_iter();
+    let last = [
+        FIELDS_HEADING,
+        BUTTONS_HEADING,
+        IMAGES_HEADING,
+        EMBEDDED_HEADING,
+    ];
+    let last = last.into_iter();
     let last = { last }.find_map(find);
     let end = last.unwrap_or(lines.len());
     let begin = first.map_or(end, |f| f + 1);

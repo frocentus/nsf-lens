@@ -19,6 +19,7 @@ use crate::record::Record;
 
 mod buttons;
 mod compare;
+mod embedded;
 mod grid;
 mod images;
 mod pieces;
@@ -30,6 +31,7 @@ mod tables;
 
 pub use buttons::{ButtonChange, ButtonProperties, NewButton};
 pub(crate) use compare::{can_be_new, compare, take_new_sections};
+pub use embedded::{EmbeddedChange, EmbeddedProperties};
 pub use grid::has_other_tables;
 pub use images::{ImageChange, ImageProperties};
 pub(crate) use pieces::is_code_of_piece;
@@ -65,6 +67,8 @@ pub struct FormChanges {
     pub fields: Vec<FieldChange>,
     pub buttons: Vec<ButtonChange>,
     pub images: Vec<ImageChange>,
+    /// Embedded views and outlines.
+    pub embedded: Vec<EmbeddedChange>,
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
     pub removed_formulas: Vec<(String, FieldFormula)>,
@@ -101,17 +105,19 @@ impl FormChanges {
         buttons.any(|c| c.0 == CodeLanguage::LotusScript)
     }
 
-    /// The fonts of new and changed buttons, and of the captions of images.
+    /// The fonts of new and changed buttons and outlines, and of the captions of images.
     fn fonts(&self) -> Vec<FontStyle> {
         let new = self.parts().into_iter().filter_map(|p| match p {
             LinePart::Button(button) => Some(&button.properties.others),
-            LinePart::Piece(piece) => Some(&piece.image.others),
+            LinePart::Piece(piece) if piece.kind.is_image() => Some(&piece.image.others),
+            LinePart::Piece(piece) => Some(&piece.embedded.others),
             _ => None,
         });
         let buttons = self.buttons.iter().map(|b| &b.properties.others);
         let images = self.images.iter().map(|i| &i.properties.others);
-        let all = new.chain(buttons).chain(images).flatten();
-        let fonts = all.filter(|p| ["font", "caption font"].contains(&&p.0[..]));
+        let embedded = self.embedded.iter().map(|e| &e.properties.others);
+        let all = new.chain(buttons).chain(images).chain(embedded).flatten();
+        let fonts = all.filter(|p| p.0.ends_with("font"));
         fonts.filter_map(|p| FontStyle::parse(&p.1).ok()).collect()
     }
 
@@ -152,7 +158,7 @@ pub enum LinePart {
     Text(String),
     Field(NewField),
     Button(NewButton),
-    /// A computed text, a subform or an image.
+    /// A computed text, a subform, an image or an embedded view or outline.
     Piece(NewPiece),
     /// A horizontal rule, as it is in the brackets.
     Rule(String),
@@ -363,6 +369,9 @@ pub fn change_forms(
         }
         for change in &changes.images {
             plan.change_image(change, &mut |f| faces.face(f))?;
+        }
+        for change in &changes.embedded {
+            plan.change_embedded(change, &mut |f| faces.face(f), locale, changed)?;
         }
         for (old, new) in &changes.renamed_pieces {
             plan.rename_piece(old, new)?;

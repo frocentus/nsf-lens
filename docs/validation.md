@@ -635,6 +635,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Designer only keeps captions at borders between frames of the same set, and texts only at the top or bottom. This was found with 14 captions and arrows in three framesets, of which it
   kept 5 and moved or removed the others. All 58 captions of frames in 40 templates follow this rule. New captions at other places are refused since then.
 
+### Embedded views and outlines
+
+- The texts of 58 embedded elements of templates and own databases agree with the DXL export of Notes. Not compared were nine with a computed name and four outlines without a
+  name, which the text does not show.
+- 61 elements of 10 templates were changed at random, in four runs. All changes had the wanted text when read again, and all elements had the original text after they were
+  changed back.
+- **In the windows of Notes and Designer 14.5:** a page with an outline in a table, two views, and one with a computed name and a single category is shown as wanted: sizes,
+  colors, fonts, borders, the color under the mouse, and the target frame. In a form, the list of an embedded view follows the choice in a field. Page and form were changed and
+  saved in Designer; when read again, the embedded elements are the same.
+
 ### Shared columns
 
 - In the 7 templates with shared columns or copies of them, the names of all 51 columns in views fit an element. The order of
@@ -699,6 +709,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **In the windows of Notes and Designer 14.5:** two signed agents and a library from `compile_script` ran from the menu of the client. Designer opens and closes them without
   a question, and they still ran from these bytes. After a change of the library alone, the agent kept its bytes and used the new library. After changes of the agents, Designer had
   compiled them itself, with the same results. Two agents and a library that Notes had compiled did the same in each step.
+  "Recompile All LotusScript" compiled all of them without an error. The bytes of `compile_script`, whose texts differ from the stored source on purpose, were replaced
+  by others of the same length with the texts of the source. The elements that Notes had compiled kept their bytes, and
+  all four agents still gave the same results.
 - Not tested: other versions of Notes, and agents on a server.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.

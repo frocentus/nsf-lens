@@ -25,6 +25,7 @@ mod cx;
 mod database;
 mod design;
 mod design_text;
+pub mod embedded;
 mod eml;
 mod error;
 mod field_looks;
@@ -92,6 +93,7 @@ pub use design::{
     DesignKind, DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM,
     COMPUTED_TEXT, TABLE_END,
 };
+pub use embedded::{DesignEmbedded, EmbeddedKind, EmbeddedLook};
 pub use eml::Mail;
 pub use error::{Error, Result};
 pub use field_looks::FieldLook;

@@ -240,7 +240,15 @@ fn late_section(text: &str) -> Option<&str> {
         name.strip_suffix(" ----")
     });
     names.find(|n| n.ends_with(" (formula)") || n.ends_with(" (LotusScript)"))?;
-    let lists = ["styles", "text", "fields", "buttons", "images", "tables"];
+    let lists = [
+        "styles",
+        "text",
+        "fields",
+        "buttons",
+        "images",
+        "embedded elements",
+        "tables",
+    ];
     names.find(|n| lists.contains(n))
 }
 

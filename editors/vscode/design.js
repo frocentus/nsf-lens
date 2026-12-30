@@ -29,6 +29,7 @@ const NAMED = {
   forms: 'forms',
   framesets: 'framesets',
   images: 'images',
+  outlines: 'outlines',
   pages: 'pages',
   'shared-columns': 'sharedColumns',
   'shared-fields': 'sharedFields',

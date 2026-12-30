@@ -690,7 +690,7 @@ Days: number, computed
 
 These changes are refused:
 
-- New lines in a section or a hotspot (`the place is in a section …`), and new embedded views, outlines and other elements.
+- New lines in a section or a hotspot (`the place is in a section …`), and new embedded elements other than views and outlines.
 - Removing the whole text of a link or hotspot, or putting a field or button into one.
 - Changing a [shared field](#shared-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
 - Turning a field into a shared one with the same name in a single step: remove it first, write the file back, then add the shared one.
@@ -728,7 +728,7 @@ entry "New project", action
 ```
 
 - An element that a line names does not have to exist. Notes only shows a message when it is opened.
-- A page with the outline has to be made in Designer: embedded outlines cannot be added to texts.
+- `[outline: Menu]` in the text of a page [shows the outline](#embedded-views-and-outlines) there.
 - The section of a formula has to fit its line: `click` needs `action` there, `image` needs `image from a formula`, and the name of an element
   `view from a formula` or the like. Remove the sections of a line together with it.
 - What a new line does not say has the usual value of Designer. What the text does not show, such as HTML attributes, stays with its frame. The writer
@@ -767,9 +767,43 @@ Name: [Name]
 - **The name of a computed text is its ID for HTML.** Names such as `c1` are not stored: they are the number of a text without an ID, so
   they change if one is added in front of it. The same is true for the names of computed subforms.
 - **Whether a subform with this name exists is not checked.** Its name or its alias has to be the one that the form uses.
-- `[view: …]` and `[outline: …]` can be moved and removed.
 
 These changes are refused: a subform next to other text in its line, a name that is there twice, and subforms in pages.
+
+#### Embedded views and outlines
+
+They have a place in the text of forms, subforms and pages, and their look in the section `embedded elements`:
+
+```text
+---- text ----
+[outline: Menu]
+[view: Orders]
+
+---- embedded elements ----
+outline Menu: 5cm wide, as high as its contents
+    target frame: Contents
+view Orders: 100% wide, 6cm high, scrollbars
+
+---- view Orders, single category (formula) ----
+Region
+```
+
+| To | Do this |
+|---|---|
+| add one | `[view: Name]` or `[outline: Name]` in the text. Without a line in `embedded elements`, it has the usual look of Designer |
+| add one by a formula | `[computed view: v1]` or `[computed outline: o1]`, and its section `computed view v1, value (formula)` |
+| show the same one again | `[view: Orders (2)]` |
+| change its look | its line in `embedded elements`; [all properties](design-text.md#the-section-embedded-elements) |
+| show only one category | the section `view Orders, single category (formula)`; without it, all are shown |
+| use another view | another name in the text; its look stays |
+| move or remove one | move or remove its brackets |
+
+- **On the web, new ones are shown as HTML.** Designer selects an old Java applet for new outlines and views, which current browsers do not have.
+- A list that follows a field needs `options: refresh on change` for the field, and its name as the single category.
+- **Whether the view or outline exists is not checked.** The names of images and frames are not checked, either.
+- `as high as the window` is only useful for the last element of a page or form.
+
+These changes are refused: new ones in sections, and other kinds such as date pickers or group schedules.
 
 #### Images and horizontal rules
 

@@ -4,6 +4,7 @@ use crate::actions::ActionBar;
 use crate::button_looks::{self, button_name, ButtonLook, DesignButton, BUTTON};
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
+use crate::embedded::{self, DesignEmbedded, EmbeddedKind, EmbeddedLook};
 use crate::field_looks::FieldLook;
 use crate::form_options::FormOptions;
 use crate::formula::Formula;
@@ -276,6 +277,8 @@ pub struct DesignSource {
     pub buttons: Vec<DesignButton>,
     /// Those in the text, in this order.
     pub images: Vec<DesignImage>,
+    /// The views and outlines in the text.
+    pub embedded: Vec<DesignEmbedded>,
     pub tables: Vec<DesignTable>,
     /// The text of a form or page, with fields and buttons as `[name]`. A line with
     /// `[table name]` begins a table, and [`TABLE_END`] ends it. In it, `||` begins the
@@ -723,6 +726,7 @@ impl DesignSource {
             fields: Vec::new(),
             buttons: Vec::new(),
             images: Vec::new(),
+            embedded: Vec::new(),
             tables: Vec::new(),
             text: String::new(),
             places: Vec::new(),
@@ -1145,6 +1149,11 @@ struct Contents<'a, 'd> {
     /// The last record ended this computed text, or began an embedded element.
     ended: Option<Computed>,
     is_embedded: bool,
+    /// The embedded views and outlines as the text calls them, and the present one until all of
+    /// its records are known, with what is in front of it.
+    elements: Vec<String>,
+    element: Option<EmbeddedLook>,
+    element_link: &'d [u8],
     /// The image or rule whose records come now, and the contents of the record before this
     /// one if it begins an enclosure.
     picture: Option<Picture<'d>>,
@@ -1237,6 +1246,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             picture: None,
             begun: &[],
             is_layout: false,
+            elements: Vec::new(),
+            element: None,
+            element_link: &[],
         }
     }
 
@@ -1674,6 +1686,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.has_button = false;
         }
         self.computed_part(record);
+        self.element_part(record);
         match record.signature {
             TEXT if body.len() >= 4 => {
                 let text = decode_lmbcs(&body[4..]);
@@ -1718,8 +1731,14 @@ impl<'a, 'd> Contents<'a, 'd> {
                     }
                 }
             }
-            s if HOTSPOTS.contains(&s) && body.len() >= 8 => self.begin_hotspot(body),
-            s if HOTSPOT_ENDS.contains(&s) => self.end_hotspot(),
+            s if HOTSPOTS.contains(&s) && body.len() >= 8 => {
+                self.begin_hotspot(body);
+                self.begin_element(record);
+            }
+            s if HOTSPOT_ENDS.contains(&s) => {
+                self.end_element();
+                self.end_hotspot();
+            }
             BUTTON if body.len() >= 12 => self.button(body),
             s if self.has_button => self.button_part(s, body),
             s if RESOURCES.contains(&s) && body.len() > 22 => self.resource(body),
@@ -1928,6 +1947,8 @@ impl<'a, 'd> Contents<'a, 'd> {
                 .stored(&place, "", CodeLanguage::LotusScript, text, data);
         } else if is_formula && !data.is_empty() && kind == SUBFORM {
             self.computed_subform(data);
+        } else if let Some(kind) = EmbeddedKind::of(kind) {
+            self.name_element(kind, data, is_formula);
         } else if is_formula && !data.is_empty() {
             let event = match kind {
                 2 | 3 => "click",
@@ -1944,14 +1965,86 @@ impl<'a, 'd> Contents<'a, 'd> {
         let what = match kind {
             1 | 22 => "pop-up",
             SUBFORM => "subform",
-            19 => "view",
-            27 => "outline",
             _ => return,
         };
         let name = until_nul(data).replace("\r\n", "\n");
         if !name.is_empty() {
             self.text += &format!("[{what}: {name}]");
             self.is_embedded = what != "pop-up" && !name.contains(['[', ']', '\n']);
+        }
+    }
+
+    /// An embedded view or outline. If its name is computed, it has no name of its own.
+    fn name_element(&mut self, kind: EmbeddedKind, data: &[u8], is_formula: bool) {
+        let is_taken = |name: &str| self.elements.iter().any(|e| e == name);
+        let (what, begin) = (kind.text(), format!("{}: ", kind.text()));
+        let piece = match is_formula {
+            true => {
+                let what = kind.computed();
+                let mut names = (1..).map(|n| format!("{what}: {}{n}", &begin[..1]));
+                names.find(|n| !is_taken(n)).unwrap_or_default()
+            }
+            false => {
+                let name = until_nul(data);
+                if data.is_empty() || name.trim().is_empty() {
+                    return;
+                }
+                let name = image_name(&name, |n| is_taken(&format!("{what}: {n}")));
+                format!("{what}: {name}")
+            }
+        };
+        self.text += &format!("[{piece}]");
+        self.is_embedded = true;
+        self.place = piece.replacen(": ", " ", 1);
+        self.elements.push(piece);
+        if is_formula {
+            self.formula("value", data);
+        }
+    }
+
+    /// Now its other records follow, as far as it is known.
+    fn begin_element(&mut self, record: &CdRecord<'d>) {
+        self.element = None;
+        let kind = EmbeddedKind::of(u16_at(record.body, 0));
+        let is_element = record.signature == embedded::ELEMENT && self.is_embedded;
+        if let Some(kind) = kind.filter(|_| is_element && !self.is_layout) {
+            let mut look = EmbeddedLook::empty(kind);
+            look.body = record.body.to_vec();
+            look.link = std::mem::take(&mut self.element_link).to_vec();
+            self.element = Some(look);
+        }
+    }
+
+    /// Collect the records of an embedded view or outline.
+    fn element_part(&mut self, record: &CdRecord<'d>) {
+        let signature = record.signature;
+        let link = std::mem::take(&mut self.element_link);
+        if signature == embedded::ELEMENT_LINK {
+            self.element_link = record.body;
+        } else if HOTSPOTS.contains(&signature) {
+            self.element_link = link;
+        }
+        if [BEGIN, END].contains(&signature) || HOTSPOT_ENDS.contains(&signature) {
+            return;
+        }
+        let Some(look) = &mut self.element else {
+            return;
+        };
+        match look.part_mut(signature).filter(|part| part.is_empty()) {
+            Some(part) => *part = record.body.to_vec(),
+            // It has something that is not known.
+            None => self.element = None,
+        }
+    }
+
+    fn end_element(&mut self) {
+        let look = self.element.take().filter(EmbeddedLook::is_complete);
+        if let (Some(look), Some(piece)) = (look, self.elements.last()) {
+            self.out.embedded.push(DesignEmbedded {
+                piece: piece.clone(),
+                fonts: look.fonts(&self.faces),
+                look,
+            });
         }
     }
 
@@ -2212,7 +2305,6 @@ fn hotspot_name(kind: u16, flags: u32) -> &'static str {
         2 => "hotspot",
         3 => "button",
         SUBFORM => "subform",
-        19 => "embedded view",
         _ => "embedded element",
     }
 }

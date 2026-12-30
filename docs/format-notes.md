@@ -602,7 +602,10 @@ has a formula with HTML attributes at 20.
 | `5E FF` | more about an action: `u16` 1 = checkbox, 2 = separator at 4, `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
 | `F6 FF`, `71 FF`, `78 FF` | resource: `u16` 1 = formula, `u16` kind at 4, `u16` length at 8; formula at 22 for an address, else at 30 |
 | `F2 FF` | target frame: `u16` length, `u16` 1 = formula, name or formula at 8 |
-| `ED FF` | single category of an embedded view: `u16` length at 8, formula at 28 |
+| `71 FF` with kind 2 or 0x16 at 6 | link to an embedded view or outline: `u16` length of the name with a zero at 8, name at 30. `AD FF` with the type 27 follows, with the name or the formula for it |
+| `EA FF` | place of an embedded element, 58 bytes: `u16` flags at 2 (1 = width in percent, 8 = without scrollbars, `0x80` = as high as the window, `0x200` = horizontal, `0x1000` and `0x8000` = as wide and as high as the contents, `0x2000` and `0x4000` = fixed width and height), `u16` more flags at 4 (1 = width in characters, 4 = thin scrollbars), `u16` width at 6 and height at 8 in 1/1440 inch, fonts at 10, 22 and 26, `u16` width in characters at 14 |
+| `ED FF` | look of an embedded view, 28 bytes: `u32` flags at 0 (1 = transparent, `0x20` = no header, `0x80` = action bar), `u16` lengths of the formula for a single category at 8 and of the name at 12, `u16` lines for browsers at 10; then the formula and the name |
+| `EC FF` | look of an embedded outline, 266 bytes: `u32` flags at 0, places and heights of the entries, 6 bytes for each color from 88 to 165 and from 206 to 241, lengths of the texts at 20, 42, 44 and 242; then the texts for all images, the name, the target frame and the root entry |
 | `F1 FF` | frame: `u32` flags at 2 (`0x20000000` = caption), `u16` lengths of name and target at 18 and 22, both texts from 32, `u16` length and formula of the caption |
 | `B0 FF` | HTML attributes of the field that follows: `u16` length at 16, formula at 20 |
 | `F9 FF`, `66 FF` | event in the browser, in the client: `u16` kind at 4, `u16` language at 6 (1 formula, 3 LotusScript, 4 JavaScript), `u32` length at 8; code at 28 or in the records that follow |

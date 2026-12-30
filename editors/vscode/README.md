@@ -24,6 +24,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Buttons:** in the section `buttons`, widths, options, fonts and colors.
 - **Computed texts, subforms and images:** after a `[` in the text; for a computed one, the section with its formula is added, too. After
   `[image: `, the images of the database.
+- **Embedded views and outlines:** after `[view: ` and `[outline: `, those of the database; in the section `embedded elements`, sizes, options, fonts, colors and more.
 - **Properties of images and horizontal rules:** in the section `images`, sizes, places, captions and more; after `[horizontal rule: `, widths and colors.
 - **Tables:** in the section `tables`, widths, tabs, frames and colors; the looks of cells after `cell name:` in `styles`, and their names after
   `||{`. In the text, a new table after `[`, and with `Ctrl+Space` in an empty line or after `|`, a new row and the marks of merged cells.
@@ -71,6 +72,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   the text uses the style `title`.
 - Buttons of forms and pages have their look in the section `buttons`, and their name in brackets in the text is their place: `[Check]`.
 - Computed texts and subforms are in the text as `[computed: name]`, `[subform: Address]` and `[computed subform: s1]`.
+- Embedded views and outlines are in the text as `[view: Orders]` and `[outline: Menu]`; the section `embedded elements` has their look.
 - Tables of forms and pages begin with `[table name]`. `||` begins a row, `|` a cell; the section `tables` has their look.
   Rows, columns, tables and lines in cells can be added and removed, and cells merged with `|>` and `|v`.
 - Columns of views can be added, removed and moved as well, with their lines. After saving, the editor shows their new

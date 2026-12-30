@@ -590,6 +590,87 @@ const IMAGE_LINES = {
   'caption font': ['usually sans-serif 9', {}],
   ...each(['HTML id', 'HTML class', 'HTML style', 'HTML title', 'HTML attributes', 'HTML name'], ['for browsers', {}]),
 };
+const FRAMES = ['solid', 'double', 'inset', 'outset', 'ridge', 'groove', 'dotted', 'dashed'];
+/** The look of embedded views and outlines; only one of a group is possible. */
+const EMBEDDED = {
+  view: [
+    { '100% wide': 'of the window', '8cm wide': 'or another size' },
+    { '5cm high': 'or another size', 'as high as the window': '' },
+    { scrollbars: 'usually none', 'thin scrollbars': '' },
+    { 'no header': 'without the titles of the columns' },
+    { 'action bar': 'the one of the view' },
+    { 'selection margin': 'at the left' },
+    { 'not the margin of the view': 'its own option counts' },
+    { 'selection follows the mouse': '' },
+    { transparent: 'without the background of the view' },
+    { 'entries as links': 'on the web' },
+    { 'only the current thread': '' },
+    { 'calendar entries summarized': '' },
+    { 'latest first': '' },
+  ],
+  outline: [
+    { '100% wide': 'of the window', '6cm wide': 'or another size', 'as wide as its contents': '', '20 characters wide': '' },
+    { '5cm high': 'or another size', 'as high as its contents': '', 'as high as the window': '' },
+    { flat: 'only one level at a time' },
+    { horizontal: 'the entries are next to each other' },
+    { 'no twisties': 'nothing to open entries with' },
+    { 'twisties of the system': '' },
+    { 'no scrollbars': '' },
+    { 'contents of views': 'views and folders are opened in it' },
+    { 'unread marks of folders': '' },
+    { 'unread marks of folders kept': '' },
+    { 'one font': 'that of the top level' },
+    { 'one background': '' },
+  ],
+};
+/** The words for one of the three kinds of entries of an outline. */
+const outlineLevel = (level) => ({
+  [`${level} font`]: ['usually sans-serif 10', {}],
+  ...(level === 'title' ? {} : { [`${level} selected`]: ['the color of the text of a selected entry', COLORS] }),
+  [`${level} under the mouse`]: ['the color of the text', COLORS],
+  [`${level} background`]: ['usually none', { none: '', ...COLORS }],
+  ...(level === 'title' ? {} : { [`${level} background selected`]: ['', { none: '', ...COLORS }] }),
+  [`${level} background under the mouse`]: ['', { none: '', ...COLORS }],
+  [`${level} background image`]: ['the name of an image resource', {}],
+  [`${level} entry`]: ['its height and place', { 'as high as its contents': '', '0.8cm high': 'or another size' }],
+  [`${level} label`]: ['the place of the text', PLACES],
+  [`${level} image`]: ['the place of the image', PLACES],
+});
+const PLACES = Object.fromEntries(
+  ['top left', 'top', 'top right', 'left', 'middle', 'right', 'bottom left', 'bottom', 'bottom right'].map((p) => [p, '']),
+);
+/** The lines below embedded views and outlines, with some values. */
+const EMBEDDED_LINES = {
+  view: {
+    'target frame': ['where a click opens a document', {}],
+    'double click frame': ['where a double click opens it', {}],
+    'on the web': ['usually HTML', { HTML: '', applet: 'an old Java applet', 'as in the view': 'its own option' }],
+    'lines on the web': ['how many documents', { 30: '' }],
+    name: ['for formulas and scripts', {}],
+    border: ['usually none', each(FRAMES.map((name) => `${name} 1px`), '')],
+    element: ['the name of the view, if brackets cannot have it', {}],
+  },
+  outline: {
+    'target frame': ['where the entries open', {}],
+    name: ['for formulas and scripts', {}],
+    'root entry': ['only the entries below this one', {}],
+    opened: ['usually as saved', { 'as saved': '', all: '', 'first level': '', none: '' }],
+    title: ['usually none', { none: '', simple: '', hierarchical: '' }],
+    'twistie image': ['the name of an image resource', {}],
+    'image label': ['a text for all images', {}],
+    'column width': ['between entries that are next to each other', { '3cm': 'or another size' }],
+    'on the web': ['usually HTML', { HTML: '', applet: 'an old Java applet' }],
+    background: ['usually none', { none: '', ...COLORS }],
+    'background image': ['the name of an image resource', {}],
+    ...outlineLevel('title'),
+    ...outlineLevel('top level'),
+    ...outlineLevel('sublevel'),
+    border: ['usually none', each(FRAMES.map((name) => `${name} 1px`), '')],
+    element: ['the name of the outline, if brackets cannot have it', {}],
+  },
+};
+/** How the image in a background is repeated. */
+const REPEATED = { tiled: '', 'tiled vertically': '', 'tiled horizontally': '', resized: '' };
 /** The look of horizontal rules. */
 const RULE = [
   { '50% wide': 'of the window', '5cm wide': 'or another size' },
@@ -651,7 +732,6 @@ const PATTERNS = [
   'right column',
   'top row',
 ];
-const FRAMES = ['solid', 'double', 'inset', 'outset', 'ridge', 'groove', 'dotted', 'dashed'];
 /** The lines below a table, with some values. */
 const TABLE_LINES = {
   columns: ['the width of each', { '3cm, 25%, 75%': 'also fitted 3cm: as wide as the contents' }],
@@ -1105,7 +1185,7 @@ function nameKind(before, call, place) {
       return NAMED[name][call.argument];
     }
   }
-  const [, kind] = /^computed (subform|image) .*, value/.exec(place) || [];
+  const [, kind] = /^computed (subform|image|view|outline) .*, value/.exec(place) || [];
   return kind && `${kind}s`;
 }
 
@@ -1206,6 +1286,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'images') {
     return inImages({ lines, line, before, after, sections, section, invoked });
   }
+  if (hasStyles && section.name === 'embedded elements') {
+    return inEmbedded({ lines, line, before, after, section, invoked, names });
+  }
   if (hasStyles && section.name === 'tables') {
     return inTables({ lines, line, before, after, sections, section, invoked });
   }
@@ -1241,13 +1324,15 @@ const COMPUTED = {
   text: 'the text that is shown',
   subform: 'the name of the subform',
   image: 'the name of the image',
+  view: 'the name of the view',
+  outline: 'the name of the outline',
 };
 
-/** The computed texts, subforms and images in the text of a form or page: where their formulas belong. */
+/** The computed texts, subforms, images and so on in the text of a form or page: where their formulas belong. */
 function piecesOf(lines) {
   const section = sectionsOf(lines).find((s) => s.name === 'text');
   const text = section ? lines.slice(section.first, section.end).join('\n') : '';
-  return [...text.matchAll(/\[computed(?: (subform|image))?: ([^\][]+)\]/g)].map(
+  return [...text.matchAll(/\[computed(?: (subform|image|view|outline))?: ([^\][]+)\]/g)].map(
     ([, kind = 'text', name]) => [`computed ${kind} ${name}`, COMPUTED[kind]],
   );
 }
@@ -1278,6 +1363,9 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   if (hasStyles && !names.has('images') && !isLate && imagesIn(lines).length > 0) {
     items.push(item('images', 'sizes and captions of the images in the text'));
   }
+  if (hasStyles && !names.has('embedded elements') && !isLate && embeddedIn(lines).length > 0) {
+    items.push(item('embedded elements', 'sizes and more of the views and outlines in the text'));
+  }
   const ofImage = 'background, name of a resource (formula)';
   if (hasStyles && lines.includes('background image: by a formula') && !names.has(ofImage)) {
     items.push(item(ofImage, 'the name of the image in the background'));
@@ -1293,6 +1381,12 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     const heading = `${place}, value (formula)`;
     if (!names.has(heading.toLowerCase())) {
       items.push(item(heading, detail));
+    }
+  }
+  for (const { kind: what, name } of hasStyles ? embeddedIn(lines) : []) {
+    const heading = `${what} ${name}, single category (formula)`;
+    if (what.endsWith('view') && !names.has(heading.toLowerCase())) {
+      items.push(item(heading, 'it only shows this category'));
     }
   }
   if (!names.has('actions') && WITH_ACTIONS.includes(kind) && kind !== 'shared-actions') {
@@ -1847,7 +1941,16 @@ function imagesIn(lines) {
   );
 }
 
-/** Computed texts, subforms, images and rules to add. Those with a formula get a section at the end. */
+/** The views and outlines in the text of a form or page, as they are in brackets. */
+function embeddedIn(lines) {
+  const section = sectionsOf(lines).find((s) => s.name === 'text');
+  const text = section ? lines.slice(section.first, section.end).join('\n') : '';
+  return [...text.matchAll(/\[((?:computed )?(?:view|outline)): ([^\][]+)\]/g)].map(
+    ([, kind, name]) => ({ kind, name }),
+  );
+}
+
+/** Computed texts, subforms, images, embedded elements and rules to add. Those with a formula get a section at the end. */
 function newPieces({ lines, own, typed, isForm }) {
   const last = lines.length - 1;
   const taken = piecesOf(lines).map(([place]) => place);
@@ -1868,6 +1971,10 @@ function newPieces({ lines, own, typed, isForm }) {
     { label: 'image', detail: 'an image of the database', insert: 'image: ', kind: 'type', later: true, again: true },
     computed('computed image', 'computed image', 'image', 'an image whose name is computed'),
     { label: 'horizontal rule', detail: 'a line', insert: 'horizontal rule]', kind: 'type', later: true },
+    { label: 'view', detail: 'an embedded view', insert: 'view: ', kind: 'type', later: true, again: true },
+    { label: 'outline', detail: 'an embedded outline', insert: 'outline: ', kind: 'type', later: true, again: true },
+    computed('computed view', 'computed view', 'view', 'an embedded view whose name is computed'),
+    computed('computed outline', 'computed outline', 'outline', 'an embedded outline whose name is computed'),
   ];
   if (isForm) {
     const detail = 'a subform whose name is computed';
@@ -1898,16 +2005,19 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
     const look = (rest ? rest[0].slice(0, -1) : after).replace(/\s+$/, '');
     return inList({ groups: RULE, value: rule[1], after: look });
   }
-  if (typed.startsWith('image: ')) {
-    const place = { before: typed.length - 'image: '.length, after: range.after };
-    const taken = imagesIn(lines).map((image) => image.name.toLowerCase());
-    const old = (typed + (rest ? rest[0].slice(0, -1) : '')).slice('image: '.length).toLowerCase();
-    return unique((names.images || []).filter(({ name }) => !/[[\]]/.test(name)).map(({ name }) => {
+  const numbered = /^(image|view|outline): /.exec(typed);
+  if (numbered) {
+    const [begin, what] = numbered;
+    const place = { before: typed.length - begin.length, after: range.after };
+    const all = what === 'image' ? imagesIn(lines) : embeddedIn(lines).filter(({ kind }) => kind === what);
+    const taken = all.map((image) => image.name.toLowerCase());
+    const old = (typed + (rest ? rest[0].slice(0, -1) : '')).slice(begin.length).toLowerCase();
+    return unique((names[`${what}s`] || []).filter(({ name }) => !/[[\]]/.test(name)).map(({ name }) => {
       let own = name;
       for (let i = 2; own.toLowerCase() !== old && taken.includes(own.toLowerCase()); i += 1) {
         own = `${name} (${i})`;
       }
-      return { label: name, detail: 'image', insert: `${own}]`, kind: 'name', ...place };
+      return { label: name, detail: what, insert: `${own}]`, kind: 'name', ...place };
     }));
   }
   if (/^\S+: /.test(typed)) {
@@ -2146,6 +2256,78 @@ function inImages({ lines, line, before, after, sections, section, invoked }) {
     before: before.length,
     after: 0,
   })));
+}
+
+/** In the list of embedded views and outlines: sizes and options, and the lines below. */
+function inEmbedded({ lines, line, before, after, section, invoked, names }) {
+  let first = line;
+  while (first > section.first && lines[first].startsWith(' ')) {
+    first -= 1;
+  }
+  const kindOf = /^(?:computed )?(view|outline) /.exec(lines[first]);
+  const below = /^ +([^:]+): ?(.*)$/.exec(before);
+  if (below && kindOf) {
+    const [, key, typed] = below;
+    const [, values] = Object.hasOwn(EMBEDDED_LINES[kindOf[1]], key) ? EMBEDDED_LINES[kindOf[1]][key] : [];
+    if (values === undefined) {
+      return [];
+    }
+    if (key.endsWith(' font')) {
+      const own = [`font own: ${typed}`];
+      return inStyles({ lines: own, before: own[0], after, section: { first: 0, end: 1 } });
+    }
+    const range = { kind: 'type', before: typed.length, after: after.length };
+    if (key.endsWith('image') && (key.endsWith('background image') || key === 'twistie image')) {
+      if (/^"[^"]*",/.test(typed) && key !== 'twistie image') {
+        return inList({ groups: [REPEATED], value: typed, after });
+      }
+      const images = unique((names.images || []).filter(({ name }) => !name.includes('"')).map(({ name }) => ({ label: name })));
+      return images.map(({ label }) => ({ label, detail: 'image', insert: `"${label}"`, filter: `"${label}"`, ...range }));
+    }
+    if (key.endsWith(' frame')) {
+      const all = [...(names.frames || []).map(({ name }) => name), ...USUAL_FRAMES];
+      return unique(all.map((label) => ({ label }))).map(({ label }) => ({ label, detail: 'a frame', insert: label, ...range }));
+    }
+    return Object.entries(values).map(([label, detail]) => ({ label, detail, insert: label, ...range }));
+  }
+  if (/^ +[\w ]*$/.test(before) && kindOf) {
+    let end = line + 1;
+    while (end < section.end && lines[end].startsWith(' ')) {
+      end += 1;
+    }
+    const own = lines.slice(first + 1, end).map((l) => l.trim());
+    return Object.entries(EMBEDDED_LINES[kindOf[1]])
+      .filter(([label]) => !own.some((l) => l.startsWith(`${label}:`)))
+      .map(([label, [detail, values]]) => ({
+        label,
+        detail,
+        insert: `    ${label}: `,
+        filter: `    ${label}`,
+        again: / (font|frame|image)$/.test(label) || Object.keys(values).length > 0,
+        kind: 'type',
+        before: before.length,
+        after: after.length,
+      }));
+  }
+  const look = /^\S.*: ?([^:]*)$/.exec(before);
+  if (look) {
+    return kindOf ? inList({ groups: EMBEDDED[kindOf[1]], value: look[1], after }) : [];
+  }
+  if (after !== '' || (before === '' && !invoked)) {
+    return [];
+  }
+  const listed = lines.slice(section.first, section.end).filter((_, i) => section.first + i !== line);
+  const all = embeddedIn(lines).map(({ kind, name }) => `${kind} ${name}`);
+  const missing = all.filter((name) => !listed.some((l) => l.startsWith(`${name}:`)));
+  return missing.map((label) => ({
+    label,
+    detail: 'in the text',
+    insert: `${label}: `,
+    again: true,
+    kind: 'name',
+    before: before.length,
+    after: 0,
+  }));
 }
 
 /** In the list of tables: how each is shown, and the lines below. */

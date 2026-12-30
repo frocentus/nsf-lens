@@ -111,7 +111,7 @@ impl<'b, 'a> Plan<'b, 'a> {
     }
 
     /// The records of a computed text, a subform or something else in the text.
-    fn piece(&self, name: &str, at: usize) -> Result<std::ops::Range<usize>> {
+    pub(super) fn piece(&self, name: &str, at: usize) -> Result<std::ops::Range<usize>> {
         let parts = &self.body.parts;
         if let Some(image) = self.picture(at) {
             return Ok(image);
