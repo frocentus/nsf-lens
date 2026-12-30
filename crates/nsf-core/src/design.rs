@@ -1,6 +1,8 @@
 //! Forms, views, agents and other design elements as readable source.
 
 use crate::actions::ActionBar;
+use crate::agent_steps;
+use crate::agents::AgentOptions;
 use crate::button_looks::{self, button_name, ButtonLook, DesignButton, BUTTON};
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
@@ -255,16 +257,6 @@ pub struct DesignField {
     pub look: FieldLook,
 }
 
-/// How an agent is started.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentSettings {
-    pub enabled: bool,
-    /// What starts it, such as `scheduled` or `actions menu`.
-    pub trigger: Option<&'static str>,
-    /// The documents it runs on, such as `selected documents`.
-    pub documents: Option<&'static str>,
-}
-
 /// A design element with its source.
 #[derive(Debug, Clone)]
 pub struct DesignSource {
@@ -301,7 +293,8 @@ pub struct DesignSource {
     pub actions: Option<ActionBar>,
     /// The numbers of the codes of each action in `codes`.
     pub action_codes: Vec<Range<usize>>,
-    pub agent: Option<AgentSettings>,
+    /// What starts an agent, and what it runs on.
+    pub agent: Option<AgentOptions>,
     /// The arrangement of a frameset.
     pub frames: Option<FrameSet>,
     /// The entries of an outline.
@@ -846,24 +839,49 @@ impl DesignSource {
     }
 
     fn read_agent(&mut self, items: &Items<'_>) {
-        let info = items.named("$AssistInfo").next();
-        let info = info.map_or(&[][..], |i| i.2.data());
-        let word = |at: usize| info.get(at..at + 2).map(|b| u16_at(b, 0));
-        self.agent = Some(AgentSettings {
-            enabled: items.text("$AssistFlags").contains('E'),
-            trigger: match word(2) {
-                Some(4) if items.text("$AssistFlags").contains('H') => Some("agent list selection"),
-                Some(4) => Some("action menu selection"),
-                other => other.and_then(trigger),
-            },
-            documents: word(4).and_then(documents),
-        });
-        for (_, _, item) in items.named("$AssistAction") {
-            self.actions("", "action", item.data());
+        let data = |name: &str| {
+            let values = items.named(name).map(|i| i.2.data());
+            values.collect::<Vec<_>>().concat()
+        };
+        let text = |name: &str| {
+            let item = items.named(name).next();
+            item.map(|i| i.2.as_text().trim_end_matches('\0').to_owned())
+        };
+        let number = |name: &str| items.named(name).next()?.2.as_number();
+        let agent = AgentOptions {
+            info: data("$AssistInfo"),
+            switches: text("$AssistFlags").unwrap_or_default(),
+            flags: self.flags.clone(),
+            more_flags: text("$FlagsExt").unwrap_or_default(),
+            machine: text("$MachineName"),
+            behalf: text("$OnBehalfOf"),
+            restricted: number("$Restricted").map(|n| n as u8),
+            public_access: text("$PublicAccess").is_some_and(|t| t == "1"),
+            query: data("$AssistQuery"),
+            actions: data("$AssistAction"),
+        };
+        if !agent.info.is_empty() && !agent.is_known() {
+            self.problems.push("its settings are not readable".into());
         }
+        if agent.has_simple_actions() {
+            for step in agent
+                .actions_text()
+                .lines()
+                .chain(agent.search_text().lines())
+            {
+                if step.starts_with("unknown ") {
+                    self.problems.push(step.to_owned());
+                }
+            }
+        } else {
+            for (_, _, item) in items.named("$AssistAction") {
+                self.actions("", "action", item.data());
+            }
+        }
+        self.agent = Some(agent);
     }
 
-    /// The actions of an agent, or simple actions elsewhere.
+    /// The formula or script of an agent, or simple actions elsewhere.
     fn actions(&mut self, place: &str, event: &str, data: &[u8]) {
         for record in walk_cd(data).records {
             let body = record.body;
@@ -887,13 +905,8 @@ impl DesignSource {
                 }
                 // Its source is in attached files.
                 AGENT_JAVA => {}
-                other => match simple_action(other & 0xFF, body) {
-                    Some((text, complete)) => {
-                        if !complete {
-                            self.problem(place, &format!("details of \"{text}\" are not shown"));
-                        }
-                        self.code(place, event, CodeLanguage::SimpleAction, text);
-                    }
+                other => match agent_steps::action(other, body) {
+                    Some(text) => self.code(place, event, CodeLanguage::SimpleAction, text),
                     None => self.problem(place, &format!("unknown action (record 0x{other:04X})")),
                 },
             }
@@ -990,72 +1003,6 @@ impl DesignSource {
         }
         self.files.push((name, data));
     }
-}
-
-/// A simple action in words, and whether that is all of it.
-fn simple_action(kind: u16, body: &[u8]) -> Option<(String, bool)> {
-    let word = |at: usize| {
-        body.get(at..at + 2)
-            .map_or(0, |b| usize::from(u16_at(b, 0)))
-    };
-    let text = |at: usize, len: usize| {
-        let data = body.get(at..at + len).unwrap_or_default();
-        decode_lmbcs(data).replace('\0', "\n")
-    };
-    // Two texts behind their lengths.
-    let first = || text(8, word(4));
-    let second = || text(8 + word(4), word(6));
-    let complete = match kind {
-        0x82 => match word(0) & 2 {
-            0 => format!("set field {} to: {}", first(), second()),
-            _ => format!("append to field {}: {}", first(), second()),
-        },
-        0x87 => format!("copy to database {} on server {}", second(), first()),
-        0x88 => "delete from database".into(),
-        0x8A => "mark document read".into(),
-        0x8B => "mark document unread".into(),
-        0x8C => format!("move to folder {}", first()),
-        0x8D => format!("copy to folder {}", first()),
-        0x8E => format!("remove from folder {}", first()),
-        0x90 => format!("run agent {}", first()),
-        _ => {
-            let name = match kind {
-                0x83 => "reply to sender",
-                0x86 => "send mail message",
-                0x89 => "modify fields by form",
-                0x8F => "send newsletter summary",
-                0x91 => "send document",
-                _ => return None,
-            };
-            return Some((name.to_owned(), kind == 0x91));
-        }
-    };
-    Some((complete, true))
-}
-
-fn trigger(number: u16) -> Option<&'static str> {
-    Some(match number {
-        1 => "scheduled",
-        2 => "after new mail has arrived",
-        3 => "documents are pasted",
-        5 => "documents are created or modified",
-        6 => "before new mail arrives",
-        8 => "server start",
-        _ => return None,
-    })
-}
-
-fn documents(number: u16) -> Option<&'static str> {
-    Some(match number {
-        1 => "all documents",
-        2 => "new documents since the last run",
-        3 => "new and modified documents since the last run",
-        4 => "selected documents",
-        5 => "all documents in the view",
-        6 => "unread documents in the view",
-        8 => "none",
-        _ => return None,
-    })
 }
 
 /// The name of a field in its record.
@@ -2752,9 +2699,13 @@ mod tests {
                 read(&[long]);
             }
         }
-        for kind in 0x80..0x98 {
-            for len in 0..20 {
-                simple_action(kind, &vec![0xFF; len]);
+        for kind in (0x80..0x98).chain(0xFF80..0xFF98) {
+            for len in 0..70 {
+                for fill in [0, 1, 0xFF] {
+                    agent_steps::action(kind, &vec![fill; len]);
+                    let query = [vec![0x81, 6, 0, 0, 0, 0], word(kind, &vec![fill; len])];
+                    agent_steps::conditions(&query.concat());
+                }
             }
         }
     }

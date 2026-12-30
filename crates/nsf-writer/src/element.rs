@@ -7,6 +7,7 @@ use nsf_core::{
 };
 
 use crate::action_lines::change_actions;
+use crate::agents::change_agents;
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::design::has_default;
 use crate::edit::{find_note, refuse};
@@ -35,7 +36,8 @@ const BUILD: &str = "the compiled classes are still the old ones: build the proj
 
 /// Give an element new contents for one of its files. `number` is the place of the
 /// file among the files of the element: those in [`DesignSource::files`] come
-/// first, then the text or the only script.
+/// first, then the text or the only script. An agent with a script or formula has a text
+/// with its options after that.
 ///
 /// Texts of forms, views and similar elements can have other formulas and
 /// scripts. Views can also have other columns, and forms other lines, fields and
@@ -91,10 +93,11 @@ pub fn replace_element_file(
             _ => fail("this file cannot be written yet"),
         };
     }
-    if number != source.files.len() {
+    let is_settings = is_settings(&source, number);
+    if number != source.files.len() && !is_settings {
         return fail("attached files cannot be written here");
     }
-    if matches!(source.kind, Agent | ScriptLibrary) && source.codes.is_empty() {
+    if source.kind == ScriptLibrary && source.codes.is_empty() {
         return fail("this file cannot be written yet");
     }
     let Ok(text) = std::str::from_utf8(contents) else {
@@ -106,9 +109,19 @@ pub fn replace_element_file(
         codes.any(|c| c.language == CodeLanguage::LotusScript)
     };
     match (source.kind, &source.codes[..]) {
+        (Agent, _) if is_settings => {
+            let changes = design_text_changes(&source, None, text)?;
+            match changes.agent {
+                None => same,
+                Some(text) => done(
+                    change_agents(db, &[(note_id, text)], locale, changed)?,
+                    &[SIGN],
+                ),
+            }
+        }
         (Agent | ScriptLibrary, [code]) => {
-            if code.language == CodeLanguage::SimpleAction || !source.files.is_empty() {
-                return fail("simple actions cannot be written yet");
+            if !source.files.is_empty() {
+                return fail("this file cannot be written yet");
             }
             if code.source.trim_end() == text.replace("\r\n", "\n").trim_end() {
                 return same;
@@ -132,6 +145,12 @@ pub fn replace_element_file(
         ) => replace_text(db, note_id, &source, text, locale, changed),
         _ => fail("this file cannot be written yet"),
     }
+}
+
+/// Whether this file of an agent has its options. It comes after the one with the code.
+pub(crate) fn is_settings(source: &DesignSource, number: usize) -> bool {
+    let code = usize::from(source.codes.len() == 1);
+    source.kind == DesignKind::Agent && number == source.files.len() + code
 }
 
 /// The formulas and scripts in the text of an element.
@@ -319,6 +338,7 @@ impl NewKind {
                 let kind = match (folder, extension) {
                     ("agents", "lss") => NewKind::LotusScriptAgent,
                     ("agents", "formula") => NewKind::FormulaAgent,
+                    ("agents", "txt") => NewKind::SimpleAgent,
                     ("script-libraries", "lss") => NewKind::LotusScriptLibrary,
                     ("script-libraries", "js") => NewKind::JavaScriptLibrary,
                     ("script-libraries", "jss") => NewKind::ServerJavaScriptLibrary,
@@ -336,7 +356,7 @@ impl NewKind {
         match self {
             NewKind::LotusScriptAgent => &[COMPILE, SIGN],
             NewKind::LotusScriptLibrary => &[COMPILE],
-            NewKind::FormulaAgent => &[SIGN],
+            NewKind::FormulaAgent | NewKind::SimpleAgent => &[SIGN],
             _ => &[],
         }
     }

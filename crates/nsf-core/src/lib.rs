@@ -12,6 +12,8 @@
 mod acl;
 mod actions;
 mod address_book;
+mod agent_steps;
+mod agents;
 mod attachment;
 mod bdb;
 mod bitmap;
@@ -67,6 +69,7 @@ mod view_options;
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
 pub use actions::{Action, ActionBar, ActionClick};
 pub use address_book::AddressBook;
+pub use agents::AgentOptions;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
@@ -90,9 +93,9 @@ pub use database::{
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
 pub use design::{
-    is_computed_name, is_table_line, AgentSettings, CodeLanguage, DesignCode, DesignField,
-    DesignKind, DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM,
-    COMPUTED_TEXT, HEADER_END, TABLE_END,
+    is_computed_name, is_table_line, CodeLanguage, DesignCode, DesignField, DesignKind,
+    DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM, COMPUTED_TEXT,
+    HEADER_END, TABLE_END,
 };
 pub use embedded::{DesignEmbedded, EmbeddedKind, EmbeddedLook};
 pub use eml::Mail;

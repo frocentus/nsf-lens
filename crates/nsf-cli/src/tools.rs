@@ -142,6 +142,13 @@ const WRITING_TOOLS: [Tool; 5] = [
                       has one for each entry, such as `entry 2 \"Orders\", view \"Orders\", opens in \
                       Right`. Lines can be changed, added, moved and removed; `---- entry 2 \
                       Orders, hide when (formula) ----` is a formula of one. \
+                      Agents with a formula or script have a second file, `.txt`, with the \
+                      section agent for what starts them: `trigger: scheduled`, `schedule: \
+                      every day at 01:00`, `documents: all documents` and so on. The section \
+                      search has conditions such as `form \"Order\"` or `created in the last 7 \
+                      days`, one in a line. An agent without code has the section simple \
+                      actions with lines such as `set field \"Status\" to \"open\"`; wrong lines \
+                      are refused with a list of those that are possible. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, shared column, shared field, \
                       frameset, outline, agent or script library is created instead. Formulas are compiled, so mistakes are reported.",
@@ -975,7 +982,7 @@ impl Open {
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
              views/….txt, folders/….txt, shared-columns/….txt, shared-fields/….txt, \
-             framesets/….txt, outlines/….txt, agents/….lss or .formula, and \
+             framesets/….txt, outlines/….txt, agents/….lss, .formula or .txt, and \
              script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)

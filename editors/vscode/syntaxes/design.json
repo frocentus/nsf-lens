@@ -14,6 +14,7 @@
     { "include": "#actions-section" },
     { "include": "#form-section" },
     { "include": "#lines-section" },
+    { "include": "#steps-section" },
     { "include": "#text-section" },
     {
       "match": "^(title|alias|comment)(:) (.*)$",
@@ -47,7 +48,7 @@
       "patterns": [{ "include": "source.js" }]
     },
     "view-section": {
-      "begin": "^---- (?:view|calendar|form|subform|page) ----$",
+      "begin": "^---- (?:view|calendar|form|subform|page|agent) ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [
@@ -231,6 +232,40 @@
       "patterns": [
         { "name": "keyword.other.nsf-design", "match": "^\\s*(entry(?: \\d+)?|frame|rows|columns)\\b" },
         { "name": "string.quoted.double.nsf-design", "match": "\".*?\"" }
+      ]
+    },
+    "steps-section": {
+      "begin": "^---- (?:search|simple actions) ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "patterns": [
+        {
+          "begin": "^(run formula.*)$",
+          "beginCaptures": { "1": { "name": "keyword.other.nsf-design" } },
+          "while": "^    ",
+          "contentName": "meta.embedded.block.nsf-formula",
+          "patterns": [{ "include": "source.nsf-formula" }]
+        },
+        {
+          "begin": "^    ((?:to|cc|bcc|subject) formula)(:)$",
+          "beginCaptures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          },
+          "while": "^        ",
+          "contentName": "meta.embedded.block.nsf-formula",
+          "patterns": [{ "include": "source.nsf-formula" }]
+        },
+        {
+          "match": "^    ([a-z][^:\"]*)(:)",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" }
+          }
+        },
+        { "name": "string.quoted.double.nsf-design", "match": "\"(?:[^\"]|\"\")*\"" },
+        { "name": "constant.numeric.nsf-design", "match": "\\b\\d+(?:-\\d+)*\\b" },
+        { "name": "keyword.other.nsf-design", "match": "^[a-z][^\"\\d]*" }
       ]
     },
     "text-section": {

@@ -41,6 +41,8 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Shared columns:** in views, a new column that is a copy of a shared one, and `(shared column …)` or `formula of shared column …` in a column.
 - **Framesets and outlines:** new lines, properties that are still possible, the names of views, pages, images and frames, and after `--` the headings
   for formulas that a line can still get.
+- **Agents:** in the section `agent`, triggers, schedules and other options; in `search`, conditions; in `simple actions`, the actions, the lines below
+  them, formulas, and the names of fields, forms, folders and agents.
 - **Shared fields:** in forms, those of the database after `[`, and `shared` as a type; in their own files, the same as in the list of fields.
 
 For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.
@@ -85,7 +87,8 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - `default form: yes` in the section `form` and `default view: yes` in the section `view` choose the default form and view of the database.
 - Actions of forms, pages and views can be added, removed, moved and changed in the section `actions`.
 - Fonts of columns have names in the section `styles`, too; `default` and `titles` are for the whole view.
-- New files become new agents (`.lss`, `.formula`), script libraries (`.lss`, `.js`, `.jss`), views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
+- Each agent has a file `.txt` for what starts it: schedule, server, documents, conditions, rights. An agent with simple actions has them there, too.
+- New files become new agents (`.lss`, `.formula`, or `.txt` with simple actions), script libraries (`.lss`, `.js`, `.jss`), views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
   images, style sheets, themes and files. The name of the file is the name of the element.
 - Notes has to compile LotusScript and sign agents before they run; the status bar says so after saving.
 - Close the copy in Notes before you save.

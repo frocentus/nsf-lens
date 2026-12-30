@@ -308,7 +308,7 @@ XPages and Java files can be [written back](#write-edited-design-files).
 | `views`, `folders`, `shared-columns` | a `.txt` file each: selection, columns, actions and scripts |
 | `framesets` | a `.txt` file each: the [arrangement of the frames](design-text.md#framesets) and their formulas |
 | `outlines` | a `.txt` file each: the [entries](design-text.md#outlines) and their formulas |
-| `agents` | `.lss` (LotusScript), `.formula`, or `.txt` for simple actions; the files of a Java agent |
+| `agents` | a `.txt` file each: [what starts it, on which documents it runs](design-text.md#agents), simple actions; the code in `.lss` (LotusScript), `.formula`, or the files of a Java agent |
 | `script-libraries`, `database-script` | `.lss`, `.js` or `.jss` (JavaScript for the server); the files of a Java library |
 | `xpages`, `custom-controls` | `.xsp`, for custom controls also `.xsp-config` with their properties |
 | `java`, `themes` | the source of Java classes and themes, with their folders |
@@ -553,6 +553,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
+- The schedule, the server, the conditions, the rights and the simple actions of agents are in their [`.txt` files](design-text.md#agents).
 - In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
   the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
@@ -564,7 +565,8 @@ The result is `source.nsf` with all files that were edited since the export. The
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
   libraries, agents, [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
-  with LotusScript without documents. This can be changed in Designer. Without the option, new files are only listed.
+  with LotusScript without documents. A `.txt` file with the same name can [say something else](design-text.md#the-section-agent); without a code file, it
+  has [simple actions](design-text.md#the-section-simple-actions). Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
   their compiled classes.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
@@ -580,7 +582,7 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas` and `replace_compiled_source`.
+In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas`, `change_agents` and `replace_compiled_source`.
 
 #### New views and folders
 

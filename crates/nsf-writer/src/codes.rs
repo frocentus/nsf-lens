@@ -9,6 +9,7 @@ use nsf_core::{
 };
 
 use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
+use crate::agents::check_agent_text;
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
 use crate::form_lines::{
@@ -90,6 +91,8 @@ pub struct TextChanges {
     pub frames: Option<FrameChanges>,
     /// The entries that an outline should have after that, if they are different.
     pub entries: Option<EntryChanges>,
+    /// The text of an agent, if its options, conditions or simple actions are different.
+    pub agent: Option<String>,
 }
 
 impl TextChanges {
@@ -103,6 +106,7 @@ impl TextChanges {
             && self.actions.is_none()
             && self.frames.is_none()
             && self.entries.is_none()
+            && self.agent.is_none()
     }
 }
 
@@ -126,6 +130,14 @@ pub fn design_text_changes(
             _ => out.entries = take_entries(source, &edited).map_err(error)?,
         }
         return Ok(out);
+    }
+    if source.kind == DesignKind::Agent {
+        let edited = edited.replace("\r\n", "\n");
+        let is_changed = check_agent_text(source, &edited).map_err(error)?;
+        return Ok(TextChanges {
+            agent: is_changed.then_some(edited),
+            ..TextChanges::default()
+        });
     }
     let without_codes = DesignSource {
         codes: Vec::new(),

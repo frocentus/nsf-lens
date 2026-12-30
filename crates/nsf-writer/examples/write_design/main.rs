@@ -4,7 +4,7 @@
 //! similar elements, the formulas and scripts can be edited, for views
 //! also those of the selection and the columns. Views can get other columns. In
 //! forms, the lines and fields can be changed, added and removed. Script libraries
-//! and agents can be edited as well. LotusScript has to be compiled by Notes afterwards, which
+//! and agents can be edited as well, and what starts an agent. LotusScript has to be compiled by Notes afterwards, which
 //! `sign_design` does with `compile=new`.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
@@ -15,8 +15,9 @@
 //! - `build=<Notes folder>`: compile them with this installed Notes client.
 //! - `new=add`: create elements for new files: images, style sheets, themes, other
 //!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
-//!   `.formula`), which the user starts in the menu, views, folders,
-//!   shared columns and shared fields.
+//!   `.formula`, or `.txt` with simple actions), views, folders, shared columns and
+//!   shared fields. The user starts new agents in the menu if a file `.txt` with the
+//!   same name does not say something else.
 //! - `missing=delete`: delete the elements whose files are missing.
 //! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
 //!   given several times.
@@ -35,11 +36,11 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_actions, change_form_options, change_forms, change_framesets, change_outlines,
-    change_styles, change_tables, create_design, delete_design, design_text_changes,
-    has_other_tables, record_author, replace_code, replace_compiled_source, replace_design_codes,
-    replace_design_files, replace_element_file, replace_view_formulas, views_with_shared_column,
-    ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
+    change_actions, change_agents, change_form_options, change_forms, change_framesets,
+    change_outlines, change_styles, change_tables, create_design, delete_design,
+    design_text_changes, has_other_tables, record_author, replace_code, replace_compiled_source,
+    replace_design_codes, replace_design_files, replace_element_file, replace_view_formulas,
+    views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -73,6 +74,8 @@ const TEXTS: [&str; 10] = [
 const VIEWS: [&str; 3] = ["views", "folders", "shared-columns"];
 /// Those that are a single file with code.
 const CODES: [&str; 2] = ["agents", "script-libraries"];
+/// Agents can have two files: their code and their options.
+const AGENTS: &str = "agents";
 /// Those with compiled classes.
 const COMPILED: [&str; 3] = ["xpages", "custom-controls", "java"];
 
@@ -188,8 +191,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             continue;
         }
-        match edited(&db, &notes, folder, entry, &names, &options.mode) {
-            Ok(change) => changes.extend(change),
+        let edited = match entry.folder == AGENTS {
+            true => edited_agent(&db, &notes, folder, entry, &names),
+            false => edited(&db, &notes, folder, entry, &names, &options.mode)
+                .map(|change| change.into_iter().collect()),
+        };
+        match edited {
+            Ok(edited) => changes.extend(edited),
             Err(reason) => {
                 eprintln!("{reason}");
                 refused += 1;
@@ -399,6 +407,15 @@ fn write(
     if !entries.is_empty() {
         image = change_outlines(&Database::open(&image)?, &entries, &Locale::us(), now()?)?;
     }
+    let agents = texts.iter();
+    let agents = agents.filter_map(|c| Some((c.id, c.changes.agent.clone()?)));
+    let agents: Vec<_> = agents.collect();
+    if !agents.is_empty() {
+        image = change_agents(&Database::open(&image)?, &agents, &Locale::us(), now()?)?;
+        if !codes.iter().any(|c| c.source.kind == DesignKind::Agent) {
+            println!("agents only run after they were signed again");
+        }
+    }
     // Other rows and columns take several steps.
     for change in &reshaped {
         let db = Database::open(&image)?;
@@ -415,8 +432,9 @@ fn write(
             image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
         }
     }
-    let count = sources.len() + simple.len() + codes.len() + texts.len() + reshaped.len();
-    println!("{count} element(s) changed");
+    let all = sources.iter().chain(&simple).chain(&codes);
+    let all: HashSet<u32> = all.chain(&texts).chain(&reshaped).map(|c| c.id).collect();
+    println!("{} element(s) changed", all.len());
     if !deleted.is_empty() {
         image = delete_design(&Database::open(&image)?, deleted, now()?)?;
         println!("{} element(s) deleted", deleted.len());
@@ -445,6 +463,13 @@ fn create(
     added: &[&Added],
     options: &Options,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    // The options of an agent whose code is new, too.
+    let is_code = |a: &Added| matches!(a.kind, NewKind::LotusScriptAgent | NewKind::FormulaAgent);
+    let of_code = |a: &&Added| {
+        let same = |c: &&Added| is_code(c) && c.title.eq_ignore_ascii_case(&a.title);
+        a.kind == NewKind::SimpleAgent && added.iter().any(same)
+    };
+    let (texts, added): (Vec<&Added>, Vec<&Added>) = added.iter().copied().partition(of_code);
     let new: Vec<_> = (added.iter())
         .map(|a| NewDesign {
             kind: a.kind,
@@ -454,6 +479,12 @@ fn create(
         .collect();
     let (mut image, ids) = create_design(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     for (id, element) in ids.into_iter().zip(added) {
+        let same = |t: &&&Added| is_code(element) && t.title.eq_ignore_ascii_case(&element.title);
+        if let Some(text) = texts.iter().find(same) {
+            let text = std::str::from_utf8(&text.contents)?.trim_start_matches('\u{FEFF}');
+            let text = vec![(id, text.replace("\r\n", "\n"))];
+            image = change_agents(&Database::open(&image)?, &text, &Locale::us(), now()?)?;
+        }
         if let Some(user) = &options.user {
             image = record_author(&Database::open(&image)?, id, user, Some(source))?;
         }
@@ -653,6 +684,82 @@ fn first_file(
     }
 }
 
+fn is_code(entry: &Entry, file: &str) -> bool {
+    let extensions = [".js", ".jss", ".formula", ".lss"];
+    CODES.contains(&entry.folder.as_str()) && extensions.iter().any(|e| file.ends_with(e))
+}
+
+/// The new code and the new options of an agent.
+fn edited_agent(
+    db: &Database,
+    notes: &[ResolvedNote],
+    folder: &Path,
+    entry: &Entry,
+    names: &[String],
+) -> Result<Vec<Change>, String> {
+    let mut out = Vec::new();
+    for (at, (file, old)) in entry.files.iter().enumerate() {
+        let fail = |reason: &str| Err(format!("{file}: {reason}"));
+        let is_named = names.contains(file);
+        if !names.is_empty() && !is_named {
+            continue;
+        }
+        let path = folder.join(file);
+        if !path.exists() && !is_named {
+            println!("is missing, the element stays: {file}");
+            continue;
+        }
+        let new = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+        if !is_named && hash(&new) == *old {
+            continue;
+        }
+        let (note, source) = find(db, notes, entry).map_err(|e| format!("{file}: {e}"))?;
+        let id = note.rrv_identifier;
+        let has_code = is_code(entry, &entry.files[0].0);
+        let present = match (at, has_code, &source.codes[..]) {
+            (0, true, [code]) => format!("{}\n", code.source),
+            (0, false, codes) if codes.len() != 1 => source.text(None),
+            (1, true, [_]) => source.text(None),
+            _ => return fail("this file cannot be written yet"),
+        };
+        if !is_named && hash(present.as_bytes()) != *old {
+            return fail(CHANGED);
+        }
+        let Ok(text) = std::str::from_utf8(&new) else {
+            return fail("is not in UTF-8");
+        };
+        let is_same = present.trim_end() == text.replace("\r\n", "\n").trim_end();
+        let change = match (at == 0 && has_code, is_same) {
+            (_, true) => None,
+            (true, false) => Some(Change {
+                id,
+                source,
+                files: vec![new],
+                changes: TextChanges::default(),
+            }),
+            (false, false) => {
+                let text = text.trim_start_matches('\u{FEFF}');
+                let changes = design_text_changes(&source, None, text);
+                let changes = changes.map_err(|e| format!("{file}: {e}"))?;
+                (!changes.is_empty()).then_some(Change {
+                    id,
+                    source,
+                    files: Vec::new(),
+                    changes,
+                })
+            }
+        };
+        match change {
+            Some(change) => {
+                println!("{id:X} {file}");
+                out.push(change);
+            }
+            None => println!("has no changes that can be written: {file}"),
+        }
+    }
+    Ok(out)
+}
+
 /// The new contents of an element, or `None` if it stays as it is.
 fn edited(
     db: &Database,
@@ -695,11 +802,7 @@ fn edited(
     };
     let fail = |reason: &str| Err(format!("{file}: {reason}"));
     let is_text = TEXTS.contains(&entry.folder.as_str());
-    let is_code = CODES.contains(&entry.folder.as_str())
-        && [".js", ".jss", ".formula", ".lss"]
-            .iter()
-            .any(|e| file.ends_with(e))
-        && entry.files.len() == 1;
+    let is_code = is_code(entry, file) && entry.files.len() == 1;
     if !is_text && !is_code && !FOLDERS.contains(&entry.folder.as_str()) {
         return fail(&format!("{} cannot be written yet", entry.folder));
     }

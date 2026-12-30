@@ -442,23 +442,67 @@ The script of a form, view, field, button or database has a hidden procedure `Bi
 ends with a zero byte. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8
 zero bytes, text. If a line break (`0D 0A`) is divided between two records, Notes reads two line breaks.
 
-**Agents:** `$AssistInfo` has at 2 what starts the agent (`u16`: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new
-or changed documents, 6 before new mail, 8 start of the server) and at 4 the documents (1 all, 3 new and changed, 4
-selected, 5 all in the view, 6 unread in the view, 8 none). With `H` in `$AssistFlags`, an agent started by the user is not
-in the menu. `$AssistAction_Ex` has the compiled LotusScript, or only `81 02`. The DXL import of Notes 14.5 adds a zero byte to
+**Agents:** `$AssistInfo` has 102 bytes:
+
+| Offset | Contents |
+|---|---|
+| 0 | `u16` 1, or 2 if there is `$OnBehalfOf` |
+| 2 | `u16` what starts the agent: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new or changed documents, 6 before new mail, 8 start of the server |
+| 4 | `u16` documents: 1 all, 2 new, 3 new and changed, 4 selected, 5 all in the view, 6 unread in the view, 8 none; 0 if the trigger says it (2, 3, 5; in Designer also 6) |
+| 6 | `u16` interval: 0 never, 1 minutes, 2 day, 3 week, 4 month |
+| 8 | `u16` number of minutes; 1 for the others |
+| 10 | `u32` local time in hundredths of a second: when it runs, or for minutes from when on |
+| 14 | `u32` for minutes until when (8,640,000 = all day), for a week the day (1 = Sunday), for a month the day; not used for a day |
+| 18, 26 | first and last day, as times without a time of day, or zeros |
+| 34 | `u32` `0x01` not in the menu, `0x02` not on weekends, `0x04` store highlights, `0x10` choose the server when the agent is switched on |
+
+After the settings of an agent for changed documents were open in Designer, its interval is 1 with 0 minutes.
+
+| Item | Contents |
+|---|---|
+| `$AssistTrigger` | the number of the trigger as a text |
+| `$MachineName` | the server, `*` for any, or the user in whose client the agent runs |
+| `$AssistFlags` | `E` switched on, `H` in the list of agents and not in the menu, `s` or `u` with the rights of the signer or of the web user, `T` in a thread of its own, `R` remote debugging, `P` private |
+| `$Flags` | `S` for the triggers 1, 2, 5, 6 and 8, `I` for 3; `q` in the menu of the search bar, `u` web user. The import from DXL leaves out `S` for 2 and 6, and `I` |
+| `$FlagsExt` | `a` can be switched on by users, `F` profile |
+| `$Restricted` | number: 0 may do restricted operations, 1 may not (also without the item), 2 full administration rights |
+| `$PublicAccess` | text `1` |
+| `$OnBehalfOf` | name |
+| `$AssistType` | number: `0xFF00` and more is the kind of the first action as below, such as 65,413 for LotusScript. For simple actions, the import from DXL writes −1, for a formula 65,426 |
+
+Notes does not change `$AssistVersion` when an agent is switched on or off. A private agent is a note of the class `0x1200`.
+
+`$AssistQuery` has the conditions for the documents, after the record `81 06` with four zeros:
+
+| Record | Contents after the header |
+|---|---|
+| `82 FF` | words: `u32` 4 all, 8 any, `0x20` a text such as ` OR `; ten `u32` lengths, texts. Up to eight are used |
+| `83 FF` | field: `u32` 0 text, 1 date, 2 author; `u16` type (`0x0500`, for dates `0x0400`), `u16` comparison (1 after, 2 before, 3 not on, 4 between, 5 not between, 6 on, 7 contains, 8 in the last, 9 in the next, 10 before the last, 11 after the next … days, 12 does not contain), two times, two `f64` with the number of days in the first one, `u16` lengths of name and value, both texts. The names are `_CreationDate`, `_RevisionDate` and `$UpdatedBy` for dates and authors |
+| `87 FF` | like a form: as `89 FF` in the actions below |
+| `88 FF` | in a folder: `u32` 0, `u16` length, name |
+| `89 FF` | with a form: `u32` 0, `u16` number, `u16` length of each name, names |
+
+`$AssistAction_Ex` has the compiled LotusScript, or only `81 02`. The DXL import of Notes 14.5 adds a zero byte to
 this name in agents with a formula, and then no signature of the agent is valid. `$AssistAction` consists of records, `81 02`
 first:
 
 | Record | Contents after the header |
 |---|---|
-| `84 FF` | `u32` flags, `u16` length, compiled formula |
+| `84 FF` | `u32` 0 = changes documents, 1 = selects, 2 = creates; `u16` length, compiled formula |
 | `85 FF` | `u32` flags, `u32` length, LotusScript; in `$AssistAction_Ex` its [compiled form](#compiled-lotusscript) |
 | `82 FF` | `u32` 1 = replace, 2 = append; `u16` lengths of field name and value, both texts |
 | `87 FF` | copy to a database: `u32` 0, `u16` lengths of server and file, both texts |
 | `8C FF`, `8D FF`, `8E FF`, `90 FF` | move to, copy to, remove from a folder, run an agent: `u32` 0, `u16` length, `u16` 0, name |
-| `88 06`, `8A 06`, `8B 06` | delete, mark as read, mark as unread |
-| `83 FF`, `86 FF`, `89 FF`, `8F FF` | reply, send a mail, change fields by form, send an overview |
+| `88 06`, `8A 06`, `8B 06`, `91 06` | delete, mark as read, mark as unread, send the document |
+| `83 FF` | reply: `u32` flags (1 to all, 2 with the document, 8 not to mail from agents, `0x10` once per person), `u16` length, text |
+| `86 FF` | send a mail: `u32` flags (1 with the document, 2 with a link; 8, `0x10`, `0x20`, `0x40`: to, cc, bcc, subject are formulas), five `u16` lengths, then to, cc, bcc, subject and text |
+| `8F FF` | send an overview: `u32` flags (1 with a summary, 2 wait for a number of documents, 8 to `0x40` as above), `u32` this number, `u32` length of the view name, five lengths as above, view name, the five texts |
+| `89 FF` | change fields by form: `u32` 0, `u16` number of fields, `u16` length of the form name; for each field `u16` size with these two bytes, `u16` 1, `u16` lengths of name and value, `u32` 0, name, value as a text list with its type, filled up to an even size; then the form name |
 | `93 FF` | Java; the source is in attached files |
+
+The five texts of a mail end with a zero byte and have an even length; in agents of Designer, the byte that fills them up can be `FF`. Designer ends the
+lines of a text with `0D 0A` and shows nothing for a single `0A`. The import from DXL writes `0A`, or a zero byte for `<break/>`. In the value of
+`82 FF`, `0A` separates lines, and after a zero byte Notes puts wrong characters into the field.
 
 **Files:** `$FileData` has a header `61 00` (`u16` length of the file extension, `u32` size, `u32` number of segments, 8
 zeros and the extension, which most files leave out) and segments `60 00` (`u16` size of the data, `u16` the same as an even

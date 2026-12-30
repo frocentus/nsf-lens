@@ -116,9 +116,9 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
             "files": files.iter().map(|f| format!("{kind}/{f}")).collect::<Vec<_>>(),
             "sha256": hashes,
             "agent": element.agent.as_ref().map(|agent| json!({
-                "enabled": agent.enabled,
-                "trigger": agent.trigger,
-                "documents": agent.documents,
+                "enabled": agent.is_enabled(),
+                "trigger": agent.trigger(),
+                "documents": agent.documents(),
             })),
             "not_written": missing,
             "problems": problems,
@@ -231,6 +231,10 @@ pub fn element_files(
             let name = format!("{title}.{}", extension(code.language));
             let source = format!("{}\n", code.source);
             files.push((vec![name], source.into_bytes()));
+            if element.agent.is_some() {
+                let name = format!("{title}.txt");
+                files.push((vec![name], element.text(None).into_bytes()));
+            }
         }
         codes => {
             let text = element.text(columns.as_ref());
@@ -242,6 +246,7 @@ pub fn element_files(
                 || !element.entries.is_empty()
                 || !codes.is_empty()
                 || !element.fields.is_empty()
+                || element.agent.is_some()
                 || is_text;
             if has_text || columns.is_some() || !element.text.is_empty() {
                 let name = format!("{title}.txt");

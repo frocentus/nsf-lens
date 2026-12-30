@@ -685,6 +685,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - An agent and the library that it uses, both edited, and an edited agent with a formula run in Notes (through COM) with
   their new code.
 
+### Schedules, conditions and simple actions of agents
+
+- **Against Notes:** 166 agents were made by the DXL import of Notes, with each trigger, interval, condition, simple action and option. Eight of them have values that Designer
+  does not offer, such as a weekday 0, and are shown as `unknown`. The others, written again from their text into an empty database, have the same items, except for values that Notes does not use, line breaks in mails, `$AssistType` of formulas and flags that follow
+  Designer and not the import. Apart from this, the DXL export of Notes shows the same for both. One private agent is not read.
+- **Against Designer:** agents with each trigger, a reply, a mail, an overview and fields by form were changed and saved in Designer 14.5. All of them are read, and written with
+  the same bytes, except for bytes that only fill up a length. Before this test, line breaks were lost in Designer, and such agents were not read.
+- **Random changes:** in several rounds, 210 agents in databases and templates got random settings and conditions, and then their own again. The texts are the same both times, and all other elements stay as they
+  were. In most agents, all items are the same again; some got a usual value that was missing before.
+- **Real agents:** all 619 agents of 37 databases are shown without unknown parts. They only use three triggers and have no conditions or simple actions, so for these,
+  there are only the tests above.
+- **In Notes:** signed agents with simple actions, a formula and conditions ran from the menu and through COM. They set and extended fields, made copies, and put exactly the documents
+  that meet the conditions into a folder. `nfixup` reports nothing.
+- **Not tested:** running on a schedule, by mail or on a server; actions that send mail were only looked at in Designer. Designer does not open an agent without a signature.
+
 ### Compiled LotusScript
 
 - **Same bytes:** 70,972 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by

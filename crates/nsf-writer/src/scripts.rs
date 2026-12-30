@@ -7,6 +7,7 @@ use nsf_core::{
     Timedate,
 };
 
+use crate::agents;
 use crate::design::{add_own_items, design_changed, OwnItem};
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, Image};
 use crate::lotusscript::designer_source;
@@ -22,7 +23,7 @@ pub(crate) const ACTION: &str = "$AssistAction";
 pub(crate) const ACTION_COMPILED: &str = "$AssistAction_Ex";
 /// The DXL import of Notes gives agents with formulas this name instead, and
 /// then no signature of them is valid.
-const ACTION_COMPILED_WRONG: &str = "$AssistAction_Ex\0";
+pub(crate) const ACTION_COMPILED_WRONG: &str = "$AssistAction_Ex\0";
 const TYPE_RICH_TEXT: u16 = 0x0001;
 pub(crate) const TYPE_ACTION: u16 = 0x0010;
 pub(crate) const TYPE_ACTION_COMPILED: u16 = 0x0014;
@@ -126,6 +127,9 @@ pub fn replace_code(
         record.count_version(changed);
         let sequence = record.sequence_number();
         if *name == ACTION {
+            if record.has(|name| name == agents::VERSION) {
+                record.replace_data(agents::VERSION, |_| Some(agents::version_data(changed)))?;
+            }
             let (kind, action) = if *language == CodeLanguage::Formula {
                 let formula = Formula::parse(code, locale);
                 let formula = formula.map_err(|e| refuse(title, e.to_string()))?;

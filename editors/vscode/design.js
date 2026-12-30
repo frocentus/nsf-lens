@@ -132,7 +132,8 @@ class Design {
     for (const row of rows(list.text)) {
       const [path, , title] = row.split('\t');
       const kind = NAMED[path.split('/')[0]];
-      if (kind && title) {
+      // Agents have a file for their code and one for their options.
+      if (kind && title && !names[kind].some((n) => n.name === title)) {
         names[kind].push({ name: title });
       }
     }

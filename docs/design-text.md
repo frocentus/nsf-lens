@@ -33,13 +33,14 @@ does not show stays as it is.
 | Frameset | `.txt` | the frames, their properties, formulas | yes |
 | Outline | `.txt` | the entries, their properties, formulas | yes |
 | Help documents "About" and "Using" | `.txt` | nothing | no |
-| Agent with a formula or LotusScript | `.formula`, `.lss` | all | yes |
-| Agent with simple actions | `.txt` | nothing | no |
+| Agent with a formula or LotusScript | `.formula` or `.lss`, and `.txt` | the code; what starts it, conditions, rights | yes |
+| Agent with simple actions | `.txt` | what starts it, conditions, rights, actions | yes |
 | Script library | `.lss`, `.js`, `.jss` | all | yes |
 | Database script | `.lss` | nothing | no |
 | Image, style sheet, theme, other file | the file itself | all | yes |
 | XPage, custom control, Java file | the file itself | all | no |
-| Java agent, Java library, applet | their files | nothing | no |
+| Java agent | its files, and `.txt` | what starts it, conditions, rights | no |
+| Java library, applet | their files | nothing | no |
 
 ## Structure of a file
 
@@ -71,7 +72,7 @@ End Sub
 
 - The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
-  `entries`, `text`, `fields`, `buttons`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if two links have the same text; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
@@ -670,9 +671,96 @@ version 0.3.0 and older, those of framesets were named `name of a resource` with
 
 ## Agents
 
-An agent with a formula or LotusScript is a file that only has the code. `index.json` says whether it is enabled, what starts it
-(`scheduled`, `actions menu`, `after new mail has arrived` and others) and on which documents it runs. Simple actions are described in words in a
-`.txt` file, such as `mark document read`.
+Each agent has a `.txt` file that says what starts it, on which documents it runs and what it may do. The formula or the LotusScript is in a
+file of its own with the same name, `.formula` or `.lss`. Simple actions are in the `.txt` file:
+
+```text
+title: Weekly report
+
+---- agent ----
+enabled: yes
+trigger: scheduled
+schedule: every Monday at 07:00
+runs on: "CN=Server/O=Acme"
+documents: all documents
+
+---- search ----
+form "Order"
+field "Status" contains "open"
+created in the last 7 days
+
+---- simple actions ----
+set field "Status" to "reported"
+send newsletter summary
+    to: "Sales Team"
+    subject: "Open orders"
+    body:
+        Good morning,
+        these are still open:
+    view: "Open"
+    include summary: yes
+```
+
+A step or a condition that is not changed keeps its bytes in the database, also if it is moved. A changed agent loses its signature, so it has to be
+[signed again](usage.md#sign-design-elements) before it runs.
+
+### The section `agent`
+
+Only options with another value than the usual one are shown, and `enabled` and `trigger`. A line that is removed gets the usual value again. The
+whole section can be missing for new agents.
+
+| Option | |
+|---|---|
+| `enabled` | `yes` or `no` |
+| `trigger` | `action menu selection` (usual), `agent list selection`, `scheduled`, `after new mail has arrived`, `before new mail arrives`, `documents are created or modified`, `documents are pasted`, `server start` |
+| `schedule` | for `scheduled`: `every 30 minutes`, `every 2 hours, from 08:00 to 17:00`, `every day at 01:00`, `every Monday at 01:00`, `every month on day 1 at 01:00`, or `never` |
+| `weekends: no` | not on Saturday and Sunday; this and the next three are for `scheduled`, `documents are created or modified` and `server start` |
+| `first day`, `last day` | such as `2027-01-31` |
+| `runs on` | `any server`, `choose when enabled`, or the name of a server or user between quotes; `scheduled` needs it |
+| `documents` | `all documents`, `new documents since the last run`, `new and modified documents since the last run`, `selected documents`, `all documents in the view`, `unread documents in the view`, `none`. Not for mail that has arrived, pasted and modified documents: these are the documents then |
+| `formula` | for an agent with a formula: `modifies documents` (usual), `creates documents`, `selects documents` |
+| `store highlights`, `background thread`, `in search bar menu` | `yes` or `no` (usual), as in the properties of Designer |
+| `run as web user` | `yes` or `no` (usual) |
+| `run on behalf of` | a name between quotes |
+| `restricted operations` | `not allowed` (usual), `allowed`, `allowed with full administration rights` |
+| `remote debugging`, `public access`, `user activation`, `profile` | `yes` or `no` (usual) |
+
+Notes checks some of these only when the agent runs, for example whether the signer has the rights for it on the server.
+
+### The section `search`
+
+The conditions for the documents, one in a line. All have to be true, unless `text " OR "` stands between two of them.
+
+| Condition | |
+|---|---|
+| `field "Status" contains "open"` | also `does not contain` |
+| `author contains "CN=Jane Doe"` | also `does not contain` |
+| `form "Order", "Offer"` | one of these forms |
+| `folder "Archive"` | documents in a folder or view |
+| `created …`, `modified …` | `on`, `not on`, `after` or `before` a date (`2027-01-31`), `between` or `not between` two dates with `and`, `in the last`, `in the next`, `before the last` or `after the next` with a number such as `7 days` |
+| `all of the words "a", "b"` | up to eight words; also `any of the words` |
+| `like form "Order"` | each field below it, as in `    "Status": "open"` |
+| `text " OR "` | goes into the query as it is |
+
+### The section `simple actions`
+
+They run one after the other. The lines below an action are indented by 4 spaces.
+
+| Action | Lines below it |
+|---|---|
+| `set field "A" to "x"`, `append to field "A" "x"` | a value with several lines, instead of the one between quotes |
+| `modify fields by form "Order"` | a line for each field, as in `"Status": "open"`; several values with commas |
+| `run formula` | the formula; also `run formula, creates documents` and `run formula, selects documents` |
+| `copy to database "a.nsf"` | – can end with `on "Server/Org"` |
+| `move to folder "A"`, `copy to folder "A"`, `remove from folder "A"` | – |
+| `run agent "A"` | – |
+| `send mail message` | `to`, `cc`, `bcc` and `subject` with a text between quotes, or as in `subject formula:` with a formula below; `body:` with the text below, 8 spaces to the right; `include document: yes`, `include link: yes` |
+| `send newsletter summary` | `to` to `body` as above; `view: "A"`, `include summary: yes`, `at least: 5 documents` |
+| `reply to sender`, `reply to all` | `body:`, `include document: yes`, `once per person: yes`, `also to mail from agents: yes` |
+| `send document`, `mark document read`, `mark document unread`, `delete from database` | – |
+
+- `unknown action 0x…` and `unknown condition 0x…` stand for something that this version does not understand. They can be moved and removed.
+- In an agent with code, there are no simple actions. An agent whose only action is a formula is a `.formula` file.
 
 ## Shared actions, help documents and the database script
 
@@ -703,13 +791,13 @@ names what Notes knows about an element and the text does not show.
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | HTML names and attributes |
 | Outlines | – nothing found for the entries |
-| Agents | schedule, server, security level, `run on behalf of`; the details of simple actions for mails and for changing fields by form |
+| Agents | that an agent is hidden from old versions of Notes, the web or Notes itself; private agents are left out |
 | Database | launch settings, properties, and the navigators of older versions |
 
 **In the text, but not editable:**
 
 - title, alias, comment
-- simple actions, and the formulas inside of them
+- simple actions of forms, views and shared actions, and the formulas inside of them
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
 - the help documents and the database script
 

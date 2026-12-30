@@ -9,6 +9,7 @@ use nsf_core::{
 };
 
 use crate::action_lines::shared_actions;
+use crate::agents::NewAgent;
 use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
 use crate::codes::rich_text;
 use crate::design::{
@@ -69,6 +70,9 @@ pub enum NewKind {
     LotusScriptAgent,
     /// The user starts it in the menu "Actions", for the selected documents.
     FormulaAgent,
+    /// An agent with simple actions. Its contents are a text with the section `simple
+    /// actions`, and `agent` and `search` if they are needed.
+    SimpleAgent,
     /// Its contents are a text as `nsf-lens design` writes it, with the title,
     /// aliases, comment, selection and columns.
     View,
@@ -93,7 +97,9 @@ impl NewKind {
             NewKind::LotusScriptLibrary
             | NewKind::JavaScriptLibrary
             | NewKind::ServerJavaScriptLibrary => DesignKind::ScriptLibrary,
-            NewKind::LotusScriptAgent | NewKind::FormulaAgent => DesignKind::Agent,
+            NewKind::LotusScriptAgent | NewKind::FormulaAgent | NewKind::SimpleAgent => {
+                DesignKind::Agent
+            }
             NewKind::View => DesignKind::View,
             NewKind::Folder => DesignKind::Folder,
             NewKind::SharedColumn => DesignKind::SharedColumn,
@@ -114,7 +120,7 @@ impl NewKind {
             NewKind::JavaScriptLibrary => "h534Q",
             NewKind::ServerJavaScriptLibrary => ".5834Q",
             NewKind::LotusScriptAgent => "fL3",
-            NewKind::FormulaAgent => "f3",
+            NewKind::FormulaAgent | NewKind::SimpleAgent => "f3",
             NewKind::View => "Y",
             NewKind::Folder => "F3Y",
             NewKind::SharedColumn => "^Y",
@@ -177,6 +183,7 @@ pub fn create_design(
         };
         let text = match kind {
             DesignKind::Frameset | DesignKind::Outline => Some(NewText::parse(element)?),
+            _ if element.kind == NewKind::SimpleAgent => Some(NewText::parse(element)?),
             _ => None,
         };
         let title = match (&view, &text) {
@@ -274,7 +281,7 @@ pub fn create_design(
     Ok((bytes, ids))
 }
 
-/// A new frameset or outline.
+/// A new frameset, outline or agent with simple actions.
 struct NewText {
     head: NewHead,
     contents: NewContents,
@@ -283,12 +290,19 @@ struct NewText {
 enum NewContents {
     Frames(FrameChanges),
     Entries(EntryChanges),
+    /// The text.
+    Agent(NewAgent),
 }
 
 impl NewText {
     fn parse(element: &NewDesign<'_>) -> Result<Self> {
         let text = source(element)?;
         let read = || -> links::Outcome<Self> {
+            if element.kind == NewKind::SimpleAgent {
+                let (head, agent) = NewAgent::parse(element.title, &text)?;
+                let contents = NewContents::Agent(agent);
+                return Ok(Self { head, contents });
+            }
             let is_frameset = element.kind == NewKind::Frameset;
             let section = if is_frameset { "frames" } else { "entries" };
             let sections = Sections::read(&text, section)?;
@@ -314,7 +328,10 @@ impl NewText {
         let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
         let error = |detail: String| refuse(&self.head.title, detail);
         let compile = |text: &str| compile_text(text, locale, created);
-        let mut out = vec![text("$TITLE", &title), text("$Flags", kind.flags())];
+        let mut out = vec![text("$TITLE", &title)];
+        if kind != NewKind::SimpleAgent {
+            out.push(text("$Flags", kind.flags()));
+        }
         if !self.head.comment.is_empty() || kind == NewKind::Frameset {
             out.push(text("$Comment", &self.head.comment));
         }
@@ -331,6 +348,7 @@ impl NewText {
                 let data = entries.items(&[], &compile).map_err(error)?.into_iter();
                 out.extend(data.map(|d| (ENTRIES, TYPE_OUTLINE, DESIGN_DATA, d)));
             }
+            NewContents::Agent(agent) => out.extend(agent.items(locale, created).map_err(error)?),
         }
         Ok(out)
     }
@@ -453,6 +471,7 @@ fn items<'a>(
         | NewKind::SharedColumn
         | NewKind::SharedField
         | NewKind::Frameset
+        | NewKind::SimpleAgent
         | NewKind::Outline => {}
     }
     match kind.design_kind() {
@@ -530,8 +549,8 @@ mod tests {
                 _ => panic!("{} has several codes", source.title),
             }
             if let Some(agent) = source.agent {
-                assert!(agent.enabled);
-                assert_eq!(agent.trigger, Some("action menu selection"));
+                assert!(agent.is_enabled());
+                assert_eq!(agent.trigger(), Some("action menu selection"));
             }
         }
     }

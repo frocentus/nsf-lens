@@ -137,8 +137,10 @@ These functions are missing. What the existing ones refuse is listed under
   was changed; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
-- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain, such as
-  schedules of agents.
+- Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain.
+- Read private agents, whose notes have the class `0x1200`, and change simple actions of forms and views.
+- Agents after an import from DXL and after saving in Designer differ in `$AssistType` and in letters of `$Flags`. Both run; what else Notes does with these
+  values is not known.
 - In the properties of forms: OLE objects of a certain class, the data connection, and who may create or read documents.
 - `$HeaderArea` differs from the counted paragraphs of the header in two forms of the mail template and in one of `events4.ntf`. The reason is not known.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as

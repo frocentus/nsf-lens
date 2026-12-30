@@ -375,7 +375,7 @@ const tests = {
     const click = '---- action Menu\\New, click (formula) ----\n@True\n\n--▮';
     const rest = labels(bar(two, click), 'views');
     assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 8);
-    assert.deepStrictEqual(labels('title: A\n\n-▮', 'agents'), []);
+    assert.deepStrictEqual(labels('title: A\n\n-▮', 'help'), []);
   },
   valuesAfterOptions() {
     const again = (text, kind) => {
@@ -703,6 +703,34 @@ const tests = {
       'frame Left, name of the element (formula)',
       'frame Left, kind of the element (formula)',
     ]);
+  },
+
+  agents() {
+    const agent = (rest) => labels(`---- agent ----\nenabled: yes\n${rest}`, 'agents');
+    assert.ok(agent('t▮').includes('trigger'));
+    assert.ok(!agent('t▮').includes('enabled'));
+    assert.ok(agent('trigger: ▮').includes('scheduled'));
+    assert.ok(agent('schedule: ▮').includes('every day at 01:00'));
+    assert.deepStrictEqual(agent('\n-▮'), ['search', 'simple actions']);
+    const search = (rest) => labels(`---- search ----\n${rest}`, 'agents');
+    assert.deepStrictEqual(search('▮'), []);
+    assert.ok(search('c▮').includes('created in the last 7 days'));
+    assert.deepStrictEqual(search('form "A", "▮'), ['Order']);
+    assert.deepStrictEqual(search('field "▮'), ['Status', 'Customer']);
+    const simple = (rest) => labels(`---- simple actions ----\n${rest}`, 'agents');
+    assert.ok(simple('s▮').includes('send mail message'));
+    assert.deepStrictEqual(simple('run agent "▮'), ['(Clean)']);
+    assert.deepStrictEqual(simple('move to folder "▮'), ['By "Date"\\All']);
+    const below = simple('send mail message\n    to: "A"\n    subject formula:\n        "x"\n    ▮\nsend document');
+    assert.ok(below.includes('body') && below.includes('cc formula'));
+    assert.ok(!below.some((l) => ['to', 'to formula', 'subject', 'view'].includes(l)));
+    assert.deepStrictEqual(simple('mark document read\n    ▮'), []);
+    const mail = '---- simple actions ----\nsend mail message\n';
+    assert.ok(choose('subject', `${mail}    s▮`, 'agents').endsWith('\n    subject: "'));
+    // Formulas in them.
+    assert.ok(simple('run formula\n    @Al▮').includes('@All'));
+    assert.ok(simple('send mail message\n    to formula:\n        @Us▮').includes('@UserName'));
+    assert.deepStrictEqual(simple('send mail message\n    body:\n        @Us▮'), []);
   },
 
   outlines() {
