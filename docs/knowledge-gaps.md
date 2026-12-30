@@ -93,9 +93,6 @@ Writing:
 - **Expired notes in the trash:** when and how Notes removes them.
 - **Damaged superblocks:** how Notes falls back to an older copy.
 - **Privileges of old Notes versions** in the access control list. No list examined had any.
-- **Dialog of the access control list** in the client. The list was checked through the Notes interface only.
-- **All single rights of the access control list.** Checked are creating, deleting, copying or replicating, and the kinds of
-  entries.
 
 ## Not implemented
 

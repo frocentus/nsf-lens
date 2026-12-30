@@ -1326,7 +1326,10 @@ columns are the text of the entries. `nsf-lens` checks that the first column is 
 - Only views can become calendars, not folders.
 - A calendar that becomes a list keeps its properties in the database, but they are not in the text. A new section replaces them.
 - Calendars that were last saved by Notes 4 can have no place for these properties. Changes are refused then.
-- The names of the switches are those of the C API and DXL. What each one does in the window was not checked.
+- At the top, the window of Notes shows the tabs for day, week and month on the left, and the button `Formatting`, the button for today and the month with its menu on the right. `format button`,
+  `today button`, `month heading` and the three `… tab` properties hide one of them each. `meetings` adds the tab `All Calendar Entries`, and `trash` the tab `Trash`.
+- `large numbers` shows the number of the day larger with one day at a time, but not with a month. `headings: plain` leaves out the icons of the tabs, and `none` the whole line.
+- For `owner name`, `time slot icons` and `group times`, no difference was seen in the window of Notes 14.5.
 
 #### Formulas and columns of views
 
@@ -1642,6 +1645,7 @@ The first level is the one of everyone without an entry (`-Default-`). The entri
 there has to be at least one manager. If the database already has a list, all other entries stay as they are:
 `name:remove` removes one, and `keep` instead of the first level leaves `-Default-` as it is. The library function
 `set_access_control_list` can also set roles and single rights, and enforce the list for local databases (`uniform`).
+The dialog of Notes shows who changed the list last only if it is signed, so this stays empty.
 
 With `"by=CN=Jane Doe/O=Acme"`, the history gets a line for each change, as in Notes. It has the date as in the United States
 and the time in UTC, or both as in Germany with `region=german`. The library function is

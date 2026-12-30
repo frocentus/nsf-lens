@@ -638,7 +638,7 @@ entry 3 "Help", action
 | contents | see [below](#contents-of-frames-and-entries), or `no contents`, `action`, `all other views`, `all other folders`, `all other private views`, `all other private folders` |
 | `opens in <frame>` | |
 | `alias "…"` | the name in formulas |
-| `popup "…"` | a hint at the mouse |
+| `popup "…"` | a hint at the mouse. Notes 14.5 does not show it, also not after Designer saved the outline |
 | `image "…"`, `image from a formula`, `without image` | in front of the text; without one of them, the usual one |
 | `keeps the focus` | the outline keeps it after a click |
 | `hidden in Notes`, `hidden on the web` | |

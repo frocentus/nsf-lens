@@ -562,6 +562,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   the 5,742 properties as wanted, and a second reading shows the same text. In the address book, Notes leaves out
   the name `Arial` for calendars and for columns with the same number of a typeface. `nfixup` reports nothing.
 - Notes built the index of a list that became a calendar, with the same rows as before. In the window of Notes, the calendar of a demo looks as wanted.
+- **Switches in the window of Notes 14.5:** a view for each switch shows what it does, see [calendars](usage.md#calendars). Three make no difference there.
 
 ### Looks of columns
 
@@ -902,6 +903,7 @@ A second run took the indexes away from the views and let the writer create them
 | replication with a replica without list and icon | both arrive |
 | copy, replica and change of the title by Notes | icon unchanged |
 | reading 14 lists with 93 entries | levels, kinds, roles and web access as in Notes; rights as well where the level leaves them open |
+| dialog of the client with a list from the writer: 12 entries with all kinds and levels, each single right on its own, roles, history, administration server, web access | everything is shown as written; after a change in the dialog, `nsf-lens acl` shows it, together with the rights that Notes adds for the level |
 | list and icon changed in 4 databases, 43 entries | as written, also after `nfixup` and `ncompact`; Notes makes further changes |
 | larger icon as PNG, JPEG and GIF, from 1 to 56 KB | the same records as in the DXL import of Notes; the DXL export returns the same file |
 | larger icon replaced in 4 databases | the DXL export returns the new picture, `nfixup` reports nothing, unchanged after `ncompact` |
