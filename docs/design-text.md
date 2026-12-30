@@ -513,6 +513,11 @@ columns 220px *, border 1px, border color #000000
 | `border 3px` | the width of the borders; 0 for none |
 | `border color dark blue` | also as in `#1f4e79` |
 
+Captions and arrows are at a border to another frame or group of the same `rows` or `columns`: in `rows` at the top or bottom, in `columns` at
+the left or right. The first one has no border at the top or left, the last one none at the bottom or right. A text is only possible at the top
+or bottom, so frames in `columns` only have arrows. Notes shows others too, but Designer removes or moves them when it saves the frameset, so new
+ones are refused. Those that a database already has can stay.
+
 The section `frame <name>, caption (formula)` has the text of a caption, and `window title (formula)` that of the window.
 
 ## Outlines

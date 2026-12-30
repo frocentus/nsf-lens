@@ -152,6 +152,7 @@ pub(crate) fn take_frames(source: &DesignSource, edited: &str) -> Outcome<Option
         .collect();
     let new_lines = read_lines(new.lines_after(&old, SECTION)?, &old_lines)?;
     let found = match_lines(&old_lines, &new_lines);
+    check_captions(&new_lines, |n| found[n].map(|at| (at, &old_lines[..])))?;
 
     let (old_formulas, old_rest) = assign(&old.codes, &old_lines, None)?;
     let (new_formulas, new_rest) = assign(&new.codes, &new_lines, Some((&old_lines, &found)))?;
@@ -234,6 +235,7 @@ pub(crate) fn take_frames(source: &DesignSource, edited: &str) -> Outcome<Option
 pub(crate) fn new_frames(sections: &Sections<'_>) -> Outcome<FrameChanges> {
     let lines = sections.lines.as_deref();
     let lines = read_lines(lines.unwrap_or_default(), &[])?;
+    check_captions(&lines, |_| None)?;
     let found = vec![None; lines.len()];
     let (formulas, rest) = assign(&sections.codes, &lines, None)?;
     if let Some(other) = rest.iter().find(|s| s.heading != TITLE_HEADING) {
@@ -361,6 +363,67 @@ fn assign<'s, 'a>(
         });
     }
     Ok((out, rest))
+}
+
+/// Notes shows captions at every side. Designer only keeps those at a border to another
+/// frame of the same set, and removes or moves the others when it saves the frameset.
+fn check_captions<'a>(
+    lines: &'a [Line],
+    before: impl Fn(usize) -> Option<(usize, &'a [Line])>,
+) -> Outcome<()> {
+    for (n, line) in lines.iter().enumerate() {
+        let Some(detail) = caption_fault(lines, n) else {
+            continue;
+        };
+        // What was like this before stays possible.
+        let shown = |line: &Line| {
+            let caption = line.frame().and_then(|f| f.caption.as_ref());
+            caption.map(|c| (c.has_text, c.has_arrows, c.side))
+        };
+        let was_there = before(n).is_some_and(|(at, old)| {
+            caption_fault(old, at).is_some() && shown(&old[at]) == shown(line)
+        });
+        if !was_there {
+            return Err(format!("line {}: {detail}", line.at));
+        }
+    }
+    Ok(())
+}
+
+/// Why Designer would not keep the caption of a frame.
+fn caption_fault(lines: &[Line], number: usize) -> Option<String> {
+    let line = &lines[number];
+    let caption = line.frame()?.caption.as_ref()?;
+    let parent = line.parent?;
+    let FrameArea::Set(set) = &lines[parent].area else {
+        return None;
+    };
+    let siblings = lines[..number].iter().filter(|l| l.parent == line.parent);
+    let index = siblings.count();
+    let columns = set.columns.len().max(1);
+    let (row, column) = (index / columns, index % columns);
+    let sides = [
+        ("top", row > 0),
+        ("bottom", row + 1 < set.rows.len()),
+        ("left", column > 0),
+        ("right", column + 1 < columns),
+    ];
+    let possible = sides.iter().filter(|(side, is_border)| {
+        *is_border && (!caption.has_text || matches!(*side, "top" | "bottom"))
+    });
+    let possible: Vec<&str> = possible.map(|(side, _)| *side).collect();
+    if possible.contains(&caption.side) {
+        return None;
+    }
+    let what = if caption.has_text {
+        "a caption with a text needs a frame above or below it in the same 'rows'"
+    } else {
+        "arrows need the border to another frame of the same 'rows' or 'columns'"
+    };
+    Some(match possible[..] {
+        [] => format!("{what}, so this frame can have none"),
+        _ => format!("{what}, here at the {}", possible.join(" or ")),
+    })
 }
 
 /// Do the formulas fit the line?
@@ -1359,7 +1422,7 @@ columns 200px 2* *, spacing 2px, border 3px, border color dark blue
     rows 30% *
         frame Top, view \"All\\Docs\" in the mail file, gets the focus, no action bar, \
 simple appearance, scroll bars, 3D border, margin width 0px, margin height 9px
-        frame \"Right, below\", form from a formula, caption and arrows centered at the bottom, \
+        frame \"Right, below\", form from a formula, caption and arrows centered at the top, \
 opens to 40px, caption font (Verdana 8, bold, #010203), caption background yellow
     frame, element from a formula, arrows at the left, opens to 30%
 
@@ -1496,6 +1559,33 @@ opens to 40px, caption font (Verdana 8, bold, #010203), caption background yello
     }
 
     #[test]
+    fn captions_are_at_borders_that_designer_keeps() {
+        let text = |sets: &str| format!("title: A\n\n---- frames ----\n{sets}\n");
+        let possible = [
+            "rows * *\n    frame A, caption at the bottom\n    frame B, caption at the top",
+            "rows * *\n    frame A, arrows at the bottom, fixed size\n    columns * *\n        \
+             frame B, arrows at the right\n        frame C, arrows at the left",
+        ];
+        for sets in possible {
+            create(&text(sets)).unwrap();
+        }
+        let refused = [
+            "rows * *\n    frame A, caption at the top\n    frame B",
+            "rows * *\n    frame A\n    frame B, arrows at the left",
+            "columns * *\n    frame A\n    frame B, caption at the left",
+            // The border to the frame above belongs to the rows, not to this frame.
+            "rows * *\n    frame A\n    columns * *\n        frame B, caption at the top\n        \
+             frame C",
+        ];
+        for sets in refused {
+            assert!(
+                message(create(&text(sets)).unwrap_err()).contains("frame"),
+                "{sets}"
+            );
+        }
+    }
+
+    #[test]
     fn mistakes_are_refused_with_their_lines() {
         let raw = create(TEXT).unwrap();
         let (_, old) = text_of(&raw);
@@ -1561,6 +1651,23 @@ opens to 40px, caption font (Verdana 8, bold, #010203), caption background yello
             ),
             (", element from a formula", "", "needs a kind in the line"),
             ("caption and arrows centered", "arrows", "opens to"),
+            (
+                "caption and arrows centered at the top",
+                "caption at the bottom",
+                "line 10: a caption with a text needs a frame above or below it in the same \
+                 'rows', here at the top",
+            ),
+            (
+                "arrows at the left",
+                "arrows at the right",
+                "line 11: arrows need the border to another frame of the same 'rows' or \
+                 'columns', here at the left",
+            ),
+            (
+                "arrows at the left",
+                "caption at the left",
+                "so this frame can have none",
+            ),
             ("frame, kind of", "frame Top, kind of", "needs the formula"),
             ("frame, kind of", "frame X, kind of", "belongs to no frame"),
             ("@DbTitle", "", "the code is missing"),

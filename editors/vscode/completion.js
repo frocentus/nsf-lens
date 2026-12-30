@@ -1599,6 +1599,7 @@ const CONTENTS = {
   'page from a formula': 'it needs a section name of the element (formula)',
   'element from a formula': 'another one calculates the kind',
 };
+/** Designer only keeps a text above or below a neighbor, see `sidesOf`. */
 const CAPTION = Object.fromEntries(
   ['caption', 'arrows', 'caption and arrows'].flatMap((shown) =>
     ['top', 'bottom', 'left', 'right'].map((side) => [`${shown} at the ${side}`, '']),
@@ -1700,6 +1701,23 @@ function linesOf(lines, kind) {
   });
 }
 
+/** The sides of a frame with a border to another one in the same rows or columns. */
+function sidesOf(lines, line) {
+  const depth = (text) => /^ */.exec(text)[0].length;
+  const own = depth(lines[line]);
+  let index = 0;
+  for (let i = line - 1; i >= 0 && !lines[i].startsWith('----'); i -= 1) {
+    if (depth(lines[i]) === own) {
+      index += 1;
+    } else if (depth(lines[i]) < own) {
+      const [kind, ...sizes] = lineParts(lines[i].trim())[0].split(/\s+/);
+      const [first, last] = kind === 'rows' ? ['top', 'bottom'] : ['left', 'right'];
+      return [...(index > 0 ? [first] : []), ...(index + 1 < sizes.length ? [last] : [])];
+    }
+  }
+  return [];
+}
+
 /** Formulas that the frames or entries can get. */
 function lineHeadings({ lines, line, before, after, sections, kind }) {
   const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
@@ -1741,7 +1759,7 @@ function lineHeadings({ lines, line, before, after, sections, kind }) {
 }
 
 /** In the lines of framesets and outlines: how they begin, their properties and names. */
-function inLines({ lines, before, after, names, invoked, kind }) {
+function inLines({ lines, line, before, after, names, invoked, kind }) {
   const parts = lineParts(before);
   const typed = parts.pop().trimStart();
   const [rest, ...others] = lineParts(after);
@@ -1801,9 +1819,15 @@ function inLines({ lines, before, after, names, invoked, kind }) {
       .filter((n) => part === n.trim() || (/[ "(]$/.test(n) && part.startsWith(n)))
       .sort((a, b) => b.length - a.length)[0];
   const taken = new Set(used.map(longest));
+  const sides = groups.includes(CAPTION) ? sidesOf(lines, line) : [];
+  const fits = ([label]) => {
+    const side = / at the (\w+)$/.exec(label);
+    return !side || (sides.includes(side[1]) && (label.startsWith('arrows') || /top|bottom/.test(side[1])));
+  };
   return groups
     .filter((group) => !Object.keys(group).some((name) => taken.has(name)))
     .flatMap((group) => Object.entries(group))
+    .filter(fits)
     .map(([label, detail]) => ({
       label: label.trim().replace(/[ ]?["(]$/, ''),
       detail,

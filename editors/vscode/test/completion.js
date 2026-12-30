@@ -616,6 +616,10 @@ const tests = {
     assert.ok(possible.every((l) => all.includes(l)));
     assert.ok(!['no scroll bars', 'view', 'arrows at the left'].some((l) => all.includes(l)));
     assert.deepStrictEqual(of('caption font (▮'), []);
+    const sides = (rest) => labels(`---- frames ----\n${rest}`, 'framesets').filter((l) => / at the /.test(l));
+    assert.deepStrictEqual(sides('columns 200px *\n    frame Left, ▮\n    frame B'), ['arrows at the right']);
+    const below = 'rows * *\n    columns * *\n        frame A\n        frame B\n    frame C, ▮';
+    assert.deepStrictEqual(sides(below), ['caption at the top', 'arrows at the top', 'caption and arrows at the top']);
     const target = choose('A, B', text('view "V", links open in ▮'), 'framesets', more);
     assert.ok(target.includes('links open in "A, B"\n'));
     const set = labels('---- frames ----\ncolumns 200px *, border 3px, ▮', 'framesets');

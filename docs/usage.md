@@ -838,7 +838,8 @@ Status: choices, editable
 - The [table of the properties](design-text.md#the-section-fields) shows all of them with their values.
 - **Without its line, a property has its usual value.** Removing a line therefore resets it.
 - The order of the lines and of the words in them does not matter; afterwards, the file has the usual one.
-- `numbers:` and `dates:` have the same words as in [columns](#fonts-numbers-and-dates-of-columns).
+- `numbers:` and `dates:` have the same words as in [columns](#fonts-numbers-and-dates-of-columns). Without `dates:`, a field with the type
+  `date/time` only shows the date; `dates: year month day, hours minutes` adds the time.
 - `check boxes` and `radio buttons` cannot have `new values`. A `dialog list` only has a border together with `control:`.
 - The font and color of a field are in the marks of its line, such as `{f1}[Total]`, see [below](#fonts-and-paragraph-styles-of-forms).
 - New fields with the type `password` are encrypted, as in Designer.

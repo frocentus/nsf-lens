@@ -618,6 +618,8 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes calculated documents with changed and new shared fields that forms refer to: default values, a computed field and a validation that refuses a value.
 - Another form and another view became the default ones. Notes uses this form for documents without one, and `IsDefaultView` names the view. This
   stays so after Notes has saved the former ones again.
+- **In the windows of Notes and Designer 14.5:** two forms show the same list, number and date of the shared fields, the validation refuses a wrong value, and a new choice is in
+  both forms. Designer saves a shared field and a form with it without a fault, and the default form stays the same.
 
 ### Framesets and outlines
 
@@ -627,6 +629,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   had the original text.
 - Notes exported 18 databases with new and randomly changed elements as DXL, in two runs with different changes. 953 elements agree with the wanted text. For the other 12, the
   export or the comparison leaves something out, also for the originals: entries of Notes itself, the own replica ID, and the captions of frames without a name. `nfixup` reports nothing.
+- **In the windows of Notes and Designer 14.5:** a frameset with three frames, a new one with two views, and two outlines are shown as wanted: sizes, borders, captions,
+  arrows, computed and hidden entries, targets and actions. The framesets and outlines were changed and saved in Designer; when read again, only the change is
+  different, and Designer writes the usual distance of frames.
+- Designer only keeps captions at borders between frames of the same set, and texts only at the top or bottom. This was found with 14 captions and arrows in three framesets, of which it
+  kept 5 and moved or removed the others. All 58 captions of frames in 40 templates follow this rule. New captions at other places are refused since then.
 
 ### Shared columns
 
@@ -689,7 +696,10 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Classes and `Evaluate` in Notes:** an agent of 8,145 bytes and a library of 4,709 bytes were compiled without Notes, put into a test copy, signed and run there (through COM). They use
   arrays, lists, `ForAll`, classes with a base class, types, `ReDim Preserve`, `Evaluate` with and without a document, a formula in several lines, `Execute` with a statement that creates a
   document, `Delete`, and an error that a method raises. All results are right, and texts in the scripts show that both ran from these bytes.
-- Not tested: other versions of Notes, agents on a server, and what Designer does with such an element.
+- **In the windows of Notes and Designer 14.5:** two signed agents and a library from `compile_script` ran from the menu of the client. Designer opens and closes them without
+  a question, and they still ran from these bytes. After a change of the library alone, the agent kept its bytes and used the new library. After changes of the agents, Designer had
+  compiled them itself, with the same results. Two agents and a library that Notes had compiled did the same in each step.
+- Not tested: other versions of Notes, and agents on a server.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.
   Another 2,300 agents used libraries that also have classes of the client as parameters and results, and handle errors: 2,078 are the same, 150 were refused by both and 72
