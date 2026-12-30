@@ -439,7 +439,8 @@ The script of a form, view, field, button or database has a hidden procedure `Bi
 `On Event Click From Source Call Click` for each procedure of an event. It is not among the declarations of `(Forward)`.
 
 **JavaScript libraries** are in `$JavaScriptLibrary` or `$ServerJavaScriptLibrary` as an event of kind 22 (see below). The text
-ends with a zero byte. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8
+ends with a zero byte. Its lines end with `0D 0A`, those of libraries of older versions with `0D` alone, as in events. The `$Flags` are
+`h534Q` for the browser and `.5834Q` for the server. The DXL export of Notes shows a library for the server only as raw data. The records that follow (`DC FF`) have up to 20,000 bytes each: `F9 FF`, `u16` length, `u16` 20,000, 8
 zero bytes, text. If a line break (`0D 0A`) is divided between two records, Notes reads two line breaks.
 
 **Agents:** `$AssistInfo` has at 2 what starts the agent (`u16`: 1 schedule, 2 after new mail, 3 pasted documents, 4 user, 5 new

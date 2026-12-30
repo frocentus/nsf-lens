@@ -77,7 +77,7 @@ Reading:
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates. For
   sections with a hidden title, this HTML is the only evidence.
 
-- JavaScript libraries for the server. None was available; they are read like those for the browser.
+- Many JavaScript libraries for the server. Only ten were available, all in templates.
 - Design whose source was removed (hidden design).
 
 Writing:

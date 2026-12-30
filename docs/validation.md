@@ -677,6 +677,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - An agent and the library that it uses, both edited, and an edited agent with a formula run in Notes (through COM) with
   their new code.
 
+- **JavaScript with the same text:** 24 libraries for the browser, 10 for the server and 3,619 events in 42 databases got another script and then their own again. All bytes
+  are the same, except for blanks at the end of a script and an unused byte. In the same elements, 710 other scripts and texts stayed as they were.
+- **Compared with Notes:** the DXL export of Notes has the same text as `nsf-lens design` for all 983 scripts of six templates that it exports as text. It shows
+  libraries for the server only as raw data.
+- New libraries for the browser and the server have the same flags, item names, types and record heads as those in templates.
+
 ### Compiled LotusScript
 
 - **Same bytes:** 70,972 own test scripts, written for single rules or put together at random, were compiled by Notes 14.5 (import from DXL) and by

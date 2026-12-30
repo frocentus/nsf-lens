@@ -26,7 +26,7 @@ use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
 use crate::scripts::{
     agent_formula, agent_script, encode_lotusscript, encode_script, ACTION, ACTION_COMPILED,
-    ACTION_START, CLIENT_LIBRARY, SCRIPT_LIBRARY, SERVER_LIBRARY, TYPE_ACTION,
+    ACTION_START, CLIENT_LIBRARY, LINE_END, SCRIPT_LIBRARY, SERVER_LIBRARY, TYPE_ACTION,
     TYPE_ACTION_COMPILED,
 };
 use crate::view_formulas::{NewView, SharedColumns};
@@ -411,10 +411,18 @@ fn items<'a>(
             add(SCRIPT_LIBRARY, TYPE_TEXT, encode_lotusscript(&script()?));
         }
         NewKind::JavaScriptLibrary => {
-            add(CLIENT_LIBRARY, TYPE_RICH_TEXT, encode_script(&source()?));
+            add(
+                CLIENT_LIBRARY,
+                TYPE_RICH_TEXT,
+                encode_script(&source()?, LINE_END),
+            );
         }
         NewKind::ServerJavaScriptLibrary => {
-            add(SERVER_LIBRARY, TYPE_RICH_TEXT, encode_script(&source()?));
+            add(
+                SERVER_LIBRARY,
+                TYPE_RICH_TEXT,
+                encode_script(&source()?, LINE_END),
+            );
         }
         NewKind::LotusScriptAgent | NewKind::FormulaAgent => {
             let (number_of_kind, documents, action) = if kind == NewKind::FormulaAgent {
