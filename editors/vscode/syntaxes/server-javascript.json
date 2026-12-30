@@ -1,0 +1,29 @@
+{
+  "name": "Notes Server JavaScript",
+  "scopeName": "source.nsf-server-javascript",
+  "injections": {
+    "L:source.nsf-server-javascript -string -comment": { "patterns": [{ "include": "#additions" }] }
+  },
+  "patterns": [{ "include": "#additions" }, { "include": "source.js" }],
+  "repository": {
+    "additions": {
+      "patterns": [
+        {
+          "match": "^\\s*(import)\\s+([\\p{L}_$][\\p{L}\\d_$.]*)\\s*;?\\s*(?=$|//|/\\*)",
+          "captures": {
+            "1": { "name": "keyword.control.import.nsf-server-javascript" },
+            "2": { "name": "entity.name.type.module.nsf-server-javascript" }
+          }
+        },
+        {
+          "name": "support.function.nsf-server-javascript",
+          "match": "@[A-Za-z][A-Za-z0-9]*"
+        },
+        {
+          "name": "variable.language.nsf-server-javascript",
+          "match": "(?<![\\p{L}\\d_$.])(?:applicationScope|compositeData|context|currentDocument|database|facesContext|requestScope|session|sessionAsSigner|sessionScope|viewScope)(?![\\p{L}\\d_$])(?!\\s*:)"
+        }
+      ]
+    }
+  }
+}

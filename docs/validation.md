@@ -685,6 +685,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - An agent and the library that it uses, both edited, and an edited agent with a formula run in Notes (through COM) with
   their new code.
 
+- **JavaScript with the same text:** 24 libraries for the browser, 10 for the server and 3,619 events in 42 databases got another script and then their own again. All bytes
+  are the same, except for blanks at the end of a script and an unused byte. In the same elements, 710 other scripts and texts stayed as they were.
+- **Compared with Notes:** the DXL export of Notes has the same text as `nsf-lens design` for all 983 scripts of six templates that it exports as text. It shows
+  libraries for the server only as raw data.
+- New libraries for the browser and the server have the same flags, item names, types and record heads as those in templates. Notes exports new ones with their code.
+- **New events:** 1,257 forms, subforms, pages, shared fields and views of 112 databases got JavaScript for 25,333 events that had none, one with 30,000 umlauts in each element. The
+  text has all of them with their code afterwards, and everything else is unchanged.
+- **New events compared with Notes:** the same events in the same form, page, subform and shared field were imported by Notes and written by `write_design`. The records are the same, except for
+  their order, padding bytes, and languages that Notes lists twice. In four templates, the DXL export of Notes shows 18,602 of 19,166 events with the same code; the other 564 belong to fields
+  that it leaves out, with and without the new events. `nfixup` reports nothing for eight databases with new events in every element.
+- **New buttons and actions:** 319 forms, subforms, pages, views and folders of 50 databases got a new action with JavaScript, and those with a text a new button, too. The text
+  has them with their code, and after they were removed again it is the same as before. The records have the kinds, flags and order of those that Designer stored in the templates.
+  In five templates, the DXL export of Notes shows all 2,357 scripts of the exported elements with the same code, those of the new buttons and actions included, and `nfixup` reports nothing.
+  Not tested yet: how they run in the windows of Notes, and what Designer stores when it saves them.
+
 ### Schedules, conditions and simple actions of agents
 
 - **Against Notes:** 166 agents were made by the DXL import of Notes, with each trigger, interval, condition, simple action and option. Eight of them have values that Designer
@@ -798,6 +813,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - 20,000 damaged scripts did not make the check fail.
 - **In Visual Studio Code:** the test of the extension opens scripts, types a mistake, and gets it underlined; it disappears after the correction.
 - Not tested: other editors, and scripts for older versions of Notes.
+
+### Check of JavaScript
+
+The check was compared with two engines: V8 (Node.js 22) for the browser, and the one for the server in Notes 14.5.
+
+- **Existing scripts:** of 408 different libraries and events of 42 databases, the check and the engines accept 407. Both refuse the script of a template in which a quotation mark is missing.
+- **Other scripts for the browser:** none of 9,352 files of programs on the test computer, 229 million characters, has a reported mistake that V8 does not report, too.
+- **Random damage, browser:** 100,000 scripts were changed at random. None that V8 accepts was reported. Of 69,561 that it refuses, 278 were not found, most of them with a
+  mistake in a regular expression.
+- **Random damage, server:** none of 100,000 changed scripts that the engine accepts was reported. Of 68,463 that it refuses, 13 were not found.
+- **XPages:** the engine accepts all 1,761 pieces of code for the server in 273 XPages and custom controls, and the check reports nothing in them. Of 10,000 pieces with random damage, 5,379 are
+  refused by the engine. The check reports the same ones, except for one.
+- **Suggestions in VS Code:** 451 names of classes, methods and functions for the server and their arguments were compared with the public names of the engine. In 24,000 places in existing scripts, a
+  suggestion takes 4 ms on average and 23 ms at most.
+- **All files:** 1,576 design files with JavaScript of 277 databases went through `nsf-lens lsp`. It reports only the script with the missing quotation mark.
 
 ### New design elements
 

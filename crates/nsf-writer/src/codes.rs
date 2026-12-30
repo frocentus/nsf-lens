@@ -12,6 +12,7 @@ use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
 use crate::agents::check_agent_text;
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
+use crate::events::{take_new_events, NewEvent};
 use crate::form_lines::{
     check_header, compare, header_look, is_code_of_piece, is_same_end, take_header,
     take_new_sections, take_styles, take_tables, FormChanges, StyleChanges, TableChange,
@@ -41,11 +42,11 @@ const EMBEDDED_VIEW: u16 = 0xFFED;
 const FRAME: u16 = 0xFFF1;
 pub(crate) const ACTION: u16 = 0xFFBE;
 const ACTION_EXTENSION: u16 = 0xFF5E;
-const EVENT: u16 = 0xFFF9;
-const CLIENT_EVENT: u16 = 0xFF66;
+pub(crate) const EVENT: u16 = 0xFFF9;
+pub(crate) const CLIENT_EVENT: u16 = 0xFF66;
 /// The records with the script of such an event.
-const EVENT_DATA: u16 = 0xFFDC;
-const CLIENT_EVENT_DATA: u16 = 0xFF65;
+pub(crate) const EVENT_DATA: u16 = 0xFFDC;
+pub(crate) const CLIENT_EVENT_DATA: u16 = 0xFF65;
 
 const HOTSPOT_SIGNED: usize = 0x1_0000;
 const HOTSPOT_FLAGS: usize = 2;
@@ -93,6 +94,8 @@ pub struct TextChanges {
     pub entries: Option<EntryChanges>,
     /// The text of an agent, if its options, conditions or simple actions are different.
     pub agent: Option<String>,
+    /// JavaScript for events that have none yet.
+    pub events: Vec<NewEvent>,
 }
 
 impl TextChanges {
@@ -107,6 +110,7 @@ impl TextChanges {
             && self.frames.is_none()
             && self.entries.is_none()
             && self.agent.is_none()
+            && self.events.is_empty()
     }
 }
 
@@ -152,6 +156,7 @@ pub fn design_text_changes(
     let edited = edited.replace("\r\n", "\n");
     let (edited, header_end) = take_header(source, &edited).map_err(error)?;
     let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
+    let (edited, events) = take_new_events(source, &edited).map_err(error)?;
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
     if let Some(name) = late_section(&edited) {
         if late_section(&source.text(view)).is_none() {
@@ -220,6 +225,7 @@ pub fn design_text_changes(
         tables,
         options,
         actions: actions.changes,
+        events,
         ..TextChanges::default()
     };
     if view.is_some() {

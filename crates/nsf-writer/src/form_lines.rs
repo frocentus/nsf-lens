@@ -1108,7 +1108,7 @@ struct ListOrder {
     without_shown: bool,
 }
 
-fn field_name(body: &[u8]) -> Option<String> {
+pub(crate) fn field_name(body: &[u8]) -> Option<String> {
     let sizes = body.get(..FIELD_PARTS)?;
     let start: usize = FIELD_SIZES[..3].iter().map(|s| u16_of(sizes, *s)).sum();
     let start = FIELD_PARTS + start;

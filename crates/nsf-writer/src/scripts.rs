@@ -159,10 +159,11 @@ pub fn replace_code(
                 add_own_items(&mut image, &mut record, &[item], sequence)?;
             }
         } else {
-            record.take_items(&[name, SCRIPT_LIBRARY_COMPILED]);
+            let old = record.take_items(&[name, SCRIPT_LIBRARY_COMPILED]);
+            let old: Vec<Vec<u8>> = old.iter().map(|item| item.data()).collect();
             let (kind, items) = match language {
                 CodeLanguage::LotusScript => (TYPE_TEXT, encode_lotusscript(code)),
-                _ => (TYPE_RICH_TEXT, encode_script(code)),
+                _ => (TYPE_RICH_TEXT, encode_script(code, line_end(&old))),
             };
             if items.len() > MAX_ITEMS {
                 return Err(refuse(title, "the script is too long (about 10 MB)"));
@@ -267,10 +268,25 @@ pub(crate) fn encode_lotusscript(code: &str) -> Vec<Vec<u8>> {
     text.chunks(SCRIPT_DATA).map(<[u8]>::to_vec).collect()
 }
 
+/// How the lines of a new script end, as in Designer today.
+pub(crate) const LINE_END: &str = "\r\n";
+
+/// How the lines end in the stored items of a script. Older versions of Designer
+/// wrote only a carriage return, as in the events of forms.
+fn line_end(items: &[Vec<u8>]) -> &'static str {
+    let records = items.iter().flat_map(|item| walk_cd(item).records);
+    let parts = records.filter(|r| r.signature == PART);
+    let text: Vec<u8> = parts.flat_map(|r| r.body.to_vec()).collect();
+    match text.contains(&b'\r') && !text.windows(2).any(|w| w == b"\r\n") {
+        true => "\r",
+        false => LINE_END,
+    }
+}
+
 /// The items of a script.
-pub(crate) fn encode_script(code: &str) -> Vec<Vec<u8>> {
+pub(crate) fn encode_script(code: &str, line_end: &str) -> Vec<Vec<u8>> {
     let owner = u16::from_le_bytes([EVENT[0], EVENT[1]]);
-    let (len, parts) = script_parts(code, "\r\n", owner, PART);
+    let (len, parts) = script_parts(code, line_end, owner, PART);
     let mut event = EVENT.to_vec();
     event.resize(EVENT_LEN, 0);
     put_u32(&mut event, EVENT_SIZE, len as u32);
@@ -372,7 +388,7 @@ mod tests {
     }
 
     fn library(code: &str) -> Vec<OwnItem<'static>> {
-        let items = encode_script(code).into_iter();
+        let items = encode_script(code, LINE_END).into_iter();
         let items = items.map(|data| (CLIENT_LIBRARY, TYPE_RICH_TEXT, ITEM_SIGN, data));
         items.collect()
     }
@@ -391,11 +407,32 @@ mod tests {
         assert_eq!(read(&change(&changed, id, "b()").unwrap(), id).0, "b()");
     }
 
+    /// The lines end as before, so that only what was edited changes.
+    #[test]
+    fn a_library_keeps_its_line_ends() {
+        for (flags, name) in [("h34Q", CLIENT_LIBRARY), (".5834Q", SERVER_LIBRARY)] {
+            for end in ["\r", "\r\n"] {
+                let items = encode_script("a();\nb();", end).into_iter();
+                let items = items.map(|data| (name, TYPE_RICH_TEXT, ITEM_SIGN, data));
+                let (raw, id) = database(flags, items.collect());
+                let changed = change(&raw, id, "a();\nc();\n").unwrap();
+                assert_eq!(read(&changed, id).0, "a();\nc();");
+                let db = Database::open(&changed).unwrap();
+                let note = crate::edit::find_note(&db, id, "").unwrap();
+                let names = db.bucket_descriptor_block().unwrap().unwrap();
+                let items = db.note_items(&note);
+                let mut items = items.iter().filter(|i| names.name(i.name_id) == Some(name));
+                let expected = encode_script("a();\nc();", end);
+                assert_eq!(items.next().unwrap().data(), expected[0], "{end:?}");
+            }
+        }
+    }
+
     /// Neither a line break nor a character is divided.
     #[test]
     fn parts_end_between_characters() {
         for code in ["\n".repeat(30_000), format!("x{}", "ä€\n".repeat(20_000))] {
-            let parts: Vec<Vec<u8>> = encode_script(&code)
+            let parts: Vec<Vec<u8>> = encode_script(&code, LINE_END)
                 .iter()
                 .flat_map(|item| walk_cd(item).records.into_iter())
                 .filter(|r| r.signature == PART)

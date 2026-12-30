@@ -28,7 +28,8 @@
 //! database in the meantime. Files that are given by name, such as
 //! `style-sheets/main.css`, replace the element in any case; with `build=`, their
 //! classes are compiled even if the source is the same. The source database is only
-//! read and an existing output file is never overwritten.
+//! read and an existing output file is never overwritten. Mistakes in the syntax of
+//! JavaScript are shown, but the file is written.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
@@ -37,11 +38,12 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_actions, change_agents, change_form_options, change_forms, change_framesets,
-    change_outlines, change_styles, change_tables, compile_scripts, create_design, delete_design,
-    design_text_changes, has_other_tables, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_element_file, replace_view_formulas,
-    views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
+    add_events, change_actions, change_agents, change_form_options, change_forms, change_framesets,
+    change_outlines, change_styles, change_tables, check_file_javascript, compile_scripts,
+    create_design, delete_design, design_text_changes, has_other_tables, record_author,
+    replace_code, replace_compiled_source, replace_design_codes, replace_design_files,
+    replace_element_file, replace_view_formulas, views_with_shared_column, ColumnPlace,
+    CompiledSource, NewDesign, NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -198,7 +200,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|change| change.into_iter().collect()),
         };
         match edited {
-            Ok(edited) => changes.extend(edited),
+            Ok(edited) => {
+                if !edited.is_empty() {
+                    entry.files.iter().for_each(|f| show_mistakes(folder, &f.0));
+                }
+                changes.extend(edited);
+            }
             Err(reason) => {
                 eprintln!("{reason}");
                 refused += 1;
@@ -211,11 +218,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("is new, new=add would create it: {file}");
         } else if names.is_empty() || names.contains(file) {
             match NewKind::of_file(file) {
-                Some((kind, title)) => added.push(Added {
-                    kind,
-                    title,
-                    contents: std::fs::read(folder.join(file))?,
-                }),
+                Some((kind, title)) => {
+                    show_mistakes(folder, file);
+                    added.push(Added {
+                        kind,
+                        title,
+                        contents: std::fs::read(folder.join(file))?,
+                    });
+                }
                 None => {
                     eprintln!("such an element cannot be created: {file}");
                     refused += 1;
@@ -241,6 +251,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .write_all(&image)?;
     println!("written to {output}");
     Ok(())
+}
+
+/// Shows mistakes in JavaScript, which do not keep the file from being written.
+fn show_mistakes(folder: &Path, file: &str) {
+    let text = std::fs::read_to_string(folder.join(file)).unwrap_or_default();
+    for mistake in check_file_javascript(file, &text) {
+        let (line, column) = (mistake.line + 1, mistake.start + 1);
+        eprintln!("warning: {file}:{line}:{column}: {}", mistake.message);
+    }
 }
 
 fn write(
@@ -367,6 +386,10 @@ fn write(
     let actions: Vec<_> = actions.collect();
     if !actions.is_empty() {
         image = change_actions(&Database::open(&image)?, &actions, &Locale::us(), now()?)?;
+    }
+    if texts.iter().any(|c| !c.changes.events.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.events.clone()))).collect();
+        image = add_events(&Database::open(&image)?, &new, now()?)?;
     }
     let frames = texts.iter();
     let frames = frames.filter_map(|c| Some((c.id, c.changes.frames.clone()?)));

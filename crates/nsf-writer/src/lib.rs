@@ -21,6 +21,7 @@ pub mod delete;
 pub mod design;
 pub mod edit;
 mod element;
+mod events;
 pub mod files;
 mod form_lines;
 mod form_options;
@@ -28,6 +29,7 @@ mod frames;
 pub mod icon;
 mod import;
 mod index;
+mod javascript;
 mod json;
 mod links;
 mod lotusscript;
@@ -65,6 +67,7 @@ pub use design::{
 };
 pub use edit::{add_field, set_field, FieldValue};
 pub use element::{replace_element_file, ReplacedFile};
+pub use events::{add_events, NewEvent};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use form_lines::{
     change_forms, change_styles, change_tables, has_other_tables, ButtonChange, ButtonProperties,
@@ -79,6 +82,10 @@ pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,
 };
 pub use index::NAME_INDEX;
+pub use javascript::{
+    check_design_javascript, check_file_javascript, check_javascript, check_xpage_javascript,
+    ScriptPlace,
+};
 pub use json::documents_from_json;
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};

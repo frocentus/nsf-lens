@@ -332,7 +332,7 @@ In the library, the function is `Database::design_source`.
 The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
 to the disk. Files of working copies can be edited and saved. It starts the server of the next section itself.
 
-### Check LotusScript while typing
+### Check LotusScript and JavaScript while typing
 
 ```powershell
 nsf-lens lsp
@@ -340,9 +340,9 @@ nsf-lens lsp
 
 This is a server for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
 input and output; it uses no network and changes nothing. The extension for Visual Studio Code does this itself. In other editors, enter this
-command as the server for `.lss` files, with the language `lotusscript`. Only the extension was tested.
+command as the server for `.lss` files, with the language `lotusscript`, and for `.js`, `.jss` and `.xsp` files. Only the extension was tested.
 
-It reports what Notes would refuse to compile, with the place: wrong syntax, missing `End If`, unknown names with `Option Declare`, unknown properties and methods of
+In LotusScript, it reports what Notes would refuse to compile, with the place: wrong syntax, missing `End If`, unknown names with `Option Declare`, unknown properties and methods of
 the classes of Notes, a wrong number of arguments, types that do not fit, and much more.
 
 - **`Use`:** The names of script libraries are known, also those of libraries that they use themselves. For a script in a database, they come from the same database;
@@ -353,7 +353,18 @@ the classes of Notes, a wrong number of arguments, types that do not fit, and mu
 - Hints also mark names that the server does not know, but that Notes could accept.
 - It does not find [every mistake](knowledge-gaps.md), so Notes can still refuse a script without a message here.
 
-In the library, the type is `ScriptChecker` of `nsf-writer`.
+**JavaScript** is only checked for its syntax: missing parentheses, texts without an end, words that are not possible, and so on. The first mistake of each script is
+reported. Unknown names are not, as pages and libraries can add them.
+
+- In texts of forms, views and similar elements, each section with JavaScript is a script of its own. `.js` files are checked in a database and in
+  directories with the name `script-libraries`, others can have more than browsers know.
+- The browser has the JavaScript of today. The engine of the Notes client is older, so it can still refuse such a script.
+- For the server (`.jss`), it is the language of the engine in Notes 14.5, with `@UserName()`, `var doc:NotesDocument` and `import Tools`. It has no `let`, `const`,
+  `=>`, classes or templates, and `++` at the beginning of a line belongs to the line before.
+- In XPages and custom controls (`.xsp`), the code in `#{javascript:…}` is checked, and the scripts for the browser in events and in `xp:scriptBlock`. What the server puts into such
+  a script is not known. If that can be the reason for a mistake, none is reported.
+
+In the library, the type for LotusScript is `ScriptChecker` of `nsf-writer`; `check_file_javascript` checks the JavaScript of a file.
 
 ### Use databases with AI programs
 
@@ -412,7 +423,7 @@ Without `--write`, the server only reads. With it, there are five more tools:
 |---|---|
 | `create_working_copy` | copies `orders.nsf` to `orders.work.nsf`, in the same directory |
 | `write_design_file` | replaces a design file, or creates an element with `create` |
-| `check_design_file` | shows the mistakes in a text with their places, without writing it |
+| `check_design_file` | shows the mistakes in a text with their places, without writing it; those marked with `JavaScript:` do not keep it from being written |
 | `delete_design_element` | deletes the element of a design file |
 | `write_documents` | creates and changes documents, from the JSON of `read_document` |
 
@@ -559,7 +570,8 @@ The result is `source.nsf` with all files that were edited since the export. The
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
   the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
 - In [framesets and outlines](#framesets-and-outlines), the frames and entries can be changed, added, moved and removed.
-- JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
+- Formulas are compiled, so nothing is written if one is wrong. Mistakes in the [syntax of JavaScript](#check-lotusscript-and-javascript-while-typing) are only
+  shown, with their file, line and column, as Notes keeps such scripts, too. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. The program
   [compiles it](#compile-lotusscript) and names what it cannot compile. An agent can have about 65,000 bytes of code.
@@ -631,7 +643,7 @@ window.close();
 ```
 
 - The headings and all other lines have to stay as they are, and no section can be removed. In forms,
-  [more can be changed](#lines-and-fields-of-forms), and [actions](#actions-of-forms-and-views) are different, too.
+  [more can be changed](#lines-and-fields-of-forms), [JavaScript](#javascript-for-events) can be added for events, and [actions](#actions-of-forms-and-views) are different, too.
 - All LotusScript of the element is [compiled](#compile-lotusscript) again, except for shared actions, where only the changed action is.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
   is added by the program. This procedure, which Designer does not show, has to be there. A form or field without any
@@ -640,6 +652,36 @@ window.close();
 - A button can have a signature of its own. It is removed if its formula or script changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula. If more than a formula of the actions changes,
   the copy is removed.
+
+#### JavaScript for events
+
+An event that has no JavaScript yet gets a section of its own at the end of the text:
+
+```text
+---- onLoad (JavaScript) ----
+document.forms[0].Subject.focus();
+
+---- field Days, onChange (client) (JavaScript) ----
+check(this.form);
+```
+
+With `(client)` the script runs in the Notes client, without it in browsers. For both, write two sections. These events are possible:
+
+| Place | In browsers | In the Notes client |
+|---|---|---|
+| form | `JS header`, `onLoad`, `onUnload`, `onSubmit`, `onReset`, `onHelp`, events of the mouse and the keyboard | `JS header`, `onLoad`, `onUnload`, `onSubmit`, `onHelp` |
+| subform | `JS header`, `onLoad`, `onUnload`, `onHelp` | the same |
+| page | as in forms, but without `onSubmit` and `onReset` | as in subforms |
+| `field <name>`, also shared ones in their own files | `onChange`, `onFocus`, `onBlur`, `onSelect`, events of the mouse and the keyboard | `onChange`, `onFocus`, `onBlur` |
+| `button <name>`, `hotspot <text>`, `action <title>` | `onClick`, `onFocus`, `onBlur`, `onHelp`, events of the mouse and the keyboard | `onClick` |
+
+- The events of the mouse and the keyboard are `onClick`, `onDblClick`, `onMouseDown`, `onMouseUp`, `onMouseOver`, `onMouseMove`, `onMouseOut`, `onKeyDown`, `onKeyPress` and `onKeyUp`.
+- [New buttons](#buttons-in-forms) and [new actions](#actions-of-forms-and-views) can have JavaScript at once, and so can a button without code. If they have a formula or LotusScript,
+  remove them and add new ones. A hotspot needs JavaScript for another event already.
+- A field has to be there before: write a new one first, then its JavaScript.
+- An event cannot be removed. Its code can be replaced by a comment.
+- All contents of a shared field can have up to 63 KB, as in Notes.
+- If the client already runs LotusScript or a formula for an event, JavaScript for it is refused, as Notes only runs one of them.
 
 #### Lines and fields of forms
 
@@ -1043,7 +1085,7 @@ Check: 3cm wide, rounded
 | To | Edit |
 |---|---|
 | change how it looks | its line in `buttons` and [those below](design-text.md#the-section-buttons) |
-| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)` or `button Name (LotusScript)` |
+| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)`, `button Name (LotusScript)` or [`button Name, onClick (JavaScript)`](#javascript-for-events) |
 | add one that looks as usual | the same, with the line `Name:` |
 | move a button | its brackets; its properties and its code go with it |
 | rename a button | the name in the brackets, in `buttons` and in the heading of its code. This is also its new label if it has no line `label:` |
@@ -1057,7 +1099,7 @@ Check: 3cm wide, rounded
 
 These changes are refused:
 
-- New buttons with JavaScript, a formula for a button that has a script, and the other way round.
+- Another kind of code, such as a formula for a button that has a script.
 - Buttons in lines with a link or a pop-up whose text has brackets, and in empty table cells.
 - The font color `system color`, which buttons do not have in Notes.
 
@@ -1443,7 +1485,7 @@ FIELD Status := "done"; ""
 | To | Edit |
 |---|---|
 | change what is shown | the title and the properties in the line |
-| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)` or `action <title> (LotusScript)` |
+| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)`, `action <title> (LotusScript)` or [`action <title>, onClick (JavaScript)`](#javascript-for-events) |
 | add a command of Notes or a shared action | only the line, with `edit` or `shared action 2` in parentheses |
 | move an action | its line; its sections can stay where they are |
 | rename an action | the title in the line. The headings can have the old or the new title |
@@ -1492,7 +1534,8 @@ FIELD Status := "done"; ""
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, the
   element is [compiled](#compile-lotusscript) again.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
-- JavaScript, simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
+- Simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
+- An action has either a formula, LotusScript or JavaScript. To change that, remove it and add a new one.
 
 #### XPages, custom controls and Java
 

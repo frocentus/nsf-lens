@@ -77,7 +77,7 @@ Reading:
 - Whether the HTML pages look like the Notes client. They were compared with the HTML that Notes itself creates. For
   sections with a hidden title, this HTML is the only evidence.
 
-- JavaScript libraries for the server. None was available; they are read like those for the browser.
+- Many JavaScript libraries for the server. Only ten were available, all in templates.
 - Design whose source was removed (hidden design).
 
 Writing:
@@ -133,7 +133,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - Create forms without a source.
-- Add JavaScript and images by a formula to actions; add, remove and move shared actions in their own element; replace the copies of a shared action after it
+- Add images by a formula to actions; give hotspots their first JavaScript; remove JavaScript of an event; add, remove and move shared actions in their own element; replace the copies of a shared action after it
   was changed; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
@@ -145,8 +145,7 @@ These functions are missing. What the existing ones refuse is listed under
 - `$HeaderArea` differs from the counted paragraphs of the header in two forms of the mail template and in one of `events4.ntf`. The reason is not known.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in sections and hotspots, and embedded elements other than views and outlines; rename fields with LotusScript; add buttons with
-  JavaScript.
+- In forms, add lines in sections and hotspots, and embedded elements other than views and outlines; rename fields with LotusScript.
 - In fields of forms: what a field of the type rich text lite can contain, and the types `rich text lite` and `formula` for new fields.
 - In tables of forms: remove cells with hotspots, as the text does not show them; change the image of a frame, and let a
   text go on in the next cell. In 3 of 1,500 tables of the mail
@@ -170,7 +169,8 @@ These functions are missing. What the existing ones refuse is listed under
     only one of their local variables has it; spaces around the name behind `Use`
   - names with letters beyond `U+017F` that are not Cyrillic, and with signs such as `€`; in texts, all letters are possible
   - more than 64 KB of code, declarations or variables in one script
-- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
+- In JavaScript, find names that do not exist, and what only the older engine of the Notes client refuses. Mistakes in regular expressions are not found, either.
+- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-and-javascript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:
   - wrong types of arguments and assignments in many cases, such as an object of a wrong class behind a member that is not fully known
   - in classes: members and types that are used before their declaration, where Notes refuses the script. In rare cases the compiler of Notes itself stops there, and nothing warns of this

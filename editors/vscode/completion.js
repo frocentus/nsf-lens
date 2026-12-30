@@ -4,6 +4,7 @@
 
 const WORDS = require('./formula-words.json');
 const { HELP, KEYWORDS } = require('./formula-help');
+const { eventHeadings } = require('./javascript');
 
 const HEADING = /^---- (.*) ----$/;
 /** New fields can have these types, all but the last one with each kind. */
@@ -1633,8 +1634,9 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     ...range,
   });
   // Behind a formula or script, a list would be a part of it.
-  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript)\)$/.test(s.name));
+  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript|JavaScript)\)$/.test(s.name));
   const items = [];
+  const places = [];
   const hasFields = isForm || kind === 'shared-fields';
   if (hasFields && !names.has('fields') && !isLate) {
     items.push(item('fields', 'the types of the fields'));
@@ -1657,6 +1659,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     if (![...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `))) {
       items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
       items.push(item(`${place} (LotusScript)`, 'a script for the click'));
+      places.push(place);
     }
   }
   for (const [place, detail] of hasStyles ? piecesOf(lines) : []) {
@@ -1680,7 +1683,10 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   for (const { title, parts } of actionsOf(lines)) {
     const hasCommand = parts.some((part) => Object.hasOwn(COMMANDS, part));
     const has = (event) => names.has(`action ${title}, ${event} (formula)`.toLowerCase());
-    const hasClick = hasCommand || has('click') || names.has(`action ${title} (lotusscript)`.toLowerCase());
+    const start = `action ${title}, on`.toLowerCase();
+    const hasEvents = [...names].some((n) => n.startsWith(start) && n.endsWith(' (javascript)'));
+    const hasScript = hasEvents || names.has(`action ${title} (lotusscript)`.toLowerCase());
+    const hasClick = hasCommand || has('click') || hasScript;
     for (const [event, detail] of Object.entries(ACTION_FORMULAS)) {
       const isPossible = { click: !hasClick, 'parent label': title.includes('\\') }[event];
       if (isPossible !== false && !has(event)) {
@@ -1689,6 +1695,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     }
     if (!hasClick) {
       items.push(item(`action ${title} (LotusScript)`, 'a script for the click'));
+      places.push(`action ${title}`);
     }
   }
   for (const { name, kind } of hasFields ? fields : []) {
@@ -1703,6 +1710,10 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
         items.push(item(heading, detail));
       }
     }
+  }
+  const own = { names: sections.map((s) => s.name), fields: hasFields ? fields.map((f) => f.name) : [] };
+  for (const [heading, detail] of eventHeadings({ kind, places, ...own })) {
+    items.push({ ...item(heading, detail), later: true });
   }
   return items;
 }

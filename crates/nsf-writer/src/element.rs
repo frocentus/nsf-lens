@@ -11,6 +11,7 @@ use crate::agents::change_agents;
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::design::has_default;
 use crate::edit::{find_note, refuse};
+use crate::events::add_events;
 use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
 use crate::form_lines::{change_forms, change_styles, change_tables, change_with_tables};
 use crate::form_options::change_form_options;
@@ -257,6 +258,13 @@ fn replace_same_tables(
             None => change_actions(db, &actions, locale, changed)?,
         };
         bytes = Some(new);
+    }
+    if !changes.events.is_empty() {
+        let events = [(note_id, changes.events)];
+        bytes = Some(match &bytes {
+            Some(bytes) => add_events(&Database::open(bytes)?, &events, changed)?,
+            None => add_events(db, &events, changed)?,
+        });
     }
     if let Some(frames) = changes.frames {
         bytes = Some(change_framesets(db, &[(note_id, frames)], locale, changed)?);
