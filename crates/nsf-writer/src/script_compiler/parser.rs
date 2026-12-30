@@ -8,7 +8,7 @@ use super::class_constants;
 use super::classes::{self, Kind, OPTIONAL};
 use super::constants::{call, stored, upper_text, Calculator};
 use super::lexer::{Line, Mark, Position, Source, Token};
-use super::libraries::{Export, Find, Libraries, Loaded, FIXED};
+use super::libraries::{Export, Find, Libraries, Loaded, FIXED, LOAD, LOAD_EXTENSION};
 use super::object::{Declarations, Names, Place, NO_NAME};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
@@ -282,7 +282,7 @@ pub struct Script {
     pub globals: Option<u16>,
     pub libraries: Libraries,
     /// The line and name of each `Use`.
-    pub uses: Vec<(u16, u16)>,
+    pub uses: Vec<(u16, u8, u16)>,
     /// The procedures of libraries that are used.
     pub imported: Vec<Imported>,
     /// The types of the parameters of functions of other libraries.
@@ -343,6 +343,7 @@ struct Label {
 
 pub struct Parser<'a> {
     find: &'a Find<'a>,
+    java: &'a dyn Fn(&str) -> bool,
     formula: &'a dyn Fn(&str) -> std::result::Result<Vec<u8>, String>,
     lines: &'a [Line],
     spelled: &'a HashMap<String, String>,
@@ -442,13 +443,17 @@ impl<'a> Parser<'a> {
         source: &'a Source,
         module: &str,
         References {
-            library, formula, ..
+            library,
+            java,
+            formula,
+            ..
         }: References<'a>,
         globals: Option<&str>,
         loaded: &Loaded,
     ) -> std::result::Result<Script, (Position, String)> {
         let mut parser = Self {
             find: library,
+            java,
             formula,
             lines: &source.lines,
             spelled: &source.spelled,
@@ -541,6 +546,7 @@ impl<'a> Parser<'a> {
                 Some("OPTION") if self.position == 0 => self.read_option()?,
                 Some("DECLARE") => self.skip_forward()?,
                 Some("USE") => self.read_use()?,
+                Some("USELSX") => self.read_extension()?,
                 Some("DIM") => {
                     self.position += 1;
                     self.read_variables(public)?;
@@ -670,6 +676,7 @@ impl<'a> Parser<'a> {
         let names = &mut self.script.names;
         libraries.declare(names, &mut self.script.declarations, index);
         self.script.globals = Some(names.add(name));
+        self.use_java();
         Ok(())
     }
 
@@ -684,10 +691,17 @@ impl<'a> Parser<'a> {
         }
         let names = &mut self.script.names;
         let line = self.lines[self.line].place.number;
-        self.script.uses.push((line, names.add(name)));
+        self.script.uses.push((line, LOAD, names.add(name)));
+        // Nothing else stands for a library with Java code.
+        if (self.java)(name) {
+            self.script.libraries.load_java();
+            self.use_java();
+            return Ok(());
+        }
         let libraries = &mut self.script.libraries;
         let index = libraries.add(self.find, name)?;
         libraries.declare(names, &mut self.script.declarations, index);
+        self.use_java();
         let libraries = &self.script.libraries;
         let mut names = self.public_names.iter();
         let mut classes = self.public_classes.iter();
@@ -700,6 +714,50 @@ impl<'a> Parser<'a> {
             Some(name) => Err(public_twice(name)),
             None => Ok(()),
         }
+    }
+
+    fn read_extension(&mut self) -> Result<()> {
+        self.position += 1;
+        let Some(Token::Text(name)) = self.peek() else {
+            return Err("the name of the extension is missing".into());
+        };
+        self.position += 1;
+        let script = &mut self.script;
+        let line = self.lines[self.line].place.number;
+        let id = script.names.add(name);
+        script.uses.push((line, LOAD_EXTENSION, id));
+        let index = script.libraries.add_extension(name)?;
+        let (names, declarations) = (&mut script.names, &mut script.declarations);
+        script.libraries.declare(names, declarations, index);
+        self.use_java();
+        Ok(())
+    }
+
+    /// The declarations of the classes for Java name the extension.
+    fn use_java(&mut self) {
+        let name = self.script.libraries.java_name();
+        self.script.declarations.java = name.map(str::to_string);
+    }
+
+    /// The class of Notes with a name. Those for Java need `UseLSX` or a library
+    /// with Java code, which can come later.
+    fn class_of_notes(&self, name: &str) -> Option<u8> {
+        let class = classes::find(name)?;
+        let is_java = classes::class(class).library == classes::Library::Java;
+        (!is_java || self.script.libraries.has_java).then_some(class)
+    }
+
+    /// The same for a class that is used here.
+    fn used_class(&self, name: &str) -> Result<Option<u8>> {
+        let class = self.class_of_notes(name);
+        let is_java = |class| classes::class(class).library == classes::Library::Java;
+        // Notes declares it in another place then.
+        if class.is_some_and(is_java) && !self.script.libraries.uses_java() {
+            return Err(format!(
+                "{name} in front of the Use or UseLSX for it cannot be compiled yet"
+            ));
+        }
+        Ok(class)
     }
 
     /// Notes refuses a public name that a library has, too.
@@ -1143,7 +1201,7 @@ impl<'a> Parser<'a> {
         if let Some(type_) = self.own_type(&word)? {
             return Ok(type_);
         }
-        if let Some(class) = classes::find(&word) {
+        if let Some(class) = self.used_class(&word)? {
             return Ok(Type::Object(class));
         }
         Type::from_name(&word).ok_or_else(|| format!("the type {word} cannot be compiled yet"))
@@ -2199,7 +2257,8 @@ impl<'a> Parser<'a> {
             Some(_) => return Err(format!("{word} is no class")),
             None => {}
         }
-        let class = classes::find(&word).ok_or_else(|| format!("the class {word} is not known"))?;
+        let class = self.used_class(&word)?;
+        let class = class.ok_or_else(|| format!("the class {word} is not known"))?;
         match classes::class(class).new {
             Some(_) => Ok(Type::Object(class)),
             None => Err(format!("objects of {word} cannot be created")),
@@ -2925,7 +2984,7 @@ impl<'a> Parser<'a> {
             | Expression::Item(_)
             | Expression::Indexed(..)
             | Expression::Member(_)
-            | Expression::Call(..) => Type::Variant,
+            | Expression::Call(..) => self.element_of_collection(&values).unwrap_or(Type::Variant),
             _ => return Err("ForAll cannot use this value".into()),
         };
         let length = match &values {
@@ -2958,6 +3017,14 @@ impl<'a> Parser<'a> {
             values,
             body,
         }))
+    }
+
+    /// The type of the objects in a collection of Notes.
+    fn element_of_collection(&mut self, values: &Expression) -> Option<Type> {
+        match self.type_of_object(values) {
+            Ok(Type::Object(class)) => classes::class(class).element().map(Type::Object),
+            _ => None,
+        }
     }
 
     /// Adds the name of a `ForAll` with the place for the state of the loop.

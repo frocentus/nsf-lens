@@ -156,13 +156,14 @@ These functions are missing. What the existing ones refuse is listed under
   - a name for a constant that is a number from a function such as `Len`; constants as arguments of `TimeNumber`, `Sin`, `Exp`, `Round` and similar functions; `.Member` as an argument without a `With` around it
   - constants as the document of `Evaluate`; a formula that the
     [formula compiler](format-notes.md#compiled-formulas) refuses
-  - classes of script libraries that are based on classes of other programs or of Java (`UseLSX`)
+  - classes that other programs add with `UseLSX`, except for those of `"*javacon"`; also `UseLSX "njavacon"`, and classes for Java in front of the `UseLSX` or `Use` that brings them
+  - properties that are not in a class; an object from `New` for a property with parameters, where Notes forgets the parameters
   - in classes: a member that is used before the variable of its type is declared, and some calls through the name of the function that is running, where Notes takes the result instead
   - members of `Button`, `Field`, `Navigator` and other classes of design elements; events of a variant. The compiler knows 1,570 members of the classes of Notes 14.5, but there may
     be more, as Notes does not list them: they were found by their names. The meaning of the flag `0x8000` of some classes and methods is not known
   - `%INCLUDE` of a file with a full path or outside of the [given folders](usage.md#compile-lotusscript), or with letters beyond ASCII in its texts; some calculations with constants, such as numbers that become a text, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
-  - from script libraries: properties that are not in a class, `ReDim` of an array with several dimensions, and procedures with a type that is not known, also if
+  - from script libraries: `ReDim` of an array with several dimensions, and procedures with a type that is not known, also if
     only one of their local variables has it; spaces around the name behind `Use`
   - names with letters beyond `U+017F` that are not Cyrillic, and with signs such as `€`; in texts, all letters are possible
   - more than 64 KB of code, declarations or variables in one script
@@ -171,7 +172,7 @@ These functions are missing. What the existing ones refuse is listed under
   It does not find, for example:
   - wrong types of arguments and assignments in many cases, such as an object of a wrong class behind a member that is not fully known
   - in classes: members and types that are used before their declaration, where Notes refuses the script. In rare cases the compiler of Notes itself stops there, and nothing warns of this
-  - names of classes that other programs and Java or LSX extensions add
+  - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
 - Create new XPages, custom controls and Java files.
 - In columns of views: that a click opens another view, own images for twisties and icons, the format of names, the profile document with the colors of

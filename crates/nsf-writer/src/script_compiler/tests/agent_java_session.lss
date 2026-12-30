@@ -1,0 +1,19 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Uselsx "*JavaCon"
+Uselsx "*javacon"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Length(text As String) As Integer
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:1:Length:1:8
+Function Length(text As String) As Integer
+Dim session As JavaSession
+Set session = New JavaSession
+Length = session.GetClass("java/lang/String").CreateObject("(Ljava/lang/String;)V", text).length()
+End Function
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Print Length("abc")
+End Sub

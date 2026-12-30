@@ -56,13 +56,16 @@ impl std::error::Error for CompileError {}
 /// The name that Notes gives to the script of an agent.
 pub const AGENT_MODULE: &str = "$ASSISTACTION";
 
-/// What a script needs in addition to its own source. Both functions get the
+/// What a script needs in addition to its own source. The functions get the
 /// name as it is written in the script.
 #[derive(Clone, Copy)]
 pub struct References<'a> {
     /// Returns the compiled form of a script library, which is needed for
     /// `Use`: the values of all its items `$ScriptLib_O`, one after the other.
     pub library: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// Whether this is a script library with Java code. Notes finds its classes
+    /// when the script runs, so nothing of it is needed.
+    pub java: &'a dyn Fn(&str) -> bool,
     /// Returns the text of a file, which is needed for `%INCLUDE`.
     pub include: &'a dyn Fn(&str) -> Option<String>,
     /// Compiles the formula of an `Evaluate`, or says what is wrong with it.
@@ -73,6 +76,7 @@ impl References<'_> {
     /// For scripts that need nothing.
     pub const NONE: References<'static> = References {
         library: &|_| None,
+        java: &|_| false,
         include: &|_| None,
         formula: &|_| Err("there is no compiler for formulas".into()),
     };
@@ -133,7 +137,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 53] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 58] = scripts![
         "empty",
         "assign",
         "operators",
@@ -187,6 +191,11 @@ mod tests {
         "agent_method_results",
         "files",
         "others",
+        "library_drawing",
+        "agent_java",
+        "agent_java_library",
+        "agent_java_session",
+        "agent_properties",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -240,6 +249,7 @@ mod tests {
 
     const REFERENCES: References<'static> = References {
         library: &library,
+        java: &|name| matches!(name, "Shapes" | "JBox"),
         include: &include,
         formula: &formula,
     };
@@ -291,14 +301,13 @@ mod tests {
     fn names_the_line_of_included_files() {
         let compile = |source: &str, text: &str| {
             let references = References {
-                library: &library,
-                formula: &formula,
                 include: &|name| match name {
                     "outer" => Some("\n%INCLUDE \"inner\"\n".to_string()),
                     "inner" => Some(text.to_string()),
                     "endless" => Some("%INCLUDE \"endless\"".to_string()),
                     _ => None,
                 },
+                ..REFERENCES
             };
             compile_script(source, AGENT_MODULE, &references).map_err(|e| e.to_string())
         };
@@ -421,6 +430,12 @@ mod tests {
         ElementPart::Form, "linked_form";
         ElementPart::Button, "linked_button";
     ];
+    /// Only the first script that needs the classes for Java names their extension.
+    const JAVA: Element = elements![
+        ElementPart::Form, "java_form";
+        ElementPart::Action, "java_action";
+        ElementPart::Action, "java_action_two";
+    ];
     const DATABASE: Element = elements![ElementPart::Database, "db_db";];
 
     #[test]
@@ -430,6 +445,7 @@ mod tests {
             ("Orders|Alle", VIEW),
             ("Linked", LINKED),
             ("db", DATABASE),
+            ("W2", JAVA),
         ] {
             let mut compiler = ElementCompiler::new(title, REFERENCES);
             for (number, (part, source, expected)) in scripts.iter().enumerate() {
@@ -773,6 +789,65 @@ mod tests {
             "Call db.GetModifiedDocuments()",
         ] {
             compile(&format!("{declared}\n{line}")).expect(line);
+        }
+    }
+
+    #[test]
+    fn refuses_other_extensions_and_wrong_calls_of_java() {
+        let script = |options: &str, line: &str| {
+            let source = format!("{options}\nSub Initialize\n{line}\nEnd Sub");
+            compile_script(&source, AGENT_MODULE, &REFERENCES)
+        };
+        const JAVA: &str = "UseLSX \"*javacon\"";
+        const SESSION: &str = "Dim s As New JavaSession";
+        for options in [JAVA, "UseLSX \"*JavaCon\"", "Use \"Shapes\""] {
+            script(options, SESSION).expect(options);
+        }
+        for (options, line, message) in [
+            ("", SESSION, "JAVASESSION"),
+            ("UseLSX \"*other\"", "", "extension"),
+            ("UseLSX \"njavacon\"", SESSION, "extension"),
+            ("Const NAME = \"*javacon\"\nUseLSX NAME", SESSION, ""),
+            ("Dim s As JavaSession\nUse \"Shapes\"", "", ""),
+            ("Use \"Shape\"", "", "Shape"),
+            (JAVA, "Dim c As New JavaClass", ""),
+            (JAVA, "Dim s As JavaSession\nCall s.Unheard()", "UNHEARD"),
+            (JAVA, "Dim s As JavaSession\nCall s.GetClass()", "argument"),
+            (JAVA, "Dim o As JavaObject\nPrint o", "object"),
+            (JAVA, "Dim o As JavaObject\nPrint o(1)", ""),
+        ] {
+            let error = script(options, line).expect_err(options);
+            assert!(
+                error.message.contains(message),
+                "{options}, {line}: {error}"
+            );
+        }
+        // Without them, the names are free.
+        let own = "Class JavaSession\nEnd Class";
+        script(own, SESSION).unwrap();
+    }
+
+    #[test]
+    fn refuses_wrong_objects_of_properties() {
+        let set = |line: &str| {
+            let source = format!(
+                "Class Holder\nd As NotesDocument\nProperty Get P(i As Integer) As NotesDocument\n\
+                 Set P = d\nEnd Property\nProperty Set P(i As Integer) As NotesDocument\n\
+                 Set d = P\nEnd Property\nEnd Class\nSub Initialize\nDim h As New Holder, \
+                 d As NotesDocument, item As NotesItem, db As NotesDatabase\n{line}\nEnd Sub"
+            );
+            compile_script(&source, AGENT_MODULE, &REFERENCES)
+        };
+        set("Set h.P(1) = d").unwrap();
+        for line in [
+            "Set h.P(1) = item",
+            "Set h.P(1) = (d)",
+            "Set h.P(1) = 5",
+            "h.P(1) = d",
+            // Notes forgets the 1.
+            "Set h.P(1) = New NotesDocument(db)",
+        ] {
+            set(line).expect_err(line);
         }
     }
 

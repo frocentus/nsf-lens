@@ -86,7 +86,29 @@ const WIN32DOMAIN: u8 = 99;
 const XMLREFORMATTER: u8 = 101;
 const XSLTRANSFORMER: u8 = 102;
 
-pub static CLASSES: [Class; 103] = [
+const JAVACLASS: u8 = 104;
+const JAVAOBJECT: u8 = 105;
+const JAVAPROPERTY: u8 = 106;
+const JAVAMETHOD: u8 = 107;
+const JAVAMETHODCOLLECTION: u8 = 108;
+const JAVAPROPERTYCOLLECTION: u8 = 109;
+const JAVAERROR: u8 = 110;
+
+/// The signature of the constructor and its arguments.
+const CREATE_ARGUMENTS: [Slot; 30] = {
+    let mut slots = [OPT_VAL_V; 30];
+    slots[0] = OPT_S;
+    slots
+};
+
+/// The object and the arguments.
+const INVOKE_ARGUMENTS: [Slot; 30] = {
+    let mut slots = [OPT_V; 30];
+    slots[0] = opt_object_value(JAVAOBJECT);
+    slots
+};
+
+pub static CLASSES: [Class; 111] = [
     Class {
         name: "NOTESSESSION",
         library: Library::Data,
@@ -3892,5 +3914,140 @@ pub static CLASSES: [Class; 103] = [
             method("ADDPARAMETER", 0x0C28, NOTHING, &[S, S]),
             method("SETSTYLESHEET", 0x0C27, NOTHING, &[V]),
         ],
+    },
+    Class {
+        name: "JAVASESSION",
+        library: Library::Java,
+        guid: 0xC8,
+        base: 0,
+        number: 0,
+        has_items: false,
+        is_marked: false,
+        new: Some((
+            1,
+            &[
+                OPT_S, OPT_L, OPT_L, OPT_L, OPT_L, OPT_L, OPT_L, OPT_L, OPT_S, OPT_S, OPT_L, OPT_L,
+                OPT_L, OPT_I, OPT_L,
+            ],
+        )),
+        members: &[
+            method("CLEARJAVAERROR", 5, NOTHING, &[]),
+            method("GETCLASS", 3, new_object(JAVACLASS), &[S]),
+            method("GETLASTJAVAERROR", 4, new_object(JAVAERROR), &[]),
+        ],
+    },
+    Class {
+        name: "JAVACLASS",
+        library: Library::Java,
+        guid: 0xC9,
+        base: 0,
+        number: 0,
+        has_items: true,
+        is_marked: false,
+        new: None,
+        members: &[
+            read("CLASSNAME", 1, STRING),
+            method("CREATEOBJECT", 3, new_object(JAVAOBJECT), &CREATE_ARGUMENTS),
+            method("GETCLASSMETHODS", 6, new_object(JAVAMETHODCOLLECTION), &[]),
+            method(
+                "GETCLASSPROPERTIES",
+                7,
+                new_object(JAVAPROPERTYCOLLECTION),
+                &[],
+            ),
+            method("GETMETHOD", 4, new_object(JAVAMETHOD), &[S, S]),
+            method("GETPROPERTY", 5, new_object(JAVAPROPERTY), &[S]),
+        ],
+    },
+    Class {
+        name: "JAVAOBJECT",
+        library: Library::Java,
+        guid: 0xCA,
+        base: 0,
+        number: 0,
+        has_items: true,
+        is_marked: false,
+        new: None,
+        members: &[],
+    },
+    Class {
+        name: "JAVAPROPERTY",
+        library: Library::Java,
+        guid: 0xCB,
+        base: 0,
+        number: 0,
+        has_items: false,
+        is_marked: false,
+        new: None,
+        members: &[
+            method("GETVALUE", 7, V, &[opt_object_value(JAVAOBJECT)]),
+            read("JCLASS", 3, object(JAVACLASS)),
+            read("MODIFIER", 6, LONG),
+            read("PROPERTYNAME", 1, STRING),
+            method("SETVALUE", 8, NOTHING, &[V, opt_object_value(JAVAOBJECT)]),
+            read("TYPE", 5, LONG),
+        ],
+    },
+    Class {
+        name: "JAVAMETHOD",
+        library: Library::Java,
+        guid: 0xCC,
+        base: 0,
+        number: 0,
+        has_items: false,
+        is_marked: false,
+        new: None,
+        members: &[
+            method("INVOKE", 6, V, &INVOKE_ARGUMENTS),
+            read("JCLASS", 3, object(JAVACLASS)),
+            read("METHODNAME", 1, STRING),
+            read("MODIFIER", 5, LONG),
+            read("SIGNATURE", 2, STRING),
+        ],
+    },
+    Class {
+        name: "JAVAMETHODCOLLECTION",
+        library: Library::Java,
+        guid: 0xCE,
+        base: 0,
+        number: 0,
+        has_items: false,
+        is_marked: false,
+        new: None,
+        members: &[
+            read("COUNT", 1, LONG),
+            read("CURRENT", 2, LONG),
+            method("GETFIRST", 3, object(JAVAMETHOD), &[]),
+            method("GETNEXT", 4, object(JAVAMETHOD), &[]),
+            method("GETNTH", 5, object(JAVAMETHOD), &[L]),
+        ],
+    },
+    Class {
+        name: "JAVAPROPERTYCOLLECTION",
+        library: Library::Java,
+        guid: 0xCF,
+        base: 0,
+        number: 0,
+        has_items: false,
+        is_marked: false,
+        new: None,
+        members: &[
+            read("COUNT", 1, LONG),
+            read("CURRENT", 2, LONG),
+            method("GETFIRST", 3, object(JAVAPROPERTY), &[]),
+            method("GETNEXT", 4, object(JAVAPROPERTY), &[]),
+            method("GETNTH", 5, object(JAVAPROPERTY), &[L]),
+        ],
+    },
+    Class {
+        name: "JAVAERROR",
+        library: Library::Java,
+        guid: 0xD0,
+        base: 0,
+        number: 0,
+        has_items: false,
+        is_marked: false,
+        new: None,
+        members: &[read("ERRORMSG", 1, STRING), read("STACKTRACE", 2, STRING)],
     },
 ];

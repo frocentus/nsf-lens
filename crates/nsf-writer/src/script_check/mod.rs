@@ -37,6 +37,8 @@ pub struct Problem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     Source(String),
+    /// A script library with Java code, which has no names for the script.
+    Java,
     /// It certainly does not exist, which is a mistake.
     Missing,
     /// It could not be looked for.

@@ -660,7 +660,12 @@ struct Library {
     /// In lower case.
     names: Vec<String>,
     object: Option<Vec<u8>>,
+    /// Its classes are found when a script runs.
+    is_java: bool,
 }
+
+/// Is in `$Flags` of script libraries with Java code.
+const JAVA_LIBRARY: char = 'j';
 
 struct Compiler<'a> {
     include: &'a dyn Fn(&str) -> Option<Vec<u8>>,
@@ -727,10 +732,9 @@ impl<'a> Compiler<'a> {
         for note in notes.iter().filter(is_script) {
             let source = db.design_source(note);
             let source = source.filter(|s| {
+                let is_script = |c: &DesignCode| c.language == CodeLanguage::LotusScript;
                 s.kind == DesignKind::ScriptLibrary
-                    && s.codes
-                        .iter()
-                        .any(|c| c.language == CodeLanguage::LotusScript)
+                    && (s.codes.iter().any(is_script) || s.flags.contains(JAVA_LIBRARY))
             });
             let Some(source) = source else {
                 continue;
@@ -742,11 +746,13 @@ impl<'a> Compiler<'a> {
             };
             let parts = items.iter().filter(compiled);
             let object: Vec<u8> = parts.flat_map(|i| i.data().to_vec()).collect();
+            let is_java = source.flags.contains(JAVA_LIBRARY);
             let all = std::iter::once(source.title).chain(source.aliases);
             libraries.push(Library {
                 id: note.rrv_identifier,
                 names: all.map(|n| n.trim().to_lowercase()).collect(),
                 object: (!object.is_empty()).then_some(object),
+                is_java,
             });
         }
         Ok(Self {
@@ -759,6 +765,15 @@ impl<'a> Compiler<'a> {
             needed: RefCell::default(),
             problem: RefCell::default(),
         })
+    }
+
+    /// Whether a script library has Java code. Two with the same name are left
+    /// to [`Self::library`].
+    fn is_java(&self, name: &str) -> bool {
+        let libraries = self.libraries.borrow();
+        let wanted = name.trim().to_lowercase();
+        let mut found = libraries.iter().filter(|l| l.names.contains(&wanted));
+        found.next().is_some_and(|l| l.is_java) && found.next().is_none()
     }
 
     fn library(&self, name: &str) -> Option<Vec<u8>> {
@@ -908,6 +923,7 @@ impl<'a> Compiler<'a> {
         let library = |name: &str| self.library(name);
         let references = References {
             library: &library,
+            java: &|name| self.is_java(name),
             include: &|name| self.included(name),
             formula: &compile_formula,
         };
@@ -1183,6 +1199,29 @@ mod tests {
         let bytes = new.bytes.unwrap();
         assert_ne!(item(&bytes, ids[2], SCRIPT_LIBRARY_COMPILED), library);
         assert_eq!(item(&bytes, ids[0], ACTION_COMPILED), agent_code(&object));
+    }
+
+    /// The flags of the design note say that a library has Java code.
+    #[test]
+    fn libraries_with_java_are_not_needed_compiled() {
+        let empty = create_database("Test", TIME).unwrap();
+        let script = "Use \"L1\"\nSub Initialize\nDim s As New JavaSession\nEnd Sub\n";
+        let (raw, ids) = add(&empty, &[("Run", script), ("L1", AREA)]);
+        assert_eq!(compile(&raw, &empty).compiled, ["L1"]);
+
+        let db = open(&raw);
+        let note = find_note(&db, ids[1], "").unwrap();
+        let mut record = Record::read(&db, &note, "").unwrap();
+        record.take_items(&["$ScriptLib"]);
+        record
+            .replace_data("$Flags", |_| Some(b"sj34Q".to_vec()))
+            .unwrap();
+        let mut image = Image::new(&db, None).unwrap();
+        store_in(&mut image, &note, record).unwrap();
+        let raw = image.finish().unwrap();
+        let new = compile(&raw, &empty);
+        assert_eq!(new.compiled, ["Run"], "{:?}", messages(&new));
+        assert!(is_compiled(&new.bytes.unwrap(), ids[0]));
     }
 
     #[test]

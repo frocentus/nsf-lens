@@ -1,0 +1,39 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+Use "Drawing"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim last As JavaError
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim s As Shape, o As JavaObject, p As JavaProperty, m As JavaMethod, n As Integer, t As String
+Dim many(2) As JavaObject, named List As JavaObject
+On Error Goto wrong
+Set session = New JavaSession
+Set s = New Shape(session, 6)
+Set o = s.Inner.twice()
+Set many(1) = o
+Set named("a") = many(1)
+o.size = 5
+o.name = "new"
+t = o.name & s.Area(7) & s.kind.hello("you") & s.kind.ClassName
+n = o.size + many(1).area(2, n) * named("a").half()
+Set p = s.kind.GetProperty("name")
+Call p.SetValue("other", o)
+t = t & p.PropertyName & p.GetValue(o)
+Set m = s.kind.GetMethod("area", "(I)I")
+n = m.Invoke(o, 4)
+Set s.Inner = o
+Forall e In many
+Print e Is Nothing
+End Forall
+Call o.fail()
+Exit Sub
+wrong:
+Set last = session.GetLastJavaError()
+Print last.ErrorMsg, last.StackTrace, Listed(s.kind)
+session.ClearJavaError
+Resume Next
+End Sub

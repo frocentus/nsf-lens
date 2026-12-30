@@ -429,6 +429,47 @@ fn reads_script_libraries() {
 }
 
 #[test]
+fn knows_the_classes_for_java() {
+    struct Java;
+    impl Sources for Java {
+        fn library(&self, name: &str) -> Found {
+            match name {
+                "Shapes" => Found::Java,
+                _ => Found::Missing,
+            }
+        }
+    }
+    let check = |options: &str, line: &str| {
+        let source = format!(
+            "Option Declare\n{options}\nSub Initialize\n    Dim s As JavaSession, o As JavaObject\n    \
+             {line}\nEnd Sub\n"
+        );
+        shown(&source, &check_script(&source, &Java))
+    };
+    let line = "Set s = New JavaSession\n    Set o = s.GetClass(\"A\").CreateObject()\n    \
+                Print o.area(1), o.size\n    o.size = 2\n    Print s.GetClass(\"A\").hello(\"b\")";
+    for options in ["UseLSX \"*javacon\"", "Use \"Shapes\""] {
+        assert_eq!(check(options, line), []);
+        let found = check(options, "Print o.area(x)");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "x");
+        let found = check(options, "Call s.GetClass()");
+        assert_eq!(found.len(), 1, "{found:?}");
+        // The elements of a collection have a class.
+        let each = "ForAll m In s.GetClass(\"A\").GetClassMethods()\n    \
+                    Print m.MethodName, m.Nothere\n    End ForAll";
+        let found = check(options, each);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "Nothere");
+    }
+    let found = check("", "Print 1");
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].1.contains("UseLSX"), "{found:?}");
+    // What other extensions add is not known.
+    assert_eq!(check("UseLSX \"*other\"", "Print s.Nothere"), []);
+}
+
+#[test]
 fn finds_public_names_of_two_scripts() {
     let libraries = Libraries(&[
         (

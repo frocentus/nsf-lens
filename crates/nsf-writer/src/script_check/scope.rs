@@ -175,7 +175,10 @@ pub struct Module {
     /// Names get other types by their first letter.
     pub has_letters: bool,
     pub uses: Vec<(String, Token)>,
+    /// It has `UseLSX`, whose classes are not known.
     pub has_extensions: bool,
+    /// It has `UseLSX "*javacon"`, or loads a library with Java code.
+    pub has_java: bool,
     /// Private names can be used, too, as the script is another part of the same.
     pub is_open: bool,
 }
@@ -272,6 +275,8 @@ pub struct Checker<'a> {
     pub is_quiet: bool,
     /// All names from other scripts are known.
     pub is_complete: bool,
+    /// The classes for Java are there.
+    pub has_java: bool,
     /// The script belongs to a form or to actions, which forms can share.
     pub is_part: bool,
     pub own: Module,
@@ -304,6 +309,7 @@ impl<'a> Checker<'a> {
             problems: Vec::new(),
             is_quiet: false,
             is_complete: true,
+            has_java: false,
             is_part: false,
             own: Module::default(),
             declared: HashSet::new(),
@@ -323,10 +329,12 @@ impl<'a> Checker<'a> {
         waiting.reverse();
         let mut done = HashSet::new();
         self.is_complete &= !self.own.has_extensions;
+        self.has_java = self.own.has_java;
         if let Some(globals) = sources.globals() {
             self.is_part = true;
             let script = known.read(globals, false);
             self.is_complete &= script.is_whole;
+            self.has_java |= script.module.has_java;
             self.include(&script.includes, sources, known, None);
             let uses = script.module.uses.iter();
             waiting.splice(0..0, uses.map(|(name, place)| (name.clone(), far(place))));
@@ -346,12 +354,14 @@ impl<'a> Checker<'a> {
                 Found::Source(source) => {
                     let script = known.read(source, false);
                     self.is_complete &= script.is_whole;
+                    self.has_java |= script.module.has_java;
                     self.include(&script.includes, sources, known, None);
                     let uses = script.module.uses.iter().rev();
                     waiting.extend(uses.map(|(name, place)| (name.clone(), far(place))));
                     self.add_library(&name, &script.module, used.as_ref());
                     self.others.push(script);
                 }
+                Found::Java => self.has_java = true,
                 Found::Missing => {
                     self.is_complete = false;
                     if is_here {
@@ -403,6 +413,7 @@ impl<'a> Checker<'a> {
                     // A part of a procedure can be in it, too.
                     let has_names = !script.module.names.is_empty();
                     self.is_complete &= script.includes.is_empty() && has_names;
+                    self.has_java |= script.module.has_java;
                     self.others.push(script);
                 }
                 Found::Missing if is_here.is_some() => {
@@ -563,7 +574,13 @@ impl<'a> Checker<'a> {
         }
         if let Some(index) = classes::find(name) {
             let class = classes::class(index);
-            return match classes::has_members(index) {
+            if class.library == classes::Library::Java && !self.has_java {
+                return match self.is_complete {
+                    true => ClassOf::Missing,
+                    false => ClassOf::Opaque,
+                };
+            }
+            return match classes::has_members(index) || class.has_items {
                 true => ClassOf::Notes(class),
                 false => ClassOf::Opaque,
             };

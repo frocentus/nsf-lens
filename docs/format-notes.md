@@ -1437,7 +1437,7 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 | `0x14`* | [`Evaluate`](#evaluate-and-execute) |
 | `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0 or the number of the type if a sign such as `$` stands behind the name, `u16` `0x19`. No table has the first one of a bucket |
 | `0x19`* | padding of 2 bytes |
-| `0x1A`* | library of classes, or of functions with `Declare … Lib`: `u16` position of the one before, `u16` name, `u16` `FFFF`, 4 zero bytes |
+| `0x1A`* | library of classes, or of functions with `Declare … Lib`: `u16` position of the one before, `u16` name, `u16` `FFFF` or the name of an [extension](#classes-for-java), 4 zero bytes |
 
 Flags of variables: `0x10` public, 2 of a procedure, 1 parameter or result, 4 used without `Dim` but with a suffix, `0x20` [static](#static).
 Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7 Byte, `0x0D` Boolean, `0x0209` object, with `0x0800` for `ByVal`. A string with a
@@ -1561,6 +1561,20 @@ procedure is named. `Bind` is the reference to the variable, the text, `CA`, the
 - The procedure has to be a `Sub` with the object and the parameters of the event. `ByVal` makes no difference.
 - **A fault of Notes:** `On Event … From Me.member` in a class compiles, but the code has the position of the member where that of the procedure should be. `compile_script` refuses this.
 - For a variant as the source, Notes writes `CC` with the name of the event. `compile_script` does not make this.
+
+### Classes for Java
+
+`UseLSX "*javacon"` loads the classes with which a script uses Java: `JavaSession`, `JavaClass`, `JavaObject`, `JavaProperty`, `JavaMethod`, `JavaMethodCollection`, `JavaPropertyCollection` and `JavaError`.
+
+- **`UseLSX`** is compiled like `Use`, with `D3` instead of `D2` in the code. The declaration is that of a [library](#script-libraries) with the name `*JAVACON` and without public names, and it takes a number like others.
+- **`Use`** of a script library with Java code is only `D2` and the name in the code. It has no declaration and no number, but the eight classes are there without `UseLSX`. Libraries with Java have a `j` in `$Flags`.
+- **The library of the classes** is `njavacon.dll`. Behind its name is that of the extension, as it is written where it was loaded first, also in a used library or in a script of the same form or view before this one.
+  It is `FFFF` if a library with Java code came first.
+- **The classes** differ from those of Notes. The GUID is a byte from `C8` to `D0` (without `CD`), `6A 01` and zeros. The number at `0x6C` is 0 instead of `0x64`, that at `0x7C` is 1 instead of 2, and `0x88` has a second name
+  such as `JavaSessionADT_ClassControl`.
+- **Unknown members.** `JavaClass` and `JavaObject` have the flag 4: a name that is no member is compiled like an item of a document, and Notes looks for it when the script runs.
+- **Collections** have the flag 8, `0x0209` at `0x74`, the class of the elements at `0x76` and 1 at `0x78`. This class is declared behind the collection, but is in front of it in the list at `0x84`. The variable of a
+  `ForAll` has this class.
 
 ### Functions of other libraries
 
@@ -1769,6 +1783,8 @@ A `Type` has `0x54` bytes and a class `0x5C`. They are in the scope of the class
 | `D1` | `Delete` |
 
 - An object that is passed as its base class, or the other way round, needs `9E`, `22 00` and the position of the class. `Me` does not need this.
+- **`Set` for a property** passes the object as the first argument. An object of a related class of Notes needs `9E`, `23 00` and the position of the class, and an item is read with the type of the property.
+  If the property has parameters and the object comes from `New`, Notes leaves out the parameters. This looks like a fault of Notes, so `compile_script` refuses it.
 - **The name of the class itself.** `C..Method` in the class `C` calls its own method, like the name of a base class calls that of the base class.
 - **Names of results.** In `Function f`, `Me.f` and `Me.f()` are the variable of the result, and `Me.f(1)` is a call. Notes decides about `Call Me.f()` in another way
   the first time than later: the first `Call` of the whole script with this form is a call, and all later ones use the variable. This looks like a fault of Notes. `compile_script` makes the same bytes.

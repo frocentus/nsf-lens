@@ -121,7 +121,7 @@ pub fn is_class(word: &str) -> bool {
 
 /// Classes of which all members are known. Others can have some that are not in
 /// any documentation.
-const WELL_KNOWN: [&str; 13] = [
+const WELL_KNOWN: [&str; 20] = [
     "NOTESSESSION",
     "NOTESDATABASE",
     "NOTESDOCUMENT",
@@ -135,6 +135,13 @@ const WELL_KNOWN: [&str; 13] = [
     "NOTESUIDATABASE",
     "NOTESUIDOCUMENT",
     "NOTESUIVIEW",
+    "JAVASESSION",
+    "JAVACLASS",
+    "JAVAERROR",
+    "JAVAMETHOD",
+    "JAVAMETHODCOLLECTION",
+    "JAVAPROPERTY",
+    "JAVAPROPERTYCOLLECTION",
 ];
 
 pub fn is_well_known(class: &str) -> bool {

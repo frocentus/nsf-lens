@@ -318,7 +318,11 @@ impl Checker<'_> {
     }
 
     pub fn unknown_class(&mut self, at: usize) {
-        self.note(at, "there is no class or type with this name");
+        let message = match classes::find(self.word_at(at)) {
+            Some(_) => "this class needs UseLSX \"*javacon\"",
+            None => "there is no class or type with this name",
+        };
+        self.note(at, message);
     }
 
     /// A name with its members and arguments.

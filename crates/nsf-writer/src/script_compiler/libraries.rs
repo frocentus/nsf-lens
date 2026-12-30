@@ -1,7 +1,7 @@
 //! Reads what a compiled script library offers to other scripts, and finds the
 //! libraries behind `Use`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::classes;
 use super::constants::upper_text as upper;
@@ -15,6 +15,9 @@ use super::syntax::{Parameter, Shape};
 use super::types::{Type, Value, COMPARED, NULL};
 
 const USE: u16 = 0x18;
+/// The instructions for `Use` and `UseLSX`.
+pub const LOAD: u8 = 0xD2;
+pub const LOAD_EXTENSION: u8 = 0xD3;
 const RECORD: u16 = 0x0A;
 const CLASS: u16 = 0x0B;
 /// What comes from another library.
@@ -123,10 +126,26 @@ pub struct LibraryMember {
     pub export: Export,
 }
 
+/// What a library loads, in this order.
+#[derive(Debug, Clone, PartialEq)]
+enum Load {
+    /// A library with LotusScript, by its name in upper case.
+    Script(String),
+    /// One with Java code.
+    Java,
+    Extension(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Library {
     /// The names of the libraries that it uses, with their positions.
     pub uses: Vec<(String, u16)>,
+    /// The names of those that are extensions, as they are written behind
+    /// `UseLSX`.
+    loads: Vec<Load>,
+    /// The name of an extension. Notes treats it like a library without public
+    /// names.
+    extension: Option<String>,
     /// The public declarations with their positions.
     pub exports: HashMap<String, (u16, Export)>,
     /// The names of its public classes and types with their positions.
@@ -217,16 +236,35 @@ impl<'a> Object<'a> {
         })
     }
 
-    /// Whether the script loads this library itself: `1A`, the line, `D2` and
-    /// the name as it is written there.
+    /// Whether the script loads this library itself: `1A`, the line, the
+    /// instruction and the name as it is written there.
     fn loads(&self, library: &str) -> bool {
         self.code.windows(6).any(|code| {
             code[0] == 0x1A
-                && code[3] == 0xD2
+                && matches!(code[3], LOAD | LOAD_EXTENSION)
                 && self
                     .name(u16::from_le_bytes([code[4], code[5]]))
                     .is_some_and(|name| upper(&name) == library)
         })
+    }
+
+    /// The instructions and names at the beginning of the code, which load
+    /// libraries.
+    fn all_loads(&self) -> Vec<(u8, String)> {
+        let mut out = Vec::new();
+        let mut code = &self.code[..];
+        loop {
+            code = code.strip_prefix(&[0x3A, 0, 0]).unwrap_or(code);
+            let [0x1A, _, _, instruction @ (LOAD | LOAD_EXTENSION), low, high, rest @ ..] = code
+            else {
+                return out;
+            };
+            let Some(name) = self.name(u16::from_le_bytes([*low, *high])) else {
+                return out;
+            };
+            out.push((*instruction, name));
+            code = rest;
+        }
     }
 
     fn u16(&self, position: usize) -> Option<u16> {
@@ -534,15 +572,21 @@ impl<'a> Object<'a> {
 }
 
 impl Library {
-    /// Reads a compiled library. There is none if it is damaged.
-    pub fn read(object: &[u8]) -> Option<Self> {
-        let object = Object::read(object)?;
-        let mut library = Self {
+    fn new(extension: Option<String>) -> Self {
+        Self {
             uses: Vec::new(),
+            loads: Vec::new(),
+            extension,
             exports: HashMap::new(),
             class_names: HashMap::new(),
             classes: HashMap::new(),
-        };
+        }
+    }
+
+    /// Reads a compiled library. There is none if it is damaged.
+    pub fn read(object: &[u8]) -> Option<Self> {
+        let object = Object::read(object)?;
+        let mut library = Self::new(None);
         let mut position = read_u16(object.header, super::object::LAST_USE)?;
         while position != 0 {
             let start = object.declarations.place(position)?;
@@ -557,6 +601,16 @@ impl Library {
             position = object.u16(start + 4)?;
         }
         library.uses.reverse();
+        for (instruction, name) in object.all_loads() {
+            let upper = upper(&name);
+            // Nothing is declared for libraries with Java code.
+            let is_script = library.uses.iter().any(|(used, _)| *used == upper);
+            library.loads.push(match instruction {
+                LOAD_EXTENSION => Load::Extension(name),
+                _ if is_script => Load::Script(upper),
+                _ => Load::Java,
+            });
+        }
 
         for (name, position, is_public) in
             object.names(read_u16(object.header, MODULE_SCOPE + 4)?)?
@@ -619,6 +673,15 @@ pub struct Libraries {
     has_number: bool,
     /// The number of the script itself, if it has one.
     number: u16,
+    /// Whether anything in the script loads the classes for Java, also if that
+    /// comes later.
+    pub has_java: bool,
+    /// Whether they were loaded already, and by which name.
+    java_name: Option<Option<String>>,
+    /// The same for the scripts before this one.
+    loaded_java: Option<Option<String>>,
+    /// The libraries that were followed for that.
+    followed: HashSet<usize>,
     /// What the scripts before this one have loaded.
     loaded: Vec<LoadedLibrary>,
 }
@@ -627,6 +690,8 @@ pub struct Libraries {
 #[derive(Debug, Clone, Default)]
 pub struct Loaded {
     numbers: u16,
+    /// The name by which the classes for Java were loaded.
+    java_name: Option<Option<String>>,
     libraries: Vec<LoadedLibrary>,
 }
 
@@ -661,6 +726,7 @@ impl Loaded {
     /// it.
     pub fn keep_all(&mut self, libraries: &Libraries) {
         self.numbers = libraries.numbers;
+        self.keep_java(libraries);
         let used = libraries.linked.iter().filter(|linked| linked.is_used);
         self.libraries = used
             .map(|linked| LoadedLibrary {
@@ -676,10 +742,17 @@ impl Loaded {
             .collect();
     }
 
+    fn keep_java(&mut self, libraries: &Libraries) {
+        if self.java_name.is_none() {
+            self.java_name.clone_from(&libraries.java_name);
+        }
+    }
+
     /// After another script. Only the libraries that use others stay loaded,
     /// and those that they use.
     pub fn keep_some(&mut self, libraries: &Libraries) {
         self.numbers = libraries.numbers;
+        self.keep_java(libraries);
         let users = libraries.linked.iter();
         let users = users.filter(|linked| linked.is_used && !linked.library.uses.is_empty());
         let mut kept: Vec<String> = Vec::new();
@@ -709,6 +782,7 @@ impl Libraries {
     pub fn new(loaded: &Loaded) -> Self {
         Self {
             numbers: loaded.numbers,
+            loaded_java: loaded.java_name.clone(),
             loaded: loaded.libraries.clone(),
             ..Self::default()
         }
@@ -722,6 +796,17 @@ impl Libraries {
     /// Adds a library that the script uses. Returns its place.
     pub fn add(&mut self, find: &Find<'_>, name: &str) -> Result<usize, String> {
         let index = self.load(find, name, 0)?;
+        self.use_loaded(index)
+    }
+
+    /// Adds an extension behind `UseLSX`. Returns its place.
+    pub fn add_extension(&mut self, name: &str) -> Result<usize, String> {
+        let index = self.load_extension(name)?;
+        self.use_loaded(index)
+    }
+
+    fn use_loaded(&mut self, index: usize) -> Result<usize, String> {
+        self.follow(index);
         self.count_uses(index);
         if !self.has_number {
             self.has_number = true;
@@ -737,6 +822,71 @@ impl Libraries {
         }
     }
 
+    /// Whether the classes for Java were loaded already.
+    pub fn uses_java(&self) -> bool {
+        self.java_name.is_some()
+    }
+
+    /// Follows the script when it loads a library with Java code, which also
+    /// loads the classes.
+    pub fn load_java(&mut self) {
+        self.load_java_classes(None);
+    }
+
+    fn load_java_classes(&mut self, name: Option<String>) {
+        if self.java_name.is_none() {
+            self.java_name = Some(self.loaded_java.clone().unwrap_or(name));
+        }
+    }
+
+    /// Follows the script when it loads a library or an extension with all that
+    /// these load.
+    fn follow(&mut self, index: usize) {
+        if !self.followed.insert(index) {
+            return;
+        }
+        let library = &self.linked[index].library;
+        let loads = library.loads.clone();
+        if let Some(name) = library.extension.clone() {
+            self.load_java_classes(Some(name));
+        }
+        for load in loads {
+            let name = match load {
+                Load::Java => {
+                    self.load_java();
+                    continue;
+                }
+                Load::Script(name) => name,
+                Load::Extension(name) => {
+                    self.load_java_classes(Some(name));
+                    continue;
+                }
+            };
+            if let Some(index) = self.linked.iter().position(|known| known.name == name) {
+                self.follow(index);
+            }
+        }
+    }
+
+    /// The name of the extension with the classes for Java as it is written
+    /// where it is loaded first. There is none if a library with Java code did
+    /// that.
+    pub fn java_name(&self) -> Option<&str> {
+        self.java_name.as_ref()?.as_deref()
+    }
+
+    fn load_extension(&mut self, name: &str) -> Result<usize, String> {
+        let upper = upper(name);
+        if upper != classes::JAVA {
+            return Err(format!("the extension \"{name}\" cannot be compiled yet"));
+        }
+        let is_known = |linked: &Linked| linked.name == upper;
+        if let Some(index) = self.linked.iter().position(is_known) {
+            return Ok(index);
+        }
+        Ok(self.link(upper, Library::new(Some(name.to_string()))))
+    }
+
     fn load(&mut self, find: &Find<'_>, name: &str, depth: usize) -> Result<usize, String> {
         let upper = upper(name);
         if let Some(index) = self.linked.iter().position(|known| known.name == upper) {
@@ -750,7 +900,26 @@ impl Libraries {
             .ok_or_else(|| format!("the compiled form of the library \"{name}\" cannot be read"))?;
         self.check_names(&upper, &library)?;
         let uses = library.uses.clone();
+        let loads = library.loads.clone();
+        let index = self.link(upper, library);
+        for (used, _) in uses {
+            let extension = loads.iter().find_map(|load| match load {
+                Load::Extension(name) if self::upper(name) == used => Some(name),
+                _ => None,
+            });
+            match extension {
+                Some(name) => self.load_extension(name)?,
+                None => self.load(find, &used, depth + 1)?,
+            };
+        }
+        Ok(index)
+    }
+
+    /// Adds a library that is not there yet. Returns its place.
+    fn link(&mut self, upper: String, library: Library) -> usize {
         let index = self.linked.len();
+        let is_java = |load: &Load| !matches!(load, Load::Script(_));
+        self.has_java |= library.extension.is_some() || library.loads.iter().any(is_java);
         let loaded = self.loaded.iter().find(|known| known.name == upper);
         self.linked.push(Linked {
             library,
@@ -762,10 +931,7 @@ impl Libraries {
             is_loaded: loaded.is_some_and(|known| known.is_loaded),
             name: upper,
         });
-        for (name, _) in uses {
-            self.load(find, &name, depth + 1)?;
-        }
-        Ok(index)
+        index
     }
 
     /// Counts what a library uses, in the same order in which it was loaded.
@@ -793,6 +959,11 @@ impl Libraries {
     /// Reads a library before its `Use`, as its classes are needed.
     pub fn prepare(&mut self, find: &Find<'_>, name: &str) -> Result<(), String> {
         self.load(find, name, 0).map(|_| ())
+    }
+
+    /// The same for an extension.
+    pub fn prepare_extension(&mut self, name: &str) -> Result<(), String> {
+        self.load_extension(name).map(|_| ())
     }
 
     /// Notes refuses two public declarations with the same name. Classes and
