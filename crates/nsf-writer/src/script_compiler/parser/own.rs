@@ -222,7 +222,8 @@ impl Parser<'_> {
         if let Ok(Some(type_)) = self.linked_type(name, true) {
             return Some(type_);
         }
-        classes::find(name).map_or_else(|| Type::from_name(name), |c| Some(Type::Object(c)))
+        let class = self.class_of_notes(name);
+        class.map_or_else(|| Type::from_name(name), |c| Some(Type::Object(c)))
     }
 
     /// What a function returns, from the line that begins it.
@@ -336,7 +337,11 @@ impl Parser<'_> {
         let number = self.classes.get(&name).copied();
         let number = number.filter(|_| suffix.is_none() && self.current.is_none());
         let number = number.ok_or("this class cannot be compiled")?;
-        if classes::find(&name).is_some() || Type::from_name(&name).is_some() {
+        // Those for Java are hidden by own ones.
+        let known = classes::find(&name).map(|class| classes::class(class).library);
+        if known.is_some_and(|library| library != classes::Library::Java)
+            || Type::from_name(&name).is_some()
+        {
             return Err(format!("{name} is a type already"));
         }
         if self.class(number).position > 0 || self.found_twice(&name) {

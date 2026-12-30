@@ -766,6 +766,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **`:` between statements:** two agents that differed led to two corrections. 28 agents with `:` in all kinds of statements, also in included files and behind `%If`, were written with
   `write_design` and compiled by Notes from this source: the code is the same, except for the padding. Results of methods and properties of own classes
   as arguments: 576 scripts, 539 are the same, and 37 were refused by both.
+- **Java:** of 344 own agents and libraries with the classes for Java, 68 of them at random, 312 are the same, and 26 were refused by both. The other 6 use the classes in front of their `UseLSX`, a constant as its name, or
+  `"njavacon"`, which only `compile_script` refuses. 17 forms and a view with several scripts are the same, too. A small Java library, a LotusScript library with a class around a Java object, and two agents were written with `write_design`, signed, and
+  ran in Notes (through COM): methods with and without a signature, properties, a static method, a collection and an exception in Java, which `On Error` got with the right line. `sign_design compile=all` made the same code.
+  In copies of four databases of Notes, 547 of the 697 elements are compiled now; 541 were before.
+- **Objects for properties:** 430 scripts set properties of own classes with `Set`. Before, `compile_script` refused objects of Notes there, and its code was wrong for properties that are variants. Now 358 are the same, 66 were
+  refused by both and 6 only by `compile_script`.
 - **Files for `%INCLUDE`:** an agent with `lsconst.lss` was written with `includes=`, signed, and ran in Notes with the right values and the right line in `Erl`. `sign_design compile=all` made
   the same code. How Notes finds and reads such files was tried with own files: names, code pages, ends of lines, and files that include others.
 - Not tested: other versions of Notes, and agents on a server.
@@ -808,7 +814,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Existing scripts with their libraries:** of the 211 agents, 210 can be compiled with the stored libraries and the files of Notes (201 before files and `Declare … Lib`, 62 before arrays, own classes and `Evaluate`).
   165 have the stored bytes, 15 of them except for random bytes in the padding. Notes 14.5 made the same bytes as `compile_script` from another 42. The remaining three
   use a library that the import from DXL does not compile, so there was nothing to compare. One agent was different at first, because a method had the name of a constant of Notes; this is corrected.
-  The remaining one is refused because a class of its library is based on one of Java.
+  The remaining one was refused because a class of its library is based on one of Java, which was not possible at that time.
 
 ### Check of LotusScript
 

@@ -121,6 +121,7 @@ struct Library {
     path: String,
     /// Nothing for libraries in another language.
     source: Option<String>,
+    is_java: bool,
 }
 
 struct Libraries {
@@ -451,6 +452,9 @@ impl Neighbours<'_> {
         let Some(library) = libraries.iter().find(is_it) else {
             return Found::Missing;
         };
+        if library.is_java {
+            return Found::Java;
+        }
         let place = Place::Database(database.to_owned(), library.path.clone());
         let source = self.text_of(&place).or_else(|| library.source.clone());
         source.map_or(Found::Unknown, Found::Source)
@@ -498,14 +502,18 @@ impl Sources for Neighbours<'_> {
         match self.place {
             Place::Database(database, _) => self.library_of(database, name),
             Place::File(file) => {
+                let java = safe_path(&[name.to_owned()]).concat();
                 let name = safe_path(&[format!("{name}.lss")]).concat();
                 let directory = file.parent();
                 // `nsf-lens design` writes them to a directory of their own.
                 let other = directory.and_then(Path::parent);
                 let other = other.map(|d| d.join("script-libraries"));
                 let mut directories = directory.map(Path::to_owned).into_iter().chain(other);
-                let source = directories.find_map(|d| self.read(d.join(&name)));
-                source.map_or(Found::Unknown, Found::Source)
+                let find = |directory: PathBuf| match self.read(directory.join(&name)) {
+                    Some(source) => Some(Found::Source(source)),
+                    None => has_java(&directory.join(&java)).then_some(Found::Java),
+                };
+                directories.find_map(find).unwrap_or(Found::Unknown)
             }
             Place::Unknown => Found::Unknown,
         }
@@ -524,6 +532,13 @@ impl Sources for Neighbours<'_> {
         });
         source.map_or(Found::Unknown, Found::Source)
     }
+}
+
+/// Whether this is a directory with the files of a library with Java code.
+fn has_java(directory: &Path) -> bool {
+    let is_java = |path: PathBuf| path.extension().is_some_and(|e| e == "jar" || e == "java");
+    let files = std::fs::read_dir(directory);
+    files.is_ok_and(|mut files| files.any(|f| f.is_ok_and(|f| is_java(f.path()))))
 }
 
 fn read_libraries(database: &Path) -> Option<Vec<Library>> {
@@ -554,6 +569,7 @@ fn read_libraries(database: &Path) -> Option<Vec<Library>> {
                     .first()
                     .map_or(String::new(), |f| format!("{kind}/{}", f.join("/"))),
                 source: code.map(|c| c.source.clone()),
+                is_java: element.flags.contains('j'),
             });
         }
         Some(list)
@@ -824,6 +840,16 @@ mod tests {
         std::fs::write(folder.0.join("script-libraries/Tools.lss"), TOOLS).unwrap();
         let (answers, _) = talk(&[open(&uri, "lotusscript", SCRIPT)]);
         assert_eq!(mistakes(&answers, &uri), [(4, 9, 14, 1)]);
+        // Of one with Java code, only the files of Java are there.
+        let shapes = folder.0.join("script-libraries/Shapes");
+        std::fs::create_dir(&shapes).unwrap();
+        let script = "Option Declare\nUse \"Shapes\"\nSub Initialize\n    \
+                      Dim s As New JavaSession\n    Print x\nEnd Sub\n";
+        let (answers, _) = talk(&[open(&uri, "lotusscript", script)]);
+        assert_eq!(mistakes(&answers, &uri)[0], (1, 4, 12, 3));
+        std::fs::write(shapes.join("%%source%%.jar"), "").unwrap();
+        let (answers, _) = talk(&[open(&uri, "lotusscript", script)]);
+        assert_eq!(mistakes(&answers, &uri), [(4, 10, 11, 1)]);
         // What is open in the editor is newer than the file.
         let new = TOOLS.replace("Twice", "Twise");
         let both = [

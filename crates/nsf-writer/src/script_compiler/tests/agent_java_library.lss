@@ -1,0 +1,17 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Use "Shapes"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New JavaSession("a", 1)
+Dim found As JavaPropertyCollection
+Set found = session.GetClass("java/lang/String").GetClassProperties()
+Print found.Count, found.GetNth(1).PropertyName
+Forall property_ In found
+Print property_.PropertyName
+End Forall
+End Sub

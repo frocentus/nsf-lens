@@ -70,7 +70,12 @@ pub enum Library {
     Client,
     /// What the events of a design element are about.
     Design,
+    /// Java, for scripts with `UseLSX` only.
+    Java,
 }
+
+/// The extension with the classes for Java, in upper case.
+pub const JAVA: &str = "*JAVACON";
 
 impl Library {
     pub fn name(self) -> &'static str {
@@ -78,16 +83,26 @@ impl Library {
             Self::Data => "%LSXBE",
             Self::Client => "%LSXUI",
             Self::Design => "%LSIDE",
+            Self::Java => "njavacon.dll",
         }
     }
 
-    /// The second byte of the GUIDs of its classes.
-    pub fn guid(self) -> u8 {
-        match self {
+    /// What follows the first byte of the GUIDs of its classes.
+    pub fn guid(self) -> [u8; 15] {
+        let second = match self {
             Self::Data => 0x14,
             Self::Client => 0x15,
             Self::Design => 0x16,
-        }
+            Self::Java => {
+                let mut guid = [0; 15];
+                guid[..2].copy_from_slice(&[0x6A, 0x01]);
+                return guid;
+            }
+        };
+        [
+            second, 0x13, 0x29, 0xED, 0x2E, 0x69, 0x10, 0xBF, 0x5D, 0x00, 0xDD, 0x01, 0x11, 0x86,
+            0xB7,
+        ]
     }
 }
 
@@ -120,7 +135,7 @@ pub struct Class {
     pub guid: u8,
     /// The same for the class that it extends, or 0.
     pub base: u8,
-    /// A number whose meaning is not known.
+    /// A number whose meaning is not known. Those for Java have none.
     pub number: u16,
     /// Whether names that are not members are items.
     pub has_items: bool,
@@ -171,6 +186,37 @@ pub fn find_member(index: u8, name: &str) -> Option<(u8, usize)> {
 }
 
 impl Class {
+    /// The flags of its declaration.
+    pub fn flags(&self) -> u16 {
+        let mark = if self.is_marked { 0x8000 } else { 0 };
+        let collection = if self.element().is_some() { 8 } else { 0 };
+        mark | collection | if self.has_items { 4 } else { 0 }
+    }
+
+    /// The class of its objects, if `ForAll` can go through them.
+    pub fn element(&self) -> Option<u8> {
+        find(match self.name {
+            "JAVAMETHODCOLLECTION" => "JAVAMETHOD",
+            "JAVAPROPERTYCOLLECTION" => "JAVAPROPERTY",
+            _ => return None,
+        })
+    }
+
+    /// A second name, which only the classes for Java have.
+    pub fn control_name(&self) -> Option<&'static str> {
+        Some(match self.name {
+            "JAVASESSION" => "JavaSessionADT_ClassControl",
+            "JAVACLASS" => "JavaClassADT_ClassControl",
+            "JAVAOBJECT" => "JavaObjectADT_ClassControl",
+            "JAVAPROPERTY" => "JavaPropertyADT_ClassControl",
+            "JAVAMETHOD" => "JavaMethodADT_ClassControl",
+            "JAVAMETHODCOLLECTION" => "JavaMethodCollectionADT_ClassControl",
+            "JAVAPROPERTYCOLLECTION" => "JavaPropertyCollectionADT_ClassControl",
+            "JAVAERROR" => "JavaErrorADT_ClassControl",
+            _ => return None,
+        })
+    }
+
     pub fn member(&self, name: &str) -> Option<usize> {
         self.members.iter().position(|member| member.name == name)
     }

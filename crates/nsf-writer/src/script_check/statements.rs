@@ -11,7 +11,7 @@ use super::scope::{
 };
 use super::words;
 use crate::script_compiler::class_constants;
-use crate::script_compiler::classes::events;
+use crate::script_compiler::classes::{self, events};
 
 /// A block that needs an end, and where it begins.
 struct Block {
@@ -181,13 +181,22 @@ impl Checker<'_> {
             }
             "USELSX" if !has_prefix => {
                 self.at += 1;
-                self.own.has_extensions = true;
                 match self.kind() {
-                    Kind::Text(_) => {
+                    Kind::Text(name) => {
+                        match name.to_uppercase() == classes::JAVA {
+                            true => self.own.has_java = true,
+                            false => self.own.has_extensions = true,
+                        }
                         self.at += 1;
                         Ok(())
                     }
-                    _ => self.missing("a text"),
+                    // The name of a constant.
+                    Kind::Word(..) => {
+                        self.own.has_extensions = true;
+                        self.at += 1;
+                        Ok(())
+                    }
+                    _ => self.missing("the name of an extension as a text"),
                 }
             }
             "CONST" => {
@@ -1523,8 +1532,14 @@ impl Checker<'_> {
         if value.is_one() && is_user_object {
             self.note(value.name, "this is no array, list or collection");
         }
-        let element = match value.variable.shape {
-            Shape::One => Type::Unknown,
+        let collection = match type_ {
+            Type::Named(class) => classes::find(class),
+            _ => None,
+        };
+        let object = collection.and_then(|class| classes::class(class).element());
+        let element = match (value.variable.shape, object) {
+            (Shape::One, Some(object)) => Type::Named(classes::class(object).name.to_string()),
+            (Shape::One, None) => Type::Unknown,
             _ => value.variable.type_,
         };
         let is_known = self

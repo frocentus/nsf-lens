@@ -10,7 +10,16 @@ impl Parser<'_> {
         for line in self.lines {
             if let [Token::Word(use_, _), Token::Text(name), ..] = &line.tokens[..] {
                 let libraries = &mut self.script.libraries;
-                if use_ == "USE" && libraries.prepare(self.find, name).is_err() {
+                let prepared = match use_.as_str() {
+                    "USE" if (self.java)(name) => {
+                        libraries.has_java = true;
+                        Ok(())
+                    }
+                    "USE" => libraries.prepare(self.find, name),
+                    "USELSX" => libraries.prepare_extension(name),
+                    _ => Ok(()),
+                };
+                if prepared.is_err() {
                     return;
                 }
             }

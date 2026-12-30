@@ -349,6 +349,8 @@ the classes of Notes, a wrong number of arguments, types that do not fit, and mu
 - **`Use`:** The names of script libraries are known, also those of libraries that they use themselves. For a script in a database, they come from the same database;
   a library that is not there is a mistake. For a file, the server looks for `<name>.lss` in the same directory and in `../script-libraries`, as
   [`nsf-lens design`](#write-the-design-as-files) writes them. If a library is not found there, a hint says so, and unknown names are not reported.
+- **Java:** With `UseLSX "*javacon"` or a script library with Java code behind `Use`, the classes such as `JavaSession` are known with their methods. What a `JavaObject`
+  has is not checked, as Notes only looks for it when the script runs. For a file, such a library is a directory with a `.jar` file, as `nsf-lens design` writes it.
 - **`%INCLUDE`:** For a script in a file, the server looks in the same directory and in those below it. Then come the directories of `--include`, which can be given
   several times: `nsf-lens lsp --include "C:\Program Files\HCL\Notes"`. If the file is not found, a hint says so.
 - Libraries that are open in the editor count with their unsaved text.
@@ -1646,6 +1648,8 @@ Notes has to compile this LotusScript, for instance by sign_design compile=new
   folders; the first one that has the file counts. As in Notes, a name without an extension gets `.lss`. Names that lead out of the folder, such as `..\a.lss` or `C:\a.lss`, are not read.
   The folder has to have the same files as that of the Notes that would compile the script otherwise.
 - Notes reads these files in the code page of the computer. If a file has letters beyond ASCII that get into the compiled code, Notes has to compile the script. In remarks, they do not matter.
+- Scripts that use Java are compiled, too, with `UseLSX "*javacon"` or `Use` for a library with Java code. The names of its classes and methods are not checked: a wrong one is an
+  error when the script runs.
 - Notes also has to compile an `Evaluate` with a number or date that depends on the settings of the computer.
 - Copies of a shared action in forms and views get the compiled code of the current shared action, as in Notes, also if their own source is older.
 - Agents have to be [signed](#sign-design-elements) before they run, and so do forms and views if security alerts are to be avoided.

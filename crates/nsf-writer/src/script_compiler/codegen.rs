@@ -6,6 +6,7 @@ use super::builtins::{Pass, Returns};
 use super::classes::{self, Kind, Slot, OPTIONAL};
 use super::constants::Calculator;
 use super::lexer::Position;
+use super::libraries::LOAD;
 use super::object::{self, Declarations, Names};
 use super::parser::external::{Runtime, ANY, LMBCS};
 use super::parser::{fold, Late, Script};
@@ -124,7 +125,6 @@ mod op {
     pub const BIND: u8 = 0xCA;
     pub const ON_EVENT: u8 = 0xCB;
     pub const REMOVE_EVENT: u8 = 0xCD;
-    pub const USE: u8 = 0xD2;
 }
 
 /// The number of `MsgBox` as a statement.
@@ -243,6 +243,16 @@ fn is_other_object(object: Type, wanted: Type) -> bool {
 fn comes_from(classes: &[Class], class: u16, base: u16) -> bool {
     std::iter::successors(Some(class), |class| classes[usize::from(*class)].base)
         .any(|class| class == base)
+}
+
+/// What the first of some arguments is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum First {
+    Argument,
+    /// The new value of a property.
+    Value,
+    /// The new object of a property.
+    Object,
 }
 
 /// What is done with a method or a property of an own class.
@@ -402,18 +412,18 @@ pub fn generate(
             code.extend([op::JUMP, 3, 0, op::END_PROCEDURE, 0, 0]);
         }
         Some(name) => {
-            code.push(op::USE);
+            code.push(LOAD);
             object::put(&mut code, name);
         }
         None => {}
     }
-    for (index, &(line, name)) in script.uses.iter().enumerate() {
+    for (index, &(line, instruction, name)) in script.uses.iter().enumerate() {
         if index > 0 || script.globals.is_none() {
             code.extend([op::JUMP, 0, 0]);
         }
         code.push(op::LINE);
         object::put(&mut code, line);
-        code.push(op::USE);
+        code.push(instruction);
         object::put(&mut code, name);
     }
     code.extend([op::END_PROCEDURE, 0, 0]);
@@ -428,7 +438,7 @@ pub fn generate(
         depth: 0,
         max_depth: 0,
         left: 0,
-        line: script.uses.last().map_or(0, |&(line, _)| line),
+        line: script.uses.last().map_or(0, |&(line, ..)| line),
         is_new: false,
         place: Position::START,
         exits: Vec::new(),
@@ -1257,7 +1267,13 @@ impl Generator<'_> {
         match &statement.values {
             Expression::Whole(variable) => self.load_from(variable)?,
             values => {
-                if self.value(values)?.type_ != Type::Variant {
+                let is_collection = match self.type_of(values)? {
+                    Type::Object(class) => classes::class(class).element().is_some(),
+                    _ => false,
+                };
+                if is_collection {
+                    self.object(values)?;
+                } else if self.value(values)?.type_ != Type::Variant {
                     return Err("ForAll needs an array, a list or a variant".into());
                 }
             }
@@ -2211,6 +2227,10 @@ impl Generator<'_> {
             if type_ != Type::Variant && is_set != type_.is_object() || is_nothing && !is_set {
                 return Err(format!("{name} cannot be set like this"));
             }
+            if matches!(value, Expression::New(..)) && !use_.arguments.is_empty() {
+                // Notes forgets the parameters.
+                return Err(format!("{name} with parameters cannot be set to New"));
+            }
             arguments.push(value.clone());
             parameters.insert(
                 0,
@@ -2222,13 +2242,12 @@ impl Generator<'_> {
             );
         }
         arguments.extend(use_.arguments.iter().cloned());
-        self.all_arguments(
-            &name,
-            &arguments,
-            &parameters,
-            matches!(action, Action::Let(_)),
-            0,
-        )?;
+        let first = match action {
+            Action::Call => First::Argument,
+            Action::Let(_) => First::Value,
+            Action::Set(_) => First::Object,
+        };
+        self.all_arguments(&name, &arguments, &parameters, first, 0)?;
         self.code.push(match action {
             Action::Call => op::DO_CALL,
             Action::Let(_) => op::DO_SET,
@@ -2759,7 +2778,7 @@ impl Generator<'_> {
             } else {
                 let parameter = std::slice::from_ref(parameter);
                 let argument = std::slice::from_ref(argument);
-                self.all_arguments(name, argument, parameter, false, class)?;
+                self.all_arguments(name, argument, parameter, First::Argument, class)?;
             }
             class = self.last_class(Some(parameter.type_), class);
         }
@@ -2874,7 +2893,7 @@ impl Generator<'_> {
         arguments: &[Expression],
         parameters: &[Parameter],
     ) -> Result<()> {
-        self.all_arguments(name, arguments, parameters, false, 0)
+        self.all_arguments(name, arguments, parameters, First::Argument, 0)
     }
 
     /// Writes arguments, of which the first can be the value of a property.
@@ -2883,7 +2902,7 @@ impl Generator<'_> {
         name: &str,
         arguments: &[Expression],
         parameters: &[Parameter],
-        sets: bool,
+        first: First,
         mut class: u16,
     ) -> Result<()> {
         if parameters.len() != arguments.len() {
@@ -2908,9 +2927,14 @@ impl Generator<'_> {
             if shape != Shape::Single {
                 return Err(format!("a parameter of {name} is an array or a list"));
             }
+            let first = if index == 0 { first } else { First::Argument };
             // It is converted as in an assignment.
-            if sets && index == 0 && as_item(argument).is_none() {
+            if first == First::Value && as_item(argument).is_none() {
                 self.converted_once(argument, type_)?;
+                continue;
+            }
+            if first == First::Object && !matches!(type_, Type::Own(_)) {
+                self.set_argument(argument, type_, class)?;
                 continue;
             }
             if let (Type::Own(_), Some(item)) = (type_, as_item(argument)) {
@@ -2935,7 +2959,7 @@ impl Generator<'_> {
                 };
                 let is_group = matches!(argument, Expression::Group(_));
                 self.item_argument(item, parameter, is_group, class)?;
-                if sets && index == 0 && type_ == Type::Variant {
+                if first == First::Value && type_ == Type::Variant {
                     self.code.pop();
                 }
                 continue;
@@ -3026,6 +3050,28 @@ impl Generator<'_> {
     }
 
     /// Writes an object for a parameter that has the type of an own class.
+    /// Writes the object that `Set` stores in a property.
+    fn set_argument(&mut self, argument: &Expression, type_: Type, class: u16) -> Result<()> {
+        if type_ == Type::Variant {
+            return match as_item(argument) {
+                Some(item) => self.item(item, Some((BY_VALUE, 0))),
+                None => self.object_or_null(argument).map(drop),
+            };
+        }
+        if let Expression::Group(_) = argument {
+            return Err("an object cannot be passed in parentheses here".into());
+        }
+        if let Some(item) = as_item(argument) {
+            return self.item(item, Some((type_.number() | BY_VALUE, class)));
+        }
+        let found = self.object(argument)?;
+        check_objects(self.classes, type_, found)?;
+        if found.is_some_and(|found| is_other_object(found, type_)) {
+            self.reference(type_);
+        }
+        Ok(())
+    }
+
     fn own_argument(
         &mut self,
         name: &str,

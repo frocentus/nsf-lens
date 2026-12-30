@@ -255,6 +255,8 @@ pub struct Declarations {
     items: [Option<u16>; SCOPE_BUCKETS],
     /// The libraries of Notes with classes, and their positions.
     libraries: Vec<(classes::Library, u16)>,
+    /// The name of the extension with the classes for Java, as it is written.
+    pub java: Option<String>,
     last_library: u16,
     /// The functions of other libraries, with the names of these.
     externals: Vec<(u16, u16)>,
@@ -286,9 +288,6 @@ const LABELS: usize = 0x5C;
 pub const PROCEDURE_LEN: usize = 0x98;
 
 /// The end of the GUIDs of the classes, behind the byte of their library.
-const GUID_END: [u8; 14] = [
-    0x13, 0x29, 0xED, 0x2E, 0x69, 0x10, 0xBF, 0x5D, 0x00, 0xDD, 0x01, 0x11, 0x86, 0xB7,
-];
 const ARRAY: u16 = 0x0E;
 /// It is a parameter by value, or the value of a property.
 const BY_VALUE: u16 = 0x0800;
@@ -326,6 +325,7 @@ impl Declarations {
             last_use: 0,
             items: [None; SCOPE_BUCKETS],
             libraries: Vec::new(),
+            java: None,
             last_library: 0,
             externals: Vec::new(),
             external_libraries: Vec::new(),
@@ -577,7 +577,7 @@ impl Declarations {
         if let Some((_, position)) = known.clone().find(|(known, _)| *known == name) {
             return *position;
         }
-        let position = self.add_library(name);
+        let position = self.add_library(name, NO_NAME);
         self.external_libraries.push((name, position));
         position
     }
@@ -972,17 +972,16 @@ impl Declarations {
         let class = classes::class(index);
         let name = names.add(class.name);
         let library = self.class_library(names, class.library);
-        let mark = if class.is_marked { 0x8000 } else { 0 };
-        let flags = mark | if class.has_items { 4 } else { 0 };
-        let position = self.start(Place::Classes, 0x10, flags, (name, class.name));
+        let control_name = class.control_name().map(|name| names.add(name));
+        let position = self.start(Place::Classes, 0x10, class.flags(), (name, class.name));
         self.classes.push((index, position, Scope::default()));
         let start = usize::from(position);
         self.bytes.resize(start + CLASS_LEN, 0);
         for (offset, first) in [(0x4C, class.guid), (0x5C, class.base)] {
             if first != 0 {
                 let guid = &mut self.bytes[start + offset..start + offset + 16];
-                guid[..2].copy_from_slice(&[first, class.library.guid()]);
-                guid[2..].copy_from_slice(&GUID_END);
+                guid[0] = first;
+                guid[1..].copy_from_slice(&class.library.guid());
             }
         }
         let new = if class.new.is_some() {
@@ -990,13 +989,17 @@ impl Declarations {
         } else {
             0
         };
+        let numbers = match control_name {
+            Some(name) => [0, 1, name, 0],
+            None => [0x64, 2, class.number, 1],
+        };
         for (offset, value) in [
-            (0x6C, 0x64),
-            (0x7C, 2),
+            (0x6C, numbers[0]),
+            (0x7C, numbers[1]),
             (CLASS_LIBRARY, library),
             (0x80, new as u16),
-            (0x88, class.number),
-            (0x8A, 1),
+            (0x88, numbers[2]),
+            (0x8A, numbers[3]),
             (0x8C, NO_NAME),
         ] {
             set(&mut self.bytes, start + offset, value);
@@ -1009,6 +1012,12 @@ impl Declarations {
                 class: Some(index),
             };
             self.signature(names, index, number, result, parameters);
+        }
+        if let Some(element) = class.element() {
+            let element = self.class(names, element);
+            for (offset, value) in [(0x74, OBJECT), (0x76, element), (0x78, 1)] {
+                set(&mut self.bytes, start + offset, value);
+            }
         }
         set(&mut self.bytes, start + 0x84, self.last_class);
         self.last_class = position;
@@ -1023,17 +1032,22 @@ impl Declarations {
             return *position;
         }
         let name = names.add(library.name());
-        let position = self.add_library(name);
+        let extension = match &self.java {
+            Some(java) if library == classes::Library::Java => names.add(java),
+            _ => NO_NAME,
+        };
+        let position = self.add_library(name, extension);
         self.libraries.push((library, position));
         position
     }
 
-    /// Adds a library, which refers to the one before.
-    fn add_library(&mut self, name: u16) -> u16 {
+    /// Adds a library, which refers to the one before, and has the name of the
+    /// extension behind `UseLSX`.
+    fn add_library(&mut self, name: u16, extension: u16) -> u16 {
         let position = self.position();
         let last = std::mem::replace(&mut self.last_library, position);
         self.count = self.count.saturating_add(1);
-        for value in [0x1A, last, name, NO_NAME, 0, 0] {
+        for value in [0x1A, last, name, extension, 0, 0] {
             put(&mut self.bytes, value);
         }
         position

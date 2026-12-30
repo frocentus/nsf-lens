@@ -1,0 +1,62 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Class Other
+Public document As NotesDocument
+Public text As NotesRichTextItem
+End Class
+Class Holder
+Private inside As NotesDocument
+Private found As NotesItem
+Private anything As Variant
+Property Get Doc As NotesDocument
+Set Doc = inside
+End Property
+Property Set Doc As NotesDocument
+Set inside = Doc
+End Property
+Property Get Item As NotesItem
+Set Item = found
+End Property
+Property Set Item As NotesItem
+Set found = Item
+End Property
+Property Get Value(number As Integer) As Variant
+Set Value = anything
+End Property
+Property Set Value(number As Integer) As Variant
+Set anything = Value
+End Property
+Sub Change(document As NotesDocument)
+Set Doc = document
+Set Me.Doc = Doc
+Set Value(1) = document
+End Sub
+End Class
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim holder As New Holder, other As New Other, many(1) As Holder, v As Variant, list_ List As NotesDocument
+Dim session As New NotesSession, document As NotesDocument, rich As NotesRichTextItem
+Set document = session.CurrentDatabase.CreateDocument
+Set holder.Doc = document
+Set holder.Doc = session.CurrentDatabase.CreateDocument
+Set holder.Doc = Nothing
+Set holder.Doc = v
+Set holder.Doc = v.Doc
+Set holder.Doc = other.document
+Set many(1).Doc = list_("a")
+Set holder.Item = rich
+Set holder.Item = other.text
+Set holder.Item = document.GetFirstItem("a")
+Set holder.Value(2) = document
+Set holder.Value(2) = (document)
+Set holder.Value(2) = v.Doc
+Set holder.Value(2) = document.Items(0)
+Set holder.Value(2) = holder.Doc
+With holder
+Set .Doc = .Doc
+End With
+End Sub

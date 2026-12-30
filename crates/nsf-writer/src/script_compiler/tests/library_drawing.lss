@@ -1,0 +1,32 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Uselsx "*javacon"
+Use "Shapes"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Listed(kind As JavaClass) As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Class Shape
+Private box As JavaObject
+Public kind As JavaClass
+Sub New(session As JavaSession, size As Integer)
+Set kind = session.GetClass("Shape")
+Set box = kind.CreateObject("(I)V", size)
+End Sub
+Function Area(height As Integer) As Integer
+Area = box.area(height)
+End Function
+Property Get Inner As JavaObject
+Set Inner = box
+End Property
+Property Set Inner As JavaObject
+Set box = Inner
+End Property
+End Class
+Public session As JavaSession
+'++LotusScript Development Environment:2:1:Listed:1:8
+Function Listed(kind As JavaClass) As String
+Forall method In kind.GetClassMethods()
+Listed = Listed & method.MethodName & method.Signature
+End Forall
+End Function
