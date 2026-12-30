@@ -1,7 +1,8 @@
 # Tutorial: from Notes to VS Code and back
 
 This tutorial changes a small Notes database without Designer: first by hand in Visual Studio Code, then with files and Git, and at the end with an AI
-program. After each round, the result is opened in Notes. The first part takes about half an hour. The second one adds agents, a script and a frameset.
+program. After each round, the result is opened in Notes. The first part takes about half an hour. The second one adds agents, scripts, buttons,
+actions and a frameset.
 
 ```mermaid
 flowchart TB
@@ -24,9 +25,12 @@ flowchart TB
   - [7. Show the other orders of the customer](#7-show-the-other-orders-of-the-customer)
   - [8. Add agents without code](#8-add-agents-without-code)
   - [9. Write a script](#9-write-a-script)
-  - [10. Put the list and the order into one window](#10-put-the-list-and-the-order-into-one-window)
-  - [11. Sign the agents and try everything](#11-sign-the-agents-and-try-everything)
-  - [12. Take the new elements over](#12-take-the-new-elements-over)
+  - [10. Add buttons to the form](#10-add-buttons-to-the-form)
+  - [11. Add actions to the form](#11-add-actions-to-the-form)
+  - [12. Add actions to the view](#12-add-actions-to-the-view)
+  - [13. Put the list and the order into one window](#13-put-the-list-and-the-order-into-one-window)
+  - [14. Sign the design and try everything](#14-sign-the-design-and-try-everything)
+  - [15. Take the new elements over](#15-take-the-new-elements-over)
 - [The same with files and Git](#the-same-with-files-and-git)
 - [Let an AI program do it: the MCP server](#let-an-ai-program-do-it-the-mcp-server)
 
@@ -37,7 +41,7 @@ flowchart TB
 - Install `nsf-lens` and the extension for VS Code as described in the [installation guide](installation.md).
 - Download the sample database [`orders.nsf`](tutorial/orders.nsf) and put it into a folder of its own, here `C:\Databases`. It has one form, one view and
   six orders. All names in it are invented.
-- Notes is only needed to look at the result, and to sign the agents of the second part. Everything else works without it.
+- Notes is only needed to look at the result, and to sign the design in the second part. Everything else works without it.
 
 In Notes, the sample looks like this. The orders already have a due date, but neither the form nor the view shows it:
 
@@ -193,7 +197,7 @@ write_design C:\Databases\orders.nsf C:\Databases\orders-new.nsf C:\Databases\ed
 
 ## Go further
 
-The second part adds a header area, a list inside of the form, agents, a script and a frameset. It takes another half hour and goes on with the working copy of step 4.
+The second part adds a header area, a list inside of the form, agents, a script, buttons, actions and a frameset. It takes about an hour and goes on with the working copy of step 4.
 If you do not have it any more, create a new one from the database with the changes.
 
 > This part needs a version after 0.3.0. As long as there is no newer release, [build it from the source](installation.md#build-from-source).
@@ -360,7 +364,235 @@ LotusScript is checked while you type, also against your own libraries. Here, th
 
 After saving, there is also a file `Totals by customer.txt`. It says what starts the agent: a new one is in the menu **Actions**.
 
-## 10. Put the list and the order into one window
+## 10. Add buttons to the form
+
+A button in the text is a name in brackets, and the section `buttons` says how it looks. Its code is a formula or LotusScript. The form gets one of each.
+
+1. In the section `text`, add the names of the buttons behind the fields for the date and the total:
+
+   ```text
+   {label}Due:	{default}[Due] [In two weeks]
+   {label}Total:	{default}[Total] [Customer total]
+   ```
+
+2. Add this section in front of `embedded elements`:
+
+   ```text
+   ---- buttons ----
+   In two weeks: as wide as its label, rounded
+       background: #eef4fa
+   Customer total: as wide as its label, rounded
+       background: #eef4fa
+   ```
+
+3. The first button enters a date with a **formula**. Add it at the end of the file:
+
+   ```text
+   ---- button In two weeks, click (formula) ----
+   @If(@IsDocBeingEdited;
+       @SetField("Due"; @Adjust(@Today; 0; 0; 14; 0; 0; 0));
+       @Prompt([Ok]; "Order"; "Choose Edit first."))
+   ```
+
+4. The second one adds up all orders of the customer with **LotusScript**. It finds them in the view of step 7:
+
+   ```text
+   ---- button Customer total (LotusScript) ----
+   Option Declare
+
+   Sub Click(Source As Button)
+       Dim workspace As New NotesUIWorkspace
+       Dim session As New NotesSession
+       Dim view As NotesView
+       Dim orders As NotesDocumentCollection
+       Dim order As NotesDocument
+       Dim customer As String
+       Dim total As Double
+       customer = workspace.CurrentDocument.FieldGetText("Customer")
+       Set view = session.CurrentDatabase.GetView("Orders by customer")
+       Set orders = view.GetAllDocumentsByKey(customer, True)
+       Set order = orders.GetFirstDocument()
+       While Not order Is Nothing
+           total = total + CDbl(order.GetItemValue("Total")(0))
+           Set order = orders.GetNextDocument(order)
+       Wend
+       MsgBox orders.Count & " orders, " & Format$(total, "#,##0.00") & " EUR", 64, customer
+   End Sub
+   ```
+
+A script for a button is always `Sub Click(Source As Button)`. After saving, there is also a procedure `BindEvents` above it. The program adds it, as it connects the button with
+the script; leave it as it is.
+
+## 11. Add actions to the form
+
+Actions are the buttons of the bar above the form. They are in the menu **Actions**, too. Add this section to `forms/Order.txt`, in front of the first formula:
+
+```text
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+button arrows: yes
+action 1: "Edit" (edit, hidden when editing)
+action 2: "Save and close" (hidden when reading)
+action 3: "Status\In progress" (hidden when reading)
+action 4: "Status\Shipped" (hidden when reading)
+action 5: "Status\-" (hidden when reading, separator)
+action 6: "Status\Next step" (hidden when reading)
+action 7: "Copy order"
+```
+
+- The number does not matter, only the order of the lines.
+- **A backslash makes a menu:** the four actions with `Status\` are the entries of the menu `Status`, and `separator` is the line in it.
+- `edit` is a command of Notes and needs no code. All other ones have a section with their title.
+- `hidden when reading` only shows an action while the order is edited.
+- Save when the code below is there as well: an action without its code cannot be written.
+
+![The form in VS Code with the sections for buttons and actions](tutorial/vscode-buttons.png)
+
+These are the **formulas**, at the end of the file:
+
+```text
+---- action Save and close, click (formula) ----
+@Command([FileSave]);
+@Command([FileCloseWindow])
+
+---- action Status\In progress, click (formula) ----
+@SetField("Status"; "in progress")
+
+---- action Status\Shipped, click (formula) ----
+@SetField("Status"; "shipped")
+```
+
+An entry of a menu can also have **LotusScript**. This one sets the status that comes next:
+
+```text
+---- action Status\Next step (LotusScript) ----
+Option Declare
+
+Sub Click(Source As Button)
+    Dim workspace As New NotesUIWorkspace
+    Dim order As NotesUIDocument
+    Set order = workspace.CurrentDocument
+    Select Case order.FieldGetText("Status")
+    Case "new"
+        Call order.FieldSetText("Status", "in progress")
+    Case "in progress"
+        Call order.FieldSetText("Status", "shipped")
+    Case Else
+        MsgBox "This order is already shipped.", 64, "Order"
+    End Select
+End Sub
+```
+
+The last action opens a copy of the order, with an empty number and the status `new`:
+
+```text
+---- action Copy order (LotusScript) ----
+Option Declare
+
+Sub Click(Source As Button)
+    Dim workspace As New NotesUIWorkspace
+    Dim session As New NotesSession
+    Dim order As NotesDocument
+    Dim copy As NotesDocument
+    Set order = workspace.CurrentDocument.Document
+    Set copy = session.CurrentDatabase.CreateDocument()
+    Call order.CopyAllItems(copy, True)
+    Call copy.ReplaceItemValue("Number", "")
+    Call copy.ReplaceItemValue("Status", "new")
+    Call workspace.EditDocument(True, copy)
+End Sub
+```
+
+## 12. Add actions to the view
+
+Views have the same section. Add it to `views/Orders.txt`, below the columns, and the code of the actions behind it:
+
+```text
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+button arrows: yes
+action 1: "New order"
+action 2: "Selected orders\Mark as shipped"
+action 3: "Selected orders\Due later..."
+action 4: "Total of the selection"
+```
+
+The editor suggests the properties of an action when you type `(` behind its title:
+
+![The editor suggests the properties of an action](tutorial/vscode-action-suggest.png)
+
+Two actions have a **formula**. The second one runs the agent of step 8:
+
+```text
+---- action New order, click (formula) ----
+@Command([Compose]; "Order")
+
+---- action Selected orders\Mark as shipped, click (formula) ----
+@Command([RunAgent]; "Mark as shipped")
+```
+
+> A formula such as `FIELD Status := "shipped"` in an action of a view only changes the order at the cursor, even if several are selected. An agent or a script changes all of
+> them.
+
+The other two have **LotusScript**. `UnprocessedDocuments` are the selected orders. The first script asks for a number of days and moves the date of each one:
+
+```text
+---- action Selected orders\Due later... (LotusScript) ----
+Option Declare
+
+Sub Click(Source As Button)
+    Dim workspace As New NotesUIWorkspace
+    Dim session As New NotesSession
+    Dim orders As NotesDocumentCollection
+    Dim order As NotesDocument
+    Dim due As NotesDateTime
+    Dim days As String
+    days = InputBox$("How many days later?", "Due", "7")
+    If Not IsNumeric(days) Then Exit Sub
+    Set orders = session.CurrentDatabase.UnprocessedDocuments
+    Set order = orders.GetFirstDocument()
+    While Not order Is Nothing
+        If IsDate(order.GetItemValue("Due")(0)) Then
+            Set due = order.GetFirstItem("Due").DateTimeValue
+            Call due.AdjustDay(CInt(days))
+            Call order.ReplaceItemValue("Due", due)
+            Call order.Save(True, False)
+        End If
+        Set order = orders.GetNextDocument(order)
+    Wend
+    Call workspace.ViewRefresh()
+End Sub
+```
+
+The second one uses the script library of step 9, so it only needs a few lines:
+
+```text
+---- action Total of the selection (LotusScript) ----
+Option Declare
+Use "Order tools"
+
+Sub Click(Source As Button)
+    Dim session As New NotesSession
+    Dim totals As New CustomerTotals
+    Dim orders As NotesDocumentCollection
+    Dim order As NotesDocument
+    Dim customer As String
+    Set orders = session.CurrentDatabase.UnprocessedDocuments
+    Set order = orders.GetFirstDocument()
+    While Not order Is Nothing
+        customer = order.GetItemValue("Customer")(0)
+        Call totals.Add(customer, CDbl(order.GetItemValue("Total")(0)))
+        Set order = orders.GetNextDocument(order)
+    Wend
+    MsgBox totals.Report(), 64, orders.Count & " orders selected"
+End Sub
+```
+
+## 13. Put the list and the order into one window
 
 A frameset shows several elements at once. Create `framesets/Order desk.txt`, with the view at the top and the opened order below it:
 
@@ -376,9 +608,9 @@ rows 45% *, border 3px, border color #1f4e79
 
 `links open in Details` says where Notes shows the order that is selected in the view.
 
-## 11. Sign the agents and try everything
+## 14. Sign the design and try everything
 
-Notes only runs agents that are signed. `sign_design` does this with your Notes ID. It is in the ZIP file for Windows and needs an installed Notes client:
+Notes only runs agents that are signed, and it warns before it runs the code of buttons and actions without a known signature. `sign_design` signs all of them with your Notes ID. It is in the ZIP file for Windows and needs an installed Notes client:
 
 ```powershell
 sign_design C:\Databases\orders.work.nsf C:\Databases\orders-signed.nsf "notes=C:\Program Files\HCL\Notes"
@@ -389,25 +621,29 @@ for it.
 
 Then open `orders-signed.nsf` in Notes:
 
-1. In the sample, each customer has only one order. Choose **Create > Order** and enter another one for `Alpine Bikes Ltd`. After saving, the list in the form shows both. If
-   the window is small, the number and the customer stay at the top while you scroll:
+1. In the sample, each customer has only one order. Open the first one and choose **Copy order**. Enter a number such as `2026-007`, another article and total, and
+   click **In two weeks** for the date. After saving with Ctrl+S, the list shows both orders. If the window is small, the number and the customer stay at the top while you scroll.
 
-   ![The form in Notes with the line below the header area and a list of two orders of the customer](tutorial/notes-order.png)
+2. Open the menu **Status** and choose **Next step**, and then **Save and close**. **Customer total** adds up both orders:
 
-2. Select one or more orders in the view and choose **Actions > Mark as shipped**. Their status changes.
+   ![The form in Notes with the open menu Status, two buttons and a list of two orders of the customer](tutorial/notes-order.png)
 
-3. **Actions > Totals by customer** runs the script. The two orders are added up:
+3. Select several orders in the view, and try the entries of the menu **Selected orders** and **Total of the selection**:
+
+   ![The view in Notes with two selected orders and the open menu Selected orders](tutorial/notes-view-actions.png)
+
+4. **Actions > Totals by customer** runs the script. The two orders are added up:
 
    ![The message box of the script with the totals of six customers](tutorial/notes-totals.png)
 
-4. To begin with the frameset, choose **File > Application > Properties**. On the tab with the rocket, select **Open designated Frameset** and the name `Order desk`. Close
+5. To begin with the frameset, choose **File > Application > Properties**. On the tab with the rocket, select **Open designated Frameset** and the name `Order desk`. Close
    the database and open it again. The order that you click appears in the lower frame; a double click opens it in a window of its own:
 
    ![The frameset in Notes with the view at the top and the selected order below it](tutorial/notes-order-desk.png)
 
 If something is wrong, go on in `orders.work.nsf` and sign it again into another file. The signed copy is only for trying.
 
-## 12. Take the new elements over
+## 15. Take the new elements over
 
 As in [step 6](#6-take-the-changes-over), the working copy can take the place of the original. If there are new documents in the original, put the edited files into an
 export of the original. Its `index.json` says which elements are there already, so it has to stay:
@@ -440,11 +676,11 @@ Orders: column 6 is new: $1
 136 Mark as shipped is new
 13E Totals by customer is new
 142 Order tools is new
-LotusScript compiled: Totals by customer, Order tools
+LotusScript compiled: Order, Orders, Totals by customer, Order tools
 written to C:\Databases\orders-new2.nsf
 ```
 
-Sign the result before the agents run.
+Sign the result, so that Notes runs the agents and does not warn about the buttons and actions.
 
 ## The same with files and Git
 
@@ -641,7 +877,7 @@ Then check the result as in [step 5](#5-check-the-result-in-notes-and-designer) 
 
 | You want to | Read |
 |---|---|
-| change tables, buttons, images, actions or calendars | [Write edited design files](usage.md#write-edited-design-files) |
+| change tables, images, calendars, or more of buttons and actions | [Write edited design files](usage.md#write-edited-design-files) |
 | use a column or a field in several views or forms | [Shared columns](usage.md#shared-columns), [shared fields](usage.md#shared-fields) |
 | build a navigation with an outline | [Outlines](design-text.md#outlines) |
 | know what each line of the text files means | [Text format of the design](design-text.md) |
