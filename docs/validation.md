@@ -720,6 +720,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   "Recompile All LotusScript" compiled all of them without an error. The bytes of `compile_script`, whose texts differ from the stored source on purpose, were replaced
   by others of the same length with the texts of the source. The elements that Notes had compiled kept their bytes, and
   all four agents still gave the same results.
+- **Written by the program:** the design of a test database was exported, changed in its files and written with `write_design`: libraries that use each other, agents, a form with globals, events, a field, buttons and
+  actions, a view and a shared action. After signing, a new agent, an edited one, and one of which only the library had changed ran in Notes (through COM) with the right results. `sign_design compile=all` made the same compiled code from the
+  written file, except for the padding. The scripts of the form and view did not run in this test.
+- **Compiled again in place:** the compiled code of 697 elements in copies of four databases of Notes was removed and made again in the same places. 368 elements were compiled. For the others, there were 333 messages, 303 of them
+  because a library was not compiled, and 26 because of `%INCLUDE`. Most of the new objects are the same as the stored ones, except for the padding. Eleven have the same length, but another value in one or two declarations, with the check value that
+  follows from it; for most of them, this value is 0 in all objects that the import from DXL makes. One database has 17 objects of older versions of Notes. Buttons were only compared by the length of `$Body`, which is
+  divided at other places in three elements. The stored code of deleted fields and actions was not made again.
 - Not tested: other versions of Notes, and agents on a server.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.

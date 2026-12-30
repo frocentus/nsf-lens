@@ -1475,7 +1475,12 @@ the script runs, and compares the types; the positions do not have to be right a
 - **Numbers of libraries.** Notes counts them for the whole element and not for each script. The libraries of the globals and of the events of the form or view stay loaded and keep their numbers. Of those that an
   action, a field or a button uses, only libraries that use others stay. A library that is already loaded has the number and position of the last one that has used it, which can
   be the form or view itself or another library behind it. Designer compiles only the script that was changed, so its numbers can be others, also ones with 32 bits.
-- **Without globals,** the import from DXL does not compile the scripts of forms and fields, but stores only their source.
+- **Without globals,** the import from DXL does not compile the scripts of forms and fields, but stores only their source. If the element also has an action or button with a script, it compiles all of them.
+- **Names of the modules.** The last alias stands for a library, and in the name of the globals of a form. A view has its whole title there, with all aliases and `|` between them. Without an alias, it is the title.
+- **Shared actions.** The copy of a shared action in a form or view has the compiled code of the current shared action, also if the source in the copy is an older one. It is compiled without the globals.
+- **Places.** Objects in items such as `$$Script_O` or `$SCRIPTOBJ_n` are padded to an even length, those in `$ScriptLib_O` are not. In `$SCRIPTOBJ_n`, `n` counts all actions, also those without a script.
+  The object of a button is in the record `B1 FF` behind that of the hotspot: `u16` length, `u32` size of the object, 4 zero bytes, object.
+- **Fields that were deleted.** Their scripts and compiled code can stay in a form. Notes does not need them.
 - Objects that Designer has stored can also have other names of this kind.
 
 ### Events

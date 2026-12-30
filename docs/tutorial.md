@@ -181,7 +181,8 @@ write_design C:\Databases\orders.nsf C:\Databases\orders-new.nsf C:\Databases\ed
 
 - Files that you name replace the elements in any case, also if somebody else has changed these in the meantime.
 - **A working copy has the same replica ID as the original.** Do not put both on a server or into the data directory of Notes, or they can replicate with each other.
-- If you change LotusScript or agents, Notes has to compile and sign them before they run. [`sign_design`](usage.md#sign-design-elements) does both.
+- Changed LotusScript is compiled, and the program names what Notes has to [compile](usage.md#compile-lotusscript) instead. Agents have to be signed again before they run, which
+  [`sign_design`](usage.md#sign-design-elements) does.
 
 ## The same with files and Git
 

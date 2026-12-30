@@ -28,8 +28,6 @@ pub struct ReplacedFile {
     pub notes: Vec<String>,
 }
 
-const COMPILE: &str = "Notes has to compile the LotusScript before it runs, as sign_design does \
-    with compile=new";
 const SIGN: &str = "an agent has to be signed again before it runs";
 const BUILD: &str = "the compiled classes are still the old ones: build the project in Designer";
 
@@ -40,6 +38,8 @@ const BUILD: &str = "the compiled classes are still the old ones: build the proj
 /// Texts of forms, views and similar elements can have other formulas and
 /// scripts. Views can also have other columns, and forms other lines, fields and
 /// properties. XPages, custom controls and Java files keep their compiled classes.
+/// Changed LotusScript loses its compiled code;
+/// [`compile_scripts`](crate::compile_scripts) makes it anew.
 ///
 /// Returns an error if the file cannot be written. Only ODS 55 can be written.
 pub fn replace_element_file(
@@ -101,10 +101,6 @@ pub fn replace_element_file(
         return fail("the text is not in UTF-8");
     };
     let text = text.trim_start_matches('\u{FEFF}');
-    let has_lotusscript = |numbers: &mut dyn Iterator<Item = usize>| {
-        let mut codes = numbers.filter_map(|n| source.codes.get(n));
-        codes.any(|c| c.language == CodeLanguage::LotusScript)
-    };
     match (source.kind, &source.codes[..]) {
         (Agent | ScriptLibrary, [code]) => {
             if code.language == CodeLanguage::SimpleAction || !source.files.is_empty() {
@@ -113,17 +109,8 @@ pub fn replace_element_file(
             if code.source.trim_end() == text.replace("\r\n", "\n").trim_end() {
                 return same;
             }
-            let mut notes = Vec::new();
-            if has_lotusscript(&mut [0].into_iter()) {
-                notes.push(COMPILE);
-            }
-            if source.kind == Agent {
-                notes.push(SIGN);
-            }
-            done(
-                replace_code(db, &[(note_id, text)], locale, changed)?,
-                &notes,
-            )
+            let new = replace_code(db, &[(note_id, text)], locale, changed)?;
+            done(new, if source.kind == Agent { &[SIGN] } else { &[] })
         }
         (
             Form | Subform | Page | Frameset | Outline | SharedField | SharedActions | View
@@ -188,7 +175,6 @@ fn replace_same_tables(
         &changes.options,
         &formulas.options,
     ));
-    let needs_compiler = changes.form.removes_script(source) || changes.form.adds_script();
     let mut bytes = None;
     if !formulas.is_empty() {
         // A new title is nothing for those that only use the formula.
@@ -202,11 +188,6 @@ fn replace_same_tables(
             ));
         }
         bytes = Some(new);
-    }
-    let of = |n: usize| source.codes.get(n).map(|c| c.language);
-    let mut languages = codes.iter().map(|c| of(c.0));
-    if needs_compiler || languages.any(|l| l == Some(CodeLanguage::LotusScript)) {
-        notes.push(COMPILE.to_owned());
     }
     if !codes.is_empty() {
         let new = match &bytes {
@@ -251,9 +232,6 @@ fn replace_same_tables(
         bytes = Some(new);
     }
     if let Some(actions) = changes.actions {
-        if !notes.iter().any(|n| n == COMPILE) && actions.needs_compiler(db, source)? {
-            notes.push(COMPILE.to_owned());
-        }
         let actions = [(note_id, actions)];
         let new = match &bytes {
             Some(bytes) => change_actions(&Database::open(bytes)?, &actions, locale, changed)?,
@@ -331,12 +309,11 @@ impl NewKind {
         Some((kind, name.to_owned()))
     }
 
-    /// What still has to be done with a new element of this kind.
+    /// What still has to be done with a new element of this kind, apart from
+    /// [`compile_scripts`](crate::compile_scripts).
     pub fn next_steps(self) -> &'static [&'static str] {
         match self {
-            NewKind::LotusScriptAgent => &[COMPILE, SIGN],
-            NewKind::LotusScriptLibrary => &[COMPILE],
-            NewKind::FormulaAgent => &[SIGN],
+            NewKind::LotusScriptAgent | NewKind::FormulaAgent => &[SIGN],
             _ => &[],
         }
     }

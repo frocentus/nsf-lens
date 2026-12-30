@@ -356,7 +356,9 @@ mod windows {
                 // Each of them has compiled code of its own.
                 Some(DesignKind::SharedActions) => compiled_scripts < scripts,
                 _ => compiled_scripts == 0,
-            };
+            }
+            // `write_design` has compiled what it can.
+            && !nsf_writer::has_compiled_scripts(db, note).unwrap_or(false);
         Some(Element {
             id: note.rrv_identifier,
             kind,
