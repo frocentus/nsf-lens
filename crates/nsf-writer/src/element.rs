@@ -2,8 +2,8 @@
 //! writes it.
 
 use nsf_core::{
-    Database, DesignKind, DesignSource, FormOptions, Locale, NoteClass, Result, Timedate,
-    ViewOptions,
+    Database, DatabaseProperties, DesignKind, DesignSource, FormOptions, Locale, NoteClass, Result,
+    Timedate, ViewOptions,
 };
 
 use crate::action_lines::change_actions;
@@ -18,6 +18,7 @@ use crate::form_options::change_form_options;
 use crate::frames::change_framesets;
 use crate::new_design::NewKind;
 use crate::outline::change_outlines;
+use crate::properties::change_properties;
 use crate::scripts::replace_code;
 use crate::view_formulas::{replace_view_formulas, views_with_shared_column};
 
@@ -115,6 +116,10 @@ pub fn replace_element_file(
                     &[SIGN],
                 ),
             }
+        }
+        (Properties, _) => {
+            let (bytes, notes) = change_properties(db, text, changed)?;
+            Ok(ReplacedFile { bytes, notes })
         }
         (Agent | ScriptLibrary, [code]) => {
             if !source.files.is_empty() {
@@ -301,6 +306,12 @@ impl NewKind {
     pub fn of_file(path: &str) -> Option<(Self, String)> {
         let (folder, name) = path.split_once('/')?;
         let kind = match folder {
+            // A database has them only once.
+            "database" => {
+                let name = name.strip_suffix(".txt")?;
+                let is_known = name == DatabaseProperties::NAME;
+                return is_known.then(|| (NewKind::Properties, name.to_owned()));
+            }
             "images" => NewKind::Image,
             "style-sheets" => NewKind::StyleSheet,
             "themes" => NewKind::Theme,
@@ -427,6 +438,8 @@ mod tests {
         assert_eq!(kind("agents/a.b.lss"), agent);
         let field = Some((NewKind::SharedField, "A".to_owned()));
         assert_eq!(kind("shared-fields/A.txt"), field);
+        let properties = Some((NewKind::Properties, "Properties".to_owned()));
+        assert_eq!(kind("database/Properties.txt"), properties);
         let file = Some((NewKind::File, "a/b.txt".to_owned()));
         assert_eq!(kind("files/a/b.txt"), file);
         for wrong in [
@@ -435,6 +448,7 @@ mod tests {
             "agents/a/b.lss",
             "forms/a.txt",
             "views/a",
+            "database/a.txt",
         ] {
             assert_eq!(kind(wrong), None, "{wrong}");
         }

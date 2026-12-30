@@ -36,6 +36,7 @@ const NAMED = {
   'shared-fields': 'sharedFields',
   subforms: 'subforms',
   views: 'views',
+  xpages: 'xpages',
 };
 
 /** The lines with fields in the texts of forms, each name once. */
@@ -95,6 +96,7 @@ const WITH_FOLDERS = ['files', 'images', 'style-sheets', 'themes'];
 const NEW = [
   ...WITH_FOLDERS,
   'agents',
+  'database',
   'folders',
   'framesets',
   'outlines',

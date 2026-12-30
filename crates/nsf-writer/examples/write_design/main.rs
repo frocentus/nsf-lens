@@ -41,11 +41,11 @@ use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
     add_events, change_actions, change_agents, change_form_options, change_forms, change_framesets,
-    change_outlines, change_styles, change_tables, check_file_javascript, compile_scripts,
-    create_design, delete_design, design_text_changes, has_other_tables, record_author,
-    replace_code, replace_compiled_source, replace_design_codes, replace_design_files,
-    replace_element_file, replace_view_formulas, views_with_shared_column, ColumnPlace,
-    CompiledSource, IncludeFolders, NewDesign, NewKind, RefusedScript, TextChanges,
+    change_outlines, change_properties, change_styles, change_tables, check_file_javascript,
+    compile_scripts, create_design, delete_design, design_text_changes, has_other_tables,
+    record_author, replace_code, replace_compiled_source, replace_design_codes,
+    replace_design_files, replace_element_file, replace_view_formulas, views_with_shared_column,
+    ColumnPlace, CompiledSource, IncludeFolders, NewDesign, NewKind, RefusedScript, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -63,7 +63,7 @@ const FOLDERS: [&str; 7] = [
     "java",
 ];
 /// Those that are a text with several formulas and scripts.
-const TEXTS: [&str; 10] = [
+const TEXTS: [&str; 11] = [
     "forms",
     "subforms",
     "pages",
@@ -74,6 +74,7 @@ const TEXTS: [&str; 10] = [
     "views",
     "folders",
     "shared-columns",
+    "database",
 ];
 /// Those that have columns.
 const VIEWS: [&str; 3] = ["views", "folders", "shared-columns"];
@@ -420,6 +421,13 @@ fn write(
             println!("agents only run after they were signed again");
         }
     }
+    for text in texts.iter().filter_map(|c| c.changes.properties.as_ref()) {
+        let (new, notes) = change_properties(&Database::open(&image)?, text, now()?)?;
+        for note in notes {
+            println!("Properties: {note}");
+        }
+        image = new.unwrap_or(image);
+    }
     // Other rows and columns take several steps.
     for change in &reshaped {
         let db = Database::open(&image)?;
@@ -639,6 +647,7 @@ fn folder_of(kind: DesignKind) -> &'static str {
         DesignKind::SharedActions => "shared-actions",
         DesignKind::Agent => "agents",
         DesignKind::ScriptLibrary => "script-libraries",
+        DesignKind::Properties => "database",
         _ => "",
     }
 }

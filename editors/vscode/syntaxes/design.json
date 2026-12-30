@@ -61,7 +61,7 @@
       "patterns": [{ "include": "source.nsf-server-javascript" }]
     },
     "view-section": {
-      "begin": "^---- (?:view|calendar|form|subform|page|agent) ----$",
+      "begin": "^---- (?:view|calendar|form|subform|page|agent|properties) ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [

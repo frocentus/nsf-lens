@@ -761,6 +761,99 @@ item. In image resources the header gives no width and height. A PNG picture is 
 +20, without a further record. `$ImagesWide`, `$ImagesHigh` (both 1), `$ImagesColorize` (0), `$FileSize` and `$MimeType`
 describe the picture.
 
+### Database properties
+
+The properties of a database are in the note with the icon and in the file header. The header has its note ID at `0x158`. In the note, most of them are
+letters in `$Flags`, or in `$FlagsNoRefresh` (below "own") for those that a design refresh does not replace. Many have a bit in the header as well. The DXL export
+reads the letters, the dialog of Notes at least one bit (`e`). All items have the flags `0x000C`.
+
+`$TITLE` has up to four lines, separated by `0A`: the title, the categories, `#1` and the name of the template, `#2` and the name of the template from which
+the database inherits. The header repeats them at `0xC8`, with 127 bytes and a zero.
+
+| Property | Letter or item | Header |
+|---|---|---|
+| no stored forms | `f` | |
+| no background agents | | `0xBD`: `08` |
+| modified documents are not unread | | `0xBC`: `08` |
+| not in the catalog | | `0xBC`: `40` |
+| not in the dialog for opening | | `0xBD`: `04` |
+| multi-database index | | `0xBD`: `20` |
+| images last | `i` | |
+| JavaScript in pages | `J` | `0x2CA`: `08` |
+| SSL required | `X` | `0x2CA`: `04` |
+| no opening by URL | `8` | `0x2CB`: `80` |
+| enhanced HTML | `$AllowPost8HTML` = `1` | |
+| not in Client Application Access | `$DisallowOpenInNBP` = `1` | |
+| Domino data service | `$AllowRESTDbAPI`, a number: 1 views, 2 views and documents | |
+| design locking, document locking | `6`, `5` | `0x2C7`: `80`, `40` |
+| external connections | `C` | `0x2CB`: `08` |
+| advanced template, single copy template | own `t`, own `s` | |
+| copy profile documents | `G` | |
+| refresh on the administration server only | `e` | `0x2CC`: `08` |
+| multilingual | `M` | `0x2CA`: `10` |
+| default language | `$DefaultLanguage`, such as `de-AT` | `0x2CC`: `04` |
+| default sort order | `$DefaultCollation` | |
+| Unicode sorting | `$CollationType` = `@UCA` | |
+| no unread marks | `z` | `0x2C8`: `20` |
+| unread marks replicate: never, clustered servers, all servers | own `v`; `Q` and own `Q`; `QU` and own `QU` | `0x2CC`: `00`, `40`, `C0` |
+| no response hierarchy | `1` | `0x2C8`: `80`, and `40` after the next compaction |
+| response thread history | `H` | `0x2CD`: `08` |
+| optimized document table | `2` | `0x2C9`: `08` |
+| free space is not overwritten | | `0x2C8`: `10` |
+| last access times | `3` | `0x2C9`: `10` |
+| no transaction logging | | `0x2C9`: `20` |
+| no headline monitoring | | `0x2C9`: `40` |
+| soft deletions | `4`, `$SoftDeleteExpireHours` | `0x2CA`: `02`; the hours at `0x328`, 48 without the item |
+| limits for `$Revisions`, `$UpdatedBy` | `$RevisionsLimit`, `$UpdatedByLimit` | `0x320`, `0x322` |
+| more fields | `7` | `0x2CA`: `40` |
+| LZ1 for attachments | `Z`, missing in new mailboxes | `0x2CC`: `02` |
+| compressed design, compressed documents | `q`, `N` | `0x2CE`: `01`, `04` |
+| no automatic view updates | `0` | `0x2CE`: `08` |
+| no simple search | | `0x2CD`: `10` |
+| Solr search | | `0x2D0`: `20` |
+| out of office service | `O` | `0x2CD`: `04` |
+| operating system theme | `I` | |
+| replies and forwards are tracked, or not | own `f`, own `r`; inherited `h` | |
+| no export of view data | `$DisableExport` = `1` | |
+| DAOS | `$Daos` = `1` or `0` | `0x2CE`: `02` |
+| theme for XPages | `$DBTheme` | |
+
+The kind of the database:
+
+| Kind | Letter | Header |
+|---|---|---|
+| library | `g` | `0x2C4`: `10` |
+| personal journal | `j` | `0x2C5`: `08` |
+| directory, light directory | `b`, `B` | `0x2C5`: `80`, `0x2C7`: `01` |
+| multi-database search | `m` | `0x2C6`: `01` |
+| portfolio | `u` | `0x2C6`: `08` |
+| mailbox | `A` | `0x2CA`: `20` |
+| mail file | `r` | `0x2CB`: `20` |
+| subscriptions | | `0x2C7`: `20` |
+| proxies for IMAP and for news | | `0x2C6`: `20` for both |
+
+What is opened is only in the note, as a letter in `$Flags` and the name in an item:
+
+| Opened | In Notes | In browsers |
+|---|---|---|
+| about document | `p` | `P` |
+| frameset | `F`, `$DefaultFrameset` | `S`, `$DefaultWebFrameset` |
+| navigator | `l`, `$DefaultNavigator`; empty for the folders | `L`, `$DefaultWebNavigator` |
+| page | `l` and `W`, `$DefaultWebPage` | `E`, `$DefaultWebLaunchPage` |
+| XPage | `?`, `$DefaultClientXPage` | `!`, `$DefaultXPage` |
+| first link of the about document | `d` | `D` |
+| first attachment of the about document | `a` | |
+| composite application | `k` | |
+| first document of a view | | `V`, `$LaunchWebViewName` |
+| a chosen document | | `T`, `$LaunchWebDoclink` |
+
+`s` gives a navigator a window of its own, `K` restores the last view. The about document is shown when it is new, with `c` also when it was changed, with `n` never.
+The preview pane is at the bottom, with `w` at the bottom right, with `x` on the right. `y` is at the bottom, too: the DXL import stores it, the dialog no letter.
+`$LaunchXPageRunOnServer` = `1` runs XPages on the server. Names of old items stay when something else is opened.
+
+The DXL import stores `$AllowRESTDbAPI` as the text `1`. The dialog shows that as views and documents, but removes the item when it saves something else. The DXL export in turn does not know the number.
+The header and footer that the dialog has for printing are not in the database.
+
 ### Response documents
 
 - The response has the item `$REF` (type `0x0004`, summary): `u16` count 1 and the 16 bytes of the parent

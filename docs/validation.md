@@ -919,6 +919,21 @@ A second run took the indexes away from the views and let the writer create them
 
 The access control list works without `$ACLDigest` and `$Signature`.
 
+## Database properties
+
+| Check | Result |
+|---|---|
+| properties of 40 templates of Notes and of 119 databases, each made by the DXL import with another property | same as in the DXL export; the theme for XPages is missing there, and proxies for IMAP and news cannot be told apart |
+| the same properties written into 115 databases by the program | the DXL export is the same as for those made by Notes, except for the Domino data service, which the program stores like the dialog of Notes and not like the DXL import. The header and the items are the same, too, in 108 of 116 databases; the other seven differ in letters that change nothing in the export, such as the one for "never replicate unread marks", which Notes sometimes leaves out |
+| title, launch settings and switches changed in copies of the 40 templates | 554 values as written |
+| dialog of Notes with every switch set to its unusual value | everything is shown as written. Two fields are always gray and empty in local databases: external connections and single copy template. They were only compared with DXL. After the dialog is closed, nothing is different |
+| changes made in this dialog | the program reads them. This showed one bit and two items that DXL does not have, and that the DXL import stores the Domino data service in a form that the dialog does not keep |
+| a database with documents and every switch changed | views, new documents, responses and deletions work; the properties stay as they are |
+| page and XPage to open, about document never or when changed, place of the preview pane | Notes does it |
+| `nfixup` for 69 files | no messages |
+
+What the properties cause on a server was not checked.
+
 ## In the window of the Notes client
 
 The client checks more than the programming interface. A person looked at these databases in the client:

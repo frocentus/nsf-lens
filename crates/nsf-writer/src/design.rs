@@ -23,8 +23,9 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use nsf_core::{
-    Bdb, Database, FieldKind, FileObject, ItemWalkStop, NoteClass, NoteItem, ResolvedNote, Result,
-    Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEALED,
+    Bdb, Database, DatabaseProperties, FieldKind, FileObject, ItemWalkStop, NoteClass, NoteItem,
+    ResolvedNote, Result, Timedate, ITEM_COMPRESSED, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER,
+    ITEM_SEALED,
 };
 
 use crate::attach::{put_object, store_object, OBJECT_CLASS};
@@ -34,6 +35,7 @@ use crate::edit::{
     check_version, mark_time, next_time, put_time, put_u16, put_u32, refuse, store_in, u16_of,
     u32_of, Image,
 };
+use crate::icon::HEADER_NOTE;
 use crate::index::{invalidate_names, IdIndex};
 use crate::names::type_word;
 use crate::record::{Record, ORIGINATOR, ORIGINATOR_LEN};
@@ -699,6 +701,13 @@ pub fn delete_design(db: &Database, elements: &[u32], deleted: Timedate) -> Resu
     let index = IdIndex::locate(&image)?;
     let mut seen = HashSet::new();
     for &id in elements {
+        if id == u32_of(db.bytes(), HEADER_NOTE) {
+            let name = DatabaseProperties::NAME;
+            return Err(refuse(
+                name,
+                "the properties of a database cannot be deleted",
+            ));
+        }
         let found = known.iter().find(|e| e.note_id == id);
         let (e, note) = found
             .zip(here.notes.get(&id))

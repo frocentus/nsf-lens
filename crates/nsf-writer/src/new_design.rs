@@ -23,6 +23,7 @@ use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
 use crate::links::{self, NewHead, Sections};
 use crate::lotusscript::designer_source;
 use crate::outline::{new_entries, EntryChanges, ENTRIES};
+use crate::properties::create_properties;
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
 use crate::scripts::{
@@ -85,6 +86,9 @@ pub enum NewKind {
     Frameset,
     /// Its contents are a text with the section `entries`.
     Outline,
+    /// The properties of a database that has no note for them. Its contents are a text with
+    /// the section `properties`.
+    Properties,
 }
 
 impl NewKind {
@@ -106,6 +110,7 @@ impl NewKind {
             NewKind::SharedField => DesignKind::SharedField,
             NewKind::Frameset => DesignKind::Frameset,
             NewKind::Outline => DesignKind::Outline,
+            NewKind::Properties => DesignKind::Properties,
         }
     }
 
@@ -124,7 +129,7 @@ impl NewKind {
             NewKind::View => "Y",
             NewKind::Folder => "F3Y",
             NewKind::SharedColumn => "^Y",
-            NewKind::SharedField => "",
+            NewKind::SharedField | NewKind::Properties => "",
             NewKind::Frameset => "#34CQ",
             NewKind::Outline => "m34",
         }
@@ -158,6 +163,16 @@ pub fn create_design(
     created: Timedate,
 ) -> Result<(Vec<u8>, Vec<u32>)> {
     check_version(db, "design element")?;
+    let is_properties = |e: &NewDesign<'_>| e.kind == NewKind::Properties;
+    if let Some(at) = elements.iter().position(is_properties) {
+        // The note for them is of a kind of its own.
+        let others = [&elements[..at], &elements[at + 1..]].concat();
+        let (bytes, mut ids) = create_design(db, &others, locale, created)?;
+        let text = source(&elements[at])?;
+        let (bytes, id) = create_properties(&Database::open(&bytes)?, &text, created)?;
+        ids.insert(at, id);
+        return Ok((bytes, ids));
+    }
     let notes = db.enumerate_notes()?.notes;
     let mut names = HashSet::new();
     for note in &notes {
@@ -480,7 +495,8 @@ fn items<'a>(
         | NewKind::SharedField
         | NewKind::Frameset
         | NewKind::SimpleAgent
-        | NewKind::Outline => {}
+        | NewKind::Outline
+        | NewKind::Properties => {}
     }
     match kind.design_kind() {
         DesignKind::Agent => {}

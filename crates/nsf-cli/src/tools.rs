@@ -151,9 +151,12 @@ const WRITING_TOOLS: [Tool; 5] = [
                       days`, one in a line. An agent without code has the section simple \
                       actions with lines such as `set field \"Status\" to \"open\"`; wrong lines \
                       are refused with a list of those that are possible. \
+                      database/Properties.txt has the properties of the database, such as \
+                      `title: Orders`, `open in Notes: frameset \"Main\"` or `soft deletions: \
+                      yes`; one that is missing has its usual value. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, shared column, shared field, \
-                      frameset, outline, agent or script library is created instead. Formulas \
+                      frameset, outline, agent, script library or database/Properties.txt is created instead. Formulas \
                       are compiled, so mistakes are reported. LotusScript is compiled as well; the answer names \
                       what Notes has to compile instead, with the reason.",
         arguments: &["!database", "!path", "!contents", "base64", "create"],
@@ -1053,7 +1056,7 @@ impl Open {
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
              views/….txt, folders/….txt, shared-columns/….txt, shared-fields/….txt, \
-             framesets/….txt, outlines/….txt, agents/….lss, .formula or .txt, and \
+             framesets/….txt, outlines/….txt, database/Properties.txt, agents/….lss, .formula or .txt, and \
              script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)

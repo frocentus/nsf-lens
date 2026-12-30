@@ -42,6 +42,7 @@ mod new;
 mod new_design;
 mod outline;
 mod pages;
+mod properties;
 mod record;
 mod richtext;
 mod script_check;
@@ -95,6 +96,7 @@ pub use new::create_database;
 pub use new_design::{create_design, NewDesign, NewKind};
 pub use nsf_core::{NameKind, TimeEntry, Timedate};
 pub use outline::{change_outlines, EntryChanges};
+pub use properties::change_properties;
 pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,

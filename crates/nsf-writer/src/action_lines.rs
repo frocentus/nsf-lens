@@ -368,33 +368,7 @@ impl ActionChanges {
 
 /// The actions in the text of a view that does not exist yet.
 pub(crate) fn new_view_actions(text: &str) -> Outcome<EditedActions> {
-    let nothing = DesignSource {
-        kind: DesignKind::View,
-        title: String::new(),
-        aliases: Vec::new(),
-        comment: String::new(),
-        flags: String::new(),
-        codes: Vec::new(),
-        fields: Vec::new(),
-        buttons: Vec::new(),
-        images: Vec::new(),
-        embedded: Vec::new(),
-        tables: Vec::new(),
-        text: String::new(),
-        header_lines: None,
-        places: Vec::new(),
-        parts: Vec::new(),
-        options: None,
-        styles: Vec::new(),
-        actions: None,
-        action_codes: Vec::new(),
-        agent: None,
-        frames: None,
-        entries: Vec::new(),
-        files: Vec::new(),
-        classes: Vec::new(),
-        problems: Vec::new(),
-    };
+    let nothing = DesignSource::empty(DesignKind::View, String::new());
     take_actions(&nothing, &text.replace("\r\n", "\n"))
 }
 

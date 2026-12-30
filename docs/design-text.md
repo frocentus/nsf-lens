@@ -13,6 +13,7 @@ the [usage page](usage.md#write-edited-design-files).
 - [Outlines](#outlines)
 - [Contents of frames and entries](#contents-of-frames-and-entries)
 - [Agents](#agents)
+- [Database properties](#database-properties)
 - [Shared actions, help documents and the database script](#shared-actions-help-documents-and-the-database-script)
 - [What the text does not contain](#what-the-text-does-not-contain)
 
@@ -36,6 +37,7 @@ does not show stays as it is.
 | Agent with a formula or LotusScript | `.formula` or `.lss`, and `.txt` | the code; what starts it, conditions, rights | yes |
 | Agent with simple actions | `.txt` | what starts it, conditions, rights, actions | yes |
 | Script library | `.lss`, `.js`, `.jss` | all | yes |
+| Database properties | `.txt` | all | if there are none yet |
 | Database script | `.lss` | nothing | no |
 | Image, style sheet, theme, other file | the file itself | all | yes |
 | XPage, custom control, Java file | the file itself | all | no |
@@ -763,6 +765,85 @@ They run one after the other. The lines below an action are indented by 4 spaces
 - `unknown action 0x…` and `unknown condition 0x…` stand for something that this version does not understand. They can be moved and removed.
 - In an agent with code, there are no simple actions. An agent whose only action is a formula is a `.formula` file.
 
+## Database properties
+
+What Notes and Designer show in the dialog "Application Properties" is in the file `database/Properties.txt`. It has only the section
+`properties`:
+
+```text
+---- properties ----
+title: Projects
+categories: Office, Sales
+inherits from template: StdProjects
+open in Notes: frameset "Main"
+about document: never
+open in browsers: first document in view "All"
+soft deletions: yes
+undelete within: 72 hours
+```
+
+A property that is missing has its usual value. `title`, `open in Notes` and `open in browsers` are always there. To set a property back,
+remove its line.
+
+| Property | Values | Usual |
+|---|---|---|
+| `title` | text, up to 96 bytes | |
+| `categories` | for the database catalog, separated by commas | none |
+| `type` | `standard`, `library`, `directory`, `light directory`, `personal journal`, `multi-database search`, `portfolio`, `mail file`, `mailbox`, `subscriptions` | `standard` |
+| `template name` | makes the database a template with this name | none |
+| `advanced template` | `yes`, `no`: listed as an advanced template | `no` |
+| `single copy template` | `yes`, `no` | `no` |
+| `copy profile documents` | `yes`, `no`: new databases from this template get them | `no` |
+| `inherits from template` | the name of the template that a design refresh uses | none |
+| `refresh design on admin server only` | `yes`, `no` | `no` |
+| `open in Notes` | `last view`, `about document`, `frameset "…"`, `page "…"` and `navigator "…"` (at the place of the navigator), `XPage "…"`, `composite application`, `first attachment of the about document`, `first link of the about document`. After a page or navigator, ` in a window of its own` is possible | `last view` |
+| `restore last view` | `yes`, `no`: as the person left it | `no` |
+| `about document` | when it is shown: `first time`, `when changed` (and the first time), `never` | `first time` |
+| `preview pane` | `bottom`, `bottom right`, `right` | `bottom` |
+| `XPages run on the server` | `yes`, `no`: if the database is on one | `no` |
+| `open in browsers` | `as in Notes`, `about document`, `frameset "…"`, `page "…"`, `navigator "…"`, `XPage "…"`, `first document in view "…"`, `first link of the about document`. `a chosen document` can only be read | `as in Notes` |
+| `open by URL` | `yes`, `no` | `yes` |
+| `SSL required` | `yes`, `no` | `no` |
+| `JavaScript in pages` | `yes`, `no`: the server uses JavaScript when it makes pages | `yes` |
+| `enhanced HTML` | `yes`, `no` | `no` |
+| `Client Application Access` | `yes`, `no`: the database can be opened with it | `yes` |
+| `Domino data service` | what programs can read with it: `never`, `views`, `views and documents` | `never` |
+| `theme for XPages` | a name | none |
+| `operating system theme` | `yes`, `no`: Notes uses it for this database | `no` |
+| `list in catalog` | `yes`, `no` | `yes` |
+| `show in open dialog` | `yes`, `no` | `yes` |
+| `multi-database index` | `yes`, `no`: part of the index for searches in several databases | `no` |
+| `background agents` | `yes`, `no` | `yes` |
+| `stored forms` | `yes`, `no`: documents can bring their form | `yes` |
+| `images last` | `yes`, `no`: images are loaded after the text | `no` |
+| `document locking`, `design locking` | `yes`, `no` | `no` |
+| `external connections` | `yes`, `no`: with data connection resources | `no` |
+| `export of views` | `yes`, `no` | `yes` |
+| `multilingual` | `yes`, `no` | `no` |
+| `default language`, `default sort order` | a code such as `de` or `de-AT` | none |
+| `Unicode sorting` | `yes`, `no` | `no` |
+| `unread marks`, `modified documents unread` | `yes`, `no` | `yes` |
+| `replicate unread marks` | `never`, `clustered servers`, `all servers` | `never` |
+| `soft deletions` | `yes`, `no`: deleted documents go to the trash first | `no` |
+| `undelete within` | how long they stay there: `1 hours` to `9999 hours` | `48 hours` |
+| `transaction logging`, `overwrite free space` | `yes`, `no` | `yes` |
+| `last access times` | `yes`, `no`: also when a document was only read | `no` |
+| `response hierarchy` | `yes`, `no`: for `@AllChildren` and `@AllDescendants` | `yes` |
+| `response thread history` | `yes`, `no`. The dialog of Notes only allows it together with the response hierarchy | `no` |
+| `track replies and forwards` | `yes`, `no`: a mail shows that it was answered | `no` |
+| `optimized document table` | `yes`, `no`: for faster updates of views that select a form | `no` |
+| `headline monitoring`, `simple search` | `yes`, `no` | `yes` |
+| `Solr search` | `yes`, `no` | `no` |
+| `automatic view updates` | `yes`, `no`: the server updates the views | `yes` |
+| `out of office service` | `yes`, `no` | `no` |
+| `more fields` | `yes`, `no`: more field names than in old versions. Only Notes can change it; without the line, it stays as it is | `yes` |
+| `entries in $Revisions`, `entries in $UpdatedBy` | `unlimited`, or 1 to 999 | `unlimited` |
+| `compress design`, `compress documents` | `yes`, `no`, for what is saved from then on | `no` |
+| `LZ1 for attachments` | `yes`, `no`, for new attachments | `no` |
+| `DAOS` | `yes`, `no`: a server stores large files outside of the database | `no` |
+
+[What to know before changing them](usage.md#database-properties) is on the usage page.
+
 ## Shared actions, help documents and the database script
 
 - The shared actions of a database are one element with the section [`actions`](#actions), and a section for each formula and script. A database
@@ -793,7 +874,7 @@ names what Notes knows about an element and the text does not show.
 | Framesets | HTML names and attributes |
 | Outlines | – nothing found for the entries |
 | Agents | that an agent is hidden from old versions of Notes, the web or Notes itself; private agents are left out |
-| Database | launch settings, properties, and the navigators of older versions |
+| Database | replication settings, archiving, encryption, the full-text index, and the navigators of older versions |
 
 **In the text, but not editable:**
 

@@ -154,6 +154,7 @@ pub fn directory(kind: DesignKind) -> &'static str {
         DesignKind::CustomControl => "custom-controls",
         DesignKind::CompositeApplication => "composite-applications",
         DesignKind::Help => "help",
+        DesignKind::Properties => "database",
         DesignKind::Other => "other",
     }
 }
@@ -247,6 +248,7 @@ pub fn element_files(
                 || !codes.is_empty()
                 || !element.fields.is_empty()
                 || element.agent.is_some()
+                || element.database.is_some()
                 || is_text;
             if has_text || columns.is_some() || !element.text.is_empty() {
                 let name = format!("{title}.txt");

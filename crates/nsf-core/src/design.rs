@@ -6,6 +6,7 @@ use crate::agents::AgentOptions;
 use crate::button_looks::{self, button_name, ButtonLook, DesignButton, BUTTON};
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::database::{Database, ResolvedNote};
+use crate::database_properties::DatabaseProperties;
 use crate::embedded::{self, DesignEmbedded, EmbeddedKind, EmbeddedLook};
 use crate::field_looks::FieldLook;
 use crate::form_options::FormOptions;
@@ -141,6 +142,8 @@ pub enum DesignKind {
     CompositeApplication,
     /// The documents "About" and "Using" of the database.
     Help,
+    /// The properties of the database itself, in the note with its icon.
+    Properties,
     Other,
 }
 
@@ -299,6 +302,8 @@ pub struct DesignSource {
     pub frames: Option<FrameSet>,
     /// The entries of an outline.
     pub entries: Vec<OutlineEntry>,
+    /// The properties of the database.
+    pub database: Option<DatabaseProperties>,
     /// The contents of an image, a style sheet or another file. A custom control
     /// also has a file with its properties.
     pub files: Vec<(String, Vec<u8>)>,
@@ -342,6 +347,9 @@ impl Database {
         );
         let flags = items.text("$Flags");
         let kind = kind(note.header.note_class.0, &flags)?;
+        if kind == DesignKind::Properties {
+            return self.is_default(note).then(|| self.properties_of(&items));
+        }
         let mut titles = items.texts("$TITLE").into_iter();
         let mut title = titles.next().unwrap_or_default().trim().to_owned();
         if kind == DesignKind::Help && title.is_empty() {
@@ -421,6 +429,21 @@ impl Database {
         out.read_field_scripts(&items, &known);
         out.locate(&items);
         Some(out)
+    }
+
+    fn properties_of(&self, items: &Items<'_>) -> DesignSource {
+        let text = |name: &str| items.has(name).then(|| items.text(name));
+        let number = |name: &str| match items.named(name).next()? {
+            (_, FieldKind::Number, item) => item.as_number(),
+            _ => None,
+        };
+        let properties = DatabaseProperties::read(self.bytes(), text, number);
+        let name = DatabaseProperties::NAME.to_owned();
+        DesignSource {
+            flags: items.text("$Flags"),
+            database: Some(properties),
+            ..DesignSource::empty(DesignKind::Properties, name)
+        }
     }
 }
 
@@ -515,6 +538,7 @@ fn kind(class: u16, flags: &str) -> Option<DesignKind> {
             Other,
         ),
         NoteClass::INFO | NoteClass::HELP => Help,
+        NoteClass::ICON => Properties,
         _ => return None,
     })
 }
@@ -724,6 +748,7 @@ impl DesignSource {
             agent: None,
             frames: None,
             entries: Vec::new(),
+            database: None,
             files: Vec::new(),
             classes: Vec::new(),
             problems: Vec::new(),

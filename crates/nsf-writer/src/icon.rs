@@ -10,13 +10,13 @@ use crate::design::{add_own_items, design_changed, design_elements, insert_own_n
 use crate::edit::{
     check_version, find_note, mark_time, next_time, put_u32, refuse, store, store_in, u32_of, Image,
 };
-use crate::new::{HEADER_TITLE, MAX_TITLE};
+use crate::new::{HEADER_TITLE, HEADER_TITLE_LEN};
 use crate::record::Record;
 use crate::richtext::encode_image_resource;
 
-const HEADER_NOTE: usize = 0x158;
-const HEADER_DESIGN_TIME: usize = 0xAC;
-const NOTE_CLASS: u16 = 0x8010;
+pub(crate) const HEADER_NOTE: usize = 0x158;
+pub(crate) const HEADER_DESIGN_TIME: usize = 0xAC;
+pub(crate) const NOTE_CLASS: u16 = 0x8010;
 const ICON: &str = "IconBitmap";
 const TYPE_TEXT: u16 = 0x0500;
 const TYPE_ICON: u16 = 0x0006;
@@ -79,7 +79,7 @@ pub struct Icon {
 pub fn set_icon(db: &Database, icon: &Icon, created: Timedate) -> Result<Vec<u8>> {
     check_version(db, "database icon")?;
     // With the categories and template names that follow the title.
-    let title = &db.bytes()[HEADER_TITLE..HEADER_TITLE + MAX_TITLE];
+    let title = &db.bytes()[HEADER_TITLE..HEADER_TITLE + HEADER_TITLE_LEN];
     let title = title.split(|&b| b == 0).next().unwrap_or_default();
     let created = next_time(db, created)?;
     let mut image = Image::new(db, Some(created))?;
@@ -166,6 +166,14 @@ pub fn set_large_icon(db: &Database, picture: &[u8], created: Timedate) -> Resul
     }
     design_changed(&mut image, created)?;
     image.finish()
+}
+
+/// The icon that new databases of Notes have.
+pub(crate) fn blank_icon() -> OwnItem<'static> {
+    let icon = Icon {
+        pixels: [[None; SIZE]; SIZE],
+    };
+    (ICON, TYPE_ICON, ITEM_SUMMARY, encode(&icon))
 }
 
 fn encode(icon: &Icon) -> Vec<u8> {

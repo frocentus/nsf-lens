@@ -25,6 +25,7 @@ mod cd;
 mod colors;
 mod cx;
 mod database;
+mod database_properties;
 mod design;
 mod design_text;
 pub mod embedded;
@@ -92,6 +93,7 @@ pub use database::{
     ContainerStatus, Database, Enumeration, Inspection, ResolvedNote, WithheldEntry,
     WithheldLocation, WithheldReason, MAX_WITHHELD_DETAIL,
 };
+pub use database_properties::DatabaseProperties;
 pub use design::{
     is_computed_name, is_table_line, CodeLanguage, DesignCode, DesignField, DesignKind,
     DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM, COMPUTED_TEXT,

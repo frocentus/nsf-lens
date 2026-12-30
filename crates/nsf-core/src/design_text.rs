@@ -1,6 +1,7 @@
 //! Design elements as text, as `nsf-lens design` writes them to files.
 
 use crate::agents::AgentOptions;
+use crate::database_properties::DatabaseProperties;
 use crate::design::{CodeLanguage, DesignCode, DesignSource, HEADER_END};
 use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
@@ -423,6 +424,10 @@ fn text(
     styles: &[TextStyle],
     columns: Option<&str>,
 ) -> String {
+    if let Some(properties) = &element.database {
+        let heading = DatabaseProperties::HEADING;
+        return format!("---- {heading} ----\n{}", properties.text());
+    }
     let mut out = format!("title: {}\n", one_line(&element.title));
     let aliases = element.aliases.iter().filter(|a| **a != element.title);
     for alias in aliases {

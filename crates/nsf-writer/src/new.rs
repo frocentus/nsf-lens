@@ -21,6 +21,7 @@ const FILE_LEN: usize = 0x5_0000;
 const ODS: u32 = 55;
 /// Title, categories and template names share this area of the file header.
 pub(crate) const HEADER_TITLE: usize = 0xC8;
+pub(crate) const HEADER_TITLE_LEN: usize = 128;
 /// Longest title Notes accepts, in bytes.
 pub(crate) const MAX_TITLE: usize = 96;
 const CENTISECONDS_PER_DAY: u32 = 8_640_000;

@@ -828,6 +828,124 @@ const ACTION_FORMULAS = {
   'parent label': 'calculates the text of the menu',
   value: '"1" sets the mark of a checkbox',
 };
+/** Properties of the database, as the options of views. */
+const PROPERTIES = {
+  title: ['up to 96 characters', {}, 'needed'],
+  categories: ['for the catalog, with commas between them', {}, 'none'],
+  type: [
+    '',
+    {
+      standard: '',
+      library: '',
+      directory: 'the address book of a server',
+      'light directory': '',
+      'personal journal': '',
+      'multi-database search': '',
+      portfolio: '',
+      'mail file': '',
+      mailbox: '',
+      subscriptions: '',
+    },
+    'standard',
+  ],
+  'template name': ['the database is a template with this name', {}, 'none'],
+  'advanced template': ['', YES_NO, 'no'],
+  'single copy template': ['', YES_NO, 'no'],
+  'copy profile documents': ['a new database from this template also gets them', YES_NO, 'no'],
+  'inherits from template': ['its design is replaced by that of this template', {}, 'none'],
+  'refresh design on admin server only': ['', YES_NO, 'no'],
+  'open in Notes': [
+    'what people see first',
+    {
+      'last view': 'the one that was open the last time',
+      'about document': '',
+      'frameset "': '',
+      'page "': 'at the place of the navigator',
+      'navigator "': '',
+      'XPage "': '',
+      'composite application': '',
+      'first attachment of the about document': '',
+      'first link of the about document': '',
+    },
+    'last view',
+  ],
+  'restore last view': ['as the person left it', YES_NO, 'no'],
+  'about document': [
+    'when it is shown',
+    { 'first time': 'the database is opened', 'when changed': 'and the first time', never: '' },
+    'first time',
+  ],
+  'preview pane': [
+    'where it is',
+    { bottom: '', 'bottom right': 'only below the view', right: '' },
+    'bottom',
+  ],
+  'XPages run on the server': ['if the database is on one', YES_NO, 'no'],
+  'open in browsers': [
+    'what people see first',
+    {
+      'as in Notes': '',
+      'about document': '',
+      'frameset "': '',
+      'page "': '',
+      'navigator "': '',
+      'XPage "': '',
+      'first document in view "': '',
+      'first link of the about document': '',
+    },
+    'as in Notes',
+  ],
+  'open by URL': ['', YES_NO, 'yes'],
+  'SSL required': ['', YES_NO, 'no'],
+  'JavaScript in pages': ['the server makes pages with JavaScript', YES_NO, 'yes'],
+  'enhanced HTML': ['the server makes newer HTML', YES_NO, 'no'],
+  'Client Application Access': ['the database can be opened with it', YES_NO, 'yes'],
+  'Domino data service': [
+    'what programs can read with it',
+    { never: '', views: '', 'views and documents': '' },
+    'never',
+  ],
+  'theme for XPages': ['', {}, 'none'],
+  'operating system theme': ['', YES_NO, 'no'],
+  'list in catalog': ['', YES_NO, 'yes'],
+  'show in open dialog': ['', YES_NO, 'yes'],
+  'multi-database index': ['it is part of searches in several databases', YES_NO, 'no'],
+  'background agents': ['they can run', YES_NO, 'yes'],
+  'stored forms': ['documents can have a form in them', YES_NO, 'yes'],
+  'images last': ['they are loaded after the text', YES_NO, 'no'],
+  'document locking': ['', YES_NO, 'no'],
+  'design locking': ['', YES_NO, 'no'],
+  'external connections': ['with Domino Enterprise Connection Services', YES_NO, 'no'],
+  'export of views': ['people can export the data of views', YES_NO, 'yes'],
+  multilingual: ['', YES_NO, 'no'],
+  'default language': ['such as de or de-AT', {}, 'none'],
+  'default sort order': ['a language, such as de', {}, 'none'],
+  'Unicode sorting': ['', YES_NO, 'no'],
+  'unread marks': ['', YES_NO, 'yes'],
+  'modified documents unread': ['', YES_NO, 'yes'],
+  'replicate unread marks': ['', { never: '', 'clustered servers': '', 'all servers': '' }, 'never'],
+  'soft deletions': ['deleted documents are in the trash first', YES_NO, 'no'],
+  'undelete within': ['such as 48 hours', { '48 hours': 'or another number' }, '48 hours'],
+  'transaction logging': ['', YES_NO, 'yes'],
+  'overwrite free space': ['deleted data cannot be read any more', YES_NO, 'yes'],
+  'last access times': ['', YES_NO, 'no'],
+  'response hierarchy': ['for @AllChildren and @AllDescendants', YES_NO, 'yes'],
+  'response thread history': ['', YES_NO, 'no'],
+  'track replies and forwards': ['', YES_NO, 'no'],
+  'optimized document table': ['faster updates of views that select a form', YES_NO, 'no'],
+  'headline monitoring': ['', YES_NO, 'yes'],
+  'simple search': ['searches without a full-text index', YES_NO, 'yes'],
+  'Solr search': ['', YES_NO, 'no'],
+  'automatic view updates': ['', YES_NO, 'yes'],
+  'out of office service': ['', YES_NO, 'no'],
+  'entries in $Revisions': ['a number', { unlimited: 'or a number' }, 'unlimited'],
+  'entries in $UpdatedBy': ['a number', { unlimited: 'or a number' }, 'unlimited'],
+  'compress design': ['', YES_NO, 'no'],
+  'compress documents': ['', YES_NO, 'no'],
+  'LZ1 for attachments': ['', YES_NO, 'no'],
+  DAOS: ['large files are stored outside of the database', YES_NO, 'no'],
+};
+
 /** Options of agents, as those of views. */
 const AGENT = {
   enabled: ['whether it runs', YES_NO, 'yes'],
@@ -1466,6 +1584,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
       ? inOptions({ lines, before, after, section, invoked, options: AGENT })
       : inSteps({ lines, line, before, after, section, invoked, names });
   }
+  if (kind === 'database') {
+    return section.name === 'properties' ? inProperties({ lines, before, after, section, invoked, names }) : [];
+  }
   if (hasLines && section.name === LINES[kind].section) {
     return inLines({ lines, line, before, after, section, names, invoked, kind });
   }
@@ -1882,6 +2003,34 @@ function inOptions({ lines, before, after, section, invoked, options }) {
     before: typed.length,
     after: rest.length,
   }));
+}
+
+/** What the database opens, by the word in front of the name. */
+const OPENED = { frameset: 'framesets', page: 'pages', XPage: 'xpages', 'first document in view': 'views' };
+
+/** The properties of the database, and the names of the elements that it opens. */
+function inProperties({ lines, before, after, section, invoked, names }) {
+  const opened = /^open in (?:Notes|browsers): ([^"]+) "([^"]*)$/.exec(before);
+  if (opened) {
+    const rest = /^[^"]*/.exec(after)[0];
+    const end = after.length > rest.length ? '' : '"';
+    return unique(
+      (names[OPENED[opened[1]]] || []).map(({ name, kind }) => ({
+        label: name,
+        detail: kind,
+        insert: `${name.replace(/"/g, '""')}${end}`,
+        kind: 'name',
+        before: opened[2].length,
+        after: rest.length,
+      })),
+    );
+  }
+  const found = inOptions({ lines, before, after, section, invoked, options: PROPERTIES });
+  // A name follows.
+  return found.map((item) => {
+    const isOpen = item.insert.endsWith('"');
+    return isOpen ? { ...item, label: item.label.slice(0, -2), again: true } : item;
+  });
 }
 
 /** The properties of a calendar; it can have several formats, and names of fonts. */

@@ -709,6 +709,19 @@ const tests = {
     ]);
   },
 
+  database() {
+    const head = '---- properties ----\ntitle: a\n';
+    const at = (rest) => labels(`${head}${rest}`, 'database');
+    assert.ok(at('s▮').includes('soft deletions'));
+    assert.ok(!at('s▮').includes('title'));
+    assert.deepStrictEqual(at('soft deletions: ▮'), ['yes', 'no']);
+    assert.ok(at('open in Notes: ▮').includes('frameset'));
+    assert.deepStrictEqual(at('open in browsers: first document in view "▮'), ['By "Date"\\All']);
+    assert.strictEqual(choose('frameset', `${head}open in Notes: ▮`, 'database'), `${head}open in Notes: frameset "`);
+    const view = `${head}open in browsers: first document in view "▮`;
+    assert.ok(choose('By "Date"\\All', view, 'database').endsWith('view "By ""Date""\\All"'));
+    assert.deepStrictEqual(labels('title: ▮', 'database'), []);
+  },
   agents() {
     const agent = (rest) => labels(`---- agent ----\nenabled: yes\n${rest}`, 'agents');
     assert.ok(agent('t▮').includes('trigger'));

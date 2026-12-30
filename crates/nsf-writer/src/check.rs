@@ -114,7 +114,7 @@ pub fn check_element_file(
     // Those of framesets and outlines have the line in the message.
     let has_places = matches!(
         source.kind,
-        DesignKind::Frameset | DesignKind::Outline | DesignKind::Agent
+        DesignKind::Frameset | DesignKind::Outline | DesignKind::Agent | DesignKind::Properties
     );
     let is_known = |line: &str| {
         has_places

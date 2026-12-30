@@ -36,6 +36,10 @@ This page lists what is not known about the format, what was not checked, and wh
   was not edited before.
 - **One field name** in `bookmark.nsf` and `bookmark.ntf` (number 707) is empty. Whether Notes shows a name there was not
   examined.
+- **Databases for IMAP and for news** have the same bit in the file header. Where Notes stores the difference is not known. The program shows both as `type: proxy`.
+- **Bit `01` at `0x2D1`** in the file header is set by the option 104 of `NotesDatabase.SetOption`, which has no description. `$LargeSummary` with the text `0` is written by the dialog of the
+  database properties, which has no field for it.
+- **"Allow more fields"** (`7` in `$Flags`): what Notes changes in the file when it is switched is not known, so it cannot be changed.
 - **`$POID`** in script libraries, some agents and outlines is a time that Notes adds or sets anew when it refreshes the
   design. Its purpose is not known; the writer takes over the value of the source.
 - **Design refresh with other universal IDs:** if the elements of a database have other universal IDs than those of the
@@ -85,6 +89,7 @@ Writing:
 - **Other versions of Notes:** all checks were made with Notes 14.5 on Windows.
 - **Domino servers:** none was available. This includes the replication with a server, and what a server does with a
   database without an access control list or with a list that has no signature.
+- **Database properties** for servers, such as those for browsers, DAOS, transaction logging and automatic view updates: they are stored as Notes does, but what they cause was not seen.
 - **Very large databases:** the largest one had 12,210 documents. The writer supports 512 directory entries in the index
   of universal IDs; how many documents fit into them was not measured.
 - **Signed documents:** whether Notes still accepts the signature after a file was attached or removed.
@@ -99,6 +104,7 @@ Writing:
 These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
+- Show or change replication settings, archiving, the full-text index and "Move views out of database". A document that is opened in browsers can only be read, not chosen.
 - Write the details of the simple actions for mails and for changing fields by form as files.
 - Decrypt contents; change encrypted documents and signed fields.
 - Write the index of a view with a partial hierarchy in which parents are missing.

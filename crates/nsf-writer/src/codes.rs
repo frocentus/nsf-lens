@@ -23,6 +23,7 @@ use crate::form_options::{
 use crate::frames::{take_frames, FrameChanges};
 use crate::lotusscript::{designer_source, with_click};
 use crate::outline::{replace_formula, take_entries, EntryChanges};
+use crate::properties::parse_properties;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::scripts::{encode_lotusscript, script_parts};
@@ -94,6 +95,8 @@ pub struct TextChanges {
     pub entries: Option<EntryChanges>,
     /// The text of an agent, if its options, conditions or simple actions are different.
     pub agent: Option<String>,
+    /// The text of the properties of the database, if they are different.
+    pub properties: Option<String>,
     /// JavaScript for events that have none yet.
     pub events: Vec<NewEvent>,
 }
@@ -110,6 +113,7 @@ impl TextChanges {
             && self.frames.is_none()
             && self.entries.is_none()
             && self.agent.is_none()
+            && self.properties.is_none()
             && self.events.is_empty()
     }
 }
@@ -134,6 +138,13 @@ pub fn design_text_changes(
             _ => out.entries = take_entries(source, &edited).map_err(error)?,
         }
         return Ok(out);
+    }
+    if let Some(old) = &source.database {
+        let new = parse_properties(old, edited).map_err(error)?;
+        return Ok(TextChanges {
+            properties: (new != *old).then(|| edited.to_owned()),
+            ..TextChanges::default()
+        });
     }
     if source.kind == DesignKind::Agent {
         let edited = edited.replace("\r\n", "\n");

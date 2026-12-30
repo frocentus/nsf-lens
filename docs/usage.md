@@ -314,6 +314,7 @@ XPages and Java files can be [written back](#write-edited-design-files).
 | `java`, `themes` | the source of Java classes and themes, with their folders |
 | `images`, `style-sheets`, `files`, `applets` and others | the files as they are, with their folders |
 | `help` | the documents "About" and "Using" |
+| `database` | the [properties of the database](design-text.md#database-properties) |
 
 - `index.json` lists all elements with title, aliases, comment, IDs and files, for agents also what starts them and on
   which documents they run. `not_written` says what is missing in the files.
@@ -572,6 +573,7 @@ The result is `source.nsf` with all files that were edited since the export. The
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
   the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
 - In [framesets and outlines](#framesets-and-outlines), the frames and entries can be changed, added, moved and removed.
+- `database/Properties.txt` has the [properties of the database](#database-properties).
 - Formulas are compiled, so nothing is written if one is wrong. Mistakes in the [syntax of JavaScript](#check-lotusscript-and-javascript-while-typing) are only
   shown, with their file, line and column, as Notes keeps such scripts, too. An agent has to be
   [signed again](#sign-design-elements) before it runs.
@@ -597,7 +599,32 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas`, `change_agents` and `replace_compiled_source`.
+In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas`, `change_agents`, `change_properties` and `replace_compiled_source`.
+
+#### Database properties
+
+`database/Properties.txt` has what is in the dialog "Application Properties" of Notes: title, template names, what is opened first, and
+all switches. [All properties and their values](design-text.md#database-properties) are on the page of the text format.
+
+```text
+---- properties ----
+title: Projects
+template name: OurProjects
+open in Notes: page "Navigation"
+open in browsers: as in Notes
+design locking: yes
+```
+
+- A line that is removed sets the property back to its usual value. Only the title cannot be left out.
+- Title, categories and the names of both templates can have 127 bytes together, as they share a place in the file.
+- If a frameset, page, XPage or view to open is not in the database, the program says so, but writes the name.
+- Soft deletions cannot be switched off while documents are in the trash, as Notes would delete them.
+- Some properties say how data is stored: `optimized document table`, `compress design`, `compress documents`, `LZ1 for attachments`,
+  `DAOS`. Only the switch is changed; what is already stored stays until Notes writes it anew, for example with `compact`.
+- Some have an effect on a server only, such as `SSL required`, `Domino data service` or `automatic view updates`.
+- A database without these properties, such as a new one from `create_database`, gets them with `new=add` and a new file with this name.
+- A design refresh by Notes takes some of the properties from the template.
+- The properties cannot be deleted, and there is only one such file.
 
 #### New views and folders
 
