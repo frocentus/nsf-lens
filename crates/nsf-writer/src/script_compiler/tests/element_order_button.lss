@@ -1,0 +1,17 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Click(Source As Button)
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Click:1:12
+Sub Click(Source As Button)
+Call Remember("button")
+End Sub
+'++LotusScript Development Environment:2:2:BindEvents:1:129
+Private Sub BindEvents ( Byval ObjectName_ As String )
+	Static Source As BUTTON
+	Set Source = Bind(Objectname_)
+	On Event CLICK From Source Call CLICK
+End Sub

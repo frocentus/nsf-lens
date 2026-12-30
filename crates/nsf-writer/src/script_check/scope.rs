@@ -243,7 +243,7 @@ impl Known {
             let mut module = Module::read(&read.tokens);
             module.is_open = is_open;
             let script = OtherScript {
-                is_whole: !module.has_extensions && !read.has_conditions,
+                is_whole: !module.has_extensions,
                 includes: read.includes,
                 module,
             };
@@ -325,7 +325,7 @@ impl<'a> Checker<'a> {
         self.is_complete &= !self.own.has_extensions;
         if let Some(globals) = sources.globals() {
             self.is_part = true;
-            let script = known.read(globals, true);
+            let script = known.read(globals, false);
             self.is_complete &= script.is_whole;
             self.include(&script.includes, sources, known, None);
             let uses = script.module.uses.iter();

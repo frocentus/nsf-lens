@@ -349,6 +349,7 @@ the classes of Notes, a wrong number of arguments, types that do not fit, and mu
   a library that is not there is a mistake. For a file, the server looks for `<name>.lss` in the same directory and in `../script-libraries`, as
   [`nsf-lens design`](#write-the-design-as-files) writes them. If a library is not found there, a hint says so, and unknown names are not reported.
 - Libraries that are open in the editor count with their unsaved text.
+- In a file of a form or view, all scripts know the public names of the globals. Behind `%If`, only the parts for Windows are checked, as Notes compiles only these there.
 - Hints also mark names that the server does not know, but that Notes could accept.
 - It does not find [every mistake](knowledge-gaps.md), so Notes can still refuse a script without a message here.
 

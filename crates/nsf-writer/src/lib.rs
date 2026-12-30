@@ -87,7 +87,9 @@ pub use richtext::{
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
 pub use script_check::{Found, Problem as ScriptProblem, ScriptChecker, Severity, Sources};
-pub use script_compiler::{compile_script, CompileError, References, AGENT_MODULE};
+pub use script_compiler::{
+    compile_script, CompileError, ElementCompiler, ElementPart, References, AGENT_MODULE,
+};
 pub use scripts::{repair_imported_agents, replace_code};
 pub use template::synthetic_minimal_database;
 pub use trash::{move_to_trash, restore_document};

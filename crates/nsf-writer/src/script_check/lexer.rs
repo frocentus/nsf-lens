@@ -3,6 +3,7 @@
 //! Unlike the lexer of the compiler, this one goes on after a mistake.
 
 use super::{Problem, Severity};
+use crate::script_compiler::{upper_text, PLATFORMS};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -51,8 +52,6 @@ pub struct Tokens {
     pub problems: Vec<Problem>,
     /// The names of included files, and the places of the directives.
     pub includes: Vec<(String, Token)>,
-    /// Parts were left out, as they are only for some systems.
-    pub has_conditions: bool,
 }
 
 const SYMBOLS: [&str; 23] = [
@@ -68,6 +67,16 @@ struct Open {
     start: usize,
 }
 
+/// An open `%IF`.
+struct Condition {
+    /// Whether the lines count.
+    is_on: bool,
+    /// Whether some have counted.
+    was_on: bool,
+    has_else: bool,
+    place: Token,
+}
+
 struct Reader {
     out: Tokens,
     open: Option<Open>,
@@ -81,8 +90,7 @@ pub fn read(source: &str) -> Tokens {
         line: 0,
     };
     let mut remark: Option<Token> = None;
-    // For each open %IF, whether its lines count and whether some have counted.
-    let mut conditions: Vec<(bool, bool, Token)> = Vec::new();
+    let mut condition: Option<Condition> = None;
     let mut continues = false;
     for (line, text) in source.split('\n').enumerate() {
         reader.line = line;
@@ -90,25 +98,47 @@ pub fn read(source: &str) -> Tokens {
         if reader.open.is_none() && !continues {
             if let Some((directive, rest)) = directive(text) {
                 let place = whole(text, line);
-                let is_counted = conditions.iter().all(|c| c.0);
+                let is_counted = condition.as_ref().map_or(true, |c| c.is_on);
                 match directive.as_str() {
                     "ENDREM" if remark.is_some() => remark = None,
                     "REM" if remark.is_some() => {
                         reader.problem(&place, "a %REM cannot begin in another one");
                     }
                     _ if remark.is_some() => {}
-                    "REM" => remark = Some(place),
+                    // What is left out can have half of a remark.
+                    "REM" if is_counted => remark = Some(place),
+                    "IF" if condition.is_some() => {
+                        reader.problem(&place, "a %IF cannot be in another one");
+                    }
                     "IF" => {
-                        reader.out.has_conditions = true;
-                        conditions.push((true, true, place));
+                        let is_on = reader.platform(rest, &place);
+                        condition = Some(Condition {
+                            is_on,
+                            was_on: is_on,
+                            has_else: false,
+                            place,
+                        });
                     }
-                    "ELSE" | "ELSEIF" if !conditions.is_empty() => {
-                        if let Some(last) = conditions.last_mut() {
-                            last.0 = !last.1;
+                    "ENDIF" if condition.is_some() => {
+                        reader.nothing_behind(rest, &place);
+                        condition = None;
+                    }
+                    "ELSE" | "ELSEIF" if condition.is_some() => {
+                        let is_else = directive == "ELSE";
+                        let is_true = if is_else {
+                            reader.nothing_behind(rest, &place);
+                            true
+                        } else {
+                            reader.platform(rest, &place)
+                        };
+                        if let Some(open) = &mut condition {
+                            if open.has_else {
+                                reader.problem(&place, "%ELSE has to be the last part");
+                            }
+                            open.has_else |= is_else;
+                            open.is_on = is_true && !open.was_on;
+                            open.was_on |= is_true;
                         }
-                    }
-                    "ENDIF" if !conditions.is_empty() => {
-                        conditions.pop();
                     }
                     _ if !is_counted => {}
                     "INCLUDE" => {
@@ -120,7 +150,7 @@ pub fn read(source: &str) -> Tokens {
                 continue;
             }
         }
-        if remark.is_some() || !conditions.iter().all(|c| c.0) {
+        if remark.is_some() || condition.as_ref().is_some_and(|c| !c.is_on) {
             continue;
         }
         continues = reader.read_line(text);
@@ -138,8 +168,8 @@ pub fn read(source: &str) -> Tokens {
     if let Some(place) = remark {
         reader.problem(&place, "this %REM has no %END REM");
     }
-    for (_, _, place) in conditions {
-        reader.problem(&place, "this %IF has no %END IF");
+    if let Some(open) = condition {
+        reader.problem(&open.place, "this %IF has no %END IF");
     }
     reader.end();
     reader.out
@@ -188,6 +218,24 @@ fn directive(text: &str) -> Option<(String, &str)> {
 }
 
 impl Reader {
+    /// Whether the lines behind `%IF` or `%ELSEIF` count.
+    fn platform(&mut self, rest: &str, place: &Token) -> bool {
+        let rest = rest.trim_start();
+        let end = rest.find([' ', '\t', '\'']).unwrap_or(rest.len());
+        if end == 0 {
+            self.problem(place, "the name of a system is missing");
+        }
+        self.nothing_behind(&rest[end..], place);
+        PLATFORMS.contains(&rest[..end].to_ascii_uppercase().as_str())
+    }
+
+    fn nothing_behind(&mut self, rest: &str, place: &Token) {
+        let rest = rest.trim_start();
+        if !rest.is_empty() && !rest.starts_with('\'') {
+            self.problem(place, "nothing else can be in this line");
+        }
+    }
+
     fn problem(&mut self, place: &Token, message: &str) {
         self.out.problems.push(Problem {
             line: place.line,
@@ -297,7 +345,7 @@ impl Reader {
                         (2, Kind::Number(None))
                     }
                 };
-            } else if first.is_alphabetic() || first == '_' || first == '~' {
+            } else if is_letter(first) || first == '~' {
                 let (length, word) = name(rest);
                 if word == "REM" && self.out.tokens.last().map_or(true, Token::is_end) {
                     break;
@@ -350,6 +398,14 @@ impl Reader {
     }
 }
 
+/// Whether names can have it. Notes takes every character that is not in ASCII.
+fn is_letter(char: char) -> bool {
+    match char.is_ascii() {
+        true => char.is_ascii_alphabetic() || char == '_',
+        false => !char.is_whitespace() && !char.is_control(),
+    }
+}
+
 /// The length of a name and the name in upper case. `~` is in front of a
 /// character that names cannot have otherwise.
 fn name(text: &str) -> (usize, String) {
@@ -362,14 +418,14 @@ fn name(text: &str) -> (usize, String) {
                 Some((_, char)) => word.push(char),
                 None => return (text.len(), word),
             }
-        } else if char.is_alphanumeric() || char == '_' {
+        } else if is_letter(char) || char.is_ascii_digit() {
             word.push(char);
             chars.next();
         } else {
-            return (position, word.to_uppercase());
+            return (position, upper_text(&word));
         }
     }
-    (text.len(), word.to_uppercase())
+    (text.len(), upper_text(&word))
 }
 
 fn number(text: &str) -> (usize, Kind) {

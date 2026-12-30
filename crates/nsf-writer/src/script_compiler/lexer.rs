@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use super::constants::upper;
 use super::types::{Type, Value};
 use super::CompileError;
 
@@ -144,6 +145,9 @@ impl Source {
         let mut raw = String::new();
         let mut open = None;
         let mut remark = false;
+        let mut condition: Option<Condition> = None;
+        // Whether a line that is left out continues.
+        let mut is_skipping = false;
         let mut place = Position::START;
         for (index, text) in text.split('\n').enumerate() {
             place = match file {
@@ -176,6 +180,9 @@ impl Source {
             }
             if tokens.is_empty() && open.is_none() {
                 if let (None, Some(mark)) = (file, text.strip_prefix(MARK)) {
+                    if condition.is_some() {
+                        return Err(self.error(place, NO_END_IF));
+                    }
                     let name = mark
                         .split(':')
                         .nth(1)
@@ -184,8 +191,24 @@ impl Source {
                     self.marks.push((self.lines.len(), mark));
                     continue;
                 }
-                if is_directive(text, "%REM") {
+                let is_left_out = condition.as_ref().is_some_and(|condition| !condition.is_on);
+                if is_directive(text, "%REM") && !is_left_out {
                     remark = true;
+                    continue;
+                }
+                if let Some(directive) = read_condition(text) {
+                    if is_skipping {
+                        return Err(self.error(place, "a line before %If continues"));
+                    }
+                    directive
+                        .and_then(|directive| directive.apply(&mut condition))
+                        .map_err(|m| self.error(place, &m))?;
+                    continue;
+                }
+                if is_left_out {
+                    is_skipping = self
+                        .skip(text, place, is_skipping)
+                        .map_err(|m| self.error(place, m))?;
                     continue;
                 }
                 if text.trim_start().starts_with('%') {
@@ -248,6 +271,9 @@ impl Source {
         if open.is_some() {
             return Err(self.error(place, NO_END));
         }
+        if condition.is_some() {
+            return Err(self.error(place, NO_END_IF));
+        }
         match tokens.is_empty() {
             true => Ok(()),
             false => Err(self.error(place, "the last line cannot be continued")),
@@ -256,6 +282,42 @@ impl Source {
 }
 
 impl Source {
+    /// Reads a line that `%If` leaves out. Notes does not check it, but counts
+    /// each `:` as in other lines. Returns whether the next line continues it.
+    fn skip(&mut self, text: &str, place: Position, continues: bool) -> Result<bool, &'static str> {
+        if text.trim_start().starts_with('%') {
+            // A remark does not hide anything here.
+            let is_known = ["%INCLUDE", "%REM", "%END REM", "%ENDREM"]
+                .iter()
+                .any(|directive| is_directive(text, directive));
+            return match is_known && !continues {
+                true => Ok(false),
+                false => Err("this directive cannot be compiled inside of %If yet"),
+            };
+        }
+        let mut tokens = Vec::new();
+        match read_line(text, &mut tokens, &mut Vec::new(), None) {
+            Ok(LineEnd::Closed) if continues => return Ok(false),
+            Ok(LineEnd::Closed) => {}
+            Ok(LineEnd::Continued) => return Ok(true),
+            _ if text.contains(':') || continues => {
+                return Err("this line, which %If leaves out, cannot be compiled yet");
+            }
+            _ => return Ok(false),
+        }
+        if place.included.is_none() && text.contains(':') {
+            let count = self.lines.len();
+            self.divide(Line {
+                place,
+                tokens,
+                parts: vec![(0, place.number)],
+                apart: Vec::new(),
+            })?;
+            self.lines.truncate(count);
+        }
+        Ok(false)
+    }
+
     /// Remembers how a line with `Declare ... Lib` writes the names.
     fn find_spelling(&mut self, tokens: &[Token], line: &str) {
         let has = |word: &str| matches_word(tokens, word);
@@ -268,7 +330,7 @@ impl Source {
         while let Some(word) = words.next() {
             if word.eq_ignore_ascii_case("SUB") || word.eq_ignore_ascii_case("FUNCTION") {
                 if let Some(name) = words.next() {
-                    let known = self.spelled.entry(name.to_ascii_uppercase());
+                    let known = self.spelled.entry(name.chars().filter_map(upper).collect());
                     known.or_insert_with(|| name.to_string());
                 }
             }
@@ -395,6 +457,85 @@ fn starts_with_label(tokens: &[Token]) -> bool {
         if !super::parser::is_reserved(name))
 }
 
+const NO_END_IF: &str = "%If has no %End If";
+/// These are true for the compiler of the client for Windows, and no others.
+pub const PLATFORMS: [&str; 2] = ["WIN32", "WINDOWS"];
+
+/// The state between `%If` and `%End If`.
+struct Condition {
+    /// Whether the current part is compiled.
+    is_on: bool,
+    was_on: bool,
+    has_else: bool,
+}
+
+enum Directive {
+    If(bool),
+    ElseIf(bool),
+    Else,
+    EndIf,
+}
+
+impl Directive {
+    fn apply(self, condition: &mut Option<Condition>) -> Result<(), String> {
+        const NO_IF: &str = "%If is missing";
+        match (self, condition) {
+            (Self::If(is_on), condition @ None) => {
+                *condition = Some(Condition {
+                    is_on,
+                    was_on: is_on,
+                    has_else: false,
+                });
+            }
+            (Self::If(_), _) => return Err("Notes has no %If inside of another one".into()),
+            (Self::EndIf, condition @ Some(_)) => *condition = None,
+            (Self::ElseIf(_) | Self::Else, Some(Condition { has_else: true, .. })) => {
+                return Err("%Else has to be the last part".into());
+            }
+            (Self::ElseIf(is_true), Some(condition)) => {
+                condition.is_on = is_true && !condition.was_on;
+                condition.was_on |= is_true;
+            }
+            (Self::Else, Some(condition)) => {
+                condition.is_on = !condition.was_on;
+                condition.has_else = true;
+            }
+            (_, None) => return Err(NO_IF.into()),
+        }
+        Ok(())
+    }
+}
+
+/// Reads the directives that leave out parts of the source.
+fn read_condition(text: &str) -> Option<Result<Directive, String>> {
+    let text = text.trim_start_matches([' ', '\t']);
+    let words = text.split('\'').next()?.to_ascii_uppercase();
+    let mut words = words.split([' ', '\t']).filter(|word| !word.is_empty());
+    let name = words.next()?;
+    let mut platform = || {
+        let word = words.next().unwrap_or_default();
+        match !word.is_empty() && word.chars().all(is_letter) {
+            true => Ok(PLATFORMS.contains(&word)),
+            false => Err("the name behind this directive cannot be compiled yet".to_string()),
+        }
+    };
+    let directive = match name {
+        "%IF" => platform().map(Directive::If),
+        "%ELSEIF" => platform().map(Directive::ElseIf),
+        "%ELSE" => Ok(Directive::Else),
+        "%ENDIF" => Err("Notes only knows %End If".into()),
+        "%END" => match words.next() {
+            Some("IF") => Ok(Directive::EndIf),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(directive.and_then(|directive| match words.next() {
+        Some(_) => Err("the end of this line cannot be compiled".into()),
+        None => Ok(directive),
+    }))
+}
+
 /// Returns the name of the file.
 fn read_include(text: &str) -> Result<String, String> {
     const NAME: &str = "the name of the file for %INCLUDE is missing";
@@ -496,15 +637,13 @@ fn read_line(
                 letters = next;
             }
             rest = letters.as_str();
-            if rest.starts_with(|c| Type::from_suffix(c).is_some() || !c.is_ascii()) {
+            if rest.starts_with(|c| Type::from_suffix(c).is_some()) {
                 return Err("this name with ~ cannot be compiled yet".into());
             }
-            tokens.push(Token::Word(word.to_ascii_uppercase(), None));
-        } else if first.is_ascii_alphabetic() || first == '_' {
-            let len = rest
-                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .unwrap_or(rest.len());
-            let word = rest[..len].to_ascii_uppercase();
+            tokens.push(Token::Word(word.chars().filter_map(upper).collect(), None));
+        } else if is_letter(first) {
+            let len = rest.find(|c| !is_letter(c)).unwrap_or(rest.len());
+            let word: String = rest[..len].chars().filter_map(upper).collect();
             if word == "REM" {
                 return Ok(LineEnd::Closed);
             }
@@ -515,7 +654,7 @@ fn read_line(
                 rest = &rest[1..];
             }
             if rest.starts_with(|c: char| !c.is_ascii()) {
-                return Err("names with letters other than A to Z cannot be compiled yet".into());
+                return Err("this character in a name cannot be compiled yet".into());
             }
             tokens.push(Token::Word(word, suffix));
         } else if let Some(symbol) = SYMBOLS.iter().find(|symbol| rest.starts_with(**symbol)) {
@@ -546,8 +685,10 @@ fn matches_word(tokens: &[Token], word: &str) -> bool {
     tokens.iter().any(is_word)
 }
 
+/// Whether a character belongs to a name. Notes allows all beyond ASCII there,
+/// but it is only known for letters what their upper case is.
 fn is_letter(letter: char) -> bool {
-    letter.is_ascii_alphanumeric() || letter == '_'
+    letter == '_' || letter.is_alphanumeric() && (letter.is_ascii() || upper(letter).is_some())
 }
 
 /// Whether a name follows with `~`, which makes the next character a part of it.
