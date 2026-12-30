@@ -349,6 +349,7 @@ the classes of Notes, a wrong number of arguments, types that do not fit, and mu
   a library that is not there is a mistake. For a file, the server looks for `<name>.lss` in the same directory and in `../script-libraries`, as
   [`nsf-lens design`](#write-the-design-as-files) writes them. If a library is not found there, a hint says so, and unknown names are not reported.
 - Libraries that are open in the editor count with their unsaved text.
+- In a file of a form or view, all scripts know the public names of the globals. Behind `%If`, only the parts for Windows are checked, as Notes compiles only these there.
 - Hints also mark names that the server does not know, but that Notes could accept.
 - It does not find [every mistake](knowledge-gaps.md), so Notes can still refuse a script without a message here.
 
@@ -427,8 +428,8 @@ Without `--write`, the server only reads. With it, there are five more tools:
 - For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
   formulas and scripts can be changed, and the columns of views; in forms, lines and fields can be changed as well. Formulas are compiled, and a
   mistake is reported without a change.
-- LotusScript has to be compiled by Notes, and agents have to be signed, before they run:
-  [`sign_design`](#sign-design-elements) does both. XPages, custom controls and Java files keep their old compiled classes until
+- LotusScript is [compiled](#compile-lotusscript). The answer names what Notes has to compile instead. Agents have to be
+  [signed](#sign-design-elements) before they run. XPages, custom controls and Java files keep their old compiled classes until
   Designer builds the project.
 - With `--user`, the changed elements and documents record this name.
 - Only databases in the format ODS 55 can be written.
@@ -560,8 +561,8 @@ The result is `source.nsf` with all files that were edited since the export. The
 - In [framesets and outlines](#framesets-and-outlines), the frames and entries can be changed, added, moved and removed.
 - JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
   [signed again](#sign-design-elements) before it runs.
-- LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
-  [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
+- LotusScript is divided into its parts as in the designer, which needs complete procedures. The program
+  [compiles it](#compile-lotusscript) and names what it cannot compile. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
   libraries, agents, [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
@@ -631,8 +632,7 @@ window.close();
 
 - The headings and all other lines have to stay as they are, and no section can be removed. In forms,
   [more can be changed](#lines-and-fields-of-forms), and [actions](#actions-of-forms-and-views) are different, too.
-- LotusScript has to be [compiled by Notes](#compile-lotusscript) before it runs. All LotusScript of the element loses its
-  compiled code, except for shared actions, where only that of the changed action does.
+- All LotusScript of the element is [compiled](#compile-lotusscript) again, except for shared actions, where only the changed action is.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
   is added by the program. This procedure, which Designer does not show, has to be there. A form or field without any
   LotusScript cannot get some.
@@ -688,7 +688,7 @@ Days: number, computed
   style, it hides the new line too.
 - New dates are shown without the time, in the format of the user. If a field gets another type, its old format of numbers or dates, or
   its choices, are removed. Its size, hint and so on stay.
-- If a field with LotusScript is removed, its script is removed too, and the form has to be [compiled](#compile-lotusscript) again.
+- If a field with LotusScript is removed, its script is removed too, and the form is [compiled](#compile-lotusscript) again.
 
 These changes are refused:
 
@@ -1052,7 +1052,7 @@ Check: 3cm wide, rounded
 
 - **Without its line, a property has its usual value.** A button without a width has `at most 5.08cm wide, 1 line`.
 - In LotusScript, the procedure for the click is `Sub Click(Source As Button)`. The program adds the line that connects it with the
-  button. The form then has to be [compiled](#compile-lotusscript).
+  button.
 - After writing, a new button has the name of its label. If they are different, use the label for the next change.
 
 These changes are refused:
@@ -1489,8 +1489,8 @@ FIELD Status := "done"; ""
   sections, such as a separator.
 - A **shared action** can be added, moved and removed, but not changed: this is done in the file in `shared-actions`, where in turn no action can be
   added, removed or moved. If the number is wrong or belongs to another title, the message says so.
-- Compiled LotusScript belongs to the place of an action. After moving, adding or removing, Notes has to
-  [compile it](#compile-lotusscript) again; the program tells this.
+- Compiled LotusScript belongs to the place of an action. After moving, adding or removing, the
+  element is [compiled](#compile-lotusscript) again.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
 - JavaScript, simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
 
@@ -1551,12 +1551,33 @@ which signs through its C API (`NSFNoteSign`) with the ID that it uses at the mo
 
 ### Compile LotusScript
 
+`write_design`, the server for AI programs and the extension for Visual Studio Code compile the LotusScript that they change, without Notes:
+
+```text
+LotusScript compiled: Tools, Report
+not compiled: Order, button Check, line 8 (Print total(1): ")" is missing
+Notes has to compile this LotusScript, for instance by sign_design compile=new
+```
+
+- All scripts of an element are compiled or none, except for shared actions. If a library is not compiled, neither is what uses it.
+- **What is not compiled is written anyway.** Either the script has a mistake, or it uses something that the program does
+  [not know yet](knowledge-gaps.md). In the second case, Notes can compile it.
+- The number of the line is that in the text of the script after writing, without heading. The line itself follows in parentheses.
+- Other elements that use a changed library keep their compiled code. If the library declares something differently than before, compile them
+  again with `compile=all`, see below. Those that have no compiled code and no signature yet, because the library was missing, are compiled as well.
+- Files for `%INCLUDE` are not available here, so Notes has to compile such scripts. The same goes for an `Evaluate` with a number or date that depends on the settings
+  of the computer.
+- Copies of a shared action in forms and views get the compiled code of the current shared action, as in Notes, also if their own source is older.
+- Agents have to be [signed](#sign-design-elements) before they run, and so do forms and views if security alerts are to be avoided.
+
+For the rest, there is Notes:
+
 ```powershell
 cargo run --release -p nsf-writer --example sign_design -- new.nsf signed.nsf "notes=C:\Program Files\HCL\Notes" compile=new
 ```
 
 With `compile=new`, `sign_design` lets Notes compile the script libraries, agents, forms and other elements that have no
-compiled code, as after `write_design`, before it signs them. `compile=all` compiles all elements with LotusScript, which is needed if a library
+compiled code, before it signs them. `compile=all` compiles all elements with LotusScript, which is needed if a library
 declares something differently than before and others use it. Libraries can use each other in any order.
 
 If there is an error, the program shows it with its line and writes no file. The lines count from the start of the part of the

@@ -735,6 +735,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   "Recompile All LotusScript" compiled all of them without an error. The bytes of `compile_script`, whose texts differ from the stored source on purpose, were replaced
   by others of the same length with the texts of the source. The elements that Notes had compiled kept their bytes, and
   all four agents still gave the same results.
+- **Written by the program:** the design of a test database was exported, changed in its files and written with `write_design`: libraries that use each other, agents, a form with globals, events, a field, buttons and
+  actions, a view and a shared action. After signing, a new agent, an edited one, and one of which only the library had changed ran in Notes (through COM) with the right results. `sign_design compile=all` made the same compiled code from the
+  written file, except for the padding. The scripts of the form and view did not run in this test.
+- **Compiled again in place:** the compiled code of 697 elements in copies of four databases of Notes was removed and made again in the same places. 368 elements were compiled. For the others, there were 333 messages, 303 of them
+  because a library was not compiled, and 26 because of `%INCLUDE`. Most of the new objects are the same as the stored ones, except for the padding. Eleven have the same length, but another value in one or two declarations, with the check value that
+  follows from it; for most of them, this value is 0 in all objects that the import from DXL makes. One database has 17 objects of older versions of Notes. Buttons were only compared by the length of `$Body`, which is
+  divided at other places in three elements. The stored code of deleted fields and actions was not made again.
 - Not tested: other versions of Notes, and agents on a server.
 - **`Use`:** 6,100 random agents used 61 groups of 4 to 8 libraries, which use each other and have variables, constants and procedures with local names of all
   kinds. The compiled forms are the same as those of Notes, except for 33 of the last 2,000, which were refused.
@@ -762,8 +769,16 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   modes, keep static values, call functions of Windows and use an object of `CreateObject`. All results are right, and texts in the scripts show that both ran from these bytes.
 - **Scripts that stop Notes:** the compiler of Notes itself stopped at 4 random scripts of this round. In each of them, a method uses a member of a class through a property or method that is declared later.
   `compile_script` refuses all 4 for this reason. Whether it is the reason in Notes, too, was not examined; Notes refuses most of such scripts with a message.
-- **All again:** the current `compile_script` was compared with the stored results of Notes for 93,613 scripts, among them those of the points above. 61,727 are the same, 27,673 were refused by both and 4,155 only by
+- **All again:** the current `compile_script` was compared with the stored results of Notes for 99,237 scripts, among them those of the points above except whole elements. 62,306 are the same, 32,656 were refused by both and 4,217 only by
   `compile_script`. The other 58 cannot be compared: 35 are at the limit of 64 KB, and the source of 23 was not read rightly by the test.
+- **Forms, views and database scripts:** 34 rounds of random elements with globals, events, fields, actions, buttons and libraries that use each other were compiled by Notes and by `ElementCompiler`. The first ones
+  showed rules for the numbers of the libraries that were corrected since. In the last 14 rounds, with about 2,500 scripts, all are the same, except for fields in forms without globals: `ElementCompiler` compiles them, but
+  the import from DXL does not. These scripts were not run in Notes separately, as the bytes are the same.
+- **Scripts of the templates:** 3,984 scripts in forms, views, actions, fields and buttons of the templates were compared with their stored form. 2,055 are the same, and 848 are the same except for the numbers of the libraries, as
+  Designer does not compile a whole element at once. 621 were compiled by an older version of Notes, 170 have no compiled form, and 265 were refused by `ElementCompiler`, most of them because they use names that are not
+  in the globals today. 25 are different, 19 of them only in the numbers of their lines. Their stored source seems to be another one than the compiled one, but this is not certain.
+- **Events, `%If` and letters:** of 873 scripts, most of which try events with each class, 116 are the same, 744 were refused by both and 13 only by `compile_script`. Of 565 scripts with `%If`, 390 of them at random and with included files,
+  and of 222 with names beyond ASCII, none is different; many were refused.
 - **Existing scripts with their libraries:** of the 211 agents, 210 can be compiled with the stored libraries and the files of Notes (201 before files and `Declare … Lib`, 62 before arrays, own classes and `Evaluate`).
   165 have the stored bytes, 15 of them except for random bytes in the padding. Notes 14.5 made the same bytes as `compile_script` from another 42. The remaining three
   use a library that the import from DXL does not compile, so there was nothing to compare. One agent was different at first, because a method had the name of a constant of Notes; this is corrected.
@@ -775,6 +790,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   accepts has a reported mistake. Of the 42,028 that Notes refuses, 36,695 (87 %) have one. The share was 92 % before scripts with classes were added, where Notes refuses much because of the order of declarations.
 - **Classes and arrays:** none of another 29,000 scripts with them, with all classes of Notes and with `With`, `Null` and `Option Compare`, which Notes accepts, has a reported mistake.
 - **Two false messages:** the check reports `Print Date.x`, and `ReDim a(1)` in front of a later `Dim a` of the script, although Notes accepts both. No script of a template has this.
+- **Events, `%If` and letters:** none of the 479 scripts for them that Notes accepts has a reported mistake.
 - **Random damage:** in scripts of templates, single words and characters were removed, changed or added. Notes refused 3,545 of them, and the check 3,505 of these (99 %).
   About 88 % of the messages are in the changed line or next to it. No script that Notes still accepts was reported.
 - **Existing scripts:** 1,154 design files of 33 databases went through `nsf-lens lsp`, with their libraries. No mistake was reported. Half of the answers took less than

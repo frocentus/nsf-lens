@@ -32,14 +32,14 @@ const FIELD: u16 = 0xFF8A;
 const FIELD_EXTENSION: u16 = 0xFFFE;
 const HTML_ATTRIBUTES: u16 = 0xFFB0;
 const STYLE_FORMULA: u16 = 0xFFBB;
-const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
-const COMPILED_SCRIPT: u16 = 0xFFB1;
+pub(crate) const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
+pub(crate) const COMPILED_SCRIPT: u16 = 0xFFB1;
 const LINK: u16 = 0xFF7E;
 const RESOURCES: [u16; 3] = [0xFFF6, 0xFF71, 0xFF78];
 const TARGET_FRAME: u16 = 0xFFF2;
 const EMBEDDED_VIEW: u16 = 0xFFED;
 const FRAME: u16 = 0xFFF1;
-const ACTION: u16 = 0xFFBE;
+pub(crate) const ACTION: u16 = 0xFFBE;
 const ACTION_EXTENSION: u16 = 0xFF5E;
 const EVENT: u16 = 0xFFF9;
 const CLIENT_EVENT: u16 = 0xFF66;
@@ -65,7 +65,7 @@ const EVENT_LEN: usize = 28;
 const MAX_VALUE: usize = 64_000;
 
 /// The actions of an element, and the same for older clients.
-const ACTIONS: &str = "$V5ACTIONS";
+pub(crate) const ACTIONS: &str = "$V5ACTIONS";
 const OLD_ACTIONS: &str = "$ACTIONS";
 /// The entries of an outline.
 const ENTRIES: &str = "$SiteMapList";
@@ -285,8 +285,8 @@ pub(crate) fn same_text(a: &str, b: &str) -> bool {
 /// the numbers of the codes in [`DesignSource::codes`], with their new text.
 ///
 /// Numbers and dates in the formulas follow `locale`, and JavaScript is not
-/// checked. LotusScript is not compiled: only Notes can do that, and it has to
-/// before the code runs. The compiled code of the element is removed. The signature of the element is removed, as it no longer fits, and
+/// checked. LotusScript is not compiled: [`compile_scripts`](crate::compile_scripts)
+/// does that after all changes. The compiled code of the element is removed. The signature of the element is removed, as it no longer fits, and
 /// that of a changed button.
 ///
 /// Returns an error, and never a partial result, if a formula cannot be compiled
@@ -523,7 +523,7 @@ fn outline_item(
     Ok(vec![out])
 }
 
-fn offset(data: &[u8], record: &CdRecord<'_>) -> usize {
+pub(crate) fn offset(data: &[u8], record: &CdRecord<'_>) -> usize {
     record.bytes.as_ptr() as usize - data.as_ptr() as usize
 }
 
@@ -599,6 +599,13 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
             None => groups.push(records),
         }
     }
+    // Whether the last record is filled up is left as it was.
+    Ok(divide_records(groups, data.len() % 2 == 1))
+}
+
+/// Divides records into items, with those that belong together in one of them if
+/// possible. Without the last byte if the length should be odd.
+pub(crate) fn divide_records(groups: Vec<Vec<Vec<u8>>>, is_odd: bool) -> Vec<Vec<u8>> {
     // One item, if there is enough space.
     let size = |records: &[Vec<u8>]| records.iter().map(Vec::len).sum::<usize>();
     let mut out = vec![Vec::new()];
@@ -614,11 +621,10 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
             }
         }
     }
-    // Whether the last record is filled up is left as it was.
-    if let (true, Some(last)) = (data.len() % 2 == 1, out.last_mut()) {
+    if let (true, Some(last)) = (is_odd, out.last_mut()) {
         last.pop();
     }
-    Ok(out)
+    out
 }
 
 /// A record with other formulas.

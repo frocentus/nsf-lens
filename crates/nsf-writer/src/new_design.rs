@@ -145,7 +145,7 @@ pub struct NewDesign<'a> {
 ///
 /// New views can have shared columns, also new ones. Numbers and dates in formulas follow
 /// `locale`. LotusScript is not compiled:
-/// only Notes can do that, and it has to before the code runs. The elements are
+/// [`compile_scripts`](crate::compile_scripts) does that afterwards. The elements are
 /// not signed.
 ///
 /// Returns an error, and never a partial result, if there is already an element

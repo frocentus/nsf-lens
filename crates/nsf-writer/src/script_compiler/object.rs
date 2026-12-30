@@ -304,6 +304,9 @@ const SET: u16 = 0x600;
 pub const MEMBERS: usize = 0x10;
 const CLASS_LEN: usize = 0x90;
 pub const CLASS_LIBRARY: usize = 0x7E;
+/// The last event of a class.
+const CLASS_EVENTS: usize = 0x82;
+const EVENT: u16 = 0x13;
 /// There is no name.
 pub const NO_NAME: u16 = 0xFFFF;
 
@@ -1153,6 +1156,39 @@ impl Declarations {
             let class = self.class(names, class);
             set(&mut self.bytes, position, class);
         }
+    }
+
+    /// Adds an event of a class. Each refers to the one before.
+    pub fn add_event(&mut self, names: &mut Names, class: u8, number: usize) -> u16 {
+        let event = classes::events::event(number);
+        let from = usize::from(self.class(names, class)) + CLASS_EVENTS;
+        let name = names.add(event.name);
+        let last = u16::from_le_bytes([self.bytes[from], self.bytes[from + 1]]);
+        let position = self.position();
+        self.count = self.count.saturating_add(1);
+        set(&mut self.bytes, from, position);
+        let slots: Vec<Slot> = event.parameters.iter().map(|slot| slot.slot()).collect();
+        let objects = slots.iter().filter(|slot| slot.class.is_some()).count();
+        let count = slots.len() + objects;
+        for value in [EVENT, last, name, 0, event.number, 0, slots.len() as u16, 0] {
+            put(&mut self.bytes, value);
+        }
+        if count > 0 {
+            for value in [count as u16, 0, 0] {
+                put(&mut self.bytes, value);
+            }
+        }
+        for slot in slots {
+            put(&mut self.bytes, slot.number);
+            if let Some(class) = slot.class {
+                let class = self.class(names, class);
+                put(&mut self.bytes, class);
+            }
+        }
+        if count > 0 && count % 2 == 0 {
+            put(&mut self.bytes, FILLER);
+        }
+        position
     }
 
     /// Adds the name of an item, which is used like a property. Those in the

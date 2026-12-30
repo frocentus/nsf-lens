@@ -6,6 +6,7 @@
 use super::types::Type;
 use table::CLASSES;
 
+pub mod events;
 mod table;
 
 /// The type of a result or of a parameter in a declaration.

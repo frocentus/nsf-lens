@@ -121,6 +121,9 @@ mod op {
     pub const NOT: u8 = 0xA0;
     pub const STORE: u8 = 0xA5;
     pub const STORE_AS: u8 = 0xA7;
+    pub const BIND: u8 = 0xCA;
+    pub const ON_EVENT: u8 = 0xCB;
+    pub const REMOVE_EVENT: u8 = 0xCD;
     pub const USE: u8 = 0xD2;
 }
 
@@ -354,6 +357,7 @@ pub fn generate(
             Late::Runtime(id, function) => {
                 declarations.add_runtime((id, function.name), function.number, &function.types())
             }
+            Late::Event(class, event) => declarations.add_event(names, class, event),
             Late::Item(id, name, suffix) => declarations.add_item((id, &name), suffix),
             Late::Array(array) => {
                 match array.variable {
@@ -392,8 +396,22 @@ pub fn generate(
     }
     // The code of the script itself, which only loads the libraries.
     let mut code = Vec::new();
-    for &(line, name) in &script.uses {
-        code.extend([op::JUMP, 0, 0, op::LINE]);
+    match script.globals {
+        // Notes writes nothing for them, except an end that is not reached.
+        Some(_) if !script.uses.is_empty() => {
+            code.extend([op::JUMP, 3, 0, op::END_PROCEDURE, 0, 0]);
+        }
+        Some(name) => {
+            code.push(op::USE);
+            object::put(&mut code, name);
+        }
+        None => {}
+    }
+    for (index, &(line, name)) in script.uses.iter().enumerate() {
+        if index > 0 || script.globals.is_none() {
+            code.extend([op::JUMP, 0, 0]);
+        }
+        code.push(op::LINE);
         object::put(&mut code, line);
         code.push(op::USE);
         object::put(&mut code, name);
@@ -495,6 +513,30 @@ impl Generator<'_> {
     }
 
     /// Writes an instruction with a number. `change` is the change of the stack.
+    /// The declaration of a procedure for an event, whose parameters have to be
+    /// those of the event. `ByVal` makes no difference for them.
+    fn handler(&self, name: &str, event: usize) -> Result<u16> {
+        let event = classes::events::event(event);
+        let known = self.signatures.get(name);
+        let known = known.ok_or_else(|| format!("{name} is not a procedure of the script"))?;
+        let slots = event.parameters.iter().map(|slot| slot.slot().type_());
+        let is_same = match &known.parameters[..] {
+            [source, others @ ..] => {
+                let source_type = classes::find(event.class).map(Type::Object);
+                Some(source.type_) == source_type
+                    && !source.by_value
+                    && source.shape == Shape::Single
+                    && others.iter().all(|other| other.shape == Shape::Single)
+                    && others.iter().map(|other| Some(other.type_)).eq(slots)
+            }
+            [] => false,
+        };
+        match is_same && known.result.is_none() {
+            true => Ok(self.symbol(known.symbol)),
+            false => Err(format!("{name} has not the parameters of this event")),
+        }
+    }
+
     fn put(&mut self, instruction: u8, number: Option<u16>, change: i16) {
         self.code.push(instruction);
         if let Some(number) = number {
@@ -582,6 +624,22 @@ impl Generator<'_> {
                 };
                 check_objects(self.classes, variable.type_, type_)?;
                 self.put(op::STORE_OBJECT, None, -2);
+                Ok(())
+            }
+            StatementKind::OnEvent(object, event, handler, is_on) => {
+                self.object(object)?;
+                let handler = match handler {
+                    Some(name) => self.handler(name, *event)?,
+                    None => 0,
+                };
+                let instruction = match is_on {
+                    true => op::ON_EVENT,
+                    false => op::REMOVE_EVENT,
+                };
+                let number = classes::events::event(*event).number;
+                self.put(instruction, Some(number), -1);
+                object::put(&mut self.code, 0);
+                object::put(&mut self.code, handler);
                 Ok(())
             }
             StatementKind::Builtin(instructions, argument) => {
@@ -1741,6 +1799,7 @@ impl Generator<'_> {
                 result.reference = true;
             }
             Expression::New(..) => return Err("a new object needs Set".into()),
+            Expression::Bind(..) => return Err("Bind needs Set".into()),
             Expression::Whole(_) => return Err(WHOLE.into()),
             Expression::IsElement(element) => {
                 self.element_of(element)?;
@@ -1973,6 +2032,12 @@ impl Generator<'_> {
                 self.code.push(op::DO_NEW);
                 self.depth = before + 1;
                 return Ok(Some(*type_));
+            }
+            Expression::Bind(class, name) => {
+                self.typed(name, Type::String)?;
+                let symbol = self.declarations.class(self.names, *class);
+                self.put(op::BIND, Some(symbol), 0);
+                return Ok(Some(Type::Object(*class)));
             }
             Expression::Variable(_)
             | Expression::Me(_)
@@ -3038,6 +3103,7 @@ impl Generator<'_> {
             Expression::Implied(_) => Type::Integer,
             // It is only valid where an object is.
             Expression::Nothing => Type::Object(u8::MAX),
+            Expression::Bind(class, _) => Type::Object(*class),
             Expression::Member(access) => {
                 let member = &classes::class(access.class).members[access.member];
                 let type_ = member.result.type_();

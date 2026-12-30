@@ -4,8 +4,9 @@
 //! similar elements, the formulas and scripts can be edited, for views
 //! also those of the selection and the columns. Views can get other columns. In
 //! forms, the lines and fields can be changed, added and removed. Script libraries
-//! and agents can be edited as well, and what starts an agent. LotusScript has to be compiled by Notes afterwards, which
-//! `sign_design` does with `compile=new`.
+//! and agents can be edited as well, and what starts an agent. Changed LotusScript is compiled. What the compiler here
+//! does not know is named, and Notes has to compile it, which `sign_design` does with
+//! `compile=new`.
 //!
 //! `write_design <source.nsf> <new.nsf> <folder> [<option>]... [<file>]...`
 //!
@@ -33,11 +34,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
+use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
     change_actions, change_agents, change_form_options, change_forms, change_framesets,
-    change_outlines, change_styles, change_tables, create_design, delete_design,
+    change_outlines, change_styles, change_tables, compile_scripts, create_design, delete_design,
     design_text_changes, has_other_tables, record_author, replace_code, replace_compiled_source,
     replace_design_codes, replace_design_files, replace_element_file, replace_view_formulas,
     views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
@@ -320,14 +321,6 @@ fn write(
         if codes.iter().any(|c| c.source.kind == DesignKind::Agent) {
             println!("agents only run after they were signed again");
         }
-        if codes.iter().any(|c| {
-            c.source
-                .codes
-                .iter()
-                .any(|c| c.language == CodeLanguage::LotusScript)
-        }) {
-            println!("LotusScript has to be compiled, for instance by sign_design compile=new");
-        }
     }
     // Views can use new shared columns, and forms new shared fields.
     let is_first = |a: &&Added| matches!(a.kind, NewKind::SharedColumn | NewKind::SharedField);
@@ -340,19 +333,6 @@ fn write(
         let before = Database::open(&image)?;
         image = replace_view_formulas(&before, &new, &Locale::us(), now()?)?;
         report_names(&before, &Database::open(&image)?, &texts)?;
-    }
-    let is_script = |c: &Change| {
-        let mut codes = c
-            .changes
-            .codes
-            .iter()
-            .filter_map(|n| c.source.codes.get(n.0));
-        codes.any(|c| c.language == CodeLanguage::LotusScript)
-            || c.changes.form.removes_script(&c.source)
-            || c.changes.form.adds_script()
-    };
-    if texts.iter().any(is_script) {
-        println!("LotusScript has to be compiled, for instance by sign_design compile=new");
     }
     if texts.iter().any(|c| !c.changes.codes.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.codes.clone()))).collect();
@@ -383,17 +363,10 @@ fn write(
         image = change_form_options(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
     }
     let actions = texts.iter();
-    let actions = actions.filter_map(|c| Some((c, c.changes.actions.clone()?)));
+    let actions = actions.filter_map(|c| Some((c.id, c.changes.actions.clone()?)));
     let actions: Vec<_> = actions.collect();
-    for (change, actions) in &actions {
-        if !is_script(change) && actions.needs_compiler(db, &change.source)? {
-            let title = &change.source.title;
-            println!("{title}: the LotusScript of its actions has to be compiled");
-        }
-    }
     if !actions.is_empty() {
-        let new: Vec<_> = actions.into_iter().map(|(c, a)| (c.id, a)).collect();
-        image = change_actions(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+        image = change_actions(&Database::open(&image)?, &actions, &Locale::us(), now()?)?;
     }
     let frames = texts.iter();
     let frames = frames.filter_map(|c| Some((c.id, c.changes.frames.clone()?)));
@@ -441,15 +414,18 @@ fn write(
     }
     if !added.is_empty() {
         image = create(image, db, &added, options)?;
-        if added.iter().any(|a| {
-            matches!(
-                a.kind,
-                NewKind::LotusScriptAgent | NewKind::LotusScriptLibrary
-            )
-        }) {
-            println!("LotusScript has to be compiled, for instance by sign_design compile=new");
-        }
     }
+    let scripts = compile_scripts(&Database::open(&image)?, db, now()?)?;
+    if !scripts.compiled.is_empty() {
+        println!("LotusScript compiled: {}", scripts.compiled.join(", "));
+    }
+    for script in &scripts.refused {
+        println!("not compiled: {script}");
+    }
+    if !scripts.refused.is_empty() {
+        println!("Notes has to compile this LotusScript, for instance by sign_design compile=new");
+    }
+    image = scripts.bytes.unwrap_or(image);
     if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
         println!("the classes are still the old ones: build the project in Designer");
     }
