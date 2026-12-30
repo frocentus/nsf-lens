@@ -1,0 +1,76 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim gn As Integer
+Type Entry
+number As Integer
+name As String * 6
+End Type
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim n As Integer, i As Integer, l As Long, t As String, v, d As Double, e As Entry, f As String * 4, a(2) As String
+n = Freefile 
+ n = Freefile()
+Open "own.tmp" For Input As 1 
+ Open t For Output As #n 
+ Open t For Append As #n
+Open "own.tmp" For Random As #n Len = 32 
+ Open t & "a" For Binary As #n
+Open t For Input Shared As #n 
+ Open t For Output Lock Write As #n
+Open t For Binary Access Read Write Lock Read Write As #n
+Open t For Input As #n Charset = "UTF-8"
+Print #n, 
+ Print #n, t 
+ Print #n, t; i, l; 
+ Print #n, Tab(5); t; Spc(2); d
+Write #n 
+ Write #n, t, i, d, True
+Input #n, t, i, l, d, v, a(1) 
+ Line Input #n, t 
+ Line Input #1, a(i)
+Get #n, , t 
+ Get #n, 2, e 
+ Get n, i, l 
+ Put #n, , f 
+ Put #n, l + 1, e 
+ Put 1, 2, v
+Seek #n, 1 
+ Seek n, l 
+ Lock #n 
+ Lock #n, 1 To 5 
+ Unlock #n, 1 To 5 
+ Unlock #n
+l = Seek(n) + Loc(n) + Lof(n) + Fileattr(n, 1) + Filelen(t) 
+ v = Filedatetime(t)
+If Eof(n) Then Close #n
+Do Until Eof(1) 
+ t = Input$(2, 1) & Input$(1, #1) 
+ Loop
+Close #n, #1 
+ Close 1 
+ Close 
+ Reset
+Kill t 
+ Name t As "other.tmp" 
+ Filecopy t, "other.tmp" 
+ Mkdir t 
+ Rmdir t 
+ Chdir t 
+ Chdrive "C"
+Setfileattr t, 1 
+ i = Getfileattr(t) 
+ t = Dir$("*.tmp") 
+ t = Dir 
+ t = Curdir$ & Curdir$("C")
+f = "abcdef" 
+ f = f & "x" 
+ Lset f = "a" 
+ Rset f = t 
+ Mid(f, 2) = "b" 
+ t = f 
+ i = Len(f) + Lenb(f)
+End Sub

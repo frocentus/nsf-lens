@@ -167,6 +167,9 @@ pub fn call(
     }))
 }
 
+/// Longer texts of one character are not made while compiling.
+const MOST_REPEATED: usize = 1000;
+
 /// The results that are known to be the same as in Notes.
 fn calculated(name: &str, arguments: &[Option<Value>]) -> Option<Value> {
     let argument = |index: usize| match arguments.get(index)?.as_ref()? {
@@ -250,6 +253,29 @@ fn calculated(name: &str, arguments: &[Option<Value>]) -> Option<Value> {
             let found = places.position(|place| place == part);
             Value::Long(found.map_or(0, |found| (start + found + 1) as i32))
         }
+        "LEFTB" | "RIGHTB" | "MIDB" | "INSTRB" => return bytes(name, arguments),
+        "USTRING" => {
+            let count = length(0)?;
+            let unit = match argument(1)? {
+                Value::String(text) => text.encode_utf16().next()?,
+                Value::Integer(code) => u16::try_from(*code).ok()?,
+                _ => return None,
+            };
+            if unit == 0 || count > MOST_REPEATED {
+                return None;
+            }
+            cut(&vec![unit; count])?
+        }
+        "FRACTION" => match first? {
+            Value::Integer(_) => Value::Integer(0),
+            Value::Long(_) => Value::Long(0),
+            Value::Double(value) => Value::Double(value.fract().copysign(*value)),
+            _ => return None,
+        },
+        "SQR" => match first? {
+            Value::Double(value) if *value >= 0.0 => Value::Double(value.sqrt()),
+            _ => return None,
+        },
         "HEX" => Value::String(format!("{:X}", number(0)?)),
         "OCT" => Value::String(format!("{:o}", number(0)?)),
         "BIN" => Value::String(format!("{:b}", number(0)?)),
@@ -292,6 +318,36 @@ fn calculated(name: &str, arguments: &[Option<Value>]) -> Option<Value> {
         "DATATYPE" | "VARTYPE" => Value::Integer(first?.type_name()?.1),
         _ => return None,
     })
+}
+
+/// The results of functions that count bytes. Half of a character is refused.
+fn bytes(name: &str, arguments: &[Option<Value>]) -> Option<Value> {
+    let mut arguments = arguments.to_vec();
+    let is_even = |value: i32| value % 2 == 0;
+    let place = |value: i32| (value % 2 == 1).then_some(value / 2 + 1);
+    let change = |argument: &mut Option<Value>, to: &dyn Fn(i32) -> Option<i32>| match argument {
+        Some(Value::Long(value)) => {
+            *value = to(*value)?;
+            Some(())
+        }
+        Some(_) => None,
+        None => Some(()),
+    };
+    let half = |value: i32| is_even(value).then_some(value / 2);
+    match name {
+        "LEFTB" | "RIGHTB" => change(arguments.get_mut(1)?, &half)?,
+        "MIDB" => {
+            change(arguments.get_mut(1)?, &place)?;
+            if let Some(length) = arguments.get_mut(2) {
+                change(length, &half)?;
+            }
+        }
+        _ => change(arguments.get_mut(0)?, &place)?,
+    }
+    match calculated(name.strip_suffix('B')?, &arguments)? {
+        Value::Long(found @ 1..) => Some(Value::Long(found * 2 - 1)),
+        value => Some(value),
+    }
 }
 
 /// Other characters are not known enough. Notes does not change those that

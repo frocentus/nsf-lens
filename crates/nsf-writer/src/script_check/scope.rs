@@ -85,6 +85,8 @@ pub struct Variable {
     pub shape: Shape,
     /// An array whose size cannot change, or the name of a `ForAll`.
     pub is_fixed: bool,
+    /// A string with a length, such as `String * 5`.
+    pub has_length: bool,
 }
 
 impl Variable {
@@ -93,6 +95,7 @@ impl Variable {
             type_,
             shape: Shape::One,
             is_fixed: false,
+            has_length: false,
         }
     }
 }

@@ -1,0 +1,39 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Wide(text As String) As Long
+Declare Function Counter As Integer
+Declare Static Function AllStatic(Byval step_ As Long) As Long
+Declare Function LibraryOrigin As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Declare Function MulDiv Lib "kernel32" (Byval a As Long, Byval b As Long, Byval c As Long) As Long
+Declare Function TextLength Lib "kernel32" Alias "lstrlenA" (Byval text As String) As Long
+Declare Private Function LengthOfUnicode Lib "kernel32" Alias "lstrlenW" (Byval text As Unicode String) As Long
+Public Const FOLDER_LIKE = Leftb$("abcdef", 4)
+Type Entry
+number As Integer
+name As String * 6
+End Type
+Public Common As String * 5
+'++LotusScript Development Environment:2:1:Wide:1:8
+Function Wide(text As String) As Long
+Wide = LengthOfUnicode(text)
+End Function
+'++LotusScript Development Environment:2:1:Counter:1:8
+Function Counter As Integer
+Static calls As Integer, names As String
+calls = calls + 1 
+ names = names & "n" 
+ Counter = calls * 10 + Len(names)
+End Function
+'++LotusScript Development Environment:2:1:AllStatic:1:8
+Static Function AllStatic(Byval step_ As Long) As Long
+Dim total As Long
+total = total + step_ 
+ AllStatic = total
+End Function
+'++LotusScript Development Environment:2:1:LibraryOrigin:1:8
+Function LibraryOrigin As String
+LibraryOrigin = "Library from the source"
+End Function

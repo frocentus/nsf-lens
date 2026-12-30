@@ -61,6 +61,9 @@ enum Place {
 const TWICE: &str = "this name is already declared";
 const IN_PROCEDURE: &str = "this statement is only possible in a procedure";
 const NOT_IN_PROCEDURE: &str = "this statement is not possible in a procedure";
+const FOREIGN_TYPE: &str = "this type is only possible in a declaration with 'Lib'";
+/// The most characters of a string with a length.
+const LONGEST_TEXT: f64 = 16383.0;
 
 impl Checker<'_> {
     /// Reads the whole script.
@@ -141,18 +144,28 @@ impl Checker<'_> {
         let from = self.at;
         let mut is_public = None;
         let mut is_static = false;
+        let mut static_at = None;
         let mut is_foreign = false;
         loop {
             match self.word() {
                 "PUBLIC" => is_public = Some(true),
                 "PRIVATE" => is_public = Some(false),
-                "STATIC" => is_static = true,
+                "STATIC" => {
+                    is_static = true;
+                    static_at = static_at.or(Some(self.at));
+                }
                 "DECLARE" => is_foreign = true,
                 _ => break,
             }
             self.at += 1;
         }
         let has_prefix = self.at != from;
+        // Designer writes `Declare Static Sub name` itself.
+        let is_declared = self.word_at(from) == "DECLARE" && self.word_at(self.at + 2) != "LIB";
+        let right = from + usize::from(is_declared);
+        if let Some(at) = static_at.filter(|at| *at != right) {
+            self.note(at, "'Static' has to be the first word");
+        }
         if is_foreign {
             return match self.word() {
                 "CLASS" | "TYPE" => self.declare_class(from),
@@ -303,9 +316,12 @@ impl Checker<'_> {
         let mut is_foreign = false;
         if self.take_word("LIB") {
             is_foreign = true;
-            self.expression()?;
+            self.text_of_library()?;
             if self.take_word("ALIAS") {
-                self.expression()?;
+                self.text_of_library()?;
+            }
+            if !self.is("(") {
+                return self.missing("'('");
             }
         }
         // Declarations of own procedures can use types that follow.
@@ -318,6 +334,15 @@ impl Checker<'_> {
         self.declared = declared;
         let (parameters, result) = (parameters?, result?);
         if is_foreign {
+            let is_possible = match &result.type_ {
+                Type::None => role == Role::Sub,
+                Type::Variant | Type::Currency => false,
+                Type::Named(_) => self.is_object(&result.type_),
+                _ => true,
+            };
+            if !is_possible {
+                self.note(at, "a function of another library cannot return this type");
+            }
             self.declare_name(names, &name, role, at);
         } else if self.own.names.contains_key(&name) && self.is_quiet {
             // The procedure itself is already known.
@@ -331,6 +356,41 @@ impl Checker<'_> {
             result,
         });
         self.add(&name, is_public, Meaning::Procedure(procedure));
+        Ok(())
+    }
+
+    /// The name of another library or of a function there: a text or a constant.
+    fn text_of_library(&mut self) -> Result<()> {
+        let is_text = match self.kind() {
+            Kind::Text(_) => true,
+            Kind::Word(name, _) => !words::is_reserved(name),
+            _ => false,
+        };
+        if !is_text {
+            return self.missing("a text");
+        }
+        self.at += 1;
+        Ok(())
+    }
+
+    /// The length of a string behind `*`: a number or a constant.
+    fn length(&mut self) -> Result<()> {
+        let at = self.at;
+        let length = match self.kind() {
+            Kind::Number(number) => *number,
+            Kind::Word(name, _) if !words::is_reserved(name) => match self.meaning(name) {
+                Some(Meaning::Constant(_, Some(Constant::Number(number)))) => Some(number),
+                Some(Meaning::Constant(..)) | None => None,
+                Some(_) => return self.fail(at, "this is no constant"),
+            },
+            _ => return self.missing("a number or a constant"),
+        };
+        self.at += 1;
+        let is_possible =
+            |length: f64| length.fract() == 0.0 && (1.0..=LONGEST_TEXT).contains(&length);
+        if length.is_some_and(|length| !is_possible(length)) {
+            self.note(at, "a string cannot have this length");
+        }
         Ok(())
     }
 
@@ -387,9 +447,18 @@ impl Checker<'_> {
                 self.expect(")")?;
                 variable.shape = Shape::Array(None);
             } else if self.take_word("LIST") {
+                if is_foreign {
+                    self.note(at, "a list is not possible here");
+                }
                 variable.shape = Shape::List;
             }
             variable.type_ = self.type_of_name(suffix, true)?.0;
+            let is_special = matches!(self.word_at(self.at - 2), "LMBCS" | "UNICODE");
+            if is_foreign && is_by_value && variable.shape != Shape::One {
+                self.note(at, "'ByVal' is not possible with arrays");
+            } else if is_special && !is_by_value {
+                self.note(at, "'ByVal' is needed in front, because of the type");
+            }
             if !is_foreign && parameters.iter().any(|p| p.name == name) {
                 self.note(at, TWICE);
             }
@@ -442,7 +511,11 @@ impl Checker<'_> {
         if from_name.is_some() {
             self.note(at, "the suffix of the name already is the type");
         }
-        if can_be_any && self.take_word("ANY") {
+        if can_be_any && self.word() == "ANY" {
+            if !self.is_foreign() {
+                self.note(self.at, FOREIGN_TYPE);
+            }
+            self.at += 1;
             return Ok((Type::Unknown, false));
         }
         if self.word() == "NEW" {
@@ -451,6 +524,14 @@ impl Checker<'_> {
             return Ok((value.variable.type_, true));
         }
         Ok((self.type_name()?, false))
+    }
+
+    /// Whether this is a declaration with `Lib`.
+    fn is_foreign(&self) -> bool {
+        let line = (0..self.at)
+            .rev()
+            .take_while(|&at| !self.tokens[at].is_end());
+        line.into_iter().any(|at| self.word_at(at) == "LIB")
     }
 
     fn type_name(&mut self) -> Result<Type> {
@@ -462,6 +543,9 @@ impl Checker<'_> {
         }
         match word {
             "LMBCS" | "UNICODE" => {
+                if !self.is_foreign() {
+                    self.note(at, FOREIGN_TYPE);
+                }
                 self.at += 1;
                 self.expect_word("STRING")?;
                 return Ok(Type::String);
@@ -521,8 +605,12 @@ impl Checker<'_> {
             } else if is_new && place != Place::Body {
                 self.note(at, "'New' is only possible in a procedure");
             }
-            if self.take("*") {
-                self.expression()?;
+            if variable.type_ == Type::String
+                && self.word_at(self.at - 1) == "STRING"
+                && self.take("*")
+            {
+                variable.has_length = true;
+                self.length()?;
             }
             self.add_variable(at, &name, is_public, variable, place, names);
             if !self.take(",") {
@@ -816,7 +904,7 @@ impl Checker<'_> {
             match self.word() {
                 "PUBLIC" => is_public = Some(true),
                 "PRIVATE" => is_public = Some(false),
-                "STATIC" => {}
+                "STATIC" => self.note(self.at, "nothing can be static in a class"),
                 _ => break,
             }
             self.at += 1;
@@ -1402,9 +1490,9 @@ impl Checker<'_> {
             return self.missing("a variable");
         }
         let value = self.reference()?;
-        let is_wrong = value.variable.type_ == Type::String
-            || self.is_object(&value.variable.type_)
-            || !value.is_one();
+        // Notes accepts strings with a length.
+        let is_text = value.variable.type_ == Type::String && !value.variable.has_length;
+        let is_wrong = is_text || self.is_object(&value.variable.type_) || !value.is_one();
         if is_wrong {
             self.note(at, "the variable of 'For' has to be a number");
         }
@@ -1494,6 +1582,9 @@ impl Checker<'_> {
                 self.variables(None, Place::Body, &mut HashMap::new())
             }
             "STATIC" => {
+                if self.class.is_some() {
+                    self.note(from, "a method cannot have static variables");
+                }
                 self.at += 1;
                 self.variables(None, Place::Body, &mut HashMap::new())
             }
@@ -1574,7 +1665,9 @@ impl Checker<'_> {
             }
             "PUBLIC" | "PRIVATE" | "DECLARE" | "OPTION" | "USE" | "USELSX" | "TYPE" | "CLASS"
             | "SUB" | "FUNCTION" | "PROPERTY" => self.fail(from, NOT_IN_PROCEDURE),
-            "ISDEFINED" | "CREATEOBJECT" | "GETOBJECT" if !follows_equals => {
+            "ISDEFINED" | "CREATEOBJECT" | "GETOBJECT"
+                if !follows_equals && !self.has_member_behind(from) =>
+            {
                 self.at += 1;
                 self.command(from, "9")
             }
@@ -1585,6 +1678,12 @@ impl Checker<'_> {
             _ if words::is_reserved(word) => self.missing("a statement"),
             _ => self.assign_or_call(),
         }
+    }
+
+    /// Whether a member of the result of a function follows.
+    fn has_member_behind(&self, from: usize) -> bool {
+        let (end, _) = self.chain(from);
+        (from..end).any(|at| self.is_at(at, "."))
     }
 
     fn command(&mut self, at: usize, counts: &str) -> Result<()> {
@@ -1779,7 +1878,7 @@ impl Checker<'_> {
             let has_type = self.word() == "AS";
             let type_ = self.type_of_name(None, false)?.0;
             if self.take("*") {
-                self.expression()?;
+                self.length()?;
             }
             match known {
                 Some(known) => {
@@ -1910,7 +2009,8 @@ impl Checker<'_> {
                 return;
             }
             self.note(value.name, "arguments are missing");
-        } else if value.variable.type_ == Type::None {
+        } else if value.variable.type_ == Type::None && !self.is_at(value.from, ".") {
+            // Notes does not notice it in `With`.
             self.note(value.name, "this has no result");
         }
     }

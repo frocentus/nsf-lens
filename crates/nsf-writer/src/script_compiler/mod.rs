@@ -113,7 +113,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 47] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 51] = scripts![
         "empty",
         "assign",
         "operators",
@@ -161,6 +161,10 @@ mod tests {
         "agent_boxes",
         "compared",
         "changes",
+        "library_outside",
+        "agent_outside",
+        "files",
+        "others",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -404,7 +408,6 @@ mod tests {
     #[test]
     fn refuses_what_is_not_known() {
         for (statements, message) in [
-            ("x = freefile", "FREEFILE cannot be compiled"),
             ("Dim a(5) As Integer\nx = a(1, 2)", "number of dimensions"),
             (
                 "Dim a() As Integer\nReDim a(1)\nReDim a(1, 2)",
@@ -473,7 +476,16 @@ mod tests {
             ("With 5\nEnd With", ""),
             ("Dim d As NotesDocument\nWith d\nx = 1", ""),
             ("x = .Subject", "only valid here in With"),
-            ("Open \"a\" For Input As 1: x = 1", "OPEN"),
+            ("Open \"a\" For Input", ""),
+            ("Write #1,", "a value is missing"),
+            ("Dim t As String\nFor t = 1 To 2\nNext", "cannot count"),
+            ("Dim t As String * 0", ""),
+            (
+                "Dim a(1) As String * 2, b(1) As String * 3\nForall v In a\nEnd Forall\nForall v In b\nEnd Forall",
+                "another type",
+            ),
+            ("Const SIZE = Len(\"abc\")", ""),
+            ("Static a As Integer\nEnd Sub\nPrivate Static Sub b", ""),
             // There is no compiler for formulas here.
             ("x = Evaluate(\"@Now\")", "no compiler for formulas"),
             ("Evaluate", ""),
@@ -482,7 +494,6 @@ mod tests {
             ("If 1 Then Print {a\nb}", "one line"),
             ("Print {a\nb", ""),
             ("Dim d As NotesDocument\nPrint d.HasItem(\"a\")(0)", "index"),
-            ("Open \"a\" For Input As 1", "OPEN"),
             ("x = 1.5 & \"a\"", "string"),
             ("x = -&H8000", "too large"),
             ("Const A = -&H8000", "too large"),
@@ -494,9 +505,9 @@ mod tests {
         }
         // Notes counts each `:` as a line, but the user does not.
         for (statements, line) in [
-            ("x = 1\n\nReset", 4),
-            ("x = 1: y = 2\nx = 3: y = 4\nReset", 4),
-            ("x = 1: Reset: y = 2", 2),
+            ("x = 1\n\nx = 1.5 & \"a\"", 4),
+            ("x = 1: y = 2\nx = 3: y = 4\nx = 1.5 & \"a\"", 4),
+            ("x = 1: x = 1.5 & \"a\": y = 2", 2),
         ] {
             let error = compile(statements).expect_err(statements);
             assert_eq!(error.line, line, "{statements}");
@@ -505,6 +516,10 @@ mod tests {
             "%INCLUDE \"a\"",
             "Dim a()\nOption Base 1",
             "Option Base 2",
+            "Declare Static Function A Lib \"own\" As Long",
+            "Declare Private Static Sub Initialize",
+            "Private Declare Function A Lib \"own\" As Long",
+            "Declare Function A Lib \"own\" (b List As Long) As Long",
             "Public names",
             "Option Compare Loud",
             "Option Declare\nSub a\nx = unheard\nEnd Sub",
@@ -610,10 +625,7 @@ mod tests {
                 own("Function Left As Integer\nLeft = 1\nEnd Function"),
                 "LEFT",
             ),
-            (
-                own("Function Date As Integer\nDate = 1\nEnd Function"),
-                "DATE",
-            ),
+            (own("Function Dir As Integer\nDir = 1\nEnd Function"), "DIR"),
             ("Sub Beep\nEnd Sub".into(), "BEEP"),
             ("Sub b(Left As Integer)\nEnd Sub".into(), "LEFT"),
             (
@@ -636,7 +648,7 @@ mod tests {
             ("Class a".into(), "the end of"),
             ("End Class".into(), ""),
             ("Type a\nb() As Integer\nEnd Type".into(), ""),
-            ("Type a\nb As String * 5\nEnd Type".into(), "fixed length"),
+            ("Type a\nb As Integer * 5\nEnd Type".into(), ""),
             ("Type a\nEnd Type".into(), ""),
             (
                 "Sub b\nDim c As a\nEnd Sub\nType a\nb As Integer\nEnd Type".into(),

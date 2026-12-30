@@ -1,0 +1,86 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Static Sub Counting(step_ As Integer)
+Declare Function Kept As Integer
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Declare Function First Lib "own" (Byval text As String, number As Long) As Long
+Declare Private Function Next2 Lib "own" Alias "SecondA" (Byval text As Lmbcs String, Byval other As Unicode String) As Integer
+Declare Sub Third Lib "own" Alias "#3" (anything As Any, Byval value As Any, text As String, v As Variant)
+Declare Function Fourth Lib "own" () As String
+Declare Static Sub Counting(step_ As Integer)
+Const CLASS_NAME = "Own.Class"
+Type Point
+x As Integer
+name As String * 3
+End Type
+Class Holder
+Public text As String * 5
+Public parts(2) As String * 4
+m As String
+Sub New
+Let Me.m$ = "a" 
+ Let m = "b" 
+ text = "abcdefg" 
+ parts(1) = text
+End Sub
+End Class
+'++LotusScript Development Environment:2:2:Counting:1:8
+Static Sub Counting(step_ As Integer)
+Dim total As Long, names As String
+total = total + step_ 
+ names = names & "n"
+End Sub
+'++LotusScript Development Environment:2:1:Kept:1:8
+Function Kept As Integer
+Static n As Integer, all(3) As Long, texts As String, v
+n = n + 1 
+ all(1) = n 
+ texts = texts & "a" 
+ v = n 
+ Kept = n
+End Function
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim l As Long, i As Integer, t As String, v, p As Point, f As String * 3, all(2) As String * 3, texts List As String * 3
+Dim doc As NotesDocument, h As New Holder
+l = First("a", l) + First(t, 5) + Next2(t, "b") 
+ Call Third(p, 5&, t, v)
+Third i, l, "c" & t, v 
+ Third l, 0&, Len(t), v & "a" 
+ t = Fourth()
+f = "abcd" 
+ p.name = f 
+ all(1) = p.name 
+ texts("a") = all(1) 
+ h.text = f
+Forall one In all 
+ one = one & "a" 
+ End Forall
+Forall one In texts 
+ t = one 
+ End Forall
+For f = 1 To 3 
+ Next
+Set v = CreateObject(CLASS_NAME) 
+ Set v = CreateObject("Own.Other") 
+ Set v = GetObject("own.tmp", CLASS_NAME)
+v.Visible = True 
+ v.Name$ = "a" 
+ t = v.Name$ 
+ l = v.Count& 
+ Call v.Show(1, t)
+If IsDefined("WINDOWS") Then t = "windows"
+Let doc.Subject = "a" 
+ t = doc.UniversalID$ 
+ cl.x = 1 
+ Print cl.x
+Counting 5 
+ i = Kept() 
+ v = Lsi_info(1)
+t = Leftb$("abcd", 2) & Ustring$(3, "z") 
+ v = Fraction(2.5) + Sqr(4)
+doc.a() = 1 : t = "same line"
+End Sub

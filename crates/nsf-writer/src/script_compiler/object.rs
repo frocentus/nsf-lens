@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::classes::{self, Kind, Slot, OBJECT};
 use super::constants::stored;
-use super::libraries::Export;
+use super::libraries::{Export, FIXED};
 use super::syntax::Shape;
 use super::types::{Type, Value};
 
@@ -255,6 +255,11 @@ pub struct Declarations {
     items: [Option<u16>; SCOPE_BUCKETS],
     /// The libraries of Notes with classes, and their positions.
     libraries: Vec<(classes::Library, u16)>,
+    last_library: u16,
+    /// The functions of other libraries, with the names of these.
+    externals: Vec<(u16, u16)>,
+    /// The names of these libraries, and their positions.
+    external_libraries: Vec<(u16, u16)>,
     /// The class that was completed last.
     last_class: u16,
     pub count: u32,
@@ -318,6 +323,9 @@ impl Declarations {
             last_use: 0,
             items: [None; SCOPE_BUCKETS],
             libraries: Vec::new(),
+            last_library: 0,
+            externals: Vec::new(),
+            external_libraries: Vec::new(),
             last_class: 0,
             count: 0,
             last_constant: 0,
@@ -521,6 +529,64 @@ impl Declarations {
         procedure
     }
 
+    /// Adds a function of a library that is not one of Notes. The numbers are
+    /// its type, its name there, and that of the library.
+    pub fn add_external(
+        &mut self,
+        flags: u16,
+        name: (u16, &str),
+        (type_, alias, library): (u16, u16, u16),
+        types: &[(u16, u16)],
+    ) -> u16 {
+        let position = self.start(Place::Module, 0x0F, flags, name);
+        self.externals.push((position, library));
+        let count = types.len() + types.iter().filter(|(_, class)| *class != 0).count();
+        for value in [type_, 0, 0, 0, 0, alias, 0, 0, 0, 0, 0] {
+            put(&mut self.bytes, value);
+        }
+        for value in [count as u16, types.len() as u16 - 1, 0] {
+            put(&mut self.bytes, value);
+        }
+        for &(type_, class) in types {
+            put(&mut self.bytes, type_);
+            if class != 0 {
+                put(&mut self.bytes, class);
+            }
+        }
+        if self.bytes.len() % 4 != 0 {
+            put(&mut self.bytes, FILLER);
+        }
+        position
+    }
+
+    /// Adds a function of the script language that is like these.
+    pub fn add_runtime(&mut self, name: (u16, &str), number: u16, types: &[(u16, u16)]) -> u16 {
+        let position = self.add_external(0x0C, name, (types[0].0, 0, 0), types);
+        self.externals.pop();
+        set(&mut self.bytes, usize::from(position) + 0x16, NO_NAME);
+        set(&mut self.bytes, usize::from(position) + 0x10, number);
+        position
+    }
+
+    /// The position of the library of such functions, which is added if needed.
+    fn external_library(&mut self, name: u16) -> u16 {
+        let known = self.external_libraries.iter();
+        if let Some((_, position)) = known.clone().find(|(known, _)| *known == name) {
+            return *position;
+        }
+        let position = self.add_library(name);
+        self.external_libraries.push((name, position));
+        position
+    }
+
+    /// Adds the libraries of these functions.
+    pub fn finish_externals(&mut self) {
+        for (function, name) in std::mem::take(&mut self.externals) {
+            let position = self.external_library(name);
+            set(&mut self.bytes, usize::from(function) + 0x18, position);
+        }
+    }
+
     fn finish_procedure(&mut self, position: u16, result: u16) -> (usize, u16) {
         put(&mut self.bytes, result);
         let len = usize::from(position) + PROCEDURE_LEN;
@@ -702,22 +768,24 @@ impl Declarations {
                 type_,
                 shape,
                 is_dynamic,
+                length,
                 ..
             } => {
                 let has_class = type_.has_class();
+                let fixed = if *length > 0 { FIXED } else { 0 };
                 let header = match shape {
                     Shape::Array(_) => 0x20,
-                    _ if has_class => 0x1D,
+                    _ if has_class || *length > 0 => 0x1D,
                     _ => 0x1C,
                 };
                 let flags = flags | if *is_dynamic { 8 } else { 0 };
-                let position = start(self, header, 3, flags, shape.number(*type_));
+                let position = start(self, header, 3, flags, shape.number(*type_) | fixed);
                 if header != 0x1C {
                     put(&mut self.bytes, 0);
                     if has_class {
                         classes.push((self.bytes.len(), *type_));
                     }
-                    put(&mut self.bytes, 0);
+                    put(&mut self.bytes, *length);
                 }
                 if header == 0x20 {
                     self.add_array_place();
@@ -739,6 +807,33 @@ impl Declarations {
                 self.bytes.resize(usize::from(position) + PARAMETERS, 0);
                 put(&mut self.bytes, parameters.len() as u16);
                 self.put_types(types, FILLER, &mut classes);
+                position
+            }
+            Export::External {
+                types,
+                alias,
+                library,
+                ..
+            } => {
+                let library = names.add(library);
+                let alias = names.add(alias);
+                self.external_library(library);
+                let own: Vec<(u16, u16)> = types
+                    .iter()
+                    .map(|(number, class)| (*number, u16::from(class.is_some())))
+                    .collect();
+                // The type of the result is not by value there.
+                let type_ = types.first().map_or(0, |(number, _)| number & !BY_VALUE);
+                let position = self.add_external(0, name, (type_, alias, library), &own);
+                self.finish_externals();
+                let mut place = usize::from(position) + 0x26;
+                for (_, class) in types {
+                    place += 2;
+                    if let Some(class) = class {
+                        classes.push((place, *class));
+                        place += 2;
+                    }
+                }
                 position
             }
             Export::Property {
@@ -839,9 +934,9 @@ impl Declarations {
     }
 
     /// Adds the state of a loop, which is not in a scope.
-    pub fn add_loop(&mut self, offset: u16) -> u16 {
+    pub fn add_loop(&mut self, flags: u16, offset: u16) -> u16 {
         let position = self.position();
-        self.start_hidden(6, 2);
+        self.start_hidden(6, flags);
         for value in [0, 0, offset, 0] {
             put(&mut self.bytes, value);
         }
@@ -924,10 +1019,16 @@ impl Declarations {
         if let Some((_, position)) = known {
             return *position;
         }
-        let last = self.libraries.last().map_or(0, |(_, position)| *position);
         let name = names.add(library.name());
-        let position = self.position();
+        let position = self.add_library(name);
         self.libraries.push((library, position));
+        position
+    }
+
+    /// Adds a library, which refers to the one before.
+    fn add_library(&mut self, name: u16) -> u16 {
+        let position = self.position();
+        let last = std::mem::replace(&mut self.last_library, position);
         self.count = self.count.saturating_add(1);
         for value in [0x1A, last, name, NO_NAME, 0, 0] {
             put(&mut self.bytes, value);
@@ -1056,14 +1157,15 @@ impl Declarations {
 
     /// Adds the name of an item, which is used like a property. Those in the
     /// same bucket refer to each other, but there is no table of the buckets.
-    pub fn add_item(&mut self, id: u16, name: &str) -> u16 {
+    pub fn add_item(&mut self, (id, name): (u16, &str), suffix: Option<Type>) -> u16 {
+        let type_ = suffix.map_or(0, Type::number);
         let position = self.position();
         let bucket = usize::from(hash(name)) % SCOPE_BUCKETS;
         if let Some(last) = self.items[bucket].replace(position) {
             set(&mut self.bytes, usize::from(last) + 2, position);
         }
         self.count = self.count.saturating_add(1);
-        for value in [0x16, 0, id, hash(name), 0, FILLER] {
+        for value in [0x16, 0, id, hash(name), type_, FILLER] {
             put(&mut self.bytes, value);
         }
         position
@@ -1144,7 +1246,6 @@ pub fn write(
         .imported_classes
         .finish(&mut declarations.bytes);
 
-    let last_library = declarations.libraries.last().map_or(0, |(_, at)| *at);
     let mut out = vec![0; HEADER_LEN];
     out[..0x10].copy_from_slice(b"\x01\0\0\x02LSOB\x03\0\x14\x08en\0\0");
     (out[8], out[9]) = declarations.version;
@@ -1168,7 +1269,7 @@ pub fn write(
         (0x1E, declarations.initialize),
         (0x20, declarations.terminate),
         (LAST_USE, declarations.last_use),
-        (0x24, last_library),
+        (0x24, declarations.last_library),
         (0x26, declarations.last_class),
         (0x28, declarations.last_constant),
         (0x3C, declarations.comparison.into()),

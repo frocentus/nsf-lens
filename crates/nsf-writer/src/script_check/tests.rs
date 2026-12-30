@@ -430,3 +430,66 @@ fn survives_every_beginning_of_a_script() {
         check_script(&source[end..], &Nothing);
     }
 }
+
+#[test]
+fn declarations_of_other_libraries() {
+    let declared = |line: &str| check(&format!("{line}\nSub Initialize\nEnd Sub\n"));
+    for right in [
+        "Declare Sub Run Lib \"other\" (a As Any, ByVal b As Lmbcs String, c() As Integer)",
+        "Declare Function Run Lib \"other\" Alias \"run2\" () As Unicode String",
+        "Const Other = \"other\"\nDeclare Function Run& Lib Other (n As Integer)",
+        "Static Private Sub Other\nStatic n As Integer\nEnd Sub",
+        "Dim t As String * 5",
+    ] {
+        assert_eq!(declared(right), [], "{right}");
+    }
+    for (line, place, message) in [
+        (
+            "Declare Sub Run Lib \"other\"",
+            "\"other\"",
+            "'(' is missing after this",
+        ),
+        (
+            "Declare Function Run Lib \"other\" ()",
+            "Run",
+            "a function of another library cannot return this type",
+        ),
+        (
+            "Declare Sub Run Lib \"other\" (a As Lmbcs String)",
+            "a",
+            "'ByVal' is needed in front, because of the type",
+        ),
+        (
+            "Dim a As Unicode String",
+            "Unicode",
+            "this type is only possible in a declaration with 'Lib'",
+        ),
+        (
+            "Private Static Sub Other\nEnd Sub",
+            "Static",
+            "'Static' has to be the first word",
+        ),
+        (
+            "Class One\nSub Go\nStatic n As Integer\nEnd Sub\nEnd Class",
+            "Static",
+            "a method cannot have static variables",
+        ),
+        (
+            "Dim t As String * 0",
+            "0",
+            "a string cannot have this length",
+        ),
+    ] {
+        let expected = [(place.to_string(), message.to_string())];
+        assert_eq!(declared(line), expected, "{line}");
+    }
+}
+
+#[test]
+fn functions_that_were_missing() {
+    right("SetAttr s, 1 : n = GetAttr(s) : v = ShellId(s, 1)");
+    right("AppActivate s");
+    right("CreateObject(\"a.b\").c");
+    right("Dim t As String * 3\nFor t = 1 To 2\nNext");
+    wrong("SetAttr = 1", "=", "a value is expected here");
+}

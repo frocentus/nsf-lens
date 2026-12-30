@@ -1,5 +1,7 @@
 //! Divides the source into statements and these into tokens.
 
+use std::collections::HashMap;
+
 use super::types::{Type, Value};
 use super::CompileError;
 
@@ -87,6 +89,8 @@ pub struct Source {
     pub lines: Vec<Line>,
     /// The marks, and the number of lines in front of each.
     pub marks: Vec<(usize, Mark)>,
+    /// The functions of other libraries as the source writes them.
+    pub spelled: HashMap<String, String>,
     files: Vec<String>,
     /// The `:` that Notes has counted as lines.
     counted: usize,
@@ -94,9 +98,9 @@ pub struct Source {
     nested: u16,
 }
 
-const SYMBOLS: [&str; 20] = [
+const SYMBOLS: [&str; 21] = [
     "<=", ">=", "<>", "=<", "=>", "><", "+", "-", "*", "/", "\\", "^", "&", "=", "<", ">", "(",
-    ")", ",", ";",
+    ")", ",", ";", "#",
 ];
 
 /// Notes includes this many files in each other.
@@ -137,6 +141,7 @@ impl Source {
         let mut tokens = Vec::new();
         let mut parts = Vec::new();
         let mut apart = Vec::new();
+        let mut raw = String::new();
         let mut open = None;
         let mut remark = false;
         let mut place = Position::START;
@@ -207,6 +212,8 @@ impl Source {
                 }
             }
             let before = tokens.len();
+            raw.push_str(text);
+            raw.push('\n');
             let end = read_line(text, &mut tokens, &mut apart, open.take())
                 .map_err(|message| self.error(place, &message))?;
             if tokens.len() > before && file.is_none() {
@@ -220,6 +227,10 @@ impl Source {
                     true
                 }
             };
+            if !continues {
+                self.find_spelling(&tokens, &raw);
+                raw.clear();
+            }
             if !continues && !tokens.is_empty() {
                 let line = Line {
                     place,
@@ -245,13 +256,34 @@ impl Source {
 }
 
 impl Source {
+    /// Remembers how a line with `Declare ... Lib` writes the names.
+    fn find_spelling(&mut self, tokens: &[Token], line: &str) {
+        let has = |word: &str| matches_word(tokens, word);
+        if !has("DECLARE") || !has("LIB") {
+            return;
+        }
+        let mut words = line
+            .split(|letter| !is_letter(letter))
+            .filter(|word| !word.is_empty());
+        while let Some(word) = words.next() {
+            if word.eq_ignore_ascii_case("SUB") || word.eq_ignore_ascii_case("FUNCTION") {
+                if let Some(name) = words.next() {
+                    let known = self.spelled.entry(name.to_ascii_uppercase());
+                    known.or_insert_with(|| name.to_string());
+                }
+            }
+        }
+    }
+
     /// Adds the statements of a line, which `:` divides. Notes counts each of
-    /// these as a line, but not in a line that is continued, and not the first
+    /// these as a line, but not in a line that is continued or has `a.b() = 1`, and not the first
     /// one behind `Case`. An `If` with its statements in the same line stays as
     /// it is.
     fn divide(&mut self, mut line: Line) -> Result<(), &'static str> {
         const COLON: Token = Token::Symbol(":");
-        let counts = line.place.included.is_none() && line.parts.len() < 2;
+        let counts = line.place.included.is_none()
+            && line.parts.len() < 2
+            && !has_empty_arguments(&line.tokens);
         let mut is_behind_case = false;
         while !line.tokens.is_empty() {
             let is_label = starts_with_label(&line.tokens);
@@ -317,6 +349,43 @@ impl Source {
         }
         Ok(())
     }
+}
+
+/// Whether a line has a statement like `a.b() = 1`.
+fn has_empty_arguments(tokens: &[Token]) -> bool {
+    let mut depth = 0;
+    let mut is_target = true;
+    let mut before = [None, None];
+    for token in tokens {
+        match token {
+            Token::Symbol("(") => depth += 1,
+            Token::Symbol(")") => depth -= 1,
+            Token::Symbol(":") if depth == 0 => is_target = true,
+            Token::Symbol("=") if depth == 0 => {
+                let is_empty = before == [Some("("), Some(")")];
+                if is_target && is_empty {
+                    return true;
+                }
+                is_target = false;
+            }
+            Token::Symbol(".") => {}
+            Token::Word(word, _) if word == "THEN" || word == "ELSE" => is_target = true,
+            Token::Word(word, _) if word == "LET" => {}
+            Token::Word(word, _) => {
+                let is_name = depth > 0 || before[1] == Some(".");
+                is_target &= is_name || !super::parser::is_reserved(word);
+            }
+            _ => is_target &= depth > 0,
+        }
+        before = [
+            before[1],
+            match token {
+                Token::Symbol(symbol) => Some(*symbol),
+                _ => None,
+            },
+        ];
+    }
+    false
 }
 
 /// Whether the first token is a label. Other words of the language are
@@ -470,6 +539,11 @@ fn read_line(
             return Err(format!("'{first}' cannot be compiled yet"));
         }
     }
+}
+
+fn matches_word(tokens: &[Token], word: &str) -> bool {
+    let is_word = |token: &Token| matches!(token, Token::Word(found, _) if found == word);
+    tokens.iter().any(is_word)
 }
 
 fn is_letter(letter: char) -> bool {

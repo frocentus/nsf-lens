@@ -5,7 +5,7 @@ use super::types::Value::{self, Integer, Long};
 
 /// Their names and values. Notes 14.5 knows every one of them; there may be
 /// more.
-const CONSTANTS: [(&str, Value); 350] = [
+const CONSTANTS: [(&str, Value); 351] = [
     ("ACLLEVEL_AUTHOR", Integer(3)),
     ("ACLLEVEL_DEPOSITOR", Integer(1)),
     ("ACLLEVEL_DESIGNER", Integer(5)),
@@ -72,6 +72,7 @@ const CONSTANTS: [(&str, Value); 350] = [
     ("DBACL_CREATE_PRIV_AGENTS", Long(4)),
     ("DBACL_CREATE_PRIV_FOLDERS_VIEWS", Long(8)),
     ("DBACL_CREATE_SHARED_FOLDERS_VIEWS", Long(16)),
+    ("DBACL_DELETE_DOCUMENTS", Long(2)),
     ("DBMOD_DOC_ACL", Integer(64)),
     ("DBMOD_DOC_AGENT", Integer(512)),
     ("DBMOD_DOC_ALL", Integer(32767)),

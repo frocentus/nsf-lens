@@ -9,6 +9,7 @@ use super::object::{
     DECLARATIONS_TABLE, HEADER_LEN, IMPORTED_CLASS_SCOPE, LOCALS, MEMBERS, MODULE_SCOPE, NAMES,
     NAMES_SIZE, NAMES_TABLE, PARAMETERS, PROCEDURE_LEN, PROPERTY,
 };
+use super::parser::external::{ANY, LMBCS, NO_RESULT, UNICODE};
 use super::syntax::{Parameter, Shape};
 use super::types::{Type, Value, COMPARED, NULL};
 
@@ -24,6 +25,9 @@ const DEFINED: u16 = 8;
 const PUBLIC: u16 = 0x10;
 /// All variables of the procedure keep their values.
 const STATIC: u16 = 0x20;
+/// A string with a fixed length, in the number of its type.
+pub const FIXED: u16 = 0x1000;
+const BY_VALUE: u16 = 0x0800;
 /// An array without bounds.
 const DYNAMIC: u16 = 8;
 /// Libraries can use each other; Notes has a similar limit.
@@ -41,6 +45,8 @@ pub enum Export {
         /// Those of an array, or nothing if they are not known yet.
         dimensions: usize,
         is_dynamic: bool,
+        /// That of strings with a fixed length, or 0.
+        length: u16,
     },
     Constant(Value),
     Procedure {
@@ -50,6 +56,16 @@ pub enum Export {
         /// The types of its result, parameters and other names, with the class
         /// of an object. Notes copies all of them.
         types: Vec<(u16, Option<Type>)>,
+    },
+    /// A function of a library that is not one of Notes. Notes copies it.
+    External {
+        result: Option<Type>,
+        parameters: Vec<Parameter>,
+        /// The types of the result and of the parameters.
+        types: Vec<(u16, Option<Type>)>,
+        /// Its name there, and that of the library.
+        alias: String,
+        library: String,
     },
     /// Both parts of a property of a class.
     Property {
@@ -69,7 +85,9 @@ impl Export {
     pub fn types(&self) -> Vec<Type> {
         match self {
             Export::Variable { type_, .. } => vec![*type_],
-            Export::Procedure { types, .. } | Export::Property { types, .. } => {
+            Export::Procedure { types, .. }
+            | Export::External { types, .. }
+            | Export::Property { types, .. } => {
                 types.iter().filter_map(|(_, type_)| *type_).collect()
             }
             _ => Vec::new(),
@@ -251,7 +269,10 @@ impl<'a> Object<'a> {
             0x4000 => Shape::List,
             _ => return None,
         };
-        let number = number & !0x6000;
+        let mut number = number & !0x6000;
+        if self.length(position)? > 0 {
+            number &= !FIXED;
+        }
         let type_ = match number & !0x0800 {
             plain if plain & 0xFF == classes::OBJECT & 0xFF => self.class_of(position)?,
             plain => Type::from_number(plain)?,
@@ -263,9 +284,22 @@ impl<'a> Object<'a> {
         })
     }
 
+    /// The length of the strings in a variable, or 0 if it is not fixed.
+    fn length(&self, position: usize) -> Option<u16> {
+        let number = self.u16(position + 10)? & !0x6000;
+        match number == Type::String.number() | FIXED {
+            true => self.u16(position + 14),
+            false => Some(0),
+        }
+    }
+
     /// The class of an object, or of those in an array or list.
     fn class_of(&self, position: usize) -> Option<Type> {
-        let number = self.u16(position + 14)?;
+        self.class_at(position + 14)
+    }
+
+    fn class_at(&self, place: usize) -> Option<Type> {
+        let number = self.u16(place)?;
         let class = self.declarations.place(number)?;
         Some(match self.u16(class)? {
             RECORD => Type::Record(number),
@@ -388,6 +422,57 @@ impl<'a> Object<'a> {
         }
     }
 
+    fn external(&self, position: usize) -> Option<Export> {
+        let count = usize::from(self.u16(position + 0x22)?);
+        let mut types = Vec::new();
+        let mut parameters = Vec::new();
+        let mut next = position + 0x26;
+        while types.len() <= count {
+            let number = self.u16(next)?;
+            next += 2;
+            let plain = number & !(0x6000 | BY_VALUE);
+            let has_class = plain & 0xFF == classes::OBJECT & 0xFF;
+            let class = match has_class {
+                true => {
+                    next += 2;
+                    // The class stands behind the type here.
+                    Some(self.class_at(next - 2)?)
+                }
+                false => None,
+            };
+            types.push((number, class));
+            let type_ = match (class, plain) {
+                (Some(class), _) => class,
+                (None, NO_RESULT) if parameters.is_empty() => continue,
+                (None, ANY) => Type::Variant,
+                (None, LMBCS | UNICODE) => Type::String,
+                (None, plain) => Type::from_number(plain)?,
+            };
+            let shape = match number & 0x6000 {
+                0 => Shape::Single,
+                0x2000 => Shape::Array(0),
+                _ => return None,
+            };
+            parameters.push(Parameter {
+                type_,
+                shape,
+                by_value: number & BY_VALUE != 0,
+            });
+        }
+        let result = match parameters.len() > count {
+            true => Some(parameters.remove(0).type_),
+            false => None,
+        };
+        let library = self.declarations.place(self.u16(position + 0x18)?)?;
+        Some(Export::External {
+            result,
+            parameters,
+            types,
+            alias: self.name(self.u16(position + 0x14)?)?,
+            library: self.name(self.u16(library + 4)?)?,
+        })
+    }
+
     fn export(&self, position: usize) -> Option<Export> {
         self.export_with(position, self.u16(position + 2)?)
     }
@@ -411,8 +496,10 @@ impl<'a> Object<'a> {
                     shape,
                     dimensions,
                     is_dynamic: flags & DYNAMIC != 0,
+                    length: self.length(position)?,
                 }
             }
+            0x0F => self.external(position)?,
             4 => {
                 let value = self
                     .declarations
@@ -824,8 +911,8 @@ impl Libraries {
             return 0;
         };
         let export = export.clone();
-        // Constants are copied, so nothing refers to their library.
-        if !matches!(export, Export::Constant(_)) {
+        // Constants and functions of others are copied, so nothing refers to their library.
+        if !matches!(export, Export::Constant(_) | Export::External { .. }) {
             self.declare(names, declarations, index);
         }
         let library = self.linked[index].position.unwrap_or_default();
