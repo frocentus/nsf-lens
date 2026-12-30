@@ -156,6 +156,7 @@ These functions are missing. What the existing ones refuse is listed under
 - In the styles of forms: add a formula that hides paragraphs; show text effects and highlighted text. In
   20 of 12,800 paragraphs of six templates, the margin of the first line differs from the DXL export of Notes; the reason is not known.
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
+- Suggest in LotusScript anything but [Java](usage.md#suggest-java-in-lotusscript), and there the classes in the directory `ndext` of Notes, those of Notes with Java 8, and the members of objects from other script libraries.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
   ([format](format-notes.md#compiled-lotusscript)), and the program [uses it](usage.md#compile-lotusscript) for changed scripts. All else is refused with the line and the reason:
   - directives except `%If`, `%REM` and `%INCLUDE`; `LSet` of records; `With` in a static procedure, which Notes compiles wrongly; `Dim` and `Static` behind the `Then` of an `If` in one line

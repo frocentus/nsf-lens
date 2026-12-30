@@ -19,6 +19,8 @@ mod design;
 mod eml;
 mod export;
 mod html;
+mod java_classes;
+mod java_suggestions;
 mod lsp;
 mod mail;
 mod mcp;

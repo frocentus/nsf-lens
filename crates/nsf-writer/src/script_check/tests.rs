@@ -599,3 +599,17 @@ fn functions_that_were_missing() {
     right("Dim t As String * 3\nFor t = 1 To 2\nNext");
     wrong("SetAttr = 1", "=", "a value is expected here");
 }
+
+#[test]
+fn java_methods_can_have_any_name() {
+    // Notes compiles this for all words of the language.
+    for word in [
+        "and", "mod", "End", "next", "rem", "is", "string", "left", "New",
+    ] {
+        let script = format!(
+            "UseLSX \"*javacon\"\nSub Initialize\nDim o As JavaObject\nPrint o.{word}()\n\
+             Call o.{word}(1)\nSet o = o.{word}\nEnd Sub\n"
+        );
+        assert_eq!(check_script(&script, &Nothing), [], "{word}");
+    }
+}
