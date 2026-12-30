@@ -9,7 +9,7 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 - **Search the Design of a Notes Database** finds a text in all files. The search of VS Code itself does not look into
   such folders.
 - If Notes or another program changes the database, the files are read again.
-- LotusScript and formulas are shown in colors, also inside of the texts of forms, views and similar elements. For such
+- LotusScript, formulas and JavaScript for browsers and for the server are shown in colors, also inside of the texts of forms, views and similar elements. For such
   a text that `nsf-lens design` has written to the disk, choose the language "Notes Design" at the bottom right.
 
 ## Suggestions
@@ -42,6 +42,15 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
   for formulas that a line can still get.
 - **Shared fields:** in forms, those of the database after `[`, and `shared` as a type; in their own files, the same as in the list of fields.
 
+In **JavaScript** for browsers and for the server, in scripts of forms and pages, in script libraries and in `#{javascript:…}` of XPages:
+
+- **Server:** after a point, the methods of `database`, `session`, `currentDocument`, `context` and of what their methods return, also through variables:
+  `var doc:NotesDocument` or `var view = database.getView("Orders")`. The functions with `@`, and libraries after `import `. After `viewScope.` and
+  the other scopes, the names that the same file uses there.
+- **Browsers:** after `document.forms[0].`, `document._Order.` and `this.form.`, the fields, first those of the same form.
+- **Names in quotation marks:** fields, forms, views and agents, for example in `getItemValueString("`, `getView("` and `@DbLookup(`.
+- **Functions:** of the same script and of the script libraries, with their arguments. Those of libraries that a script on the server does not import are at the end.
+
 For LotusScript, there are no suggestions yet. In large databases, the names appear after some seconds.
 
 ## Mistakes
@@ -55,7 +64,10 @@ also works in databases that are open for reading only. Wrong syntax, unknown na
 The names of script libraries with `Use` are known. A blue line is only a hint, for example that a library was not found. Such a script can be saved with
 mistakes, but Notes does not compile it. Notes can find [further ones](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#check-lotusscript-and-javascript-while-typing).
 
-JavaScript is not checked. This needs the program `nsf-lens` from the same release or a newer one.
+The syntax of **JavaScript** is checked in the same places: in the scripts of forms and similar elements, in script libraries, in XPages, and in `.jss` files on the disk.
+The first mistake of each script is underlined. Unknown names are not reported. VS Code itself checks `.js` files on the disk.
+
+This needs the program `nsf-lens` from the same release or a newer one.
 
 ## Edit
 
@@ -111,6 +123,7 @@ This tests the suggestions, without VS Code:
 
 ```powershell
 node test/completion.js
+node test/javascript.js
 ```
 
 This starts a second VS Code with its own settings, which compares all files with those that `nsf-lens design`

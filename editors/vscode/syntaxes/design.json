@@ -1,10 +1,16 @@
 {
   "name": "Notes Design",
   "scopeName": "source.nsf-design",
+  "injections": {
+    "L:meta.embedded.block.nsf-server-javascript -string -comment": {
+      "patterns": [{ "include": "source.nsf-server-javascript#additions" }]
+    }
+  },
   "patterns": [
     { "include": "#formula-section" },
     { "include": "#lotusscript-section" },
     { "include": "#javascript-section" },
+    { "include": "#server-javascript-section" },
     { "include": "#view-section" },
     { "include": "#columns-section" },
     { "include": "#fields-section" },
@@ -40,11 +46,18 @@
       "patterns": [{ "include": "source.lotusscript" }]
     },
     "javascript-section": {
-      "begin": "^---- (?:.+ \\((?:server )?JavaScript\\)|(?:server )?JavaScript) ----$",
+      "begin": "^---- (?:.+ \\(JavaScript\\)|JavaScript) ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "contentName": "meta.embedded.block.javascript",
       "patterns": [{ "include": "source.js" }]
+    },
+    "server-javascript-section": {
+      "begin": "^---- (?:.+ \\(server JavaScript\\)|server JavaScript) ----$",
+      "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
+      "while": "^(?!---- .+ ----$)",
+      "contentName": "meta.embedded.block.nsf-server-javascript",
+      "patterns": [{ "include": "source.nsf-server-javascript" }]
     },
     "view-section": {
       "begin": "^---- (?:view|calendar|form|subform|page) ----$",

@@ -1,6 +1,7 @@
 'use strict';
 // The design of a database as a tree of files.
 
+const { functionsIn, mask } = require('./javascript');
 const { Server } = require('./server');
 
 const ALL = 1e9;
@@ -61,6 +62,29 @@ function framesIn(lines) {
     }
   }
   return [...found].map((name) => ({ name }));
+}
+
+/** The libraries with JavaScript, with their functions and what they import. */
+function scriptsIn(files, functions, imports) {
+  const found = new Map();
+  for (const [path, , name] of files) {
+    const ending = /^script-libraries\/.*\.(jss?)$/.exec(path);
+    if (ending) {
+      found.set(path, { name, isServer: ending[1] === 'jss', functions: [], imports: [] });
+    }
+  }
+  for (const { path, text } of functions) {
+    if (found.has(path)) {
+      found.get(path).functions.push(...functionsIn(mask(text).code));
+    }
+  }
+  for (const { path, text } of imports) {
+    const name = /^\s*import\s+([\p{L}\d_$.]+)/u.exec(text);
+    if (name && found.has(path)) {
+      found.get(path).imports.push(name[1]);
+    }
+  }
+  return [...found.values()].filter(({ name }) => name);
 }
 
 /** Only databases with this ending can be changed. */
@@ -129,8 +153,8 @@ class Design {
     const names = { fields: [] };
     Object.values(NAMED).forEach((kind) => (names[kind] = []));
     const list = await this.server.call('list_design', { limit: ALL });
-    for (const row of rows(list.text)) {
-      const [path, , title] = row.split('\t');
+    const files = rows(list.text).map((row) => row.split('\t'));
+    for (const [path, , title] of files) {
       const kind = NAMED[path.split('/')[0]];
       if (kind && title) {
         names[kind].push({ name: title });
@@ -150,6 +174,11 @@ class Design {
           names[NAMED[folder]].push({ name: text.slice(7), kind: 'alias' });
         }
       }
+    }
+    if (files.some(([path]) => /^script-libraries\/.*\.jss?$/.test(path))) {
+      const functions = await this.search('function', ALL, 'script-libraries');
+      const imports = await this.search('import ', ALL, 'script-libraries');
+      names.scripts = scriptsIn(files, functions, imports);
     }
     return names;
   }
@@ -213,7 +242,8 @@ class Design {
     const answer = await this.server.call('check_design_file', { path, contents });
     return rows(answer.text).flatMap((row) => {
       const match = /^(\d+):(\d+)-(\d+): (.*)$/.exec(row);
-      if (!match) {
+      // `nsf-lens lsp` shows those in scripts already.
+      if (!match || match[4].startsWith('JavaScript: ')) {
         return [];
       }
       const [line, start, end] = match.slice(1, 4).map(Number);
@@ -246,4 +276,4 @@ class Design {
   }
 }
 
-module.exports = { Design, rows };
+module.exports = { Design, fieldsIn, rows };

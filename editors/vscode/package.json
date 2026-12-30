@@ -18,7 +18,7 @@
     "virtualWorkspaces": { "supported": "limited", "description": "The databases themselves have to be local files." },
     "untrustedWorkspaces": { "supported": true }
   },
-  "activationEvents": ["onFileSystem:nsf", "onLanguage:lotusscript"],
+  "activationEvents": ["onFileSystem:nsf", "onLanguage:lotusscript", "onLanguage:nsf-server-javascript"],
   "contributes": {
     "commands": [
       { "command": "nsfLens.open", "title": "Open Notes Database as Folder", "category": "NSF-Lens" },
@@ -64,11 +64,21 @@
         ]
       },
       { "id": "xml", "extensions": [".xsp", ".xsp-config", ".theme"] },
-      { "id": "javascript", "extensions": [".jss"] }
+      {
+        "id": "nsf-server-javascript",
+        "aliases": ["Notes Server JavaScript"],
+        "extensions": [".jss"],
+        "configuration": "./server-javascript.json"
+      }
     ],
     "grammars": [
       { "language": "lotusscript", "scopeName": "source.lotusscript", "path": "./syntaxes/lotusscript.json" },
       { "language": "nsf-formula", "scopeName": "source.nsf-formula", "path": "./syntaxes/formula.json" },
+      {
+        "language": "nsf-server-javascript",
+        "scopeName": "source.nsf-server-javascript",
+        "path": "./syntaxes/server-javascript.json"
+      },
       {
         "language": "nsf-design",
         "scopeName": "source.nsf-design",
@@ -76,7 +86,8 @@
         "embeddedLanguages": {
           "meta.embedded.block.nsf-formula": "nsf-formula",
           "meta.embedded.block.lotusscript": "lotusscript",
-          "meta.embedded.block.javascript": "javascript"
+          "meta.embedded.block.javascript": "javascript",
+          "meta.embedded.block.nsf-server-javascript": "nsf-server-javascript"
         }
       }
     ]

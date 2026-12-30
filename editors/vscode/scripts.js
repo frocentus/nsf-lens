@@ -1,6 +1,6 @@
 'use strict';
-// Underlines mistakes in LotusScript while the user types: in files, in scripts
-// of a database and in the texts of forms and views. `nsf-lens lsp` finds them,
+// Underlines mistakes in LotusScript and JavaScript while the user types: in files,
+// in scripts of a database and in the texts of forms and views. `nsf-lens lsp` finds them,
 // with the messages of the Language Server Protocol.
 
 const { spawn } = require('child_process');
@@ -10,14 +10,17 @@ const vscode = require('vscode');
 /** A program that ends again and again is not started again. */
 const MOST_STARTS = 5;
 
+const ANYWHERE = ['lotusscript', 'nsf-server-javascript'];
+/** The editor itself checks JavaScript for browsers in files on the disk. */
 const isScript = ({ languageId, uri }) =>
-  languageId === 'lotusscript' || (languageId === 'nsf-design' && uri.scheme === 'nsf');
+  ANYWHERE.includes(languageId) ||
+  (uri.scheme === 'nsf' && (['nsf-design', 'javascript'].includes(languageId) || uri.path.endsWith('.xsp')));
 
 class Scripts {
   /** @param {() => string} program */
   constructor(program) {
     this.program = program;
-    this.shown = vscode.languages.createDiagnosticCollection('nsf-lens-lotusscript');
+    this.shown = vscode.languages.createDiagnosticCollection('nsf-lens-scripts');
     this.child = undefined;
     this.starts = 0;
     /** The documents that the server knows. */

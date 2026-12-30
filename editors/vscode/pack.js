@@ -17,15 +17,19 @@ const FILES = [
   'suggestions.js',
   'problems.js',
   'scripts.js',
+  'javascript.js',
+  'javascript-words.js',
   'formula-help.js',
   'formula-words.json',
   'design.js',
   'server.js',
   'lotusscript.json',
   'formula.json',
+  'server-javascript.json',
   'syntaxes/lotusscript.json',
   'syntaxes/formula.json',
   'syntaxes/design.json',
+  'syntaxes/server-javascript.json',
 ];
 
 const escape = (text) =>

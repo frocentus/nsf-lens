@@ -777,6 +777,8 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
 - **Random damage, server:** none of 100,000 changed scripts that the engine accepts was reported. Of 68,463 that it refuses, 13 were not found.
 - **XPages:** the engine accepts all 1,761 pieces of code for the server in 273 XPages and custom controls, and the check reports nothing in them. Of 10,000 pieces with random damage, 5,379 are
   refused by the engine. The check reports the same ones, except for one.
+- **Suggestions in VS Code:** 451 names of classes, methods and functions for the server and their arguments were compared with the public names of the engine. In 24,000 places in existing scripts, a
+  suggestion takes 4 ms on average and 23 ms at most.
 - **All files:** 1,576 design files with JavaScript of 277 databases went through `nsf-lens lsp`. It reports only the script with the missing quotation mark.
 
 ### New design elements

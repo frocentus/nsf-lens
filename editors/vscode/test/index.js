@@ -151,6 +151,7 @@ async function testWriting(files) {
   await testSuggestions(root, files);
   await testProblems(document, view);
   const scripts = await testScripts(root, files);
+  await testJavaScript(root);
 
   // A mistake is not saved.
   const good = fs.readFileSync(copy);
@@ -229,7 +230,7 @@ async function testSuggestions(root, files) {
   }
   const quoted = (await labels('x := @DbLookup(""; ""; ')).slice(0, views.length);
   assert.deepStrictEqual(quoted.sort(), views.map((v) => `"${v}"`).sort());
-  const file = files.find((f) => /^views\/[\w ]+\.txt$/.test(f));
+  const file = files.find((f) => /^views\/(?!untitled)[\w ]+\.txt$/.test(f));
   assert.ok(!file || views.includes(file.slice(6, -4)), `${file}: ${views}`);
   const help = await vscode.commands.executeCommand(
     'vscode.executeSignatureHelpProvider',
@@ -290,25 +291,28 @@ async function testProblems(document, uri) {
   assert.ok(document.getText().includes('Form = "Written"'));
 }
 
+/** The mistakes of a file as soon as they are as expected. */
+async function shown(uri, isExpected) {
+  let found;
+  for (let i = 0; i < 100; i++) {
+    found = vscode.languages.getDiagnostics(uri);
+    if (isExpected(found)) {
+      return found;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`unexpected mistakes in ${uri}: ${JSON.stringify(found)}`);
+}
+
+async function change(document, text) {
+  const edit = new vscode.WorkspaceEdit();
+  const end = document.positionAt(document.getText().length);
+  edit.replace(document.uri, new vscode.Range(new vscode.Position(0, 0), end), text);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+}
+
 /** Mistakes in LotusScript: in a file and in the scripts of the working copy. */
 async function testScripts(root, files) {
-  const shown = async (uri, isExpected) => {
-    let found;
-    for (let i = 0; i < 100; i++) {
-      found = vscode.languages.getDiagnostics(uri);
-      if (isExpected(found)) {
-        return found;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    throw new Error(`unexpected mistakes in ${uri}: ${JSON.stringify(found)}`);
-  };
-  const change = async (document, text) => {
-    const edit = new vscode.WorkspaceEdit();
-    const end = document.positionAt(document.getText().length);
-    edit.replace(document.uri, new vscode.Range(new vscode.Position(0, 0), end), text);
-    assert.ok(await vscode.workspace.applyEdit(edit));
-  };
   const folder = path.dirname(NSF_LENS_RESULT);
   const uri = vscode.Uri.file(path.join(folder, 'test \u00e4.lss'));
   const script = 'Option Declare\nUse "Tools"\nSub Initialize\n  Call Twise(1)\nEnd Sub\n';
@@ -338,6 +342,60 @@ async function testScripts(root, files) {
     checked += 1;
   }
   return checked;
+}
+
+/** JavaScript for the server and for browsers: colors, mistakes and suggestions. */
+async function testJavaScript(root) {
+  const write = async (name, text) => {
+    const uri = vscode.Uri.joinPath(root, 'script-libraries', name);
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+    return document;
+  };
+  // New names are there after they were read again.
+  const labels = async (document, text, expected) => {
+    await change(document, text);
+    const place = document.positionAt(text.length);
+    const { uri } = document;
+    let found = [];
+    for (let i = 0; i < 40 && !found.includes(expected); i++) {
+      const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, place);
+      found = list.items.map((item) => item.label);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(found.includes(expected), `${text}: ${found}`);
+    return found;
+  };
+  const script = 'function zzFirst(a) {\n  return @If(a, "@x", 1);\n}\n';
+  const server = await write('ZzServer.jss', script);
+  const browser = await write('ZzBrowser.js', 'function zzSecond(a) {}\n');
+  assert.strictEqual(server.languageId, 'nsf-server-javascript');
+  assert.strictEqual(browser.languageId, 'javascript');
+
+  const tokens = await vscode.commands.executeCommand('_workbench.captureSyntaxTokens', server.uri);
+  const scopes = (text) => tokens.find((t) => t.c.trim() === text).t;
+  assert.ok(scopes('@If').includes('support.function'), scopes('@If'));
+  assert.ok(scopes('@x').includes('string.quoted'), scopes('@x'));
+  assert.ok(scopes('return').includes('keyword.control'), scopes('return'));
+
+  for (const document of [server, browser]) {
+    await change(document, 'var a = 1;\nvar b = ;');
+    const [mistake] = await shown(document.uri, (found) => found.length === 1);
+    assert.strictEqual(document.getText(mistake.range), ';');
+    await change(document, 'var a = 1;');
+    await shown(document.uri, (found) => found.length === 0);
+  }
+  await labels(server, 'database.', 'getView');
+  await labels(server, 'import ', 'ZzServer');
+  await labels(server, '@DbL', '@DbLookup');
+  const members = await labels(browser, 'document.', 'getElementById');
+  assert.strictEqual(members.filter((label) => label === 'getElementById').length, 1);
+  for (const document of [server, browser]) {
+    await vscode.window.showTextDocument(document);
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+    await vscode.workspace.fs.delete(document.uri);
+  }
 }
 
 async function run() {
