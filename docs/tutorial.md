@@ -1,7 +1,7 @@
 # Tutorial: from Notes to VS Code and back
 
 This tutorial changes a small Notes database without Designer: first by hand in Visual Studio Code, then with files and Git, and at the end with an AI
-program. After each round, the result is opened in Notes. It takes about half an hour.
+program. After each round, the result is opened in Notes. The first part takes about half an hour. The second one adds agents, a script and a frameset.
 
 ```mermaid
 flowchart TB
@@ -20,6 +20,13 @@ flowchart TB
 - [4. Change the view](#4-change-the-view)
 - [5. Check the result in Notes and Designer](#5-check-the-result-in-notes-and-designer)
 - [6. Take the changes over](#6-take-the-changes-over)
+- [Go further](#go-further)
+  - [7. Show the other orders of the customer](#7-show-the-other-orders-of-the-customer)
+  - [8. Add agents without code](#8-add-agents-without-code)
+  - [9. Write a script](#9-write-a-script)
+  - [10. Put the list and the order into one window](#10-put-the-list-and-the-order-into-one-window)
+  - [11. Sign the agents and try everything](#11-sign-the-agents-and-try-everything)
+  - [12. Take the new elements over](#12-take-the-new-elements-over)
 - [The same with files and Git](#the-same-with-files-and-git)
 - [Let an AI program do it: the MCP server](#let-an-ai-program-do-it-the-mcp-server)
 
@@ -30,7 +37,7 @@ flowchart TB
 - Install `nsf-lens` and the extension for VS Code as described in the [installation guide](installation.md).
 - Download the sample database [`orders.nsf`](tutorial/orders.nsf) and put it into a folder of its own, here `C:\Databases`. It has one form, one view and
   six orders. All names in it are invented.
-- Notes is only needed to look at the result. Everything else works without it.
+- Notes is only needed to look at the result, and to sign the agents of the second part. Everything else works without it.
 
 In Notes, the sample looks like this. The orders already have a due date, but neither the form nor the view shows it:
 
@@ -183,6 +190,261 @@ write_design C:\Databases\orders.nsf C:\Databases\orders-new.nsf C:\Databases\ed
 - **A working copy has the same replica ID as the original.** Do not put both on a server or into the data directory of Notes, or they can replicate with each other.
 - Changed LotusScript is compiled, and the program names what Notes has to [compile](usage.md#compile-lotusscript) instead. Agents have to be signed again before they run, which
   [`sign_design`](usage.md#sign-design-elements) does.
+
+## Go further
+
+The second part adds a header area, a list inside of the form, agents, a script and a frameset. It takes another half hour and goes on with the working copy of step 4.
+If you do not have it any more, create a new one from the database with the changes.
+
+> This part needs a version after 0.3.0. As long as there is no newer release, [build it from the source](installation.md#build-from-source).
+
+New elements begin as empty files: right-click a folder below `orders.work.nsf`, such as `views`, choose **New File…** and enter the name with its ending.
+Write or paste the text and save.
+
+## 7. Show the other orders of the customer
+
+A new view is the source of the list. Create `views/Orders by customer.txt`:
+
+```text
+title: Orders by customer
+
+---- view ----
+alternate rows: #eef4fa
+
+---- columns ----
+selection:
+    SELECT Form = "Order"
+column 1: Customer "Customer" (width 24, ascending, category, twistie)
+column 2: Number "Number" (width 12, ascending)
+column 3: Article "Article" (width 24)
+column 4: Status "Status" (width 12)
+column 5: Total "Total" (width 14, right, sum)
+```
+
+Now change `forms/Order.txt`:
+
+1. The lines down to the customer become the [header area](usage.md#header-area-of-forms), which stays at its place while people scroll. Add this line below that of
+   the customer:
+
+   ```text
+   [end of header area]
+   ```
+
+   In the section `form`, say how it looks:
+
+   ```text
+   header area: as high as its contents, no scroll bars, border 2px, border color #1f4e79
+   ```
+
+2. Put the view below the total:
+
+   ```text
+   {label}All orders of this customer
+   [view: Orders by customer]
+   ```
+
+3. Give it a size, in a section of its own behind `fields`:
+
+   ```text
+   ---- embedded elements ----
+   view Orders by customer: 20cm wide, 4cm high
+       border: solid 1px, #1f4e79
+   ```
+
+4. Without more, the list has the orders of all customers. This formula at the end of the file selects one category of the view:
+
+   ```text
+   ---- view Orders by customer, single category (formula) ----
+   Customer
+   ```
+
+![The form with the header area and the embedded view](tutorial/vscode-form-more.png)
+
+## 8. Add agents without code
+
+An agent with simple actions is a `.txt` file. The first one is for the menu **Actions** and changes the selected orders. Create `agents/Mark as shipped.txt`:
+
+```text
+---- agent ----
+enabled: yes
+trigger: action menu selection
+documents: selected documents
+
+---- simple actions ----
+set field "Status" to "shipped"
+```
+
+The second one would run each night on a server. It closes the orders that were shipped and not changed for 30 days. Create `agents/Close old orders.txt`:
+
+```text
+---- agent ----
+enabled: yes
+trigger: scheduled
+schedule: every day at 06:00
+runs on: "CN=Server/O=Acme"
+documents: all documents
+
+---- search ----
+form "Order"
+field "Status" contains "shipped"
+modified before the last 30 days
+
+---- simple actions ----
+set field "Status" to "closed"
+```
+
+The editor suggests the options, conditions and actions here as well. [All of them](design-text.md#agents) are in the description of the text format:
+
+![The editor suggests conditions with the date of the last change](tutorial/vscode-agent.png)
+
+There is no server with this name, so nothing happens in this tutorial. In a real database, enter your own one.
+
+## 9. Write a script
+
+The last agent shows the total of each customer. Its class is in a script library, so that other scripts can use it too. Create the library first,
+`script-libraries/Order tools.lss`:
+
+```vb
+Option Public
+Option Declare
+
+Class CustomerTotals
+    Private totals List As Double
+
+    Sub Add(customer As String, amount As Double)
+        If IsElement(totals(customer)) Then
+            totals(customer) = totals(customer) + amount
+        Else
+            totals(customer) = amount
+        End If
+    End Sub
+
+    Function Report() As String
+        ForAll amount In totals
+            Report = Report & ListTag(amount) & ": " & Format$(amount, "#,##0.00") & " EUR" & Chr$(10)
+        End ForAll
+    End Function
+End Class
+```
+
+Then create `agents/Totals by customer.lss`:
+
+```vb
+Option Public
+Option Declare
+Use "Order tools"
+
+Sub Initialize
+    Dim session As New NotesSession
+    Dim totals As New CustomerTotals
+    Dim orders As NotesDocumentCollection
+    Dim order As NotesDocument
+    Dim customer As String
+    Set orders = session.CurrentDatabase.Search({Form = "Order"}, Nothing, 0)
+    Set order = orders.GetFirstDocument()
+    While Not order Is Nothing
+        customer = order.GetItemValue("Customer")(0)
+        Call totals.Add(customer, CDbl(order.GetItemValue("Total")(0)))
+        Set order = orders.GetNextDocument(order)
+    Wend
+    MsgBox totals.Report(), 64, "Totals by customer"
+End Sub
+```
+
+LotusScript is checked while you type, also against your own libraries. Here, the name of the method is wrong:
+
+![The wrong name of a method is underlined, and the list Problems says that the class has no such member](tutorial/vscode-script.png)
+
+**Notes is not needed to compile it.** That happens when you save. If the program cannot compile a script, the status bar says why; the script is saved anyway, and
+[Notes can compile it](usage.md#compile-lotusscript).
+
+After saving, there is also a file `Totals by customer.txt`. It says what starts the agent: a new one is in the menu **Actions**.
+
+## 10. Put the list and the order into one window
+
+A frameset shows several elements at once. Create `framesets/Order desk.txt`, with the view at the top and the opened order below it:
+
+```text
+---- frames ----
+rows 45% *, border 3px, border color #1f4e79
+    frame List, view "Orders", links open in Details
+    frame Details
+
+---- window title (formula) ----
+"Order desk"
+```
+
+`links open in Details` says where Notes shows the order that is selected in the view.
+
+## 11. Sign the agents and try everything
+
+Notes only runs agents that are signed. `sign_design` does this with your Notes ID. It is in the ZIP file for Windows and needs an installed Notes client:
+
+```powershell
+sign_design C:\Databases\orders.work.nsf C:\Databases\orders-signed.nsf "notes=C:\Program Files\HCL\Notes"
+```
+
+It lists the elements and asks before it signs them. **A signature lets the code run with your rights,** so only sign what you know. If your ID has a password, Notes asks
+for it.
+
+Then open `orders-signed.nsf` in Notes:
+
+1. In the sample, each customer has only one order. Choose **Create > Order** and enter another one for `Alpine Bikes Ltd`. After saving, the list in the form shows both. If
+   the window is small, the number and the customer stay at the top while you scroll:
+
+   ![The form in Notes with the line below the header area and a list of two orders of the customer](tutorial/notes-order.png)
+
+2. Select one or more orders in the view and choose **Actions > Mark as shipped**. Their status changes.
+
+3. **Actions > Totals by customer** runs the script. The two orders are added up:
+
+   ![The message box of the script with the totals of six customers](tutorial/notes-totals.png)
+
+4. To begin with the frameset, choose **File > Application > Properties**. On the tab with the rocket, select **Open designated Frameset** and the name `Order desk`. Close
+   the database and open it again. The order that you click appears in the lower frame; a double click opens it in a window of its own:
+
+   ![The frameset in Notes with the view at the top and the selected order below it](tutorial/notes-order-desk.png)
+
+If something is wrong, go on in `orders.work.nsf` and sign it again into another file. The signed copy is only for trying.
+
+## 12. Take the new elements over
+
+As in [step 6](#6-take-the-changes-over), the working copy can take the place of the original. If there are new documents in the original, put the edited files into an
+export of the original. Its `index.json` says which elements are there already, so it has to stay:
+
+```powershell
+nsf-lens design C:\Databases\orders.work.nsf C:\Databases\edited2
+```
+
+```powershell
+nsf-lens design C:\Databases\orders.nsf C:\Databases\merged
+```
+
+```powershell
+Copy-Item C:\Databases\edited2\* C:\Databases\merged -Recurse -Force -Exclude index.json
+```
+
+```powershell
+write_design C:\Databases\orders.nsf C:\Databases\orders-new2.nsf C:\Databases\merged new=add
+```
+
+```text
+112 forms/Order.txt
+116 views/Orders.txt
+Orders: column 5 is new: Due
+Orders: column 6 is new: $1
+2 element(s) changed
+122 Order desk is new
+126 Orders by customer is new
+12E Close old orders is new
+136 Mark as shipped is new
+13E Totals by customer is new
+142 Order tools is new
+LotusScript compiled: Totals by customer, Order tools
+written to C:\Databases\orders-new2.nsf
+```
+
+Sign the result before the agents run.
 
 ## The same with files and Git
 
@@ -380,6 +642,8 @@ Then check the result as in [step 5](#5-check-the-result-in-notes-and-designer) 
 | You want to | Read |
 |---|---|
 | change tables, buttons, images, actions or calendars | [Write edited design files](usage.md#write-edited-design-files) |
+| use a column or a field in several views or forms | [Shared columns](usage.md#shared-columns), [shared fields](usage.md#shared-fields) |
+| build a navigation with an outline | [Outlines](design-text.md#outlines) |
 | know what each line of the text files means | [Text format of the design](design-text.md) |
 | see all tools of the MCP server | [Use databases with AI programs](usage.md#use-databases-with-ai-programs) |
 | export or change documents | [Export documents to edit them](usage.md#export-documents-to-edit-them) |
