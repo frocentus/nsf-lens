@@ -9,9 +9,9 @@ use std::time::SystemTime;
 
 use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
-    check_element_file, check_new_element, create_design, delete_design, documents_from_json,
-    import_documents, record_author, replace_element_file, ImportState, NewDesign, NewKind,
-    NAME_INDEX,
+    check_element_file, check_file_javascript, check_new_element, create_design, delete_design,
+    documents_from_json, import_documents, record_author, replace_element_file, ImportState,
+    NewDesign, NewKind, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
@@ -150,7 +150,9 @@ const WRITING_TOOLS: [Tool; 5] = [
         description: "Check whether write_design_file would accept a text, without writing. If \
                       there is no such file yet, it is checked as a new one. One line for each \
                       mistake has the line, the first and the last character, and the message. \
-                      Formulas are checked, scripts are not.",
+                      Formulas are checked. So is the syntax of JavaScript, but such a \
+                      mistake, marked with `JavaScript:`, does not keep the text from being \
+                      written. LotusScript is not checked.",
         arguments: &["!database", "!path", "!contents"],
     },
     Tool {
@@ -715,7 +717,11 @@ impl Tools {
         };
         let bytes = self.with_author(place, bytes, id)?;
         self.store(place, &bytes)?;
-        let notes = new.notes.iter().map(|n| format!("Note: {n}\n"));
+        let notes = new
+            .notes
+            .into_iter()
+            .chain(javascript_mistakes(path, contents));
+        let notes = notes.map(|n| format!("Note: {n}\n"));
         Ok(format!("{path} was written\n{}", notes.collect::<String>()))
     }
 
@@ -743,7 +749,9 @@ impl Tools {
         let files = self.open[place].files()?;
         let file = files.iter().find(|f| f.note.rrv_identifier == ids[0]);
         let path = file.map_or(path, |f| &f.path);
-        let notes = kind.next_steps().iter().map(|n| format!("Note: {n}\n"));
+        let notes = kind.next_steps().iter().map(|n| (*n).to_owned());
+        let notes = notes.chain(javascript_mistakes(path, contents));
+        let notes = notes.map(|n| format!("Note: {n}\n"));
         Ok(format!("{path} was created\n{}", notes.collect::<String>()))
     }
 
@@ -781,7 +789,9 @@ impl Tools {
             let end = p.end.max(start);
             format!("{line}:{start}-{end}: {}\n", printable(&p.message))
         });
-        Ok(page(problems.len(), 0, &lines.collect::<Vec<_>>()))
+        let scripts = javascript_mistakes(path, contents.as_bytes()).map(|m| m + "\n");
+        let lines: Vec<String> = lines.chain(scripts).collect();
+        Ok(page(lines.len(), 0, &lines))
     }
 
     fn delete_element(&mut self, database: &str, path: &str) -> Result<String, String> {
@@ -836,6 +846,20 @@ impl Tools {
         });
         Ok(lines.collect())
     }
+}
+
+/// The mistakes in the JavaScript of a design file, such as `3:5-9: JavaScript:
+/// ')' or an operator is expected here`. They are only shown, as Notes and Domino
+/// keep such scripts, too.
+fn javascript_mistakes(path: &str, contents: &[u8]) -> impl Iterator<Item = String> {
+    let text = std::str::from_utf8(contents).unwrap_or_default();
+    let found = check_file_javascript(path, text).into_iter();
+    found.map(|p| {
+        let (line, start) = (p.line + 1, p.start + 1);
+        let end = p.end.max(start);
+        let message = printable(&p.message).to_string();
+        format!("{line}:{start}-{end}: JavaScript: {message}")
+    })
 }
 
 /// Why a change of a working copy failed.

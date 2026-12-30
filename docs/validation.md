@@ -766,6 +766,19 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **In Visual Studio Code:** the test of the extension opens scripts, types a mistake, and gets it underlined; it disappears after the correction.
 - Not tested: other editors, and scripts for older versions of Notes.
 
+### Check of JavaScript
+
+The check was compared with two engines: V8 (Node.js 22) for the browser, and the one for the server in Notes 14.5.
+
+- **Existing scripts:** of 408 different libraries and events of 42 databases, the check and the engines accept 407. Both refuse the script of a template in which a quotation mark is missing.
+- **Other scripts for the browser:** none of 9,352 files of programs on the test computer, 229 million characters, has a reported mistake that V8 does not report, too.
+- **Random damage, browser:** 100,000 scripts were changed at random. None that V8 accepts was reported. Of 69,561 that it refuses, 278 were not found, most of them with a
+  mistake in a regular expression.
+- **Random damage, server:** none of 100,000 changed scripts that the engine accepts was reported. Of 68,463 that it refuses, 13 were not found.
+- **XPages:** the engine accepts all 1,761 pieces of code for the server in 273 XPages and custom controls, and the check reports nothing in them. Of 10,000 pieces with random damage, 5,379 are
+  refused by the engine. The check reports the same ones, except for one.
+- **All files:** 1,576 design files with JavaScript of 277 databases went through `nsf-lens lsp`. It reports only the script with the missing quotation mark.
+
 ### New design elements
 
 - `write_design new=add` created 12 elements in a database made by Notes: 3 images, a style sheet, a theme, 2 other files, 3

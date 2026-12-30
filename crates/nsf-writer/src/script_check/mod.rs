@@ -130,7 +130,7 @@ impl ScriptChecker {
     }
 }
 
-fn heading(line: &str) -> Option<&str> {
+pub(crate) fn heading(line: &str) -> Option<&str> {
     line.trim_end().strip_prefix("---- ")?.strip_suffix(" ----")
 }
 

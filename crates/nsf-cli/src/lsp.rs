@@ -1,5 +1,5 @@
 //! `nsf-lens lsp`: a language server, with which editors show mistakes in
-//! LotusScript while it is written. The messages are those of the Language
+//! LotusScript and JavaScript while they are written. The messages are those of the Language
 //! Server Protocol 3.17, on the standard input and output.
 //!
 //! Script libraries are looked for in the database of an address such as
@@ -15,7 +15,10 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
 use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass};
-use nsf_writer::{Found, ScriptChecker, ScriptProblem, Severity, Sources};
+use nsf_writer::{
+    check_design_javascript, check_file_javascript, Found, ScriptChecker, ScriptProblem, Severity,
+    Sources,
+};
 use serde_json::{json, Value};
 
 use crate::attachments::safe_path;
@@ -87,10 +90,18 @@ fn read_message(input: &mut impl BufRead) -> Option<Vec<u8>> {
 struct Document {
     uri: String,
     place: Place,
-    /// Whether it is the text of a form, view or similar element with scripts.
-    is_design: bool,
+    contents: Contents,
     text: String,
     version: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Contents {
+    LotusScript,
+    /// The text of a form, view or similar element with scripts.
+    Design,
+    /// A script, or an XPage with scripts.
+    JavaScript,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,13 +278,14 @@ impl<W: Write> Server<W> {
 
     fn open(&mut self, uri: &str, language: Option<&str>, text: &str, version: &Value) {
         let place = place(uri);
-        let is_design = match language {
-            Some("lotusscript") => false,
-            Some("nsf-design") => true,
-            _ if uri.to_ascii_lowercase().ends_with(".lss") => false,
+        let contents = match language {
+            Some("lotusscript") => Contents::LotusScript,
+            Some("nsf-design") => Contents::Design,
+            _ if uri.to_ascii_lowercase().ends_with(".lss") => Contents::LotusScript,
+            _ if has_javascript(&place) => Contents::JavaScript,
             _ => return,
         };
-        if let (Place::Database(_, inside), false) = (&place, is_design) {
+        if let (Place::Database(_, inside), Contents::LotusScript) = (&place, contents) {
             // Other elements have scripts of objects of Windows, whose classes
             // are not known.
             let kinds = [
@@ -289,7 +301,7 @@ impl<W: Write> Server<W> {
         self.documents.push(Document {
             uri: uri.to_owned(),
             place,
-            is_design,
+            contents,
             text: text.to_owned(),
             version: version.clone(),
         });
@@ -306,9 +318,10 @@ impl<W: Write> Server<W> {
         add(uri);
         let is_library = |d: &&Document| match &d.place {
             Place::Database(_, inside) => inside.starts_with("script-libraries/"),
-            Place::File(_) => !d.is_design,
+            Place::File(_) => true,
             Place::Unknown => false,
         };
+        let is_library = |d: &&Document| d.contents == Contents::LotusScript && is_library(d);
         if self
             .documents
             .iter()
@@ -329,9 +342,16 @@ impl<W: Write> Server<W> {
             databases: &self.databases,
         };
         // An unexpected mistake of the program must not end it.
-        let found = catch_unwind(AssertUnwindSafe(|| match document.is_design {
-            true => self.checker.check_design(&document.text, &sources),
-            false => self.checker.check_script(&document.text, &sources),
+        let text = &document.text;
+        let found = catch_unwind(AssertUnwindSafe(|| match document.contents {
+            Contents::LotusScript => self.checker.check_script(text, &sources),
+            Contents::JavaScript => check_file_javascript(document.place.path(), text),
+            Contents::Design => {
+                let mut found = self.checker.check_design(text, &sources);
+                found.extend(check_design_javascript(text));
+                found.sort_by_key(|p| (p.line, p.start));
+                found
+            }
         }));
         let version = document.version.clone();
         self.publish(uri, &version, &found.unwrap_or_default())
@@ -379,6 +399,25 @@ impl<W: Write> Server<W> {
         )?;
         self.output.flush()
     }
+}
+
+impl Place {
+    /// The path of the file, in the database if it is in one.
+    fn path(&self) -> &str {
+        match self {
+            Self::Database(_, inside) => inside,
+            Self::File(path) => path.to_str().unwrap_or_default(),
+            Self::Unknown => "",
+        }
+    }
+}
+
+/// Whether a file has JavaScript for Notes. Other files with the ending `.js` can
+/// have more than browsers know, such as the elements of React.
+fn has_javascript(place: &Place) -> bool {
+    let path = place.path().replace('\\', "/").to_ascii_lowercase();
+    let is_library = path.split('/').any(|p| p == "script-libraries");
+    path.ends_with(".jss") || path.ends_with(".xsp") || path.ends_with(".js") && is_library
 }
 
 /// Finds the scripts that another one uses.
@@ -730,6 +769,35 @@ mod tests {
         assert_eq!(mistakes(&answers, uri), []);
         let (answers, _) = talk(&[open(uri, "javascript", wrong)]);
         assert_eq!(answers, [] as [Value; 0]);
+    }
+
+    #[test]
+    fn checks_javascript() {
+        let shown = |uri: &str, language: &str, text: &str| {
+            let (answers, _) = talk(&[open(uri, language, text)]);
+            (!answers.is_empty()).then(|| mistakes(&answers, uri))
+        };
+        let library = "nsf:/C%3A/a.nsf/script-libraries/Tools.js";
+        let wrong = "var a = 1;\nvar b = (1;\n";
+        assert_eq!(
+            shown(library, "javascript", wrong),
+            Some(vec![(1, 10, 11, 1)])
+        );
+        assert_eq!(shown(library, "javascript", "var a = 1;"), Some(vec![]));
+        let server = "file:///c%3A/design/Tools.jss";
+        let typed = "var doc:NotesDocument = null;\n@UserName(";
+        assert_eq!(shown(server, "x", typed), Some(vec![(1, 9, 10, 1)]));
+        let page = "file:///c%3A/design/xpages/Home.xsp";
+        let text = "<xp:text\n  value=\"#{javascript:a b}\"/>";
+        assert_eq!(shown(page, "xml", text), Some(vec![(1, 24, 25, 1)]));
+        // Files that have nothing to do with Notes.
+        assert_eq!(shown("file:///c%3A/web/App.js", "javascript", wrong), None);
+
+        let form = "nsf:/C%3A/a.nsf/forms/Order.txt";
+        let text = "title: Order\n\n---- form, onLoad (JavaScript) ----\nif (a {\n\n\
+                    ---- LotusScript ----\nSub Click\n    x = = 1\nEnd Sub\n";
+        let found = vec![(3, 6, 7, 1), (7, 8, 9, 1)];
+        assert_eq!(shown(form, "nsf-design", text), Some(found));
     }
 
     #[test]

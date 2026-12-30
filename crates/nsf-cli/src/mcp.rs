@@ -439,6 +439,17 @@ mod tests {
         assert_eq!(checked(agent, "\n@Al("), Ok(wrong.into()));
         assert_eq!(checked(css, "b {"), Ok("0 found\n\n".into()));
         assert!(checked("forms/New.txt", "").is_err());
+        let script = "script-libraries/New.js";
+        let wrong = "2:5-5: JavaScript: a name is expected here\n";
+        let found = checked(script, "var a;\nvar 1;");
+        assert_eq!(found, Ok(format!("1 found\n\n{wrong}")));
+        // Notes would keep such a script, too.
+        let made = text(
+            "write_design_file",
+            write(db, script, "var a;\nvar 1;", true),
+        )
+        .unwrap();
+        assert!(made.contains(&format!("Note: {wrong}")), "{made}");
         let made = text("write_design_file", write(db, agent, "@All", true)).unwrap();
         assert!(
             made.starts_with("agents/Mark.formula was created\nNote: "),

@@ -26,6 +26,7 @@ mod frames;
 pub mod icon;
 mod import;
 mod index;
+mod javascript;
 mod json;
 mod links;
 mod lotusscript;
@@ -75,6 +76,10 @@ pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,
 };
 pub use index::NAME_INDEX;
+pub use javascript::{
+    check_design_javascript, check_file_javascript, check_javascript, check_xpage_javascript,
+    ScriptPlace,
+};
 pub use json::documents_from_json;
 pub use mail::import_mail;
 pub use mime::{MimeImage, MimeMessage};

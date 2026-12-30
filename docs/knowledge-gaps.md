@@ -169,7 +169,8 @@ These functions are missing. What the existing ones refuse is listed under
   - names of variables, procedures and items with letters that are not in ASCII, such as `größe`; in texts, all letters are possible
   - more than 64 KB of code, declarations or variables in one script
   - scripts of forms, views and databases, whose compiled form was not examined
-- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
+- In JavaScript, find names that do not exist, and what only the older engine of the Notes client refuses. Mistakes in regular expressions are not found, either.
+- Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-and-javascript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:
   - wrong types of arguments and assignments in many cases, such as an object of a wrong class behind a member that is not fully known
   - in classes: members and types that are used before their declaration, where Notes refuses the script. In rare cases the compiler of Notes itself stops there, and nothing warns of this

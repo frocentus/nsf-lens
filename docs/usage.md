@@ -332,7 +332,7 @@ In the library, the function is `Database::design_source`.
 The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
 to the disk. Files of working copies can be edited and saved. It starts the server of the next section itself.
 
-### Check LotusScript while typing
+### Check LotusScript and JavaScript while typing
 
 ```powershell
 nsf-lens lsp
@@ -340,9 +340,9 @@ nsf-lens lsp
 
 This is a server for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
 input and output; it uses no network and changes nothing. The extension for Visual Studio Code does this itself. In other editors, enter this
-command as the server for `.lss` files, with the language `lotusscript`. Only the extension was tested.
+command as the server for `.lss` files, with the language `lotusscript`, and for `.js`, `.jss` and `.xsp` files. Only the extension was tested.
 
-It reports what Notes would refuse to compile, with the place: wrong syntax, missing `End If`, unknown names with `Option Declare`, unknown properties and methods of
+In LotusScript, it reports what Notes would refuse to compile, with the place: wrong syntax, missing `End If`, unknown names with `Option Declare`, unknown properties and methods of
 the classes of Notes, a wrong number of arguments, types that do not fit, and much more.
 
 - **`Use`:** The names of script libraries are known, also those of libraries that they use themselves. For a script in a database, they come from the same database;
@@ -352,7 +352,18 @@ the classes of Notes, a wrong number of arguments, types that do not fit, and mu
 - Hints also mark names that the server does not know, but that Notes could accept.
 - It does not find [every mistake](knowledge-gaps.md), so Notes can still refuse a script without a message here.
 
-In the library, the type is `ScriptChecker` of `nsf-writer`.
+**JavaScript** is only checked for its syntax: missing parentheses, texts without an end, words that are not possible, and so on. The first mistake of each script is
+reported. Unknown names are not, as pages and libraries can add them.
+
+- In texts of forms, views and similar elements, each section with JavaScript is a script of its own. `.js` files are checked in a database and in
+  directories with the name `script-libraries`, others can have more than browsers know.
+- The browser has the JavaScript of today. The engine of the Notes client is older, so it can still refuse such a script.
+- For the server (`.jss`), it is the language of the engine in Notes 14.5, with `@UserName()`, `var doc:NotesDocument` and `import Tools`. It has no `let`, `const`,
+  `=>`, classes or templates, and `++` at the beginning of a line belongs to the line before.
+- In XPages and custom controls (`.xsp`), the code in `#{javascript:…}` is checked, and the scripts for the browser in events and in `xp:scriptBlock`. What the server puts into such
+  a script is not known. If that can be the reason for a mistake, none is reported.
+
+In the library, the type for LotusScript is `ScriptChecker` of `nsf-writer`; `check_file_javascript` checks the JavaScript of a file.
 
 ### Use databases with AI programs
 
@@ -411,7 +422,7 @@ Without `--write`, the server only reads. With it, there are five more tools:
 |---|---|
 | `create_working_copy` | copies `orders.nsf` to `orders.work.nsf`, in the same directory |
 | `write_design_file` | replaces a design file, or creates an element with `create` |
-| `check_design_file` | shows the mistakes in a text with their places, without writing it |
+| `check_design_file` | shows the mistakes in a text with their places, without writing it; those marked with `JavaScript:` do not keep it from being written |
 | `delete_design_element` | deletes the element of a design file |
 | `write_documents` | creates and changes documents, from the JSON of `read_document` |
 
@@ -557,7 +568,8 @@ The result is `source.nsf` with all files that were edited since the export. The
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
   the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
 - In [framesets and outlines](#framesets-and-outlines), the frames and entries can be changed, added, moved and removed.
-- JavaScript is not checked. Formulas are compiled, so nothing is written if one is wrong. An agent has to be
+- Formulas are compiled, so nothing is written if one is wrong. Mistakes in the [syntax of JavaScript](#check-lotusscript-and-javascript-while-typing) are only
+  shown, with their file, line and column, as Notes keeps such scripts, too. An agent has to be
   [signed again](#sign-design-elements) before it runs.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. Notes has to
   [compile it](#compile-lotusscript) before it runs. An agent can have about 65,000 bytes of code.
