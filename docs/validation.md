@@ -698,7 +698,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **New buttons and actions:** 319 forms, subforms, pages, views and folders of 50 databases got a new action with JavaScript, and those with a text a new button, too. The text
   has them with their code, and after they were removed again it is the same as before. The records have the kinds, flags and order of those that Designer stored in the templates.
   In five templates, the DXL export of Notes shows all 2,357 scripts of the exported elements with the same code, those of the new buttons and actions included, and `nfixup` reports nothing.
-  Not tested yet: how they run in the windows of Notes, and what Designer stores when it saves them.
+- **In the windows of Notes and Designer 14.5:** `onLoad`, `onSubmit`, `onBlur` and `onChange` of a form run in the client, and so do a new button and a new action of the form.
+  Designer shows each script under `Client` or `Web` as wanted and saves the form and the view without an error. Afterwards, all scripts are the same; only the order of the
+  records differs, some languages of events are gone, and usual settings of the fields and the action bar were added. The form still runs, and `write_design` can change it again.
+  An event that was added in VS Code runs, and a new library for the server is there in Designer.
+- **Actions of views:** Notes does not run their JavaScript. The button does nothing, and the menu shows `Cannot execute the specified command`. After Designer saved the view, it is the same.
 
 ### Schedules, conditions and simple actions of agents
 

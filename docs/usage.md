@@ -678,6 +678,7 @@ With `(client)` the script runs in the Notes client, without it in browsers. For
 - The events of the mouse and the keyboard are `onClick`, `onDblClick`, `onMouseDown`, `onMouseUp`, `onMouseOver`, `onMouseMove`, `onMouseOut`, `onKeyDown`, `onKeyPress` and `onKeyUp`.
 - [New buttons](#buttons-in-forms) and [new actions](#actions-of-forms-and-views) can have JavaScript at once, and so can a button without code. If they have a formula or LotusScript,
   remove them and add new ones. A hotspot needs JavaScript for another event already.
+- Notes does not run JavaScript in the actions of views: a click does nothing, also after Designer saved the view. Use a formula or LotusScript there. In actions of forms it runs.
 - A field has to be there before: write a new one first, then its JavaScript.
 - An event cannot be removed. Its code can be replaced by a comment.
 - All contents of a shared field can have up to 63 KB, as in Notes.
