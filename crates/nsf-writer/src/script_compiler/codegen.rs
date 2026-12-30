@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 
 use super::builtins::{Pass, Returns};
-use super::classes::{self, Kind, Slot};
+use super::classes::{self, Kind, Slot, OPTIONAL};
 use super::constants::Calculator;
 use super::lexer::Position;
 use super::object::{self, Declarations, Names};
+use super::parser::external::{Runtime, ANY, LMBCS};
 use super::parser::{fold, Late, Script};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
@@ -75,6 +76,8 @@ mod op {
     pub const EXIT: u8 = 0x1C;
     pub const END_PROCEDURE: u8 = 0x1D;
     pub const END: u8 = 0x00;
+    /// Functions for files, and others. The number follows.
+    pub const FILE: u8 = 0x05;
     pub const FUNCTION: u8 = 0x06;
     pub const DO_CALL: u8 = 0x23;
     pub const CALL: u8 = 0x29;
@@ -105,6 +108,7 @@ mod op {
     pub const PRINT_LINE: u8 = 0x3F;
     pub const PRINT: u8 = 0x40;
     pub const TAB: u8 = 0x41;
+    pub const SPACES: u8 = 0x42;
     pub const COMMA: u8 = 0x43;
     pub const TEXT: u8 = 0x7D;
     pub const VALUE: u8 = 0x7E;
@@ -266,6 +270,8 @@ struct Generator<'a> {
     declarations: &'a mut Declarations,
     classes: &'a [Class],
     signatures: HashMap<String, Signature>,
+    /// The types of the parameters of functions of other libraries.
+    externals: HashMap<String, Vec<u16>>,
     code: Vec<u8>,
     depth: u16,
     max_depth: u16,
@@ -273,6 +279,8 @@ struct Generator<'a> {
     left: u16,
     /// The last line in the code.
     line: u16,
+    /// Whether no statement of the procedure is written yet.
+    is_new: bool,
     /// The statement that is being written.
     place: Position,
     /// The hidden variables of all `With` so far.
@@ -306,9 +314,9 @@ pub fn generate(
             (name.clone(), signature)
         })
         .collect();
-    for (name, number, result, parameters) in std::mem::take(&mut script.imported) {
+    for (name, symbol, result, parameters) in std::mem::take(&mut script.imported) {
         let signature = Signature {
-            symbol: Symbol::Late(number),
+            symbol,
             result,
             parameters,
         };
@@ -318,10 +326,11 @@ pub fn generate(
     let names = &mut script.names;
     let declarations = &mut script.declarations;
     declarations.finish_class_uses();
+    declarations.finish_externals();
     let mut late = Vec::new();
     for declaration in std::mem::take(&mut script.late) {
         let position = match declaration {
-            Late::Loop(offset) => declarations.add_loop(offset),
+            Late::Loop(flags, offset) => declarations.add_loop(flags, offset),
             Late::Member(class, member) => match declarations.find_member(class, member) {
                 Some(position) => position,
                 None => declarations.add_member(names, class, member),
@@ -342,7 +351,10 @@ pub fn generate(
                 libraries.import_member(names, declarations, (class, member), dimensions)
             }
             Late::Imported(position) => position,
-            Late::Item(id, name) => declarations.add_item(id, &name),
+            Late::Runtime(id, function) => {
+                declarations.add_runtime((id, function.name), function.number, &function.types())
+            }
+            Late::Item(id, name, suffix) => declarations.add_item((id, &name), suffix),
             Late::Array(array) => {
                 match array.variable {
                     Symbol::At(variable) => {
@@ -393,11 +405,13 @@ pub fn generate(
         declarations: &mut script.declarations,
         classes: &script.classes,
         signatures,
+        externals: std::mem::take(&mut script.externals),
         code,
         depth: 0,
         max_depth: 0,
         left: 0,
         line: script.uses.last().map_or(0, |&(line, _)| line),
+        is_new: false,
         place: Position::START,
         exits: Vec::new(),
         withs: Vec::new(),
@@ -428,8 +442,14 @@ pub fn generate(
     Ok(generator.code)
 }
 
+/// The number of a reference `As Any` to an item.
+const ANY_ITEM: u16 = 0x8700;
+/// The type of a value with all members of a `Type`.
+const RECORD_VALUE: u8 = 0x0C;
+
 impl Generator<'_> {
     fn procedure(&mut self, procedure: &Procedure) -> Result<()> {
+        self.is_new = true;
         if let Some((first, passed)) = &procedure.first {
             match passed.is_empty() {
                 true => drop(self.use_member(first, Action::Call)?),
@@ -462,7 +482,9 @@ impl Generator<'_> {
     fn mark(&mut self, place: Position) {
         self.left = 0;
         self.place = place;
-        let known = self.line == place.number || place.nested;
+        // The first line of a procedure is written, unless it is in a file.
+        let is_new = std::mem::take(&mut self.is_new) && place.included.is_none();
+        let known = self.line == place.number && !is_new || place.nested;
         self.line = place.number;
         if known {
             self.code.push(op::NEXT_STATEMENT);
@@ -878,7 +900,25 @@ impl Generator<'_> {
                 self.code.push(op::END);
                 Ok(())
             }
-            StatementKind::Print(items, open) => {
+            StatementKind::Functions(functions) => {
+                for (values, instructions) in functions {
+                    let before = self.depth;
+                    for value in values {
+                        self.part_of_statement(value)?;
+                    }
+                    if instructions == &[op::FILE, 0x25] {
+                        self.declarations.need_version((5, 0));
+                    }
+                    self.code.extend(instructions);
+                    self.depth = before;
+                }
+                Ok(())
+            }
+            StatementKind::Print(file, items, open) => {
+                let before = self.depth;
+                if let Some(file) = file {
+                    self.part_of_statement(file)?;
+                }
                 for item in items {
                     match item {
                         PrintItem::Value(value) => {
@@ -888,12 +928,21 @@ impl Generator<'_> {
                             self.typed(value, Type::Integer)?;
                             self.put(op::TAB, None, 0);
                         }
+                        PrintItem::Spaces(value) => {
+                            self.typed(value, Type::Integer)?;
+                            self.put(op::SPACES, None, 0);
+                        }
                         PrintItem::Comma => self.put(op::COMMA, None, 1),
                     }
                 }
-                let instruction = if *open { op::PRINT } else { op::PRINT_LINE };
-                self.put(instruction, None, -(items.len() as i16));
+                match (file, *open) {
+                    (None, true) => self.code.push(op::PRINT),
+                    (None, false) => self.code.push(op::PRINT_LINE),
+                    (Some(_), true) => self.code.extend([op::FILE, 4]),
+                    (Some(_), false) => self.code.extend([op::FILE, 3]),
+                }
                 self.code.push(items.len() as u8);
+                self.depth = before;
                 Ok(())
             }
             StatementKind::MessageBox(arguments) => {
@@ -918,6 +967,43 @@ impl Generator<'_> {
                 Ok(())
             }
         }
+    }
+
+    /// Writes a value for a function without a result.
+    fn part_of_statement(&mut self, part: &Part) -> Result<()> {
+        match part {
+            Part::Value(value, pass) => self.argument(value, *pass, 0)?,
+            Part::Address(target, stores) => {
+                let is_possible = |target: &Target| {
+                    (target.shape == Shape::Single || !target.indexes.is_empty())
+                        && match target.type_ {
+                            Type::Record(_) => *stores == Stores::Record,
+                            type_ => *stores != Stores::Text && !type_.is_object(),
+                        }
+                };
+                match target {
+                    Expression::Variable(target) if is_possible(target) => self.address(target)?,
+                    _ => self.text_address(target)?,
+                }
+            }
+            Part::Stored(target) => match target {
+                Expression::Variable(record) if matches!(record.type_, Type::Record(_)) => {
+                    self.address(record)?;
+                    if matches!(record.storage, Storage::Element(_)) {
+                        self.code.extend([op::REFERENCE, RECORD_VALUE, 0]);
+                    }
+                }
+                _ => self.argument(target, Pass::Address, 0)?,
+            },
+            Part::Integer(value) => {
+                self.code.push(op::INTEGER);
+                object::put(&mut self.code, *value);
+                self.change_stack(1);
+            }
+            Part::Missing => self.put(op::MISSING, None, 1),
+            Part::Default => self.code.push(op::MISSING),
+        }
+        Ok(())
     }
 
     /// Stores a value or an object in an item or an element.
@@ -1369,6 +1455,19 @@ impl Generator<'_> {
         )
     }
 
+    /// The same, but with its declaration also for numbers.
+    fn address_of_value(&mut self, target: &Target) -> Result<()> {
+        let instruction = match target.variable.storage {
+            Storage::Module(_) if target.owner.is_none() => 0x5B,
+            Storage::Local(_) if target.owner.is_none() => 0x5E,
+            Storage::Reference(_) if target.owner.is_none() => 0x5D,
+            _ => return self.address_of(target),
+        };
+        let symbol = self.symbol(target.variable.symbol);
+        self.put(instruction, Some(symbol), 1);
+        Ok(())
+    }
+
     fn load_from(&mut self, variable: &Target) -> Result<()> {
         self.access(
             variable,
@@ -1696,6 +1795,11 @@ impl Generator<'_> {
                     }
                 }
                 let last = |index| arguments.get(index).is_some_and(Option::is_some);
+                if function.name == "SHELLID"
+                    && matches!(arguments.get(1), Some(Some(argument)) if as_item(argument).is_some())
+                {
+                    return Err("an item cannot be compiled here yet".into());
+                }
                 if function.name == "INPUTBOX" && last(3) != last(4) {
                     return Err("INPUTBOX needs both positions".into());
                 }
@@ -1725,13 +1829,17 @@ impl Generator<'_> {
                 self.code.extend(function.instructions);
                 // Later functions have higher numbers.
                 match function.instructions {
-                    [.., op::FUNCTION, 0x72..=0xFF] => self.declarations.need_version((4, 0)),
-                    [op::FUNCTION, 0x71, ..] => self.declarations.need_version((3, 1)),
+                    [op::FUNCTION, 0x7B, ..] => self.declarations.need_version((5, 0)),
+                    [op::FUNCTION, 0xA3..=0xA5] => {}
+                    [op::FUNCTION, 0x72..=0xFF, ..] => self.declarations.need_version((4, 0)),
+                    [op::FUNCTION, 0x70 | 0x71, ..] | [op::FILE, 0x24] => {
+                        self.declarations.need_version((3, 1))
+                    }
                     _ => {}
                 }
                 // The text of an error is a string without a conversion.
                 let raw = function.instructions.len() == 1 && *type_ == Some(Type::String);
-                if matches!(function.returns, Returns::Text | Returns::OnlyText) && !raw {
+                if matches!(function.returns, Returns::Text) && !raw {
                     self.convert(type_.unwrap_or(Type::Variant));
                 }
                 self.depth = before;
@@ -2054,6 +2162,7 @@ impl Generator<'_> {
             &arguments,
             &parameters,
             matches!(action, Action::Let(_)),
+            0,
         )?;
         self.code.push(match action {
             Action::Call => op::DO_CALL,
@@ -2404,6 +2513,15 @@ impl Generator<'_> {
 
     /// The argument of a function of the language.
     fn argument(&mut self, argument: &Expression, pass: Pass, flags: u16) -> Result<()> {
+        if pass == Pass::Characters {
+            if let Expression::Group(_) = argument {
+                return Err("a value in parentheses cannot be used here".into());
+            }
+            return match as_item(argument) {
+                Some(item) => self.item_as(item, 0x100, None),
+                None => self.argument(argument, Pass::Address, flags),
+            };
+        }
         if let (Some(item), false) = (as_item(argument), pass == Pass::Plain) {
             let is_group = matches!(argument, Expression::Group(_));
             return self.item_for(item, pass, flags, is_group);
@@ -2440,7 +2558,7 @@ impl Generator<'_> {
                 Pass::Reference,
                 Expression::Call(..) | Expression::Member(_) | Expression::Indexed(..),
             ) => drop(self.any_value(argument)?),
-            (Pass::Plain | Pass::Address, _) => drop(self.value(argument)?),
+            (Pass::Plain | Pass::Address | Pass::Characters, _) => drop(self.value(argument)?),
             (Pass::Reference, _) => self.content(argument)?,
             (Pass::Date, _) => {
                 self.type_of_value(argument)?;
@@ -2484,7 +2602,7 @@ impl Generator<'_> {
         let (number, type_) = match pass {
             Pass::Reference if is_group => (BY_VALUE, Type::Variant),
             Pass::Reference | Pass::Plain => return self.item_as(item, 0, None),
-            Pass::Address => return self.item_as(item, 8, None),
+            Pass::Address | Pass::Characters => return self.item_as(item, 8, None),
             Pass::Array if is_group => return Err("this is not an array".into()),
             Pass::Array => return self.item_as(item, 0x2800, None),
             Pass::Text => {
@@ -2527,10 +2645,134 @@ impl Generator<'_> {
             self.change_stack(1);
         }
         self.check_by_value(name, arguments, &parameters)?;
-        self.arguments(name, arguments, &parameters)?;
+        match self.externals.get(name).cloned() {
+            Some(numbers) => self.external_arguments(name, arguments, &parameters, &numbers)?,
+            None => self.arguments(name, arguments, &parameters)?,
+        }
         self.code.push(op::DO_CALL);
         self.depth = before + u16::from(result.is_some());
         Ok(result)
+    }
+
+    /// Writes the arguments of a function of another library.
+    fn external_arguments(
+        &mut self,
+        name: &str,
+        arguments: &[Expression],
+        parameters: &[Parameter],
+        numbers: &[u16],
+    ) -> Result<()> {
+        let needed = numbers.iter().filter(|&number| number & OPTIONAL == 0);
+        if arguments.len() > parameters.len() || arguments.len() < needed.count() {
+            return Err(format!("{name} has another number of parameters"));
+        }
+        let mut class = 0;
+        for (index, parameter) in parameters.iter().enumerate() {
+            let number = numbers[index];
+            let argument = match arguments.get(index) {
+                None | Some(Expression::Missing) if number & OPTIONAL != 0 => {
+                    self.put(op::MISSING_ARGUMENT, None, 1);
+                    self.code.push(parameter.type_.code());
+                    continue;
+                }
+                Some(argument) => argument,
+                None => return Err("an argument is missing".into()),
+            };
+            let is_text = parameter.type_ == Type::String && parameter.shape == Shape::Single;
+            let is_runtime = Runtime::find(name).is_some();
+            if parameter.by_value && is_text && !is_runtime {
+                self.external_text(argument, number)?;
+            } else if number == Type::String.number() && self.is_variant_value(argument)? {
+                // Notes passes the variant itself.
+                self.value(argument)?;
+            } else if number == ANY {
+                self.any_reference(name, argument, *parameter)?;
+            } else {
+                let parameter = std::slice::from_ref(parameter);
+                let argument = std::slice::from_ref(argument);
+                self.all_arguments(name, argument, parameter, false, class)?;
+            }
+            class = self.last_class(Some(parameter.type_), class);
+        }
+        Ok(())
+    }
+
+    /// Whether an argument is the variant result of a calculation or call.
+    fn is_variant_value(&self, argument: &Expression) -> Result<bool> {
+        let is_place = as_item(argument).is_some()
+            || matches!(
+                argument,
+                Expression::Variable(_) | Expression::Element(..) | Expression::Whole(_)
+            );
+        Ok(!is_place && self.type_of(argument)? == Type::Variant)
+    }
+
+    /// Writes a text by value. The function can change a variable, and so gets
+    /// its address.
+    fn external_text(&mut self, argument: &Expression, number: u16) -> Result<()> {
+        let converts = number != LMBCS | BY_VALUE;
+        if let Some(item) = as_item(argument) {
+            // Without the number of a string.
+            let wanted = match converts {
+                true => number,
+                false => number & !Type::String.number(),
+            };
+            self.item(item, Some((wanted, 0)))?;
+            if converts {
+                self.convert(Type::String);
+            }
+            return Ok(());
+        }
+        let type_ = self.type_of_value(argument)?;
+        match argument {
+            Expression::Variable(target) if target.indexes.is_empty() => {
+                self.address_of_value(target)?;
+                if converts && !matches!(type_, Type::String | Type::Variant) {
+                    self.convert(Type::String);
+                    if comes_from_object(argument) {
+                        self.convert(Type::String);
+                    }
+                }
+            }
+            Expression::Element(..) if converts => {
+                self.value(argument)?;
+                self.convert(Type::String);
+            }
+            _ if !converts || type_ == Type::Variant => drop(self.value(argument)?),
+            _ => drop(self.converted(argument, Type::String)?),
+        }
+        Ok(())
+    }
+
+    /// Writes a value for a reference `As Any`.
+    fn any_reference(
+        &mut self,
+        name: &str,
+        argument: &Expression,
+        parameter: Parameter,
+    ) -> Result<()> {
+        if let Some(item) = as_item(argument) {
+            return self.item(item, Some((ANY_ITEM, 0)));
+        }
+        match argument {
+            Expression::Variable(target) if matches!(target.type_, Type::Record(_)) => {
+                self.address(target)
+            }
+            Expression::Group(inner) if matches!(self.type_of(inner)?, Type::Record(_)) => {
+                match without_group(inner) {
+                    Expression::Variable(target) => self.load(target),
+                    _ => Err("this value of a Type cannot be used here".into()),
+                }
+            }
+            Expression::Group(_) if self.type_of_value(argument)? == Type::Variant => {
+                self.value(argument).map(drop)
+            }
+            _ => self.arguments(
+                name,
+                std::slice::from_ref(argument),
+                std::slice::from_ref(&parameter),
+            ),
+        }
     }
 
     /// Notes has no own objects in a parameter by value, but in the value of a
@@ -2563,7 +2805,7 @@ impl Generator<'_> {
         arguments: &[Expression],
         parameters: &[Parameter],
     ) -> Result<()> {
-        self.all_arguments(name, arguments, parameters, false)
+        self.all_arguments(name, arguments, parameters, false, 0)
     }
 
     /// Writes arguments, of which the first can be the value of a property.
@@ -2573,11 +2815,11 @@ impl Generator<'_> {
         arguments: &[Expression],
         parameters: &[Parameter],
         sets: bool,
+        mut class: u16,
     ) -> Result<()> {
         if parameters.len() != arguments.len() {
             return Err(format!("{name} has another number of parameters"));
         }
-        let mut class = 0;
         for (index, (argument, &parameter)) in arguments.iter().zip(parameters).enumerate() {
             let Parameter {
                 type_,
@@ -2698,8 +2940,14 @@ impl Generator<'_> {
                 {
                     return Err("an object cannot be passed in parentheses".into());
                 }
-                Expression::Group(_) if type_ == Type::Variant => self.content(argument)?,
-                _ if by_value && type_ == Type::Variant => self.content(argument)?,
+                _ if type_ == Type::Variant
+                    && (by_value || matches!(argument, Expression::Group(_))) =>
+                {
+                    if let Type::Record(_) = self.type_of(argument)? {
+                        return Err("the values of a Type cannot be used here".into());
+                    }
+                    self.content(argument)?;
+                }
                 _ => {
                     self.converted(argument, type_)?;
                 }

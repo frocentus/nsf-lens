@@ -1354,14 +1354,16 @@ Each begins with `u16` kind, `u16` flags, `u16` next in the scope, `u16` next in
 | `0x0D` | label: `u16` place in the code, counted from its beginning, where the mark of its line stands; `u16` `0x19`. The flags are 8 |
 | `0x0E`* | [bounds of an array](#arrays-lists-and-forall) |
 | `0x10` | class: `0x90` bytes with the table of its members, the GUID of the interface, that of its base class at `0x5C` (or zeros), the library at `0x7E`, the class before it at `0x84`, also of another library, and its number at `0x88` |
+| `0x0F` | [function of another library](#functions-of-other-libraries) |
 | `0x11`, `0x12` | property, method: result, number, class; methods also have the types of the parameters |
 | `0x14`* | [`Evaluate`](#evaluate-and-execute) |
-| `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0, `u16` `0x19`. No table has the first one of a bucket |
+| `0x16`* | item of a document: `u16` next one in the bucket, `u16` name, `u16` hash, `u16` 0 or the number of the type if a sign such as `$` stands behind the name, `u16` `0x19`. No table has the first one of a bucket |
 | `0x19`* | padding of 2 bytes |
-| `0x1A`* | library of classes: `u16` position of the one before, `u16` name, `u16` `FFFF`, 4 zero bytes |
+| `0x1A`* | library of classes, or of functions with `Declare … Lib`: `u16` position of the one before, `u16` name, `u16` `FFFF`, 4 zero bytes |
 
-Flags of variables: `0x10` public, 2 of a procedure, 1 parameter or result, 4 used without `Dim` but with a suffix.
-Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7 Byte, `0x0D` Boolean, `0x0209` object, with `0x0800` for `ByVal`.
+Flags of variables: `0x10` public, 2 of a procedure, 1 parameter or result, 4 used without `Dim` but with a suffix, `0x20` [static](#static).
+Types: 0 Variant, 1 Integer, 2 Long, 3 Single, 4 Double, 5 Currency, 6 String, 7 Byte, `0x0D` Boolean, `0x0209` object, with `0x0800` for `ByVal`. A string with a
+fixed length has `0x1006`, and its length stands where others have the class. It takes two bytes for each letter in the variables, without any alignment.
 
 - **Order.** First all variables with `Dim` and all parameters in the order of the source, then for one procedure after the other the variables without
   `Dim`, loops, members and items in the order in which they are used, then the constants without a name. A class stands in front of the
@@ -1431,6 +1433,30 @@ the script runs, and compares the types; the positions do not have to be right a
 | other parameters of a procedure, or another type of a variable | "Type mismatch on external name" |
 | a name that is private now, or not there any more | "Cannot find external name" |
 
+### Functions of other libraries
+
+A function with `Declare … Lib` has 38 bytes and the types. The name for the script is in capital letters; the name in the library is the text behind `Alias`, or else the name as `Declare` writes it.
+
+| Offset | Contents |
+|---:|---|
+| 0 | as for the other declarations, kind `0x0F` |
+| `0x0A` | `u16` type of the result, `0x0A` for a `Sub` |
+| `0x10` | `u16` number of the function; 0 here |
+| `0x14` | `u16` name in the library |
+| `0x18` | `u16` position of the library, a declaration of the kind `0x1A` that follows behind all others |
+| `0x20` | `u16` number of the following values without the padding, `u16` number of parameters, `u16` 0 |
+| `0x26` | type of the result and of each parameter; the position of the class follows a type with a class. Then `0x19`, if needed for a multiple of 4 bytes |
+
+Types that only exist here: 8 `Any`, `0x16` `Unicode String`, `0x26` `Lmbcs String`. If a script uses such a function of a script library, it gets its own copy of the declaration, directly in front of which the library stands.
+
+`CreateObject`, `GetObject` and `IsDefined` are declared in the same way when they are used first, with the flags `0x0C`, the numbers 0, 1 and 3, `FFFF` at `0x16` and without a library. The code calls all these functions with
+`29` and `23` like own ones.
+
+### Static
+
+`Static` variables have the flag `0x20` instead of 2. They belong to the names of their procedure, but their offset is in the variables of the script, in the order of the source. In a `Static Sub`
+all variables with `Dim` are like this. In Designer's own `Declare Static Sub`, the word has no meaning: only the procedure itself decides.
+
 ### Code
 
 The code is for a machine with a stack. It begins with `1D 00 00`; the code of the procedures follows. `1A` with the `u16` line begins each statement, and `1D` ends a procedure. `1B` is
@@ -1442,6 +1468,7 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | `00`, `1C` | `End`, `Exit Sub` |
 | `18` | `Stop` |
 | `0A` to `17` | [handling of errors](#labels-and-errors) |
+| `05` | function or statement for [files](#files), with its number |
 | `06`, `23` | function of the language with its number, end of a call; also `Yield` and `DoEvents` (3) and the statements that [change a text](#texts-that-are-changed-in-place) |
 | `29`, `2B`, `2C` | call a procedure, make an object, call a method; with the position of the declaration and the number of arguments |
 | `2D`, `2E` | read and set a property |
@@ -1507,6 +1534,25 @@ Notes compiles `doc.Words(1) = "x"`, which sets one value of an item, but stops 
 `Option Compare` only stands in the header; operators and `Select Case` have the same code as without it. The functions that compare texts, such as `InStr`, `Replace`, `Split` and `StrLeft`, get the mode as
 their last argument if the script does not give one: `90`, the sum of the header, `00`. For `Binary` this is 0, except for `StrComp` and `StrCompare`, which get 2.
 
+#### Files
+
+The values stand in front, then `05` and the number:
+
+| Number | Statement or function |
+|---|---|
+| `00`, `25` | `Open` with name, mode, number of the file and length (`80` without one); `25` with `Charset` behind it |
+| `01`, `02` | `Close` (`80` for all), `Reset` |
+| `03`, `04`, `05` | `Print #`, `Print #` with `;` or `,` at the end, `Write #`; the number of the values follows |
+| `06`, `12`, `13`, `14` | `Put`, `Get`, `Input #` with the number of the values, `Line Input #` |
+| `07`, `09`, `0F`, `10` | `Width #`, `Seek`, `Lock`, `Unlock` (from 0 to 0 for the whole file) |
+| `08`, `0A` to `0E`, `11`, `15` | `FileCopy`, `ChDir`, `ChDrive`, `MkDir`, `RmDir`, `Kill`, `Name`, `SetFileAttr` |
+| `16` to `1E` | `EOF`, `FileAttr`, `FileDateTime`, `FileLen`, `FreeFile`, `GetFileAttr`, `Loc`, `LOF`, `Seek` |
+| `1F`, `20`, `24` | `Input$`, `InputB$`, `InputBP$` |
+| `21`, `22`, `23` | `CurDir$`, `CurDrive$`, `Dir$` |
+
+The mode of `Open` is 1 `Random`, 2 `Binary`, 3 `Input`, 4 `Output`, 5 `Append`, or 0 if none is given; plus `0x10` for reading and `0x20` for writing with `Access`; plus `0x100` for `Shared`, `0x200` for `Lock Read`, `0x300`
+for `Lock Write` and `0x400` for both.
+
 #### Texts that are changed in place
 
 `Mid(t, 2, 3) = "x"` loads the address of the text, the start and the length as `Long` (`80` if there is no length) and the new text as a `String`; `06 05` follows. It is `06 06` for `MidB`. `LSet` and `RSet` only
@@ -1521,7 +1567,8 @@ this variable, of the statements, which use it like any other object, and of `Se
 #### Lines that go on
 
 Notes counts each `:` between two statements as a line. All numbers of lines behind it are higher by one, also those that `Erl` returns. These do not count: `:` in a line that goes on in the next one, in an `If` in
-one line, the first one behind the values of a `Case`, and the one behind a label. `compile_script` still names the real line in its messages.
+one line, the first one behind the values of a `Case`, the one behind a label, and all in a line that has a statement like `a.b() = 1`.
+The first statement of a procedure always has its line, also if it is the same as before. `compile_script` still names the real line in its messages.
 Behind `Case`, a word with `:` is no label, and an `If` in one line ends at the next `:`.
 
 A statement in several lines has the number of the line of the token that follows it. At the end of the statement, this is the line of its last token. So most

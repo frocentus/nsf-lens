@@ -88,7 +88,14 @@ impl Parser<'_> {
         for (number, library, base, members) in new {
             let base = base.and_then(|base| self.linked(library, Type::Own(base)));
             let mut own = Vec::new();
-            for member in members {
+            for (index, member) in members.into_iter().enumerate() {
+                if let Export::Variable {
+                    length: length @ 1..,
+                    ..
+                } = member.export
+                {
+                    self.lengths.insert(Symbol::Member(number, index), length);
+                }
                 own.push(ClassMember {
                     kind: self.linked_member(library, member.export),
                     name: member.name,
@@ -157,6 +164,9 @@ impl Parser<'_> {
             Export::Variable { type_, .. } => own.push(type_),
             Export::Procedure {
                 result, parameters, ..
+            }
+            | Export::External {
+                result, parameters, ..
             } => {
                 own.extend(result);
                 own.extend(parameters.iter_mut().map(|parameter| &mut parameter.type_));
@@ -189,6 +199,7 @@ impl Parser<'_> {
                 mut shape,
                 dimensions,
                 is_dynamic,
+                ..
             } => {
                 if let Shape::Array(index) = &mut shape {
                     *index = self.arrays.len();

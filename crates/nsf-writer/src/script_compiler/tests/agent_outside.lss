@@ -1,0 +1,103 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Use "Outside"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Add(text As String)
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Declare Function TickCount Lib "kernel32" Alias "GetTickCount" () As Long
+Declare Sub Sleeping Lib "kernel32" Alias "Sleep" (Byval milliseconds As Long)
+Dim trace As String
+'++LotusScript Development Environment:2:2:Add:1:8
+Sub Add(text As String)
+trace = trace & text & "|"
+End Sub
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession, db As NotesDatabase, doc As NotesDocument
+On Error Goto failed
+Set db = session.CurrentDatabase 
+ Set doc = db.CreateDocument
+doc.Form = "Result" 
+ doc.AgentOrigin = "Agent from the source" 
+ doc.LibraryOrigin = LibraryOrigin()
+Dim n As Integer, text As String, number As Integer, other As Double, e As Entry, back As Entry, v As Variant
+Const PATH = "own.tmp"
+n = Freefile
+Open PATH For Output As #n
+Print #n, "first line" 
+ Write #n, "a text", 12, 1.5, True 
+ Print #n, "x"; "y"
+Close #n
+Open PATH For Append As n 
+ Print #n, "appended" 
+ Close n
+Open PATH For Input Shared As #n
+Line Input #n, text 
+ Add text
+Input #n, text, number, other, v 
+ Add text & Cstr(number) & Cstr(other) & Cstr(v)
+Add "at " & Cstr(Seek(n)) & " of " & Cstr(Lof(n)) & Cstr(Eof(n))
+Do Until Eof(n)
+Line Input #n, text 
+ Add text
+Loop
+Close
+Open PATH For Binary Access Read Write As #n
+text = "PUT" 
+ Put #n, 1, text 
+ Seek #n, 1 
+ text = "12345" 
+ Get #n, , text 
+ Add text & Cstr(Loc(n)) & Cstr(Fileattr(n, 1))
+Close #n
+Kill PATH
+Open PATH For Random As #n Len = 32
+e.number = 7 
+ e.name = "seven" 
+ Put #n, 1, e
+e.number = 9 
+ e.name = "nine and more" 
+ Put #n, 3, e
+Get #n, 3, back 
+ Add Cstr(back.number) & back.name & "<"
+Get #n, 1, back 
+ Add Cstr(back.number) & back.name & "<" & Cstr(Lof(n))
+Reset 
+ Kill PATH 
+ Add "files " & Dir$(PATH) & "<"
+Dim fixed As String * 4, many(1 To 2) As String * 3, listed List As String * 2
+fixed = "abcdef" 
+ many(1) = "x" 
+ many(2) = "xyz9" 
+ listed("a") = "long" 
+ Common = "sh"
+Add fixed & many(1) & "<" & many(2) & listed("a") & Common & "<" & Cstr(Len(fixed)) & Cstr(Lenb(fixed))
+Forall one In many
+one = one & "!" 
+ Add one & "<"
+End Forall
+number = Counter() 
+ number = Counter() 
+ Add Cstr(Counter())
+Call AllStatic(5) 
+ Add Cstr(AllStatic(7))
+Add Cstr(MulDiv(20, 30, 7)) & " " & Cstr(TextLength("four")) & " " & Cstr(Wide("sixsix")) & " " & FOLDER_LIKE
+other = TickCount() 
+ Sleeping 30 
+ Add Cstr(TickCount() - other >= 15)
+Dim dictionary As Variant
+Set dictionary = CreateObject("Scripting.Dictionary")
+dictionary.Add "key", "value" 
+ Add dictionary.Item("key") & Cstr(dictionary.Count) & Cstr(IsDefined("WINDOWS")) & Cstr(IsDefined("OTHER_"))
+Let doc.Subject = "let" 
+ Add doc.Subject(0) & doc.Form(0)
+Add Join(Fulltrim(Split(" a  b "))) & Cstr(Fraction(2.5)) & Ustring$(3, "z")
+Open "Q:\nowhere\file" For Input As #n
+Add "after the error"
+Goto done
+failed: Add "error " & Cstr(Err) & " in " & Cstr(Erl) 
+ Resume Next
+done: doc.Trace = trace 
+ Call doc.Save(True, False)
+End Sub

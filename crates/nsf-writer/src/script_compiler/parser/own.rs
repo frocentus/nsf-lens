@@ -73,7 +73,7 @@ impl Parser<'_> {
                     members: Vec::new(),
                     size: 0,
                     packed: 0,
-                    alignment: 1,
+                    alignment: 0,
                 });
             }
         }
@@ -175,6 +175,10 @@ impl Parser<'_> {
 
     /// The type of a variable, from the line that declares it.
     fn found_variable(&mut self, tokens: &[Token], suffix: Option<Type>) -> Option<(Type, Shape)> {
+        let tokens = match tokens {
+            [first @ .., Token::Symbol("*"), _] => first,
+            _ => tokens,
+        };
         let [.., Token::Word(as_, None), Token::Word(name, None)] = tokens else {
             return None;
         };
@@ -403,7 +407,7 @@ impl Parser<'_> {
                 }
                 Some("DECLARE") if private.is_none() => self.skip_member()?,
                 Some("SUB" | "FUNCTION" | "PROPERTY") => {
-                    self.read_procedure(!private.unwrap_or(false), Some(number))?;
+                    self.read_procedure(!private.unwrap_or(false), false, Some(number))?;
                 }
                 Some(_) => self.read_field(number, !private.unwrap_or(true))?,
                 None => return Err(format!("the end of the class {name} is missing")),
@@ -554,7 +558,7 @@ impl Parser<'_> {
         if class.members.is_empty() {
             return Err(format!("{name} is empty"));
         }
-        class.size = class.size.next_multiple_of(class.alignment.into());
+        class.size = class.size.next_multiple_of(class.alignment.max(1).into());
         class.is_complete = true;
         let sizes = [class.size, class.alignment.into(), class.packed];
         let mut flags = 0;
@@ -625,7 +629,7 @@ impl Parser<'_> {
         if self.peek_word() != Some("AS") {
             return Err("AS is missing".into());
         }
-        let type_ = self.type_of(None)?;
+        let type_ = self.type_and_length(None)?;
         if self.peek().is_some() {
             return Err("the end of this line cannot be compiled".into());
         }
@@ -680,9 +684,10 @@ impl Parser<'_> {
             size
         };
 
-        let own_class = self.class_of(type_);
+        let length = std::mem::take(&mut self.length);
+        let own_class = self.class_of(type_).max(length);
         let this = &mut self.script.classes[usize::from(class)];
-        let offset = this.size.next_multiple_of(alignment.into());
+        let offset = this.size.next_multiple_of(alignment.max(1).into());
         this.size = offset.saturating_add(used);
         this.packed = this.packed.saturating_add(packed);
         this.alignment = this.alignment.max(alignment);
@@ -690,7 +695,8 @@ impl Parser<'_> {
         let offset = offset.ok_or("the class is too large")?;
 
         let flags = MEMBER | if public { PUBLIC } else { 0 } | if is_dynamic { DYNAMIC } else { 0 };
-        let rest = [shape.number(type_), offset, own_class];
+        let fixed = if length > 0 { FIXED } else { 0 };
+        let rest = [shape.number(type_) | fixed, offset, own_class];
         let place = Place::Own(class.into());
         let declarations = &mut self.script.declarations;
         let symbol = declarations.add(place, VARIABLE, flags, (id, &name), rest);
@@ -720,6 +726,9 @@ impl Parser<'_> {
             storage: Storage::Member,
             symbol: Symbol::Member(class, index),
         };
+        if length > 0 {
+            self.lengths.insert(variable.symbol, length);
+        }
         self.fields.insert((class, name), Known::Variable(variable));
         Ok(())
     }
@@ -945,15 +954,15 @@ impl Parser<'_> {
         let Some((found, member)) = self.find_member(class, &name) else {
             return Err(format!("{name} is not in {}", self.class(class).name));
         };
-        if suffix.is_some() {
-            return Err(format!("{name} cannot be compiled in this form yet"));
-        }
         if METHOD_NAMES.contains(&name.as_str()) || !self.is_visible(found, member) {
             return Err(format!("{name} cannot be used here"));
         }
         self.use_linked(found, member);
         let is_unread = self.is_unread(found, member);
         let (value, type_) = self.own_value(owner, (found, member), &name)?;
+        if suffix.is_some() && suffix != self.type_of_member(found, member) {
+            return Err(format!("{name} has another type"));
+        }
         if let (true, Some(Type::Own(of)), Some(Token::Symbol("."))) =
             (is_unread, type_, self.peek())
         {
@@ -983,6 +992,15 @@ impl Parser<'_> {
             }
         }
         Ok((value, type_))
+    }
+
+    /// The type of a member, also of an array. A `Sub` has none.
+    fn type_of_member(&self, class: u16, member: usize) -> Option<Type> {
+        match &self.class(class).members[member].kind {
+            MemberKind::Variable { type_, .. } => type_.map(|(type_, _)| type_),
+            MemberKind::Method { result, .. } => *result,
+            MemberKind::Property(property) => property.type_,
+        }
     }
 
     /// Whether the declaration of a member was not read yet.

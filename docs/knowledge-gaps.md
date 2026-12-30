@@ -154,11 +154,11 @@ These functions are missing. What the existing ones refuse is listed under
 - Whether Designer keeps the names of styles (the items `$NsfLensStyles`) when it saves a form.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
   ([format](format-notes.md#compiled-lotusscript)), but the program does not use it yet. All else is refused with the line and the reason:
-  - strings with a fixed length; functions of other programs (`Declare … Lib`); `%If` and other directives except `%INCLUDE`; files; variables with `Static`; `LSet` of records;
-    `InStrB`, `InStrBP` and `InStrC`
-  - a name for a constant that is a number from a function such as `Len`; `.Member` as an argument without a `With` around it
+  - `%If` and other directives except `%INCLUDE`; `LSet` of records; `With` in a static procedure, which Notes compiles wrongly; `Dim` and `Static` behind the `Then` of an `If` in one line
+  - a name for a constant that is a number from a function such as `Len`; constants as arguments of `TimeNumber`, `Sin`, `Exp`, `Round` and similar functions; `.Member` as an argument without a `With` around it
   - constants as the document of `Evaluate`; a formula that the
     [formula compiler](format-notes.md#compiled-formulas) refuses
+  - classes of script libraries that are based on classes of other programs or of Java (`UseLSX`)
   - in classes: a member that is used before the variable of its type is declared, and some calls through the name of the function that is running, where Notes takes the result instead
   - members of `Button`, `Field`, `Navigator` and other classes of design elements; events (`On Event`). The compiler knows 1,570 members of the classes of Notes 14.5, but there may
     be more, as Notes does not list them: they were found by their names. The meaning of the flag `0x8000` of some classes and methods is not known
@@ -172,7 +172,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Find all mistakes in LotusScript. The [check](usage.md#check-lotusscript-while-typing) reports about 87 % of what Notes refuses ([measured](validation.md#check-of-lotusscript)).
   It does not find, for example:
   - wrong types of arguments and assignments in many cases, such as an object of a wrong class behind a member that is not fully known
-  - in classes: members and types that are used before their declaration, where Notes refuses the script
+  - in classes: members and types that are used before their declaration, where Notes refuses the script. In rare cases the compiler of Notes itself stops there, and nothing warns of this
   - names of classes that other programs and Java or LSX extensions add; `%INCLUDE` of a file that is not there
   - constants that become too large in a calculation, and limits for the size of a script
 - Create new XPages, custom controls and Java files.

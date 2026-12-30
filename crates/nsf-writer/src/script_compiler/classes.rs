@@ -19,7 +19,7 @@ pub struct Slot {
 
 /// Flags of a type.
 const BY_VALUE: u16 = 0x0800;
-const OPTIONAL: u16 = 0x0080;
+pub const OPTIONAL: u16 = 0x0080;
 /// A string for which other values are passed without a conversion.
 const ANY_TEXT: u16 = 0x26;
 /// The number of the type of objects.

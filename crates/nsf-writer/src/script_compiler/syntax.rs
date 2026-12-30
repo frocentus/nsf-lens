@@ -1,6 +1,6 @@
 //! The parts of a script after it was read.
 
-use super::builtins::Function;
+use super::builtins::{Function, Pass};
 use super::lexer::Position;
 use super::types::{Operator, Type, Value};
 
@@ -103,7 +103,7 @@ impl From<Variable> for Target {
 }
 
 /// The declaration of a variable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Symbol {
     /// Its position.
     At(u16),
@@ -408,9 +408,43 @@ pub enum StatementKind {
     ExitProcedure,
     End,
     /// The values, whether a comma is in front of each, and whether the line
-    /// is not ended.
-    Print(Vec<PrintItem>, bool),
+    /// is not ended. The number of a file can come first.
+    Print(Option<Part>, Vec<PrintItem>, bool),
     MessageBox(Vec<Option<Expression>>),
+    /// Functions without a result, each with its values and instructions.
+    Functions(Vec<(Vec<Part>, Vec<u8>)>),
+}
+
+impl StatementKind {
+    /// One function with a number.
+    pub fn run(values: Vec<Part>, function: [u8; 2]) -> Self {
+        Self::Functions(vec![(values, function.to_vec())])
+    }
+}
+
+/// What a function can store in a variable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stores {
+    Text,
+    /// Also numbers.
+    Value,
+    /// Also all values of a `Type`.
+    Record,
+}
+
+/// What a function without a result gets.
+pub enum Part {
+    Value(Expression, Pass),
+    /// Where a value is stored.
+    Address(Expression, Stores),
+    /// Where the value of a variable is, or a reference to an element.
+    Stored(Expression),
+    /// A number that is always written with two bytes.
+    Integer(u16),
+    Missing,
+    /// The same, but Notes does not count it when it finds out how much the
+    /// code needs on the stack.
+    Default,
 }
 
 /// The loops that `Exit` can end.
@@ -438,6 +472,8 @@ pub enum Resume {
 pub enum PrintItem {
     Value(Expression),
     Tab(Expression),
+    /// `Spc`
+    Spaces(Expression),
     Comma,
 }
 
