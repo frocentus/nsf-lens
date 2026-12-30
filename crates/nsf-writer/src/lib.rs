@@ -19,6 +19,7 @@ pub mod delete;
 pub mod design;
 pub mod edit;
 mod element;
+mod events;
 pub mod files;
 mod form_lines;
 mod form_options;
@@ -62,6 +63,7 @@ pub use design::{
 };
 pub use edit::{add_field, set_field, FieldValue};
 pub use element::{replace_element_file, ReplacedFile};
+pub use events::{add_events, NewEvent};
 pub use files::{replace_compiled_source, replace_design_files, CompiledSource};
 pub use form_lines::{
     change_forms, change_styles, change_tables, has_other_tables, ButtonChange, ButtonProperties,

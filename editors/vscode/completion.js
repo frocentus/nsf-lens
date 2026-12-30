@@ -4,6 +4,7 @@
 
 const WORDS = require('./formula-words.json');
 const { HELP, KEYWORDS } = require('./formula-help');
+const { eventHeadings } = require('./javascript');
 
 const HEADING = /^---- (.*) ----$/;
 /** New fields can have these types, all but the last one with each kind. */
@@ -1421,6 +1422,10 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
         items.push(item(heading, detail));
       }
     }
+  }
+  const own = { names: sections.map((s) => s.name), fields: hasFields ? fields.map((f) => f.name) : [] };
+  for (const [heading, detail] of eventHeadings({ kind, ...own })) {
+    items.push({ ...item(heading, detail), later: true });
   }
   return items;
 }

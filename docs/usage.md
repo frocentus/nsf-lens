@@ -640,7 +640,7 @@ window.close();
 ```
 
 - The headings and all other lines have to stay as they are, and no section can be removed. In forms,
-  [more can be changed](#lines-and-fields-of-forms), and [actions](#actions-of-forms-and-views) are different, too.
+  [more can be changed](#lines-and-fields-of-forms), [JavaScript](#javascript-for-events) can be added for events, and [actions](#actions-of-forms-and-views) are different, too.
 - LotusScript has to be [compiled by Notes](#compile-lotusscript) before it runs. All LotusScript of the element loses its
   compiled code, except for shared actions, where only that of the changed action does.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
@@ -650,6 +650,34 @@ window.close();
 - A button can have a signature of its own. It is removed if its formula or script changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula. If more than a formula of the actions changes,
   the copy is removed.
+
+#### JavaScript for events
+
+An event that has no JavaScript yet gets a section of its own at the end of the text:
+
+```text
+---- onLoad (JavaScript) ----
+document.forms[0].Subject.focus();
+
+---- field Days, onChange (client) (JavaScript) ----
+check(this.form);
+```
+
+With `(client)` the script runs in the Notes client, without it in browsers. For both, write two sections. These events are possible:
+
+| Place | In browsers | In the Notes client |
+|---|---|---|
+| form | `JS header`, `onLoad`, `onUnload`, `onSubmit`, `onReset`, `onHelp`, events of the mouse and the keyboard | `JS header`, `onLoad`, `onUnload`, `onSubmit`, `onHelp` |
+| subform | `JS header`, `onLoad`, `onUnload`, `onHelp` | the same |
+| page | as in forms, but without `onSubmit` and `onReset` | as in subforms |
+| `field <name>`, also shared ones in their own files | `onChange`, `onFocus`, `onBlur`, `onSelect`, events of the mouse and the keyboard | `onChange`, `onFocus`, `onBlur` |
+| `button <name>`, `hotspot <text>`, `action <title>` | `onClick`, `onFocus`, `onBlur`, `onHelp`, events of the mouse and the keyboard | `onClick` |
+
+- The events of the mouse and the keyboard are `onClick`, `onDblClick`, `onMouseDown`, `onMouseUp`, `onMouseOver`, `onMouseMove`, `onMouseOut`, `onKeyDown`, `onKeyPress` and `onKeyUp`.
+- A button, hotspot or action needs JavaScript for another event already. A field has to be there before: write a new one first, then its JavaScript.
+- An event cannot be removed. Its code can be replaced by a comment.
+- All contents of a shared field can have up to 63 KB, as in Notes.
+- If the client already runs LotusScript or a formula for an event, JavaScript for it is refused, as Notes only runs one of them.
 
 #### Lines and fields of forms
 
@@ -1470,7 +1498,8 @@ FIELD Status := "done"; ""
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, Notes has to
   [compile it](#compile-lotusscript) again; the program tells this.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
-- JavaScript, simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
+- JavaScript, simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added. An action with JavaScript
+  can get [more of it](#javascript-for-events).
 
 #### XPages, custom controls and Java
 

@@ -40,6 +40,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Shared columns:** in views, a new column that is a copy of a shared one, and `(shared column …)` or `formula of shared column …` in a column.
 - **Framesets and outlines:** new lines, properties that are still possible, the names of views, pages, images and frames, and after `--` the headings
   for formulas that a line can still get.
+- **JavaScript:** after `--`, the headings for events of forms, pages, fields and buttons that have no script yet.
 - **Shared fields:** in forms, those of the database after `[`, and `shared` as a type; in their own files, the same as in the list of fields.
 
 In **JavaScript** for browsers and for the server, in scripts of forms and pages, in script libraries and in `#{javascript:…}` of XPages:

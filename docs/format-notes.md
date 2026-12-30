@@ -547,9 +547,9 @@ order and only if needed:
 | `FE FF` | the longer formats, 76 bytes and texts: up to 42 those for numbers, 43 to 67 those for dates, as in columns; +68 `1` if the `u16` at +70 is the width in characters |
 | `B0 FF` | more flags, see below. Notes only shows a hint and a control if it is there |
 | `8A FF` | the field |
-| `F9 FF`, `DC FF` | JavaScript events |
+| `F9 FF`, `DC FF` and `66 FF`, `65 FF` | JavaScript events in browsers and in the client |
 | `7A FF` | for HTML: five `u16` lengths of ID, class, style, title and other attributes, from +22 on the texts |
-| `5F FF` | LotusScript |
+| `5F FF` | [languages of the events](#languages-of-events) |
 | `E9 FF` | the hint: `u16` length, `u16` flags, from +10 on the text. With flag 1 it is the help of a field of the type rich text lite |
 | `D2 08` | the exact color of the font, then with a control that of its background. Flags 9 are the color of the system |
 
@@ -609,12 +609,27 @@ has a formula with HTML attributes at 20.
 | `EC FF` | look of an embedded outline, 266 bytes: `u32` flags at 0, places and heights of the entries, 6 bytes for each color from 88 to 165 and from 206 to 241, lengths of the texts at 20, 42, 44 and 242; then the texts for all images, the name, the target frame and the root entry |
 | `F1 FF` | frame: `u32` flags at 2 (`0x20000000` = caption), `u16` lengths of name and target at 18 and 22, both texts from 32, `u16` length and formula of the caption |
 | `B0 FF` | HTML attributes of the field that follows: `u16` length at 16, formula at 20 |
+| `5F FF` | [language of an event](#languages-of-events) |
 | `F9 FF`, `66 FF` | event in the browser, in the client: `u16` kind at 4, `u16` language at 6 (1 formula, 3 LotusScript, 4 JavaScript), `u32` length at 8; code at 28 or in the records that follow |
 | `DC FF`, `65 FF` | their code: `u16` length at 2, text at 14 |
 
 The kinds of events are 1 `onClick`, 2 `onDblClick`, 3 to 7 the mouse, 8 to 10 the keyboard, 11 `onFocus`, 12 `onBlur`, 13
 `onLoad`, 14 `onUnload`, 15 "JS header", 16 `onSubmit`, 17 `onReset`, 18 `onChange`, 19 `onError`, 20 `onHelp`, 21
 `onSelect` and 22 a library.
+
+#### Languages of events
+
+`5F FF` (16 bytes) says in which language Designer shows an event: `u16` 1 = in the client, 2 = in browsers; `u16` event; `u16` language (1 formula, 2 LotusScript,
+7 JavaScript, 8 common JavaScript); 6 zero bytes. In browsers, the numbers of the events are those above. In the client they are `C0` `onUnload`, `D5` `onClick`,
+`EC` `onChange`, `F4` `onHelp`, `FD` "JS header", `FE` `onLoad`, `FF` `onSubmit`, `12C` `onBlur` and `12D` `onFocus` (hexadecimal).
+
+- **Places:** those of forms, subforms and pages are in `$HTMLCode`: events, `F2 FF`, languages. In fields, both follow `8A FF`, with `7A FF` between them. In buttons and
+  hotspots, the events follow `AD FF` or `A9 FF`, and the languages the end of the hotspot, `AE`.
+- The events of a place are in the order in which they were made.
+- `$Body` of a shared field is a summary item, unlike that of a form. Notes divides it between two records into items of less than 32 KB. If all are together longer than
+  about 63 KB, it refuses them. `nfixup` deletes a note with a longer summary item as damaged.
+- **Events that Notes accepts** in the import of DXL: forms 1 to 10, 13 to 17 and 20, in the client 13 to 16 and 20; subforms 13 to 15 and 20 in both; pages 1 to 10, 13 to 15 and
+  20, in the client 13 to 15 and 20; fields 1 to 12, 18 and 21, in the client 11, 12 and 18; buttons, hotspots and actions 1 to 12 and 20, in the client 1. Views have none.
 
 **Hidden columns:** behind the texts of the columns, `$ViewFormat` has a part whose size is its first `u16`, then 46 bytes per
 column (`57 43`; at 26 and 28 the `u16` sizes of the hide formula and of an image), another part with its size in front, and
@@ -1173,7 +1188,7 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   them opens as well.
 - `$V5ACTIONS` has the whole bar: `8B FF` typefaces (if the font needs them), `BD` the bar, `79 FF` more about it, `F6 FF` the image of the buttons, `71 FF` the
   image of the bar, `FC FF` its border. Then follow the actions in their order, each with
-  `BE FF`, `F6 FF` image, `F2 FF` target frame, `5E FF` more about it, events, and `5F FF` for LotusScript. All but `BE FF` can be missing.
+  `BE FF`, `F6 FF` image, `F2 FF` target frame, `5E FF` more about it, events, and `5F FF` for the [languages of the events](#languages-of-events). All but `BE FF` can be missing.
 - 108 views and forms of the templates have actions in front of the others that Notes 6 and later ignore, as the DXL export shows. They are between two
   records `59 1E`, with `u16` 1 (the version) at 0 and `u32` 1 (begin) or 2 (end) at 2. All are commands of Notes.
 - **Action `BE FF`:** `u16` icon at 4, `u32` flags at 6, `u16` number of the shared action at 14. Flags: `01` in the menu, `02` in the bar, `04` shown in the

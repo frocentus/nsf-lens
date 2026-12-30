@@ -480,7 +480,8 @@ known.
 - [Tables](usage.md#tables-in-forms): change their look and that of their cells; add and remove tables, rows, columns and lines in cells; merge cells.
 - [Embedded views and outlines](usage.md#embedded-views-and-outlines): change, add, remove, move.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
-- [Formulas and scripts](usage.md#formulas-and-scripts-of-forms).
+- [Formulas and scripts](usage.md#formulas-and-scripts-of-forms): change.
+- [JavaScript for events](usage.md#javascript-for-events): change, add.
 
 ## Views, folders and shared columns
 

@@ -11,6 +11,7 @@ use nsf_core::{
 use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
+use crate::events::{take_new_events, NewEvent};
 use crate::form_lines::{
     compare, is_code_of_piece, take_new_sections, take_styles, take_tables, FormChanges,
     StyleChanges, TableChange,
@@ -40,11 +41,11 @@ const EMBEDDED_VIEW: u16 = 0xFFED;
 const FRAME: u16 = 0xFFF1;
 const ACTION: u16 = 0xFFBE;
 const ACTION_EXTENSION: u16 = 0xFF5E;
-const EVENT: u16 = 0xFFF9;
-const CLIENT_EVENT: u16 = 0xFF66;
+pub(crate) const EVENT: u16 = 0xFFF9;
+pub(crate) const CLIENT_EVENT: u16 = 0xFF66;
 /// The records with the script of such an event.
-const EVENT_DATA: u16 = 0xFFDC;
-const CLIENT_EVENT_DATA: u16 = 0xFF65;
+pub(crate) const EVENT_DATA: u16 = 0xFFDC;
+pub(crate) const CLIENT_EVENT_DATA: u16 = 0xFF65;
 
 const HOTSPOT_SIGNED: usize = 0x1_0000;
 const HOTSPOT_FLAGS: usize = 2;
@@ -90,6 +91,8 @@ pub struct TextChanges {
     pub frames: Option<FrameChanges>,
     /// The entries that an outline should have after that, if they are different.
     pub entries: Option<EntryChanges>,
+    /// JavaScript for events that have none yet.
+    pub events: Vec<NewEvent>,
 }
 
 impl TextChanges {
@@ -103,6 +106,7 @@ impl TextChanges {
             && self.actions.is_none()
             && self.frames.is_none()
             && self.entries.is_none()
+            && self.events.is_empty()
     }
 }
 
@@ -138,6 +142,7 @@ pub fn design_text_changes(
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
     let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
+    let (edited, events) = take_new_events(source, &edited).map_err(error)?;
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
     if let Some(name) = late_section(&edited) {
         if late_section(&source.text(view)).is_none() {
@@ -203,6 +208,7 @@ pub fn design_text_changes(
         tables,
         options,
         actions: actions.changes,
+        events,
         ..TextChanges::default()
     };
     if view.is_some() {
@@ -579,6 +585,11 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
             None => groups.push(records),
         }
     }
+    Ok(in_items(groups, data.len() % 2 == 1))
+}
+
+/// Records for one or more items. Those of a group stay together, if possible.
+pub(crate) fn in_items(groups: Vec<Vec<Vec<u8>>>, is_odd: bool) -> Vec<Vec<u8>> {
     // One item, if there is enough space.
     let size = |records: &[Vec<u8>]| records.iter().map(Vec::len).sum::<usize>();
     let mut out = vec![Vec::new()];
@@ -595,10 +606,10 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
         }
     }
     // Whether the last record is filled up is left as it was.
-    if let (true, Some(last)) = (data.len() % 2 == 1, out.last_mut()) {
+    if let (true, Some(last)) = (is_odd, out.last_mut()) {
         last.pop();
     }
-    Ok(out)
+    out
 }
 
 /// A record with other formulas.

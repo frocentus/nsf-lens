@@ -681,7 +681,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   are the same, except for blanks at the end of a script and an unused byte. In the same elements, 710 other scripts and texts stayed as they were.
 - **Compared with Notes:** the DXL export of Notes has the same text as `nsf-lens design` for all 983 scripts of six templates that it exports as text. It shows
   libraries for the server only as raw data.
-- New libraries for the browser and the server have the same flags, item names, types and record heads as those in templates.
+- New libraries for the browser and the server have the same flags, item names, types and record heads as those in templates. Notes exports new ones with their code.
+- **New events:** 1,257 forms, subforms, pages, shared fields and views of 112 databases got JavaScript for 25,333 events that had none, one with 30,000 umlauts in each element. The
+  text has all of them with their code afterwards, and everything else is unchanged.
+- **New events compared with Notes:** the same events in the same form, page, subform and shared field were imported by Notes and written by `write_design`. The records are the same, except for
+  their order, padding bytes, and languages that Notes lists twice. In four templates, the DXL export of Notes shows 18,602 of 19,166 events with the same code; the other 564 belong to fields
+  that it leaves out, with and without the new events. `nfixup` reports nothing for eight databases with new events in every element.
 
 ### Compiled LotusScript
 

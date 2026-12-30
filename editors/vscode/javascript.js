@@ -604,4 +604,41 @@ function signature({ language, lines, line, character, names = NO_NAMES }) {
   };
 }
 
-module.exports = { suggest, signature, functionsIn, mask };
+const COMMON = ['JS header', 'onLoad', 'onUnload'];
+const POINTER = ['onClick', 'onDblClick', 'onMouseOver', 'onMouseOut', 'onKeyPress'];
+/** The events of each kind of element: in browsers, in the Notes client. */
+const EVENTS = {
+  forms: [[...COMMON, 'onSubmit', 'onReset', 'onHelp', ...POINTER], [...COMMON, 'onSubmit', 'onHelp']],
+  subforms: [[...COMMON, 'onHelp'], [...COMMON, 'onHelp']],
+  pages: [[...COMMON, 'onHelp', ...POINTER], [...COMMON, 'onHelp']],
+  field: [['onChange', 'onFocus', 'onBlur', 'onClick', 'onSelect'], ['onChange', 'onFocus', 'onBlur']],
+  button: [['onClick', 'onFocus', 'onBlur', 'onMouseOver', 'onMouseOut'], ['onClick']],
+};
+
+/**
+ * The headings of sections for events without JavaScript, each with a hint. `names`
+ * are those of the present sections. A button or an action has to have some.
+ */
+function eventHeadings({ kind, names, fields }) {
+  const present = new Set(names.map((name) => name.toLowerCase()));
+  const found = [];
+  const add = (events, place) => {
+    events.forEach((list, isClient) => {
+      for (const event of list) {
+        const heading = `${place}${event}${isClient ? ' (client)' : ''} (JavaScript)`;
+        if (!present.has(heading.toLowerCase())) {
+          found.push([heading, `JavaScript in ${isClient ? 'the Notes client' : 'browsers'}`]);
+        }
+      }
+    });
+  };
+  if (['forms', 'subforms', 'pages'].includes(kind)) {
+    add(EVENTS[kind], '');
+  }
+  fields.forEach((name) => add(EVENTS.field, `field ${name}, `));
+  const more = names.map((n) => /^((?:button|hotspot|action) .+), on\w+(?: \(client\))? \(JavaScript\)$/.exec(n));
+  new Set(more.filter(Boolean).map((m) => m[1])).forEach((place) => add(EVENTS.button, `${place}, `));
+  return found;
+}
+
+module.exports = { suggest, signature, functionsIn, mask, eventHeadings };

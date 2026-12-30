@@ -36,11 +36,12 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
 use nsf_writer::edit::now;
 use nsf_writer::{
-    change_actions, change_form_options, change_forms, change_framesets, change_outlines,
-    change_styles, change_tables, check_file_javascript, create_design, delete_design,
-    design_text_changes, has_other_tables, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_element_file, replace_view_formulas,
-    views_with_shared_column, ColumnPlace, CompiledSource, NewDesign, NewKind, TextChanges,
+    add_events, change_actions, change_form_options, change_forms, change_framesets,
+    change_outlines, change_styles, change_tables, check_file_javascript, create_design,
+    delete_design, design_text_changes, has_other_tables, record_author, replace_code,
+    replace_compiled_source, replace_design_codes, replace_design_files, replace_element_file,
+    replace_view_formulas, views_with_shared_column, ColumnPlace, CompiledSource, NewDesign,
+    NewKind, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -403,6 +404,10 @@ fn write(
     if !actions.is_empty() {
         let new: Vec<_> = actions.into_iter().map(|(c, a)| (c.id, a)).collect();
         image = change_actions(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+    }
+    if texts.iter().any(|c| !c.changes.events.is_empty()) {
+        let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.events.clone()))).collect();
+        image = add_events(&Database::open(&image)?, &new, now()?)?;
     }
     let frames = texts.iter();
     let frames = frames.filter_map(|c| Some((c.id, c.changes.frames.clone()?)));

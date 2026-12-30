@@ -7,8 +7,8 @@
 //! Both kinds of values are in the order of the descriptors.
 
 use nsf_core::{
-    decode_lmbcs, read_mime_part, walk_cd, Bdb, Database, FieldKind, ItemWalkStop, MimeKind,
-    MimeSource, NameKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED,
+    decode_lmbcs, read_mime_part, walk_cd, Bdb, CdRecord, Database, Error, FieldKind, ItemWalkStop,
+    MimeKind, MimeSource, NameKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED,
     ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
@@ -60,6 +60,10 @@ const NON_SUMMARY_ID: usize = 56;
 const NON_SUMMARY_SIZE: usize = 60;
 /// Item flag of the C API: the value is covered by the note's signature.
 const ITEM_SIGN: u16 = 0x0001;
+/// Longest value of a summary item, and of all of them. Notes divides rich text in
+/// shared fields into items of less than 32 KB and refuses more than 63 KB.
+const MAX_SUMMARY: usize = 32_000;
+const MAX_ALL_SUMMARY: usize = 63_000;
 /// Unused bytes at the end of a record written by Notes.
 const SPARE: usize = 8;
 /// Longest non-summary values that are put into the record. Notes was seen to
@@ -129,6 +133,37 @@ impl Item {
             .data()
             .to_vec()
     }
+}
+
+fn too_large(field: &str) -> Error {
+    refuse(field, "is too large: Notes only stores 63 KB of it")
+}
+
+/// Rich text for summary items. It is only divided between two records.
+fn in_short_items(field: &str, data: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>> {
+    let mut out = Vec::new();
+    for data in data {
+        if data.len() <= MAX_SUMMARY {
+            out.push(data);
+            continue;
+        }
+        let walk = walk_cd(&data);
+        if walk.unread > 0 {
+            return Err(refuse(field, "has contents that are not readable"));
+        }
+        let start = |r: &CdRecord<'_>| r.bytes.as_ptr() as usize - data.as_ptr() as usize;
+        let mut cuts: Vec<usize> = walk.records.iter().map(start).collect();
+        cuts.push(data.len());
+        let mut begin = 0;
+        for pair in cuts.windows(2) {
+            if pair[1] - begin > MAX_SUMMARY && pair[0] > begin {
+                out.push(data[begin..pair[0]].to_vec());
+                begin = pair[0];
+            }
+        }
+        out.push(data[begin..].to_vec());
+    }
+    Ok(out)
 }
 
 /// A completely understood note.
@@ -1074,6 +1109,15 @@ impl Record {
         }
         let name = old.name;
         self.non_summary_changed |= !old.summary;
+        let is_longer = data.iter().map(Vec::len).sum::<usize>() > old.value.len();
+        let is_checked = old.summary && is_longer;
+        let data = match old.kind {
+            FieldKind::RichText if is_checked => in_short_items(field, data)?,
+            _ => data,
+        };
+        if is_checked && data.iter().any(|d| d.len() > MAX_SUMMARY) {
+            return Err(too_large(field));
+        }
         let start = if old.typed { 2 } else { 0 };
         let new = data.into_iter().map(|data| Item {
             flags: old.flags & !ITEM_COMPRESSED,
@@ -1084,6 +1128,9 @@ impl Record {
         let new: Vec<Item> = new.collect();
         let is_several = new.len() > 1;
         self.items.splice(index..=index, new);
+        if is_checked && self.values(true).len() > MAX_ALL_SUMMARY {
+            return Err(too_large(field));
+        }
         if is_several {
             let named = self.items.iter_mut().filter(|i| i.name == name);
             for (number, item) in named.enumerate() {

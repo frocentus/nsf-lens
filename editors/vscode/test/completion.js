@@ -181,7 +181,7 @@ const tests = {
     assert.ok(!heading.includes('field B, choices (formula)'));
   },
   headings() {
-    const all = labels(place('---- field Total', '--▮\n---- field Total'));
+    const all = labels(place('---- field Total', '--▮\n---- field Total')).filter((l) => !l.endsWith('(JavaScript)'));
     assert.deepStrictEqual(all, [
       'buttons',
       'actions',
@@ -271,7 +271,9 @@ const tests = {
     assert.ok(!labels(list('Country: ▮'), 'shared-fields').includes('shared'));
     assert.ok(labels(list('Country: ▮'), 'shared-fields').includes('number'));
     assert.ok(labels(list('Country: number, editable\n    ▮'), 'shared-fields').includes('numbers'));
-    const headings = labels(`${list('Country: number, editable')}\n--▮`, 'shared-fields');
+    const all = labels(`${list('Country: number, editable')}\n--▮`, 'shared-fields');
+    const headings = all.filter((l) => !l.endsWith('(JavaScript)'));
+    assert.ok(all.includes('field Country, onChange (JavaScript)'));
     assert.deepStrictEqual(headings, [
       'field Country, default value (formula)',
       'field Country, input translation (formula)',

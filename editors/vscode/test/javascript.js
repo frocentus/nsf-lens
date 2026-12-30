@@ -4,7 +4,7 @@
 // Tests the suggestions in JavaScript without VS Code. A `▮` is the cursor.
 
 const assert = require('assert');
-const { suggest, signature, functionsIn, mask } = require('../javascript');
+const { suggest, signature, functionsIn, mask, eventHeadings } = require('../javascript');
 const { suggest: suggestFormula } = require('../completion');
 
 const names = {
@@ -172,6 +172,19 @@ const tests = {
     assert.strictEqual(help('if (▮'), undefined);
     assert.strictEqual(help('// f(▮'), undefined);
     assert.strictEqual(help(web('alert(▮'), 'nsf-design').label, 'alert(text)');
+  },
+  'headings for events'() {
+    const present = ['onLoad (JavaScript)', 'button Go, onClick (JavaScript)', 'action A, click (formula)'];
+    const of = (kind, fields = []) => eventHeadings({ kind, names: present, fields }).map(([heading]) => heading);
+    assert.ok(!of('forms').includes('onLoad (JavaScript)'));
+    assert.ok(of('forms').includes('onLoad (client) (JavaScript)') && of('forms').includes('onSubmit (JavaScript)'));
+    assert.ok(!of('subforms').includes('onSubmit (JavaScript)'));
+    assert.ok(of('forms', ['A']).includes('field A, onChange (client) (JavaScript)'));
+    assert.deepStrictEqual(of('views').filter((h) => !h.startsWith('button Go, ')), []);
+    assert.ok(of('views').includes('button Go, onClick (client) (JavaScript)'));
+    const place = at('title: A\n\n---- fields ----\nB: text, editable\n\n--▮', 'nsf-design', { kind: 'forms' });
+    const found = suggestFormula(place).find((i) => i.label === 'field B, onChange (JavaScript)');
+    assert.strictEqual(found.insert, '---- field B, onChange (JavaScript) ----\n');
   },
   'texts, comments and patterns'() {
     assert.strictEqual(mask('a "b" // c').code, 'a " "     ');
