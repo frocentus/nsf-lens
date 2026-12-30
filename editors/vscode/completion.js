@@ -359,22 +359,22 @@ const FORM_LINES = {
     'no',
     'forms',
   ],
-  background: ['the color of the window', BACK_COLORS, 'white', 'forms pages'],
+  background: ['the color of the window', BACK_COLORS, 'white', 'forms pages help'],
   'background image': [
     'an image of the database, such as "back.gif"',
     { none: '', 'by a formula': 'it gets a section of its own' },
     'none',
-    'forms pages',
+    'forms pages help',
   ],
   'background repeat': [
     'how the image is shown',
     { tiled: '', once: '', vertically: '', horizontally: '', 'size to fit': '', centered: '' },
     'tiled',
-    'forms pages',
+    'forms pages help',
   ],
   'background override': ['people can choose another background', YES_NO, 'yes', 'forms'],
-  'background in Designer': ['the image is also shown in Designer', YES_NO, 'yes', 'forms pages'],
-  'background with 16 colors': ['the image is also shown on such screens', YES_NO, 'yes', 'forms pages'],
+  'background in Designer': ['the image is also shown in Designer', YES_NO, 'yes', 'forms pages help'],
+  'background with 16 colors': ['the image is also shown on such screens', YES_NO, 'yes', 'forms pages help'],
   'system theme': [
     'the look of the operating system',
     { 'as the database': '', ...YES_NO },
@@ -394,7 +394,7 @@ const FORM_LINES = {
     'where it cannot be used',
     { nothing: '', web: '', Notes: '', mobile: '' },
     'nothing',
-    'forms subforms pages',
+    'forms subforms pages help',
   ],
   'inherit values': ['formulas use the values of the selected document', YES_NO, 'no', 'forms'],
   'inherit document': [
@@ -472,7 +472,7 @@ const FORM_LINES = {
     'for people with access to public documents',
     YES_NO,
     'no',
-    'forms subforms pages',
+    'forms subforms pages help',
   ],
   'printing and copying': [
     'also forwarding',
@@ -496,7 +496,7 @@ const FORM_LINES = {
   ],
   'print footer font': ['such as Arial 9, bold', PRINT_FONTS, 'sans-serif 9', 'forms'],
   'print header on first page': ['also the footer', YES_NO, 'yes', 'forms'],
-  'render HTML in Notes': ['HTML in its text is shown as on the web', YES_NO, 'no', 'forms subforms pages'],
+  'render HTML in Notes': ['HTML in its text is shown as on the web', YES_NO, 'no', 'forms subforms pages help'],
   'treat as HTML': ['on the web, all of its text is HTML', YES_NO, 'no', 'forms pages'],
   'HTML for all fields': ['on the web, also for hidden fields', YES_NO, 'no', 'forms'],
   'unvisited links': ['the color', BACK_COLORS, 'blue', 'forms pages'],
@@ -1099,6 +1099,94 @@ const AGENT_SECTIONS = {
   search: 'conditions for the documents',
   'simple actions': 'what it does, without a formula or script',
 };
+/** The first lines, with the kinds of elements that have them. Lines with names can be there several times. */
+const NO_ALIAS = ['shared-fields', 'shared-actions', 'help', 'database-script'];
+const NO_COMMENT = ['shared-actions', 'help', 'database-script'];
+const HEAD = {
+  title: ['the name', (kind) => !['shared-actions', 'help', 'database-script'].includes(kind)],
+  alias: ['another name, one in each line; formulas use the last one', (kind) => !NO_ALIAS.includes(kind)],
+  comment: ['what it is for', (kind) => !NO_COMMENT.includes(kind)],
+  'who may create documents': ['a user, group or [role]; all others cannot', (kind) => kind === 'forms'],
+  'who may read documents': ['a user, group or [role], for new documents', (kind) => kind === 'forms'],
+  'who may use it': [
+    'a user, group or [role]; it is not shown to others',
+    (kind) => ['agents', 'folders', 'views'].includes(kind),
+  ],
+  'protected from refresh': ['whether it stays as it is when the design is refreshed', () => true],
+  'inherits from template': ['the template that it comes from, if it is another one than that of the database', () => true],
+};
+const HEAD_LISTS = ['alias', 'who may create documents', 'who may read documents', 'who may use it'];
+
+const WHILE = { 'query open': 'before it opens', 'post open': 'after it was opened', 'query close': 'before it closes' };
+const RECALC = { 'query recalc': 'before F9 calculates it', 'post recalc': 'after F9 calculated it' };
+const OF_WINDOW = {
+  'window title': 'the title of the window',
+  'help request': 'what the help key F1 does',
+  'HTML head': 'for the head of the page in browsers',
+  'HTML body': 'attributes for the body of the page in browsers',
+};
+const HELP_REQUEST = { 'help request': OF_WINDOW['help request'] };
+const LOADED = { load: 'after it was loaded', unload: 'when it is closed' };
+const OF_DOCUMENTS = {
+  ...WHILE,
+  'query mode change': 'before a change between reading and editing',
+  'post mode change': 'after a change between reading and editing',
+  ...RECALC,
+  'query save': 'before the document is saved',
+  'post save': 'after the document was saved',
+  'query send': 'before the document is sent',
+  'post send': 'after the document was sent',
+  ...LOADED,
+};
+const OF_VIEW = {
+  form: 'the name of the form that opens a document',
+  ...HELP_REQUEST,
+  ...WHILE,
+  'region double click': 'a double click on a time in a calendar',
+  'query open document': 'before a document opens',
+  'query recalc': 'before the view is refreshed',
+  'query add to folder': 'before documents get into a folder',
+  'query paste': 'before documents are pasted',
+  'post paste': 'after documents were pasted',
+  'query drag drop': 'before an entry of a calendar is moved',
+  'post drag drop': 'after an entry of a calendar was moved',
+  'query entry resize': 'before an entry of a calendar gets another length',
+  'post entry resize': 'after an entry of a calendar got another length',
+};
+/** Formulas of an element as a whole. */
+const EVENT_FORMULAS = {
+  forms: {
+    ...OF_WINDOW,
+    'web query open': 'an agent for browsers, before the page is sent, as in @Command([ToolsRunMacro]; "A")',
+    'web query save': 'an agent for browsers, before the document is saved',
+    ...OF_DOCUMENTS,
+    submit: 'before the document is saved, too',
+  },
+  subforms: { ...HELP_REQUEST, ...OF_DOCUMENTS },
+  pages: { ...OF_WINDOW, ...WHILE, ...RECALC, ...LOADED },
+  views: OF_VIEW,
+  folders: OF_VIEW,
+  'database-script': {
+    ...WHILE,
+    'query document delete': 'before documents are marked as deleted',
+    'post document delete': 'after documents were deleted',
+    'query document undelete': 'before the mark is taken away again',
+    'query drag drop': 'before documents are moved into a folder',
+    'post drag drop': 'after documents were moved into a folder',
+    'query drop to archive': 'before documents are moved into an archive',
+    'post drop to archive': 'after documents were moved into an archive',
+  },
+};
+/** The sections in front of those with formulas and scripts, for new elements. */
+const FIRST_SECTIONS = {
+  forms: { form: 'the properties', styles: 'fonts and paragraphs', text: 'what is in the form' },
+  subforms: { subform: 'the properties', styles: 'fonts and paragraphs', text: 'what is in the subform' },
+  pages: { page: 'the properties', styles: 'fonts and paragraphs', text: 'what is in the page' },
+  help: { help: 'the properties', styles: 'fonts and paragraphs', text: 'what is in the document' },
+  views: { view: 'the properties', styles: 'the fonts', columns: 'the selection and the columns' },
+  folders: { view: 'the properties', styles: 'the fonts', columns: 'the selection and the columns' },
+};
+
 const WITH_ACTIONS = ['forms', 'subforms', 'pages', 'views', 'folders', 'shared-actions'];
 /** Properties of fonts and paragraphs; only one of a group is possible. */
 const FONT = [
@@ -1545,7 +1633,8 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   const isForm = language !== 'nsf-formula' && ['forms', 'subforms'].includes(kind);
   const isSharedField = language !== 'nsf-formula' && kind === 'shared-fields';
   const isView = language !== 'nsf-formula' && ['views', 'folders', 'shared-columns'].includes(kind);
-  const hasStyles = isForm || (language !== 'nsf-formula' && kind === 'pages');
+  const hasStyles = isForm || (language !== 'nsf-formula' && ['pages', 'help'].includes(kind));
+  const hasEvents = language !== 'nsf-formula' && Object.hasOwn(EVENT_FORMULAS, kind);
   const fields = language === 'nsf-formula' ? [] : fieldsOf(lines);
   const sections = language === 'nsf-formula' ? [] : sectionsOf(lines);
   const section = sections.find((s) => line >= s.first && line < s.end);
@@ -1562,7 +1651,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (isAgent && isHeading) {
     return agentHeadings({ lines, line, before, after, sections });
   }
-  if ((isForm || hasActions || isSharedField) && isHeading) {
+  if ((hasStyles || hasActions || hasEvents || isSharedField) && isHeading) {
     return headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind });
   }
   if (formula) {
@@ -1577,7 +1666,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     });
   }
   if (!section) {
-    return [];
+    return language === 'nsf-formula' || kind === 'database' ? [] : inHead({ lines, before, after, sections, invoked, kind });
   }
   if (isAgent) {
     return section.name === 'agent'
@@ -1625,7 +1714,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     }
     return inOptions({ lines, before, after, section, invoked, options });
   }
-  if (hasStyles && `${section.name}s` === kind) {
+  if (hasStyles && [`${section.name}s`, section.name].includes(kind)) {
     const options = formOptions(lines, kind, names);
     return inOptions({ lines, before, after, section, invoked, options });
   }
@@ -1757,6 +1846,11 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   // Behind a formula or script, a list would be a part of it.
   const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript|JavaScript)\)$/.test(s.name));
   const items = [];
+  for (const [name, detail] of isLate ? [] : Object.entries(FIRST_SECTIONS[kind] || {})) {
+    if (!names.has(name)) {
+      items.push(item(name, detail));
+    }
+  }
   const places = [];
   const hasFields = isForm || kind === 'shared-fields';
   if (hasFields && !names.has('fields') && !isLate) {
@@ -1833,10 +1927,53 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     }
   }
   const own = { names: sections.map((s) => s.name), fields: hasFields ? fields.map((f) => f.name) : [] };
-  for (const [heading, detail] of eventHeadings({ kind, places, ...own })) {
+  const later = Object.entries(EVENT_FORMULAS[kind] || {}).map(([name, detail]) => [`${name} (formula)`, detail]);
+  if (later.length > 0) {
+    later.push(['LotusScript', 'procedures for the events, such as Queryopen']);
+  }
+  if (later.length > 0 && kind !== 'database-script') {
+    later.push(['globals (LotusScript)', 'what all scripts of the element can use']);
+  }
+  for (const { name, kind: type } of hasFields ? fields : []) {
+    if (!type.endsWith('shared')) {
+      later.push([`field ${name} (LotusScript)`, 'Entering, Exiting and other events']);
+    }
+  }
+  for (const [heading, detail] of [...later.filter(([h]) => !names.has(h.toLowerCase())), ...eventHeadings({ kind, places, ...own })]) {
     items.push({ ...item(heading, detail), later: true });
   }
   return items;
+}
+
+/** In the first lines: names, access and protection. */
+function inHead({ lines, before, after, sections, invoked, kind }) {
+  const own = lines.slice(0, sections.length > 0 ? sections[0].first - 1 : lines.length);
+  const value = /^(protected from refresh|passes protection on): ?(.*)$/.exec(before);
+  if (value) {
+    return Object.keys(YES_NO).map((label) => ({
+      label,
+      detail: '',
+      insert: label,
+      kind: 'type',
+      before: value[2].length,
+      after: after.length,
+    }));
+  }
+  if (before.includes(':') || after !== '' || (before === '' && !invoked)) {
+    return [];
+  }
+  const isFree = (name) => HEAD_LISTS.includes(name) || !own.some((l) => l.startsWith(`${name}:`));
+  return Object.entries(HEAD)
+    .filter(([name, [, isPossible]]) => isPossible(kind) && isFree(name))
+    .map(([label, [detail]]) => ({
+      label,
+      detail,
+      insert: `${label}: `,
+      again: label === 'protected from refresh',
+      kind: 'heading',
+      before: before.length,
+      after: 0,
+    }));
 }
 
 /** After a `{` in the text of a form: the names of styles. */

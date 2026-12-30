@@ -2,7 +2,7 @@
 
 use crate::agents::AgentOptions;
 use crate::database_properties::DatabaseProperties;
-use crate::design::{CodeLanguage, DesignCode, DesignSource, HEADER_END};
+use crate::design::{CodeLanguage, DesignCode, DesignKind, DesignSource, HEADER_END};
 use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
@@ -428,14 +428,7 @@ fn text(
         let heading = DatabaseProperties::HEADING;
         return format!("---- {heading} ----\n{}", properties.text());
     }
-    let mut out = format!("title: {}\n", one_line(&element.title));
-    let aliases = element.aliases.iter().filter(|a| **a != element.title);
-    for alias in aliases {
-        out += &format!("alias: {}\n", one_line(alias));
-    }
-    if !element.comment.is_empty() {
-        out += &format!("comment: {}\n", one_line(&element.comment));
-    }
+    let mut out = element.head().text(element.kind);
     let mut section = |heading: &str, text: &str| {
         out += &format!("\n---- {heading} ----\n{}\n", text.trim_end());
     };
@@ -546,7 +539,11 @@ fn text(
     if let Some(actions) = &element.actions {
         section("actions", &actions.text());
     }
-    for code in &element.codes {
+    // The LotusScript of the database script is a file of its own.
+    let is_file = |c: &&DesignCode| {
+        element.kind == DesignKind::DatabaseScript && c.language == CodeLanguage::LotusScript
+    };
+    for code in element.codes.iter().filter(|c| !is_file(c)) {
         section(&heading(code), &code.source);
     }
     out

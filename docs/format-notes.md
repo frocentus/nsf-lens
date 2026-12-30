@@ -357,6 +357,10 @@ Forms, views and other design elements are notes like documents, with these diff
   there, but the former one keeps its bit. If Notes saves the former one later, this bit makes it the default form again. NSF-Lens therefore clears it.
 - `$TITLE` holds the title and, after `|`, the aliases. `$Flags` says what the element is; `F` marks a folder, `U` a
   subform, `s` and `h` script libraries among the elements of class filter.
+- `$Flags` also says what a refresh of the design does: with `P`, the element stays as it is; `r` gives its copies a `P` as well. Help documents stay
+  unless they have an `R`. In views, `Y` is the last letter. `$Class` is the name of the template that the element comes from, and `$Comment` its comment.
+- `$FormUsers` lists who may create documents with a form. `$Readers` lists who may read the documents created with a form, or who may use a view
+  or an agent. Both are a text or a list of texts with full names (`CN=…`); without the item, it is everybody.
 - `$FormatNote` and other values of type 4 refer to notes by universal ID: `u16` count, then 16 bytes each.
 - Items of type 3 that are not files refer to objects with a type of their own: `$Collection` and `$ViewContainer`
   ([index of a view](#index-of-a-view)), `$FolderObject` (type 9) and `$FolderIDTable` (type 10). A folder that Notes creates
@@ -383,6 +387,19 @@ if other items differ. A copied or replaced agent gets the objects of its source
 ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
 
 ### Source in design notes
+
+**Events** of forms, subforms, pages, views and the database are items of their own. Formulas have the type formula, and LotusScript is text:
+
+| Element | Items |
+|---|---|
+| form, subform, page | `$WINDOWTITLE`, `$AppHelpFormula`, `$HTMLHeadTag`, `$HTMLBodyTag`, `$WEBQueryOpen`, `$WEBQuerySave`; `$$FormAction` with 0 query open, 1 post open, 2 query close, 3 and 4 query and post mode change, 5 post recalc, 6 query save, 7 post save, 8 post send, 9 query recalc, A query send, C load, D unload, E submit; `$Script` (globals), `$$FormScript`, `$$` and the name of a field |
+| view, folder | `$FormFormula`, `$AppHelpFormula`; `$ViewAction` with 0 query open, 1 post open, 2 region double click, 3 query open document, 4 query recalc, 5 query add to folder, 6 and 7 query and post paste, 8 and 9 query and post drag and drop, A query close, B and C query and post resize of an entry; `$ViewGlobalScript`, `$ViewScript` |
+| database script | `$DBAction` with 0 query open, 1 post open, 2 post document delete, 3 query close, 4 query document delete, 5 query document undelete, 6 and 7 query and post drag and drop, 8 and 9 query and post drop to archive; `$DBScript` |
+
+The formulas of a database script must have the item flag for signing. Without it, Notes says that the document was modified or corrupted since it was signed when it opens the
+database, although the signature itself is valid for `NSFNoteVerifySignature`.
+
+The text of a new form ends with a paragraph of its own; if nothing is in it, Notes shows it as an empty line, also where the form is used as a subform.
 
 `$Flags` tells the elements of the class form apart: `#` frameset, `W` page, `i` image, `=` style sheet, `@` applet, `y`
 shared actions, `K` XPage, `;` custom control, `[` Java source, `` ` `` theme, `g` another file, `:` and `|` files of composite applications, `U`

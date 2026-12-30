@@ -25,20 +25,20 @@ does not show stays as it is.
 
 | Element | File | Can be edited | Can be created |
 |---|---|---|---|
-| Form, subform | `.txt` | properties, text, fields, actions, formulas, scripts | no |
-| Page | `.txt` | properties, text, actions, formulas, scripts | no |
+| Form, subform | `.txt` | names and access, properties, text, fields, actions, formulas, scripts | yes |
+| Page | `.txt` | names, properties, text, actions, formulas, scripts | yes |
 | Shared field | `.txt` | type, properties, formulas, scripts | yes |
-| View, folder | `.txt` | options, calendar, columns, selection, actions, formulas, scripts | yes |
+| View, folder | `.txt` | names and access, options, calendar, columns, selection, actions, formulas, scripts | yes |
 | Shared column | `.txt` | the column | yes |
 | Shared actions | `.txt` | their properties, formulas, scripts | no |
 | Frameset | `.txt` | the frames, their properties, formulas | yes |
 | Outline | `.txt` | the entries, their properties, formulas | yes |
-| Help documents "About" and "Using" | `.txt` | nothing | no |
+| Help documents "About" and "Using" | `.txt` | properties, text, formulas, scripts | if there are none yet |
 | Agent with a formula or LotusScript | `.formula` or `.lss`, and `.txt` | the code; what starts it, conditions, rights | yes |
 | Agent with simple actions | `.txt` | what starts it, conditions, rights, actions | yes |
 | Script library | `.lss`, `.js`, `.jss` | all | yes |
 | Database properties | `.txt` | all | if there are none yet |
-| Database script | `.lss` | nothing | no |
+| Database script | `.lss`, and `.txt` for formulas | all | if there is none yet |
 | Image, style sheet, theme, other file | the file itself | all | yes |
 | XPage, custom control, Java file | the file itself | all | no |
 | Java agent | its files, and `.txt` | what starts it, conditions, rights | no |
@@ -72,7 +72,7 @@ Sub Queryopen(Source As Notesuidocument, Mode As Integer, Isnewdoc As Variant, C
 End Sub
 ```
 
-- The file is UTF-8. It begins with `title:`, one `alias:` for each alias, and `comment:`. These lines cannot be edited.
+- The file is UTF-8. It begins with [the names, the comment, the access and the protection](#the-first-lines) of the element.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
   `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
@@ -81,6 +81,32 @@ End Sub
 - Formulas are the source text that Notes shows, with numbers and dates as in the USA: `1.5`, `[12/24/2026]`.
 - LotusScript is shown as in the designer. The declarations that Designer adds to it are left out.
 - `index.json` lists the elements with more information: IDs, flags, what starts an agent, and `problems` for what could not be read.
+
+### The first lines
+
+```text
+title: Order
+alias: order
+comment: For the sales team
+who may create documents: [Sales]
+who may read documents: [Sales]
+who may read documents: Jane Doe/Acme
+protected from refresh: yes
+```
+
+| Line | Meaning | Elements |
+|---|---|---|
+| `title` | the name; always there | all. That of shared fields, shared actions, help documents and the database script cannot be changed |
+| `alias` | another name; one line for each | all but these |
+| `comment` | what Designer shows in its lists | all but shared actions, help documents and the database script |
+| `who may create documents` | a user, group, server or role; one line for each. Without a line, everybody | forms |
+| `who may read documents` | the same for the documents that are created with the form from then on | forms |
+| `who may use it` | the same for the element | views, folders, agents |
+| `protected from refresh` | `yes`, `no`: a refresh or replacement of the design leaves the element alone. It is there if it is not the usual value: `no`, but `yes` for help documents | all |
+| `passes protection on` | `yes`: copies in other databases are protected as well | all |
+| `inherits from template` | the element comes from the template with this name, and not from that of the database | all |
+
+These elements are those with a `.txt` file. [What to know before changing the lines](usage.md#names-access-and-protection) is on the usage page.
 
 ## Forms, subforms, pages and shared fields
 
@@ -124,8 +150,8 @@ paragraph middle: centered, space after 2
 - In the text, `{{title}` stands for `{title}` itself. Other braces are normal text.
 - Notes stores no names for fonts. The program calls the most frequent ones `default` and the others `f1`, `p2` and so on. The number of a
   paragraph style is that in Notes; the headings `paragraph style <number>` have the same. Own names and their order are stored in the
-  element, in the item `$NsfLensStyles`, which Notes does not show. It is not known yet whether Designer keeps this item when it saves the
-  element. Without it, the looks stay and the names are `f1`, `p2` again.
+  element, in the item `$NsfLensStyles`, which Notes does not show. Designer kept it when it saved a form.
+  Without it, the looks stay and the names are `f1`, `p2` again.
 
 | Fonts | |
 |---|---|
@@ -457,7 +483,7 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 
 | Place | Events and formulas |
 |---|---|
-| none: the form or page | `window title`, `form` (form formula), `help request`, `HTML head`, `HTML body`, `web query open`, `web query save`, `query open`, `post open`, `query recalc`, `post recalc`, `query close`, `load`, `onLoad`, `onUnload`, `onSubmit`, `onHelp`, `JS header` and others |
+| none: the form, subform or page | see [Events of forms, views and the database](#events-of-forms-views-and-the-database) |
 | `globals` | the LotusScript for the whole form |
 | `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
 | `button <name>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
@@ -467,12 +493,29 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
 | `background` | the name of a picture |
+| none, `onClick` | an image or a part of the text that can be clicked on |
 | `frame <name>` | `caption`, `name of the element`, `kind of the element`. See [Framesets](#framesets) |
 | `entry <n> <text>` | `label`, `click`, `image`, `target frame`, `hide when`, `name of the element`, `kind of the element`. See [Outlines](#outlines) |
 
 `name of a resource` and `kind of a resource` belong to images in layout regions and other elements that a formula selects. JavaScript events with `(client)` are those
-for the Notes client, the others those for the browser. `form action <n>` and `event <n>` are events whose names are not
+for the Notes client, the others those for the browser. `form action B` and `event <n>` are events whose names are not
 known.
+
+### Events of forms, views and the database
+
+These headings have no place: they belong to the element itself. Such sections can be added and removed.
+
+| Element | Formulas |
+|---|---|
+| form | `window title`, `HTML head`, `HTML body`, `web query open`, `web query save`, `submit`, and all of a subform |
+| subform | `help request`, `query open`, `post open`, `query mode change`, `post mode change`, `query recalc`, `post recalc`, `query save`, `post save`, `query send`, `post send`, `query close`, `load`, `unload` |
+| page | `window title`, `HTML head`, `HTML body`, `help request`, `query open`, `post open`, `query recalc`, `post recalc`, `query close`, `load`, `unload` |
+| view, folder | `form` (which form opens a document), `help request`, `query open`, `post open`, `region double click`, `query open document`, `query recalc`, `query add to folder`, `query paste`, `post paste`, `query drag drop`, `post drag drop`, `query entry resize`, `post entry resize`, `query close` |
+| database script | `query open`, `post open`, `query document delete`, `post document delete`, `query document undelete`, `query drag drop`, `post drag drop`, `query drop to archive`, `post drop to archive`, `query close` |
+
+- `LotusScript` without a place has the procedures for the same events, such as `Sub Queryopen(…)`. Notes runs a formula or a procedure for
+  an event, but not both.
+- JavaScript for the element itself: `onLoad`, `onUnload`, `onHelp`, `JS header`, and in forms `onSubmit` and others.
 
 ### What can be edited
 
@@ -485,7 +528,9 @@ known.
 - [Tables](usage.md#tables-in-forms): change their look and that of their cells; add and remove tables, rows, columns and lines in cells; merge cells.
 - [Embedded views and outlines](usage.md#embedded-views-and-outlines): change, add, remove, move.
 - [Actions](usage.md#actions-of-forms-and-views): change, add, remove, move.
-- [Formulas and scripts](usage.md#formulas-and-scripts-of-forms): change.
+- [Names, access and protection](usage.md#names-access-and-protection).
+- [Formulas and scripts](usage.md#formulas-and-scripts-of-forms): change; for events, add and remove.
+- New [forms, subforms and pages](usage.md#new-forms-subforms-and-pages).
 - [JavaScript for events](usage.md#javascript-for-events): change, add.
 
 ## Views, folders and shared columns
@@ -530,8 +575,8 @@ column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
   `formula of shared column Total`, only its formula is; title, width and look belong to the view.
 - The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column. Lines with 2 spaces have
   [the fonts and the formats of numbers and dates](usage.md#fonts-numbers-and-dates-of-columns).
-- Actions, events and scripts follow in sections of their own, as in forms. `region double click` is an event of views;
-  `globals` and `LotusScript` are their scripts.
+- Actions, [events](#events-of-forms-views-and-the-database) and scripts follow in sections of their own, as in forms. `globals` and `LotusScript` are the
+  scripts of a view.
 
 What can be edited: [options](usage.md#options-of-views), [calendars](usage.md#calendars), [formulas and columns](usage.md#formulas-and-columns-of-views), [shared columns](usage.md#shared-columns), [actions](usage.md#actions-of-forms-and-views) and [how to create views](usage.md#new-views-and-folders).
 
@@ -848,8 +893,11 @@ remove its line.
 
 - The shared actions of a database are one element with the section [`actions`](#actions), and a section for each formula and script. A database
   can have several of them.
-- The help documents "About" and "Using" have their text, and the formulas and scripts of their buttons.
-- The database script has the LotusScript of the events of the database.
+- The help documents are `help/About.txt` ("About This Application") and `help/Using.txt` ("Using This Application"). They have the
+  same sections as [a page](#forms-subforms-pages-and-shared-fields), but no events of their own.
+- The database script is the code for the events of the database. `database-script/Database Script.lss` has its LotusScript, and
+  `Database Script.txt` the first lines and [the formulas](#events-of-forms-views-and-the-database).
+- A database can have one of each. [How to create them](usage.md#help-documents-and-the-database-script) is on the usage page.
 
 ## What the text does not contain
 
@@ -858,16 +906,15 @@ names what Notes knows about an element and the text does not show.
 
 | Element | Not in the text |
 |---|---|
-| All | who may use it (`$Readers`), protection from a design refresh, hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
+| All | hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
 | Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
-| Text of help documents and others | fonts and paragraph styles |
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
 | Sections and layers | the title and the state of a section; where these areas begin and end |
 | Images | the frame around them; areas that can be clicked on, except for their formulas and scripts; the database of an image from another one; images in layout regions |
 | Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; outlines without a name; formulas for target frames |
 | Fields | what a field of the type rich text lite can contain, and its help text |
-| Forms | when an object is launched, the data connection, access rights and encryption keys for new documents |
+| Forms | when an object is launched, the data connection and encryption keys for new documents |
 | Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
@@ -878,10 +925,9 @@ names what Notes knows about an element and the text does not show.
 
 **In the text, but not editable:**
 
-- title, alias, comment
+- the title of shared fields, shared actions, help documents and the database script
 - simple actions of forms, views and shared actions, and the formulas inside of them
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
-- the help documents and the database script
 
 **Not examined:** whether Notes uses the copy of a shared action that a form has, or the shared action itself. In 26 templates, two of three copies
 differ from the shared action. The three templates have no

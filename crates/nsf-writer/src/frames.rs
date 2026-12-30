@@ -1677,11 +1677,7 @@ opens to 40px, caption font (Verdana 8, bold, #010203), caption background yello
                 "---- hide when (formula)",
                 "is none that a frameset",
             ),
-            (
-                "comment: All of it",
-                "comment: No",
-                "cannot be changed here",
-            ),
+            ("title: Main", "title: A|B", "is no name"),
         ];
         for (from, to, expected) in cases {
             assert!(old.contains(from), "{from}");

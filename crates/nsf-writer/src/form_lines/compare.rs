@@ -121,8 +121,8 @@ pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
 
 /// Whether the text of the element has fields or buttons that can be changed.
 fn has_parts(source: &DesignSource) -> bool {
-    use DesignKind::{Form, Page, SharedField, Subform};
-    matches!(source.kind, Form | Subform | Page | SharedField)
+    use DesignKind::{Form, Help, Page, SharedField, Subform};
+    matches!(source.kind, Form | Subform | Page | Help | SharedField)
 }
 
 fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
@@ -782,7 +782,12 @@ pub(crate) fn compare(
     use DesignKind::{Form, SharedField, Subform};
     let has_fields = matches!(source.kind, Form | Subform | SharedField);
     let (old, new) = (sections(old), sections(new));
-    if !has_fields && source.kind != DesignKind::Page || !same_text(&old.head, &new.head) {
+    let is_page = match source.kind {
+        DesignKind::Page => Some("a page"),
+        DesignKind::Help => Some("a help document"),
+        _ => None,
+    };
+    if !has_fields && is_page.is_none() || !same_text(&old.head, &new.head) {
         if let Some(code) = missing.first() {
             return not_there(&source.codes[*code]);
         }
@@ -811,7 +816,7 @@ pub(crate) fn compare(
         entries(&new_fields, Owner::Field, "field")?,
     );
     if !has_fields && !new_fields.is_empty() {
-        return Err("a page cannot have fields".into());
+        return Err(format!("{} cannot have fields", is_page.unwrap_or("this")));
     }
     if source.kind == SharedField {
         check_single(&old.text, &new.text, &old_fields, &new_fields)?;
@@ -1202,8 +1207,8 @@ pub(crate) fn compare(
                     _ => {}
                 }
                 let is_subform = [PieceKind::Subform, PieceKind::ComputedSubform];
-                if is_subform.contains(&piece.kind) && source.kind == DesignKind::Page {
-                    return Err("a page cannot have subforms".into());
+                if let Some(page) = is_page.filter(|_| is_subform.contains(&piece.kind)) {
+                    return Err(format!("{page} cannot have subforms"));
                 }
                 pieces.push((field.name.to_owned(), piece));
             }
@@ -1759,6 +1764,7 @@ pub(super) fn new_shared_field(name: &str, text: &str) -> Outcome<NewField> {
     for line in head {
         match line.strip_prefix("title:") {
             Some(title) if title.trim() == name => {}
+            None if line.starts_with("comment:") => {}
             Some(title) => {
                 return Err(format!(
                     "the title is '{}', but the file is called '{name}'",

@@ -23,7 +23,7 @@
     { "include": "#steps-section" },
     { "include": "#text-section" },
     {
-      "match": "^(title|alias|comment)(:) (.*)$",
+      "match": "^(title|alias|comment|who may create documents|who may read documents|who may use it|protected from refresh|passes protection on|inherits from template)(:) (.*)$",
       "captures": {
         "1": { "name": "keyword.other.nsf-design" },
         "2": { "name": "punctuation.separator.nsf-design" },

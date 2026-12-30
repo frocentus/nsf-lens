@@ -37,6 +37,9 @@ function at(text, kind = 'forms', more = {}) {
 const items = (...args) => suggest(at(...args));
 const labels = (...args) => items(...args).map((i) => i.label);
 
+/** Without the events, which come after all others. */
+const first = (...args) => items(...args).flatMap((i) => (i.later ? [] : [i.label]));
+
 /** The text after the choice of a suggestion. */
 function choose(label, text, kind, more) {
   const place = at(text, kind, more);
@@ -181,8 +184,10 @@ const tests = {
     assert.ok(!heading.includes('field B, choices (formula)'));
   },
   headings() {
-    const all = labels(place('---- field Total', '--▮\n---- field Total')).filter((l) => !l.endsWith('(JavaScript)'));
+    const all = first(place('---- field Total', '--▮\n---- field Total'));
     assert.deepStrictEqual(all, [
+      'form',
+      'styles',
       'buttons',
       'actions',
       'field Subject, default value (formula)',
@@ -193,7 +198,7 @@ const tests = {
     const text = place('1 + 1\n', '1 + 1\n----▮');
     assert.ok(choose(all[4], text).endsWith(`1 + 1\n\n---- ${all[4]} ----\n`));
     assert.deepStrictEqual(labels(place('1 + 1', '-▮')), []);
-    assert.deepStrictEqual(labels(text, 'views'), ['actions', 'calendar']);
+    assert.deepStrictEqual(first(text, 'views'), ['actions', 'calendar']);
     assert.deepStrictEqual(labels(text, 'outlines'), []);
   },
   'options of views'() {
@@ -271,8 +276,10 @@ const tests = {
     assert.ok(!labels(list('Country: ▮'), 'shared-fields').includes('shared'));
     assert.ok(labels(list('Country: ▮'), 'shared-fields').includes('number'));
     assert.ok(labels(list('Country: number, editable\n    ▮'), 'shared-fields').includes('numbers'));
-    const all = labels(`${list('Country: number, editable')}\n--▮`, 'shared-fields');
-    const headings = all.filter((l) => !l.endsWith('(JavaScript)'));
+    const editable = `${list('Country: number, editable')}\n--▮`;
+    const all = labels(editable, 'shared-fields');
+    const headings = first(editable, 'shared-fields');
+    assert.ok(all.includes('field Country (LotusScript)'));
     assert.ok(all.includes('field Country, onChange (JavaScript)'));
     assert.deepStrictEqual(headings, [
       'field Country, default value (formula)',
@@ -361,10 +368,11 @@ const tests = {
     assert.ok(labels(bar('button font: Arial 9, ▮'), 'views').includes('bold'));
 
     const two = 'action 1: "Menu\\New"\naction 2: "Edit" (edit)\naction 3: "S" (shared action 2)';
-    const first = labels(bar(two, '-▮'), 'views');
-    const events = first.filter((l) => l.endsWith(' (JavaScript)'));
+    const events = labels(bar(two, '-▮'), 'views').filter((l) => l.endsWith(' (JavaScript)'));
     assert.ok(events.length > 0 && events.every((l) => l.startsWith('action Menu\\New, on')));
-    assert.deepStrictEqual(first.filter((l) => !events.includes(l)), [
+    assert.deepStrictEqual(first(bar(two, '-▮'), 'views'), [
+      'view',
+      'styles',
       'calendar',
       'action Menu\\New, click (formula)',
       'action Menu\\New, hide when (formula)',
@@ -377,9 +385,9 @@ const tests = {
       'action Edit, value (formula)',
     ]);
     const click = '---- action Menu\\New, click (formula) ----\n@True\n\n--▮';
-    const rest = labels(bar(two, click), 'views');
+    const rest = first(bar(two, click), 'views');
     assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 8);
-    assert.deepStrictEqual(labels('title: A\n\n-▮', 'help'), []);
+    assert.deepStrictEqual(labels('title: A\n\n-▮', 'database'), []);
   },
   valuesAfterOptions() {
     const again = (text, kind) => {
@@ -771,6 +779,39 @@ const tests = {
       'entry, target frame (formula)',
       'entry, hide when (formula)',
     ]);
+  },
+  head() {
+    const page = (text) => labels(`${text}\n\n---- text ----\nHello`, 'pages', INVOKED);
+    assert.deepStrictEqual(page('title: A\n▮'), [
+      'alias',
+      'comment',
+      'protected from refresh',
+      'inherits from template',
+    ]);
+    assert.ok(page('title: A\nalias: b\ncomment: c\n▮').includes('alias'));
+    assert.deepStrictEqual(page('protected from refresh: ▮'), ['yes', 'no']);
+    const of = (kind) => labels('title: A\n▮', kind, INVOKED);
+    assert.ok(of('forms').includes('who may create documents'));
+    assert.ok(of('views').includes('who may use it') && of('agents').includes('who may use it'));
+    assert.deepStrictEqual(of('help'), ['protected from refresh', 'inherits from template']);
+    assert.deepStrictEqual(labels('title: A\n▮', 'formula', INVOKED).includes('alias'), false);
+    assert.strictEqual(choose('comment', 'title: A\ncom▮', 'views'), 'title: A\ncomment: ');
+  },
+  events() {
+    const all = (kind, more = '') => labels(`title: A\n${more}\n--▮`, kind);
+    assert.ok(all('pages').includes('query recalc (formula)'));
+    assert.ok(!all('pages').includes('query save (formula)') && !all('subforms').includes('window title (formula)'));
+    assert.ok(all('views').includes('form (formula)') && all('folders').includes('LotusScript'));
+    assert.ok(!all('views', '\n---- LotusScript ----').includes('LotusScript'));
+    assert.ok(all('database-script').includes('post drop to archive (formula)'));
+    assert.ok(!all('database-script').includes('globals (LotusScript)'));
+    assert.deepStrictEqual(all('help').slice(0, 3), ['help', 'styles', 'text']);
+    assert.ok(!all('help').some((l) => l.includes('query')));
+    assert.deepStrictEqual(all('forms').slice(0, 3), ['form', 'styles', 'text']);
+    const options = labels('---- help ----\n▮', 'help', INVOKED);
+    assert.ok(options.includes('background') && !options.includes('type'));
+    const text = choose('query close (formula)', 'title: A\n\n--▮', 'pages');
+    assert.strictEqual(text, 'title: A\n\n---- query close (formula) ----\n');
   },
 };
 

@@ -312,7 +312,7 @@ fn check_marks(source: &DesignSource, lines: &BTreeMap<usize, Cow<'_, StyledLine
 /// Whether the text of an element can have a section with styles.
 pub(crate) fn can_have_styles(source: &DesignSource) -> bool {
     use DesignKind::*;
-    matches!(source.kind, Form | Subform | Page)
+    matches!(source.kind, Form | Subform | Page | Help)
 }
 
 /// Takes the section `styles` and the names of styles in the lines out of a text,
@@ -559,11 +559,18 @@ fn change_form(
     let mut changes = changes.clone();
     // The first text of all brings the first styles, and the first table a look of cells.
     for kind in [StyleKind::Font, StyleKind::Paragraph, StyleKind::Cell] {
-        if changes.styles.iter().any(|s| s.kind() == kind) {
+        let is_given = |s: &&TextStyle| s.kind() == kind;
+        let has_some = changes.styles.iter().any(|s| is_given(&s));
+        // A text for an empty element does not have to name the usual look.
+        let is_new = |s: &&TextStyle| {
+            !has_some || s.name == DEFAULT_STYLE && !changes.styles.iter().any(|c| c.has_name_of(s))
+        };
+        let styles = source.styles.iter().filter(is_given).filter(is_new);
+        let styles: Vec<TextStyle> = styles.cloned().collect();
+        if styles.is_empty() {
             continue;
         }
-        let styles = source.styles.iter().filter(|s| s.kind() == kind);
-        changes.styles.extend(styles.cloned());
+        changes.styles.extend(styles);
         if changes.fits(&source) {
             return Ok(None);
         }

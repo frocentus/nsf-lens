@@ -1,6 +1,6 @@
 //! Give tables other rows, columns and merged cells, and write new ones.
 
-use super::grid::{covered, grid_changes, Merged, Shape, Shown};
+use super::grid::{covered, grid_changes, own_text, Merged, Shape, Shown};
 use super::plan::{Plan, CELLS, STYLE_DEFINITION, STYLE_FORMULA};
 use super::tables::{edges, with_edges, Places, AROUND, FIRST, TABLES, TABLE_ENDS};
 use super::*;
@@ -567,7 +567,7 @@ pub(crate) fn change_with_tables<T>(
     changed: Timedate,
     write: Write<'_, T>,
 ) -> Result<Option<(Vec<u8>, Vec<T>)>> {
-    let own = source.text(None);
+    let own = own_text(source);
     let error = |detail: String| refuse(&source.title, detail);
     let text = text.replace("\r\n", "\n");
     let changes = grid_changes(source, &own, &text).map_err(error)?;
@@ -593,7 +593,7 @@ pub(crate) fn change_with_tables<T>(
             Some(bytes) => {
                 let db = Database::open(bytes)?;
                 let source = read(&db)?;
-                write(&db, &source, &text(&source, &source.text(None))?)?
+                write(&db, &source, &text(&source, &own_text(&source))?)?
             }
             None => write(db, source, &text(source, &own)?)?,
         };

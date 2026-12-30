@@ -5,6 +5,7 @@ use crate::agent_steps;
 use crate::agents::AgentOptions;
 use crate::button_looks::{self, button_name, ButtonLook, DesignButton, BUTTON};
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
+use crate::code_items::CODE_ITEMS;
 use crate::database::{Database, ResolvedNote};
 use crate::database_properties::DatabaseProperties;
 use crate::embedded::{self, DesignEmbedded, EmbeddedKind, EmbeddedLook};
@@ -269,6 +270,12 @@ pub struct DesignSource {
     pub comment: String,
     /// `$Flags`, which say what the element is.
     pub flags: String,
+    /// Who may create documents with a form. Everybody if it is empty.
+    pub creators: Vec<String>,
+    /// Who may use the element, or read the documents that are created with a form.
+    pub readers: Vec<String>,
+    /// The template of the element alone.
+    pub template: String,
     pub codes: Vec<DesignCode>,
     pub fields: Vec<DesignField>,
     /// Those in the text, in this order.
@@ -360,6 +367,12 @@ impl Database {
             aliases: titles.map(|t| t.trim().to_owned()).collect(),
             comment: items.text("$Comment"),
             flags,
+            creators: match kind {
+                DesignKind::Form => items.texts("$FormUsers"),
+                _ => Vec::new(),
+            },
+            readers: items.texts("$Readers"),
+            template: items.text("$Class"),
             options: items.form_options(kind),
             ..DesignSource::empty(kind, title)
         };
@@ -675,39 +688,6 @@ fn source(formula: &[u8]) -> Result<String, String> {
     Ok(formula.source(&Locale::us()))
 }
 
-/// Items with a formula or script, their event and whether they belong to the
-/// scripts for all of the element.
-const CODE_ITEMS: [(&str, &str, &str); 28] = [
-    ("$WINDOWTITLE", "", "window title"),
-    ("$FormFormula", "", "form"),
-    ("$AppHelpFormula", "", "help request"),
-    ("$HTMLHeadTag", "", "HTML head"),
-    ("$HTMLBodyTag", "", "HTML body"),
-    ("$WEBQueryOpen", "", "web query open"),
-    ("$WEBQuerySave", "", "web query save"),
-    ("$$FormAction0", "", "query open"),
-    ("$$FormAction1", "", "post open"),
-    ("$$FormAction2", "", "query close"),
-    ("$$FormAction5", "", "post recalc"),
-    ("$$FormAction9", "", "query recalc"),
-    ("$$FormActionC", "", "load"),
-    ("$ViewAction1", "", "post open"),
-    ("$ViewAction2", "", "region double click"),
-    ("$Script", "globals", ""),
-    ("$$FormScript", "", ""),
-    ("$ViewGlobalScript", "globals", ""),
-    ("$ViewScript", "", ""),
-    ("$DBScript", "", ""),
-    ("$ScriptLib", "", ""),
-    ("$$FormAction3", "", "form action 3"),
-    ("$$FormAction4", "", "form action 4"),
-    ("$$FormAction6", "", "form action 6"),
-    ("$$FormAction7", "", "form action 7"),
-    ("$$FormAction8", "", "form action 8"),
-    ("$$FormActionA", "", "form action A"),
-    ("$$FormActionB", "", "form action B"),
-];
-
 impl DesignSource {
     /// The text of a form whose items `$Body` have these contents, with its places. The
     /// number of an item in [`TextPlace::item`] is the one in this list.
@@ -735,6 +715,9 @@ impl DesignSource {
             aliases: Vec::new(),
             comment: String::new(),
             flags: String::new(),
+            creators: Vec::new(),
+            readers: Vec::new(),
+            template: String::new(),
             codes: Vec::new(),
             fields: Vec::new(),
             buttons: Vec::new(),
@@ -760,7 +743,8 @@ impl DesignSource {
     }
 
     fn read_items(&mut self, items: &Items<'_>) {
-        for (name, place, event) in CODE_ITEMS {
+        for code in CODE_ITEMS {
+            let (name, place, event) = (code.item, code.place, code.event);
             let Some((_, kind, item)) = items.named(name).next() else {
                 continue;
             };
@@ -1298,8 +1282,10 @@ impl<'a, 'd> Contents<'a, 'd> {
             found.next()
         };
         let pieces = std::mem::take(&mut self.parts);
-        let has_styles =
-            [DesignKind::Form, DesignKind::Subform, DesignKind::Page].contains(&self.out.kind);
+        let has_styles = matches!(
+            self.out.kind,
+            DesignKind::Form | DesignKind::Subform | DesignKind::Page | DesignKind::Help
+        );
         let looks = match has_styles {
             true if !text.trim().is_empty() => {
                 let looks = self.name_styles(&pieces, &text, &items.style_names());
@@ -2271,8 +2257,10 @@ impl<'a, 'd> Contents<'a, 'd> {
             3 if !data.is_empty() => {
                 let text = record_script(data);
                 let place = self.place.clone();
+                // Without a place, it would have the same name as the script of the form.
+                let event = if place.is_empty() { &name[..] } else { "" };
                 self.out
-                    .stored(&place, "", CodeLanguage::LotusScript, text, data);
+                    .stored(&place, event, CodeLanguage::LotusScript, text, data);
             }
             _ => {
                 self.event = Some(Event {
@@ -2482,6 +2470,12 @@ mod tests {
             ("button Send", "onClick", "go(1);"),
         ];
         assert_eq!(codes(&out), expected);
+
+        // The script of an image is not that of the form.
+        let mut event = with_words(28, &[(4, 1), (6, 3), (8, 4)]);
+        event.extend(b"Go\0\0");
+        let out = read(&[word(EVENT, &event)]);
+        assert_eq!(codes(&out), [("", "onClick", "Go")]);
     }
 
     #[test]

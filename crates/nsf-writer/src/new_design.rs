@@ -1,11 +1,12 @@
-//! Add design elements that are files, scripts or simple texts: images, style
-//! sheets, themes and other files, script libraries, agents, views, folders,
-//! shared columns, shared fields, framesets and outlines.
+//! Add design elements: images, style sheets, themes and other files, script libraries,
+//! agents, forms, subforms, pages, views, folders, shared columns, shared fields,
+//! framesets, outlines, help documents and the database script.
 
 use std::collections::HashSet;
 
 use nsf_core::{
     Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ViewOptions, ITEM_SUMMARY,
+    TABLE_END,
 };
 
 use crate::action_lines::shared_actions;
@@ -16,14 +17,18 @@ use crate::design::{
     check_defaults, clear_marks, design_changed, has_default, insert_default_note, insert_own_note,
     OwnItem,
 };
-use crate::edit::{check_version, next_time, refuse, Image};
+use crate::edit::{check_version, find_note, next_time, refuse, store_in, Image};
+use crate::element::replace_element_file;
 use crate::files::{encode_file, size, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA, IMAGE_TYPE};
 use crate::form_lines::{compile_text, parse_shared_field, shared_field_items};
 use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
-use crate::links::{self, NewHead, Sections};
-use crate::lotusscript::designer_source;
+use crate::head::{add_head, check_first_lines, check_lines, new_head, only_names, shift_line};
+use crate::item_codes::object_of;
+use crate::links::{self, Sections};
+use crate::lotusscript::{designer_source, designer_source_of};
 use crate::outline::{new_entries, EntryChanges, ENTRIES};
 use crate::properties::create_properties;
+use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
 use crate::scripts::{
@@ -38,12 +43,29 @@ const TYPE_NUMBER: u16 = 0x0300;
 const TYPE_OBJECT: u16 = 0x0003;
 const TYPE_TIME: u16 = 0x0400;
 const TYPE_TEXT: u16 = 0x0500;
+const TYPE_TEXT_LIST: u16 = 0x0501;
 const TYPE_OUTLINE: u16 = 0x001A;
 const TYPE_AGENT_QUERY: u16 = 0x000F;
 const TYPE_AGENT_INFO: u16 = 0x0011;
 const ITEM_SIGN: u16 = 0x0001;
 /// As Designer has them for frames and entries: signed, and one more bit.
 const DESIGN_DATA: u16 = 0x0009;
+
+/// The rich text of a form without any text: a paragraph, how it looks, and its beginning.
+const EMPTY_BODY: [u8; 96] = [
+    0x81, 2, 0x82, 0xFF, 0x5A, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xA0, 5, 0, 0, 0xA0, 5, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0x94, 0x87, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    4, 0, 0, 0, 0x83, 4, 1, 0,
+];
+const PARAGRAPH: [u8; 2] = [0x81, 2];
+const PARAGRAPH_LOOK: [u8; 2] = [0x83, 4];
+/// The records for the web, with nothing in them.
+const NO_HTML: [u8; 16] = [0x5F, 0xFF, 0x10, 0, 2, 0, 0x0F, 0, 7, 0, 0, 0, 0, 0, 0, 0];
+/// A form with a white background and nothing else.
+const USUAL_INFO: [u8; 24] = [
+    0x86, 0x18, 1, 0, 0x80, 0, 0, 0, 0, 0x80, 0, 0, 1, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0,
+];
 
 /// The data of the last run is an object, which Notes needs to run an agent.
 const RUN_INFO: usize = OBJECT_HEADER + 16;
@@ -86,6 +108,19 @@ pub enum NewKind {
     Frameset,
     /// Its contents are a text with the section `entries`.
     Outline,
+    /// Its contents are a text as well. What it does not name is as in a new form of
+    /// Designer.
+    Form,
+    Subform,
+    Page,
+    /// The document "About This Database". A database has it only once.
+    AboutDocument,
+    /// The document "Using This Database".
+    UsingDocument,
+    /// The LotusScript of the database script. A database has it only once.
+    DatabaseScript,
+    /// A database script from a text with its formulas, and a section with LotusScript.
+    DatabaseFormulas,
     /// The properties of a database that has no note for them. Its contents are a text with
     /// the section `properties`.
     Properties,
@@ -110,8 +145,44 @@ impl NewKind {
             NewKind::SharedField => DesignKind::SharedField,
             NewKind::Frameset => DesignKind::Frameset,
             NewKind::Outline => DesignKind::Outline,
+            NewKind::Form => DesignKind::Form,
+            NewKind::Subform => DesignKind::Subform,
+            NewKind::Page => DesignKind::Page,
+            NewKind::AboutDocument | NewKind::UsingDocument => DesignKind::Help,
+            NewKind::DatabaseScript | NewKind::DatabaseFormulas => DesignKind::DatabaseScript,
             NewKind::Properties => DesignKind::Properties,
         }
+    }
+
+    /// Whether an empty element is made first, which then gets the text as an edited one.
+    fn starts_empty(self) -> bool {
+        matches!(
+            self,
+            NewKind::Form
+                | NewKind::Subform
+                | NewKind::Page
+                | NewKind::AboutDocument
+                | NewKind::UsingDocument
+                | NewKind::DatabaseFormulas
+        )
+    }
+
+    /// Whether the contents are a text that begins with the names of the element.
+    fn is_text(self) -> bool {
+        !matches!(
+            self,
+            NewKind::Image
+                | NewKind::StyleSheet
+                | NewKind::Theme
+                | NewKind::File
+                | NewKind::LotusScriptLibrary
+                | NewKind::JavaScriptLibrary
+                | NewKind::ServerJavaScriptLibrary
+                | NewKind::LotusScriptAgent
+                | NewKind::FormulaAgent
+                | NewKind::DatabaseScript
+                | NewKind::Properties
+        )
     }
 
     /// `$Flags`, as Designer writes them.
@@ -129,7 +200,14 @@ impl NewKind {
             NewKind::View => "Y",
             NewKind::Folder => "F3Y",
             NewKind::SharedColumn => "^Y",
-            NewKind::SharedField | NewKind::Properties => "",
+            NewKind::SharedField
+            | NewKind::Properties
+            | NewKind::Form
+            | NewKind::AboutDocument
+            | NewKind::UsingDocument => "",
+            NewKind::Subform => "CU3xA",
+            NewKind::Page => "C34WQ",
+            NewKind::DatabaseScript | NewKind::DatabaseFormulas => "t34Q",
             NewKind::Frameset => "#34CQ",
             NewKind::Outline => "m34",
         }
@@ -187,8 +265,22 @@ pub fn create_design(
     let shared = shared_actions(db)?;
     let mut views = Vec::new();
     let mut texts = Vec::new();
+    // The first lines of those that are texts.
+    let mut heads = Vec::new();
     for element in elements {
         let kind = element.kind.design_kind();
+        let head = match element.kind.is_text() {
+            true => {
+                let text = source(element)?;
+                let head = match element.kind.starts_empty() {
+                    true => check_first_lines(&text),
+                    false => Ok(()),
+                };
+                let head = head.and_then(|()| new_head(kind, element.title, &text));
+                Some(head.map_err(|detail| refuse(element.title, detail))?)
+            }
+            false => None,
+        };
         let view = match kind {
             DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => {
                 let text = source(element)?;
@@ -201,14 +293,10 @@ pub fn create_design(
             _ if element.kind == NewKind::SimpleAgent => Some(NewText::parse(element)?),
             _ => None,
         };
-        let title = match (&view, &text) {
-            (Some(view), _) => &view.title,
-            (_, Some(text)) => &text.head.title,
-            _ => element.title,
-        };
-        let aliases = view.iter().flat_map(|v| &v.aliases);
-        let aliases = aliases.chain(text.iter().flat_map(|t| &t.head.aliases));
+        let title = head.as_ref().map_or(element.title, |h| &h.title);
+        let aliases = head.iter().flat_map(|h| &h.aliases);
         let all: Vec<&str> = [title].into_iter().chain(aliases.map(|a| &a[..])).collect();
+        let mut own = Vec::new();
         for name in all {
             if name.trim().is_empty() || name.contains(['|', '\n', '\r', '\0']) {
                 return Err(refuse(name, "is no name for a design element"));
@@ -219,13 +307,21 @@ pub fn create_design(
                 kind => [kind, kind],
             };
             let is_new = |kind| !names.contains(&(kind, name.to_lowercase()));
+            if kind == DesignKind::DatabaseScript && !is_new(kind) {
+                let detail = "is there already; if it has no LotusScript yet, its text can have a \
+                              section 'LotusScript'";
+                return Err(refuse(name, detail));
+            }
             if !kinds.into_iter().all(is_new) {
                 return Err(refuse(name, "there is such an element already"));
             }
-            names.insert((kind, name.to_lowercase()));
+            own.push((kind, name.to_lowercase()));
         }
+        // An alias can be the same as the title.
+        names.extend(own);
         views.push(view);
         texts.push(text);
+        heads.push(head);
     }
     if elements.is_empty() {
         return Ok((reencode_nibble_layer(db, None)?, Vec::new()));
@@ -253,9 +349,12 @@ pub fn create_design(
             created = image.tick().unwrap_or(created);
         }
         let class = match element.kind.design_kind() {
-            DesignKind::ScriptLibrary | DesignKind::Agent | DesignKind::Outline => {
-                NoteClass::FILTER
-            }
+            DesignKind::ScriptLibrary
+            | DesignKind::Agent
+            | DesignKind::Outline
+            | DesignKind::DatabaseScript => NoteClass::FILTER,
+            DesignKind::Help if element.kind == NewKind::AboutDocument => NoteClass::INFO,
+            DesignKind::Help => NoteClass::HELP,
             DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => NoteClass::VIEW,
             DesignKind::SharedField => NoteClass::FIELD,
             _ => NoteClass::FORM,
@@ -264,14 +363,13 @@ pub fn create_design(
             (_, Some(text)) => text.items(element.kind, locale, created)?,
             (Some(view), _) => {
                 let kind = element.kind.design_kind();
-                let names = [&view.title].into_iter().chain(&view.aliases);
-                let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
-                let mut items = view.items(kind, &shared, &columns, locale, created)?;
-                items.push(text("$TITLE", &title));
-                items
+                view.items(kind, &shared, &columns, locale, created)?
             }
             (None, None) => items(element, locale, created)?,
         };
+        if let Some(head) = &heads[n] {
+            add_head(element.kind.design_kind(), head, &mut items)?;
+        }
         if element.kind.design_kind() == DesignKind::Agent {
             let object = run_info(&mut image)?;
             let mut value = vec![OBJECT_RUN_INFO, 0];
@@ -281,6 +379,7 @@ pub fn create_design(
         }
         let options = view.as_ref().map(NewView::options);
         let is_default = options.is_some_and(|o| has_default(ViewOptions::DEFAULT, o));
+        let is_default = is_default || element.kind.design_kind() == DesignKind::Help;
         let insert = match is_default {
             true => insert_default_note,
             false => insert_own_note,
@@ -293,12 +392,27 @@ pub fn create_design(
     if options.any(|o| has_default(ViewOptions::DEFAULT, o)) {
         bytes = clear_marks(bytes, NoteClass::VIEW)?;
     }
+    for (element, id) in elements.iter().zip(&ids) {
+        if element.kind.starts_empty() {
+            let mut text = source(element)?;
+            let mut head = text.lines().take_while(|l| !l.starts_with("----"));
+            let has_title = head.any(|l| l.starts_with("title:"));
+            if !has_title {
+                text.insert_str(0, &format!("title: {}\n", element.title));
+            }
+            let empty = Database::open(&bytes)?;
+            let new = replace_element_file(&empty, *id, 0, text.as_bytes(), locale, created);
+            let new = new.map_err(|e| shift_line(e, if has_title { 0 } else { -1 }))?;
+            bytes = new.bytes.unwrap_or(bytes);
+            bytes = without_empty_end(&bytes, *id)?.unwrap_or(bytes);
+        }
+    }
     Ok((bytes, ids))
 }
 
 /// A new frameset, outline or agent with simple actions.
 struct NewText {
-    head: NewHead,
+    title: String,
     contents: NewContents,
 }
 
@@ -314,15 +428,18 @@ impl NewText {
         let text = source(element)?;
         let read = || -> links::Outcome<Self> {
             if element.kind == NewKind::SimpleAgent {
-                let (head, agent) = NewAgent::parse(element.title, &text)?;
-                let contents = NewContents::Agent(agent);
-                return Ok(Self { head, contents });
+                return Ok(Self {
+                    title: element.title.to_owned(),
+                    contents: NewContents::Agent(NewAgent::parse(&only_names(&text))?),
+                });
             }
             let is_frameset = element.kind == NewKind::Frameset;
             let section = if is_frameset { "frames" } else { "entries" };
+            let text = only_names(&text);
             let sections = Sections::read(&text, section)?;
+            check_lines(&sections.head)?;
             Ok(Self {
-                head: NewHead::read(element.title, &sections.head)?,
+                title: element.title.to_owned(),
                 contents: match is_frameset {
                     true => NewContents::Frames(new_frames(&sections)?),
                     false => NewContents::Entries(new_entries(&sections)?),
@@ -339,21 +456,16 @@ impl NewText {
         locale: &Locale,
         created: Timedate,
     ) -> Result<Vec<OwnItem<'static>>> {
-        let names = [&self.head.title].into_iter().chain(&self.head.aliases);
-        let title = names.map(|n| &n[..]).collect::<Vec<_>>().join("|");
-        let error = |detail: String| refuse(&self.head.title, detail);
+        let error = |detail: String| refuse(&self.title, detail);
         let compile = |text: &str| compile_text(text, locale, created);
-        let mut out = vec![text("$TITLE", &title)];
+        let mut out = Vec::new();
         if kind != NewKind::SimpleAgent {
             out.push(text("$Flags", kind.flags()));
-        }
-        if !self.head.comment.is_empty() || kind == NewKind::Frameset {
-            out.push(text("$Comment", &self.head.comment));
         }
         match &self.contents {
             NewContents::Frames(frames) => {
                 let data = frames.rich_text(&[], &compile).map_err(error)?;
-                let data = rich_text(&self.head.title, &data, &[])?.into_iter();
+                let data = rich_text(&self.title, &data, &[])?.into_iter();
                 out.extend(data.map(|d| (FRAMES, TYPE_RICH_TEXT, DESIGN_DATA, d)));
                 if let Some(Some(formula)) = frames.title() {
                     out.push(title_item(formula, &compile).map_err(error)?);
@@ -367,6 +479,52 @@ impl NewText {
         }
         Ok(out)
     }
+}
+
+/// Take away the empty line that a new form had before it got its text. In a subform, it
+/// would be a gap in the form. Behind tables and subforms, Notes needs it.
+fn without_empty_end(bytes: &[u8], id: u32) -> Result<Option<Vec<u8>>> {
+    let db = Database::open(bytes)?;
+    let note = find_note(&db, id, "design")?;
+    let Some(source) = db.design_source(&note) else {
+        return Ok(None);
+    };
+    let count = source.text.lines().count();
+    let last = source.text.lines().last().map_or("", str::trim);
+    let needs_it = last.is_empty()
+        || last == TABLE_END
+        || ["[subform: ", "[computed subform: "]
+            .iter()
+            .any(|s| last.contains(s))
+        || source.header_lines.is_some_and(|lines| lines >= count);
+    let mut record = Record::read(&db, &note, &source.title)?;
+    let Some(at) = record.positions("$Body").pop().filter(|_| !needs_it) else {
+        return Ok(None);
+    };
+    let items = db.note_items(&note);
+    let body = items[at].data();
+    // A paragraph with nothing but its look, which can be defined there.
+    let is_end = |size: usize| {
+        let end = body.len().checked_sub(size).map(|at| &body[at..]);
+        end.is_some_and(|end| {
+            end.starts_with(&PARAGRAPH) && end[size - 4..].starts_with(&PARAGRAPH_LOOK)
+        })
+    };
+    let looks = EMPTY_BODY.len();
+    let size = match (is_end(PARAGRAPH.len() + 4), is_end(looks)) {
+        (true, _) => PARAGRAPH.len() + 4,
+        (_, true) if body[body.len() - looks + 2..].starts_with(&EMPTY_BODY[2..6]) => looks,
+        _ => return Ok(None),
+    };
+    let new = body[..body.len() - size].to_vec();
+    if new.is_empty() {
+        return Ok(None);
+    }
+    // This is no other version of it.
+    let mut image = Image::new(&db, None)?;
+    record.replace_at(at, &source.title, vec![new])?;
+    store_in(&mut image, &note, record)?;
+    image.finish().map(Some)
 }
 
 /// Store the data of an agent that never ran, as Notes does.
@@ -412,8 +570,36 @@ fn items<'a>(
         out.extend(parts.into_iter().map(|part| (name, word, ITEM_SIGN, part)));
     };
     if kind == NewKind::SharedField {
-        let field = parse_shared_field(title, &source(element)?)?;
+        let field = parse_shared_field(title, &only_names(&source(element)?))?;
         return shared_field_items(&field, locale, created);
+    }
+    if kind.starts_empty() || kind == NewKind::DatabaseScript {
+        if kind.design_kind() == DesignKind::DatabaseScript {
+            out.push(text("$PublicAccess", "1"));
+        } else {
+            out.retain(|i| i.0 != "$TITLE");
+            let mut add = |name, data: &[u8]| {
+                out.push((name, TYPE_RICH_TEXT, DESIGN_DATA, data.to_vec()));
+            };
+            add("$Body", &EMPTY_BODY);
+            add("$HTMLCode", &NO_HTML);
+            add("$Info", &USUAL_INFO);
+            if matches!(kind, NewKind::Form | NewKind::Subform) {
+                out.push((
+                    "$Fields",
+                    TYPE_TEXT_LIST,
+                    ITEM_SUMMARY | DESIGN_DATA,
+                    vec![0; 2],
+                ));
+            }
+        }
+        if kind == NewKind::DatabaseScript {
+            let object = object_of(DesignKind::DatabaseScript, "");
+            let script = designer_source_of(&source(element)?, object);
+            let parts = encode_lotusscript(&script.map_err(|e| refuse(title, e))?).into_iter();
+            out.extend(parts.map(|part| ("$DBScript", TYPE_TEXT, DESIGN_DATA, part)));
+        }
+        return Ok(out);
     }
     let source = || source(element);
     let script = || designer_source(&source()?).map_err(|e| refuse(title, e));
@@ -496,6 +682,13 @@ fn items<'a>(
         | NewKind::Frameset
         | NewKind::SimpleAgent
         | NewKind::Outline
+        | NewKind::Form
+        | NewKind::Subform
+        | NewKind::Page
+        | NewKind::AboutDocument
+        | NewKind::UsingDocument
+        | NewKind::DatabaseScript
+        | NewKind::DatabaseFormulas
         | NewKind::Properties => {}
     }
     match kind.design_kind() {
@@ -514,6 +707,207 @@ fn items<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FORM: &str = "\
+title: Order
+alias: order
+comment: One order
+who may read documents: [Admin]
+
+---- form ----
+type: response
+background: #ffffcc
+
+---- styles ----
+font Big: sans-serif 14, bold
+
+---- text ----
+{Big}Order [Number]
+[Send]
+Notes: [Remark]
+
+---- fields ----
+Number: text, editable
+Remark: rich text, editable
+
+---- buttons ----
+Send: at most 5cm wide, 1 line, rounded
+
+---- window title (formula) ----
+\"Order \" + Number
+
+---- query save (formula) ----
+@Success
+
+---- LotusScript ----
+Sub Queryclose(Source As Notesuidocument, Continue As Variant)
+End Sub
+
+---- field Number, default value (formula) ----
+\"1\"
+
+---- field Number (LotusScript) ----
+Sub Exiting(Source As Field)
+End Sub
+
+---- button Send, click (formula) ----
+@Command([FileSave])
+";
+
+    /// The elements with their text, in the order of their kinds.
+    fn texts_of(raw: &[u8]) -> Vec<(DesignKind, String)> {
+        let db = Database::open(raw).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let all = notes.iter().filter_map(|n| db.design_source(n));
+        all.map(|s| (s.kind, s.text(None))).collect()
+    }
+
+    fn create_one(kind: NewKind, title: &str, text: &str) -> Result<(Vec<u8>, u32)> {
+        let raw = crate::create_database("Test", TIME).unwrap();
+        create_in(&raw, kind, title, text)
+    }
+
+    fn create_in(raw: &[u8], kind: NewKind, title: &str, text: &str) -> Result<(Vec<u8>, u32)> {
+        let new = NewDesign {
+            kind,
+            title,
+            contents: text.as_bytes(),
+        };
+        let db = Database::open(raw).unwrap();
+        let (raw, ids) = create_design(&db, &[new], &Locale::us(), TIME)?;
+        Ok((raw, ids[0]))
+    }
+
+    fn text_in(raw: &[u8], id: u32) -> String {
+        let db = Database::open(raw).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
+        db.design_source(note).unwrap().text(None)
+    }
+
+    #[test]
+    fn forms_are_made_from_their_text() {
+        let (raw, id) = create_one(NewKind::Form, "Order", FORM).unwrap();
+        let text = text_in(&raw, id);
+        for line in FORM.lines().filter(|l| !l.starts_with("Send: ")) {
+            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+        }
+        assert!(
+            text.contains("Static Source As NOTESUIDOCUMENT") && text.contains("Source As FIELD")
+        );
+        // It is the same again, and the same name is not possible twice.
+        let db = Database::open(&raw).unwrap();
+        let new = replace_element_file(&db, id, 0, text.as_bytes(), &Locale::us(), TIME).unwrap();
+        assert!(new.bytes.is_none());
+        assert!(create_in(&raw, NewKind::Form, "order", "title: order\n").is_err());
+        assert!(create_in(&raw, NewKind::Subform, "order", "title: order\n").is_ok());
+
+        for (kind, wrong) in [
+            (
+                NewKind::Page,
+                "title: A\n\n---- fields ----\nB: text, editable\n",
+            ),
+            (
+                NewKind::Page,
+                "title: A\n\n---- query save (formula) ----\n@Success\n",
+            ),
+            (
+                NewKind::Form,
+                "title: A\n\n---- form ----\nbackgruond: red\n",
+            ),
+            (
+                NewKind::Subform,
+                "title: A\n\n---- window title (formula) ----\n1\n",
+            ),
+        ] {
+            assert!(create_one(kind, "A", wrong).is_err(), "{wrong}");
+        }
+        for kind in [NewKind::Form, NewKind::Subform, NewKind::Page] {
+            let (raw, id) = create_one(kind, "A", "title: A\n").unwrap();
+            assert!(text_in(&raw, id).starts_with("title: A\n"));
+        }
+    }
+
+    #[test]
+    fn new_forms_can_have_tables() {
+        let table = "---- text ----\n[table t1]\n|| {f}[X]\n| b\n[end of table]\n\n";
+        let fields = "---- fields ----\nX: text, editable\n\n";
+        let look = "---- tables ----\nt1: between the margins\n    columns: 40%, 60%\n";
+        for (kind, fields) in [
+            (NewKind::Form, fields),
+            (NewKind::Subform, fields),
+            (NewKind::Page, ""),
+            (NewKind::AboutDocument, ""),
+        ] {
+            // Without a title, it has the name of the file.
+            let table = match fields {
+                "" => table.replace("{f}[X]", "a"),
+                _ => table.replace("{f}", ""),
+            };
+            let contents = [&table[..], fields, look].concat();
+            let new = NewDesign {
+                kind,
+                title: "About",
+                contents: contents.as_bytes(),
+            };
+            let raw = create_database("Test", TIME).unwrap();
+            let db = Database::open(&raw).unwrap();
+            let (raw, ids) = create_design(&db, &[new], &Locale::us(), TIME).unwrap();
+            let db = Database::open(&raw).unwrap();
+            let note = find_note(&db, ids[0], "").unwrap();
+            let source = db.design_source(&note).unwrap();
+            assert_eq!(source.tables.len(), 1, "{kind:?}");
+            assert_eq!(source.title, "About");
+            assert!(source.text(None).contains(&table), "{}", source.text(None));
+        }
+    }
+
+    #[test]
+    fn help_documents_and_the_database_script_are_there_once() {
+        let about = "title: About\n\n---- text ----\nHello\n[Rule]\n";
+        let about = about.replace("[Rule]\n", "");
+        let (raw, id) = create_one(NewKind::AboutDocument, "About", &about).unwrap();
+        assert!(text_in(&raw, id).contains("\nHello\n"));
+        assert!(create_in(&raw, NewKind::AboutDocument, "About", &about).is_err());
+        let using = about.replace("About", "Using");
+        let (raw, id) = create_in(&raw, NewKind::UsingDocument, "Using", &using).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
+        assert_eq!(note.header.note_class.0, 0x8100);
+        assert!(db.is_default(note));
+
+        let script = "Sub Postopen(Source As Notesuidatabase)\nEnd Sub";
+        let name = "Database Script";
+        let (raw, id) = create_in(&raw, NewKind::DatabaseScript, name, script).unwrap();
+        let text = "title: Database Script\n\n---- query close (formula) ----\n@Success\n";
+        let db = Database::open(&raw).unwrap();
+        let new = replace_element_file(&db, id, 1, text.as_bytes(), &Locale::us(), TIME).unwrap();
+        let raw = new.bytes.unwrap();
+        assert!(text_in(&raw, id).ends_with("---- query close (formula) ----\n@Success\n"));
+        let db = Database::open(&raw).unwrap();
+        let other = script.replace("End Sub", "\tBeep\nEnd Sub");
+        let new = replace_element_file(&db, id, 0, other.as_bytes(), &Locale::us(), TIME).unwrap();
+        let db = Database::open(new.bytes.as_ref().unwrap()).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == id).unwrap();
+        let codes = db.design_source(note).unwrap().codes;
+        assert!(codes.iter().any(|c| c.source.contains("\tBeep\n")));
+        // The same event twice.
+        let twice = text.replace("query close", "post open");
+        assert!(replace_element_file(&db, id, 1, twice.as_bytes(), &Locale::us(), TIME).is_err());
+
+        let both = format!("{text}\n---- LotusScript ----\n{script}\n");
+        let (raw, id) = create_one(NewKind::DatabaseFormulas, name, &both).unwrap();
+        assert_eq!(text_in(&raw, id), text);
+        assert_eq!(
+            texts_of(&raw)
+                .iter()
+                .filter(|t| t.0 == DesignKind::DatabaseScript)
+                .count(),
+            1
+        );
+    }
     use crate::create_database;
 
     const TIME: Timedate = Timedate {
@@ -904,7 +1298,6 @@ mod tests {
         };
         refused("selection:\n    SELECT @All\n", "belongs below");
         refused("title: a|b\n", "no name");
-        refused("title: a\nalias: A\n", "already");
         refused("title: a\n\n---- fields ----\n", "no other sections");
         let actions = |line: &str| format!("title: a\n\n---- actions ----\n{line}\n");
         refused(

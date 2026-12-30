@@ -4,14 +4,16 @@
 use std::collections::{BTreeMap, HashSet};
 
 use nsf_core::{
-    decode_lmbcs, encode_lmbcs, walk_cd, CdRecord, CodeLanguage, Database, DesignCode, DesignKind,
-    DesignSource, FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate, ViewDesign,
+    decode_lmbcs, encode_lmbcs, walk_cd, CdRecord, CodeLanguage, Database, DesignCode, DesignHead,
+    DesignKind, DesignSource, FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate,
+    ViewDesign,
 };
 
 use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
 use crate::agents::check_agent_text;
 use crate::design::design_changed;
 use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, Image};
+use crate::element::own_script;
 use crate::events::{take_new_events, NewEvent};
 use crate::form_lines::{
     check_header, compare, header_look, is_code_of_piece, is_same_end, take_header,
@@ -21,7 +23,11 @@ use crate::form_options::{
     check_image_formula, take_image_formula, take_options, NewOptions, IMAGE_FORMULA,
 };
 use crate::frames::{take_frames, FrameChanges};
-use crate::lotusscript::{designer_source, with_click};
+use crate::head::Taken;
+use crate::item_codes::{
+    check_events, check_headings, is_item, object_of, take_item_codes, ItemCodes,
+};
+use crate::lotusscript::designer_source_of;
 use crate::outline::{replace_formula, take_entries, EntryChanges};
 use crate::properties::parse_properties;
 use crate::record::Record;
@@ -99,6 +105,10 @@ pub struct TextChanges {
     pub properties: Option<String>,
     /// JavaScript for events that have none yet.
     pub events: Vec<NewEvent>,
+    /// Formulas and scripts that are items and that are new or gone.
+    pub items: ItemCodes,
+    /// Names, comment, access and protection, if they are different.
+    pub head: Option<DesignHead>,
 }
 
 impl TextChanges {
@@ -115,6 +125,8 @@ impl TextChanges {
             && self.agent.is_none()
             && self.properties.is_none()
             && self.events.is_empty()
+            && self.items.is_empty()
+            && self.head.is_none()
     }
 }
 
@@ -124,6 +136,19 @@ impl TextChanges {
 /// Returns an error if something else was edited, and for tables with other rows or columns
 /// (see [`has_other_tables`](crate::has_other_tables)).
 pub fn design_text_changes(
+    source: &DesignSource,
+    view: Option<&ViewDesign>,
+    edited: &str,
+) -> Result<TextChanges> {
+    let taken = Taken::read(source, edited)?;
+    let changes = changes_below_head(source, view, &taken.text);
+    Ok(TextChanges {
+        head: taken.head.clone(),
+        ..changes.map_err(|e| taken.fix(e))?
+    })
+}
+
+fn changes_below_head(
     source: &DesignSource,
     view: Option<&ViewDesign>,
     edited: &str,
@@ -168,6 +193,7 @@ pub fn design_text_changes(
     let (edited, header_end) = take_header(source, &edited).map_err(error)?;
     let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
     let (edited, events) = take_new_events(source, &edited).map_err(error)?;
+    let (edited, mut items) = take_item_codes(source, &edited).map_err(error)?;
     let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
     if let Some(name) = late_section(&edited) {
         if late_section(&source.text(view)).is_none() {
@@ -179,8 +205,17 @@ pub fn design_text_changes(
     }
     let actions = take_actions(source, &edited).map_err(error)?;
     let edited = actions.rest;
+    if let Some(script) = own_script(source) {
+        let heading = format!("---- {} ----", source.codes[script].heading());
+        if edited.lines().any(|l| l.trim_end() == heading) {
+            return fail("LotusScript: it is in a file of its own already".into());
+        }
+    }
+    check_headings(source, &edited).map_err(error)?;
     let is_done = |i: usize| {
-        can_have_actions(source) && source.action_codes.iter().any(|codes| codes.contains(&i))
+        own_script(source) == Some(i)
+            || can_have_actions(source)
+                && source.action_codes.iter().any(|codes| codes.contains(&i))
     };
     let mut rest = &edited[..];
     let mut head_end = None;
@@ -203,7 +238,7 @@ pub fn design_text_changes(
             let can_be_removed = is_piece
                 || kinds.any(|p| code.place.starts_with(p))
                 || code.heading() == IMAGE_FORMULA;
-            if view.is_some() || !can_be_removed {
+            if !is_item(source, code) && (view.is_some() || !can_be_removed) {
                 return fail(format!("the line '{heading}' is missing"));
             }
             parts.push(None);
@@ -230,6 +265,22 @@ pub fn design_text_changes(
     let has_formula = image_formula.is_some() || present.any(|(is, text)| *is && text.is_some());
     check_image_formula(source, &options, has_formula).map_err(error)?;
     let new_head = &new_head[..];
+    // The script of a field that is gone is removed with it.
+    let has_field = |code: &DesignCode| match code.place.strip_prefix("field ") {
+        Some(field) => {
+            let is_line = |l: &str| l.strip_prefix(field).is_some_and(|r| r.starts_with(": "));
+            new_head.lines().any(is_line)
+        }
+        None => true,
+    };
+    let mut is_removed = vec![false; source.codes.len()];
+    for (i, (code, text)) in source.codes.iter().zip(&parts).enumerate() {
+        if text.is_none() && !is_done(i) && is_item(source, code) && has_field(code) {
+            is_removed[i] = true;
+            items.remove(source, code);
+        }
+    }
+    check_events(source, &items).map_err(error)?;
 
     let mut out = TextChanges {
         styles,
@@ -237,6 +288,7 @@ pub fn design_text_changes(
         options,
         actions: actions.changes,
         events,
+        items,
         ..TextChanges::default()
     };
     if view.is_some() {
@@ -245,7 +297,8 @@ pub fn design_text_changes(
         let codes = source.codes.iter().zip(&parts).enumerate();
         let missing = codes
             .clone()
-            .filter(|(i, (_, text))| text.is_none() && !is_done(*i) && !of_image[*i]);
+            .filter(|(i, (_, text))| text.is_none() && !is_done(*i) && !of_image[*i])
+            .filter(|(i, _)| !is_removed[*i]);
         let missing: Vec<usize> = missing.map(|(i, _)| i).collect();
         let changed = codes
             .filter(|(_, (code, text))| text.is_some_and(|text| !same_text(&code.source, text)));
@@ -453,14 +506,11 @@ fn new_items(
                 New::Event(text.replace("\r\n", "\n"))
             }
             CodeLanguage::LotusScript => {
-                let mut text = text.replace("\r\n", "\n");
-                if ["button ", "action "]
-                    .iter()
-                    .any(|p| code.place.starts_with(p))
-                {
-                    text = with_click(&text);
-                }
-                New::LotusScript(designer_source(&text).map_err(fail)?)
+                let text = text.replace("\r\n", "\n");
+                // That of an image belongs to its event, and not to the form.
+                let object = object_of(source.kind, &code.place);
+                let object = object.filter(|_| code.event.is_empty());
+                New::LotusScript(designer_source_of(&text, object).map_err(fail)?)
             }
             _ => return Err(fail("this code cannot be written yet".into())),
         };
@@ -949,7 +999,9 @@ mod tests {
         let db = Database::open(&raw).unwrap();
         let mut image = Image::new(&db, Some(TIME)).unwrap();
         // Notes ends a script with a zero byte, and fills up with any byte.
-        let mut script = designer_source(BUTTON_SCRIPT).unwrap().into_bytes();
+        let mut script = crate::lotusscript::designer_source(BUTTON_SCRIPT)
+            .unwrap()
+            .into_bytes();
         script.push(0);
         let sizes = [(0, 3), (2, 0x100), (6, script.len())];
         let button = record(HOTSPOTS[0], 8, &sizes, &[&script]);
@@ -1050,7 +1102,7 @@ mod tests {
             expected
         );
         for (from, to) in [
-            ("title: Form", "title: Other"),
+            ("title: Form", "title: A|B"),
             ("\"Title\"", ""),
             ("---- window title", "---- title"),
         ] {

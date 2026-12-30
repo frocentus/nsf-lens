@@ -5,7 +5,7 @@ use nsf_core::{encode_lmbcs, ButtonLook, CodeLanguage, FontStyle, Locale, Result
 use super::{compile_text, long, short, BEGIN, COLOR, END, HTML};
 use crate::edit::refuse;
 use crate::events::{event_records, NewEvent};
-use crate::lotusscript::{designer_source, with_click};
+use crate::lotusscript::designer_source_of;
 
 pub(super) const BUTTON: u16 = 0xFFAB;
 /// What each button has in front of its label.
@@ -103,7 +103,7 @@ pub(super) fn hotspot(
         // It is in the records that follow.
         Some((CodeLanguage::JavaScript, _)) => (SCRIPT_HOTSPOT, HAS_JAVASCRIPT, Vec::new()),
         Some((CodeLanguage::LotusScript, text)) => {
-            let script = designer_source(&with_click(text)).map_err(fail)?;
+            let script = designer_source_of(text, Some("BUTTON")).map_err(fail)?;
             let script = [&encode_lmbcs(&script)[..], &[0]].concat();
             (SCRIPT_HOTSPOT, HAS_SCRIPT, script)
         }

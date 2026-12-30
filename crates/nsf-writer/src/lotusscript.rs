@@ -21,6 +21,8 @@ const PROCEDURES: [(&str, u8); 4] = [
     ("property set", 4),
 ];
 
+const SUB: u8 = 2;
+
 /// Flags of a part, the last number in its mark.
 const OPTIONS: u8 = 0x42;
 const DECLARATIONS: u8 = 2;
@@ -120,6 +122,29 @@ impl Procedure {
 }
 
 impl Script {
+    /// Add the procedure for the events of this object if there are some.
+    fn add_bind_events(&mut self, object: &str) {
+        let events = EVENTS.iter().find(|e| e.0.eq_ignore_ascii_case(object));
+        let events = events.map_or(&[][..], |e| e.1);
+        let is_event =
+            |p: &Procedure| p.kind == SUB && events.iter().any(|e| e.eq_ignore_ascii_case(&p.name));
+        if self.procedures.iter().any(Procedure::is_bind_events)
+            || !self.procedures.iter().any(is_event)
+        {
+            return;
+        }
+        let header = format!("Private Sub {BIND_EVENTS}(Byval Objectname_ As String)");
+        let bind = Procedure {
+            kind: SUB,
+            name: BIND_EVENTS.to_owned(),
+            text: format!(
+                "{header}\n\tStatic Source As {object}\n\tSet Source = Bind(Objectname_)\nEnd Sub\n"
+            ),
+            header,
+        };
+        self.procedures.insert(0, bind);
+    }
+
     /// Write the lines for the events. Returns their names in lower case.
     fn bind_events(&mut self) -> Result<Vec<String>, String> {
         let names: Vec<String> = self.procedures.iter().map(|p| p.name.clone()).collect();
@@ -177,20 +202,11 @@ impl Script {
     }
 }
 
-/// The script of a button or action with the hidden procedure that calls `Click`.
-/// Notes does nothing on a click without it.
-pub(crate) fn with_click(source: &str) -> String {
-    let has = |start: &str| {
-        let mut lines = source.lines().map(|l| words(&l.replace('(', " ")));
-        lines.any(|l| starts_with_words(without_modifiers(&l), start))
-    };
-    if has("sub bindevents") || !has("sub click") {
-        return source.to_owned();
-    }
-    format!(
-        "Private Sub {BIND_EVENTS}(Byval Objectname_ As String)\n\tStatic Source As BUTTON\n\
-         \tSet Source = Bind(Objectname_)\nEnd Sub\n\n{source}"
-    )
+/// Whether the source has a procedure with this name.
+pub(crate) fn has_procedure(source: &str, name: &str) -> bool {
+    let start = format!("sub {}", name.to_lowercase());
+    let mut lines = source.lines().map(|l| words(&l.replace('(', " ")));
+    lines.any(|l| starts_with_words(without_modifiers(&l), &start))
 }
 
 /// Divide source as the designer does. Statements that are not part of a
@@ -200,7 +216,16 @@ pub(crate) fn with_click(source: &str) -> String {
 /// In the script of a form, field or button, `BindEvents` gets a line for each
 /// procedure of an event.
 pub(crate) fn designer_source(source: &str) -> Result<String, String> {
+    designer_source_of(source, None)
+}
+
+/// The same for the script of an object with events, such as `BUTTON`. If it has none, it
+/// gets the hidden procedure that calls them, without which Notes does nothing.
+pub(crate) fn designer_source_of(source: &str, object: Option<&str>) -> Result<String, String> {
     let mut script = divide(source)?;
+    if let Some(object) = object {
+        script.add_bind_events(object);
+    }
     let events = script.bind_events()?;
     let mut out = String::new();
     let mut section = |name: &str, place: &str, text: &str| {

@@ -10,7 +10,8 @@ use crate::design::{add_own_items, design_changed, OwnItem};
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Image};
 use crate::files::ITEM_SIGN;
 use crate::form_lines::compile_text;
-use crate::links::{NewHead, Outcome};
+use crate::head::check_lines;
+use crate::links::Outcome;
 use crate::record::Record;
 use crate::scripts::{
     ACTION, ACTION_COMPILED, ACTION_COMPILED_WRONG, ACTION_START, TYPE_ACTION, TYPE_ACTION_COMPILED,
@@ -319,9 +320,9 @@ fn new_agent() -> AgentOptions {
 }
 
 impl NewAgent {
-    pub(crate) fn parse(name: &str, text: &str) -> Outcome<(NewHead, Self)> {
+    pub(crate) fn parse(text: &str) -> Outcome<Self> {
         let parts = AgentText::read(text)?;
-        let head = NewHead::read(name, &parts.head)?;
+        check_lines(&parts.head)?;
         if parts.sections[2].as_ref().map_or(true, Vec::is_empty) {
             return Err(format!(
                 "the section '{}' is missing; an agent with a formula or LotusScript begins \
@@ -329,10 +330,9 @@ impl NewAgent {
                 AgentOptions::ACTIONS_HEADING
             ));
         }
-        let agent = Self {
+        Ok(Self {
             text: text.to_owned(),
-        };
-        Ok((head, agent))
+        })
     }
 
     /// All items except for the title, the comment and the data of the last run.
@@ -504,7 +504,8 @@ move to folder \"Archive\"
             assert!(change(&raw, 1, &simple).is_err());
             assert!(change(&raw, 2, &text).is_err());
             let other = old.replace("title: Clean up", "title: Other");
-            assert!(change(&raw, 1, &other).is_err());
+            let new = change(&raw, 1, &other).unwrap().unwrap();
+            assert_eq!(agent_of(&new).1.title, "Other");
             let short = "---- agent ----\nenabled: no\n";
             assert!(change(&raw, 1, short).unwrap().is_some());
         }

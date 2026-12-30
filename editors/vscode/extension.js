@@ -54,6 +54,8 @@ class DesignFiles {
         later: 0,
         // New files without contents, which are no design elements yet.
         empty: new Set(),
+        // Files that have another name since the element has another title.
+        moved: new Map(),
       };
       this.designs.set(database, known);
     } else if (known.time !== state.mtimeMs || known.size !== state.size) {
@@ -65,8 +67,9 @@ class DesignFiles {
   }
 
   async entry(uri) {
-    const { database, inside } = split(uri);
+    const { database, inside: path } = split(uri);
     const known = await this.design(database, uri);
+    const inside = known.moved.get(path) || path;
     let entry = (await this.read(() => known.design.entries())).get(inside);
     if (!entry && known.empty.has(inside)) {
       entry = { size: 0 };
@@ -88,8 +91,8 @@ class DesignFiles {
   /** The mistakes in the text of a file of a working copy. */
   async check(uri, text) {
     const { database, inside } = split(uri);
-    const { design } = await this.design(database, uri);
-    return design.canWrite ? design.check(inside, text) : [];
+    const { design, moved } = await this.design(database, uri);
+    return design.canWrite ? design.check(moved.get(inside) || inside, text) : [];
   }
 
   /** The editor shows such errors to the user. */
@@ -156,7 +159,7 @@ class DesignFiles {
     if (!known.design.canWrite) {
       throw vscode.FileSystemError.NoPermissions('Only working copies (.work.nsf) can be changed.');
     }
-    return { inside, known };
+    return { inside: known.moved.get(inside) || inside, known };
   }
 
   /** Reads the state of the file, so that the own change is not taken for another. */
@@ -183,6 +186,27 @@ class DesignFiles {
     }, 200);
   }
 
+  /** Shows the file with the new name instead of the one with the old name. */
+  async showMoved(uri, moved) {
+    const { database, inside } = split(uri);
+    const known = this.designs.get(database);
+    const target = folder(database);
+    const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
+    const old = tabs.filter((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === uri.toString());
+    try {
+      if (old.length > 0) {
+        await vscode.window.showTextDocument(vscode.Uri.joinPath(target, moved), { preview: false });
+        await vscode.window.tabGroups.close(old);
+      }
+    } finally {
+      known.moved.delete(inside);
+      this.changed.fire([
+        { type: vscode.FileChangeType.Deleted, uri },
+        { type: vscode.FileChangeType.Created, uri: vscode.Uri.joinPath(target, moved) },
+      ]);
+    }
+  }
+
   async writeFile(uri, data, options) {
     const { inside, known } = await this.writable(uri);
     const entry = (await this.read(() => known.design.entries())).get(inside);
@@ -201,8 +225,13 @@ class DesignFiles {
       this.changed.fire([{ type: vscode.FileChangeType.Created, uri }]);
       return;
     }
-    const notes = await this.read(() => known.design.write(inside, Buffer.from(data), isNew));
+    const { notes, moved } = await this.read(() => known.design.write(inside, Buffer.from(data), isNew));
     known.empty.delete(inside);
+    if (moved) {
+      // The editor still asks for the old name until it has the new file.
+      known.moved.set(split(uri).inside, moved);
+      setTimeout(() => this.showMoved(uri, moved), 300);
+    }
     await this.written(uri, isNew ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed);
     await this.showStored(uri, data);
     if (notes.length > 0) {
@@ -233,7 +262,7 @@ class DesignFiles {
   }
 
   rename() {
-    throw vscode.FileSystemError.NoPermissions('Design elements cannot be renamed yet.');
+    throw vscode.FileSystemError.NoPermissions('To rename an element, change the line with its title.');
   }
 
   dispose() {

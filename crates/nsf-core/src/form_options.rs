@@ -15,20 +15,22 @@ use crate::{DesignKind, ViewOptions};
 const FORM: u8 = 1;
 const SUBFORM: u8 = 2;
 const PAGE: u8 = 4;
+const HELP: u8 = 8;
 const WINDOW: u8 = FORM | PAGE;
-const ALL: u8 = FORM | SUBFORM | PAGE;
+const PAINTED: u8 = WINDOW | HELP;
+const ALL: u8 = FORM | SUBFORM | PAGE | HELP;
 
 /// All options with what they are if the text does not name them, whether the text
 /// always has them, and the elements that have them.
 const OPTIONS: [(&str, &str, bool, u8); 48] = [
     ("type", "document", true, FORM),
     (DEFAULT, "no", false, FORM),
-    (BACKGROUND, "white", true, WINDOW),
-    (IMAGE, NONE, false, WINDOW),
-    (REPEAT, "tiled", false, WINDOW),
+    (BACKGROUND, "white", true, PAINTED),
+    (IMAGE, NONE, false, PAINTED),
+    (REPEAT, "tiled", false, PAINTED),
     (OVERRIDE, "yes", false, FORM),
-    (IN_DESIGNER, "yes", false, WINDOW),
-    (FEW_COLORS, "yes", false, WINDOW),
+    (IN_DESIGNER, "yes", false, PAINTED),
+    (FEW_COLORS, "yes", false, PAINTED),
     (THEME, "as the database", false, WINDOW),
     (MENU, "yes", false, FORM),
     ("search builder", "yes", false, FORM),
@@ -283,6 +285,7 @@ impl FormOptions {
             DesignKind::Form => FORM,
             DesignKind::Subform => SUBFORM,
             DesignKind::Page => PAGE,
+            DesignKind::Help => HELP,
             _ => return None,
         };
         let name = usize::from(u16::from_le_bytes([
@@ -353,6 +356,7 @@ impl FormOptions {
         match self.kind {
             FORM => "form",
             SUBFORM => "subform",
+            HELP => "help",
             _ => "page",
         }
     }

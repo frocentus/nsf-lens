@@ -26,7 +26,7 @@ mod value;
 
 pub(crate) use collate::Collation;
 pub(crate) use evaluate::{evaluate_columns, Column};
-pub(crate) use names::abbreviate;
+pub(crate) use names::{abbreviate, canonicalize};
 pub(crate) use unicode::unknown_character;
 
 pub(crate) use document::item_value;

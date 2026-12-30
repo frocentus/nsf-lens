@@ -852,6 +852,21 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   script libraries and 2 agents. Notes compiled and signed them. Its DXL export has the same files and code, `nfixup` reports
   nothing, and an agent with LotusScript that uses the new library ran.
 
+- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 288 of 980 have the same text
+  afterwards, 61 differ in single blanks or in names of tables and styles, and 631 were refused, each with a reason: most have parts that cannot be
+  added to a form yet, some have no title or one that is there twice. 285 of the new elements were written into one database; `nfixup` reports nothing.
+- A database with a new form, subform, page, both help documents and the database script, all from text: Notes exports the same texts, codes, users and
+  protection as DXL. In the client, the form, its subform, its button and its validation work, the about document is shown, and an event of the database prevents a deletion.
+  Designer opens the elements completely, and a form saved there kept the names of its styles.
+
+### Names, access and events
+
+- In 47 databases, 5,508 design elements got another title, comment, list of users and protection. All of them have these values and otherwise the same
+  text and code. With the old values written back, nothing is different; in 10 databases, this was refused because two elements have the same name there.
+- From 1,131 forms, subforms, pages, views and database scripts, all formulas and scripts for events were removed, and then added again. Each has the same text as before, except for
+  an empty line in two scripts.
+- A form with another title and the old name as alias opens its old documents in Notes. The programming interface of Notes returns the names, users and readers as written.
+
 ### Deleted design
 
 - A form, a view, a folder, an agent and a note with settings were deleted in copies of the same database, once by Notes

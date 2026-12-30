@@ -458,6 +458,31 @@ fn has_lines(text: &Text<'_>, old: &[Grid], new: &[Grid]) -> bool {
     text.tables.is_none() || pairs.all(|(a, b)| a.name == b.name || is_known(&b.name))
 }
 
+/// The text of an element, with a section for its text even if that is empty.
+pub(super) fn own_text(source: &DesignSource) -> String {
+    use DesignKind::{Form, Help, Page, Subform};
+    let mut text = source.text(None);
+    let mut at = 0;
+    let mut end = None;
+    for line in text.split_inclusive('\n') {
+        match line.trim_end() {
+            TEXT_HEADING => return text,
+            "---- form ----" | "---- subform ----" | "---- page ----" | "---- help ----"
+            | "---- styles ----" => {}
+            line if is_heading(line) => end = end.or(Some(at)),
+            _ => {}
+        }
+        at += line.len();
+    }
+    if matches!(source.kind, Form | Subform | Page | Help) {
+        match end {
+            Some(at) => text.insert_str(at, &format!("{TEXT_HEADING}\n\n")),
+            None => text += &format!("\n{TEXT_HEADING}\n"),
+        }
+    }
+    text
+}
+
 /// Finds out which rows, columns and tables are new or gone. `old_text` is the text of the
 /// element as it is shown. Returns nothing if all are the same.
 pub(super) fn grid_changes<'a>(
@@ -465,8 +490,8 @@ pub(super) fn grid_changes<'a>(
     old_text: &'a str,
     new_text: &'a str,
 ) -> Outcome<Option<GridChanges<'a>>> {
-    use DesignKind::{Form, Page, Subform};
-    if !matches!(source.kind, Form | Subform | Page) {
+    use DesignKind::{Form, Help, Page, Subform};
+    if !matches!(source.kind, Form | Subform | Page | Help) {
         return Ok(None);
     }
     let texts = Text::new(source, old_text).zip(Text::new(source, new_text));
@@ -1206,7 +1231,7 @@ pub(super) fn covered(merged: &[Merged], row: usize, column: usize) -> &'static 
 ///
 /// Returns an error for mistakes in the lines of the tables.
 pub fn has_other_tables(source: &DesignSource, text: &str) -> nsf_core::Result<bool> {
-    let own = source.text(None);
+    let own = own_text(source);
     let changes = grid_changes(source, &own, text);
     let changes = changes.map_err(|e| crate::edit::refuse(&source.title, e))?;
     Ok(changes.is_some())

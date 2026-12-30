@@ -2,8 +2,8 @@
 //! writes it.
 
 use nsf_core::{
-    Database, DatabaseProperties, DesignKind, DesignSource, FormOptions, Locale, NoteClass, Result,
-    Timedate, ViewOptions,
+    CodeLanguage, Database, DatabaseProperties, DesignCode, DesignHead, DesignKind, DesignSource,
+    FormOptions, Locale, NoteClass, Result, Timedate, ViewOptions,
 };
 
 use crate::action_lines::change_actions;
@@ -16,6 +16,8 @@ use crate::files::{replace_compiled_source, replace_design_files, CompiledSource
 use crate::form_lines::{change_forms, change_styles, change_tables, change_with_tables};
 use crate::form_options::change_form_options;
 use crate::frames::change_framesets;
+use crate::head::{change_heads, Taken};
+use crate::item_codes::change_item_codes;
 use crate::new_design::NewKind;
 use crate::outline::change_outlines;
 use crate::properties::change_properties;
@@ -37,7 +39,8 @@ const BUILD: &str = "the compiled classes are still the old ones: build the proj
 /// Give an element new contents for one of its files. `number` is the place of the
 /// file among the files of the element: those in [`DesignSource::files`] come
 /// first, then the text or the only script. An agent with a script or formula has a text
-/// with its options after that.
+/// with its options after that, and the database script one with its formulas after its
+/// LotusScript.
 ///
 /// Texts of forms, views and similar elements can have other formulas and
 /// scripts. Views can also have other columns, and forms other lines, fields and
@@ -109,13 +112,27 @@ pub fn replace_element_file(
     match (source.kind, &source.codes[..]) {
         (Agent, _) if is_settings => {
             let changes = design_text_changes(&source, None, text)?;
-            match changes.agent {
+            let new = match changes.agent {
                 None => same,
-                Some(text) => done(
-                    change_agents(db, &[(note_id, text)], locale, changed)?,
-                    &[SIGN],
-                ),
+                Some(text) => done(change_agents(db, &[(note_id, text)], locale, changed)?, &[]),
+            };
+            let mut new = with_head(db, note_id, new?, changes.head, changed)?;
+            if new.bytes.is_some() {
+                new.notes.push(SIGN.to_owned());
             }
+            Ok(new)
+        }
+        (DatabaseScript, codes) if !is_settings => {
+            let at = own_script(&source).unwrap_or_default();
+            let text = text.replace("\r\n", "\n");
+            if codes[at].source.trim_end() == text.trim_end() {
+                return same;
+            }
+            if text.trim().is_empty() {
+                return fail("LotusScript: the code is missing");
+            }
+            let new = [(note_id, vec![(at, text)])];
+            done(replace_design_codes(db, &new, locale, changed)?, &[])
         }
         (Properties, _) => {
             let (bytes, notes) = change_properties(db, text, changed)?;
@@ -133,17 +150,60 @@ pub fn replace_element_file(
         }
         (
             Form | Subform | Page | Frameset | Outline | SharedField | SharedActions | View
-            | Folder | SharedColumn,
+            | Folder | SharedColumn | Help | DatabaseScript,
             _,
-        ) => replace_text(db, note_id, &source, text, locale, changed),
+        ) => {
+            let taken = Taken::read(&source, text)?;
+            let new = replace_text(db, note_id, &source, &taken.text, locale, changed);
+            let new = new.map_err(|e| taken.fix(e))?;
+            with_head(db, note_id, new, taken.head, changed)
+        }
         _ => fail("this file cannot be written yet"),
     }
 }
 
-/// Whether this file of an agent has its options. It comes after the one with the code.
+/// The same with other names, access and so on.
+fn with_head(
+    db: &Database,
+    note_id: u32,
+    new: ReplacedFile,
+    head: Option<DesignHead>,
+    changed: Timedate,
+) -> Result<ReplacedFile> {
+    let Some(head) = head else {
+        return Ok(new);
+    };
+    let heads = [(note_id, head)];
+    let (bytes, found) = match &new.bytes {
+        Some(bytes) => change_heads(&Database::open(bytes)?, &heads, changed)?,
+        None => change_heads(db, &heads, changed)?,
+    };
+    let mut notes = new.notes;
+    notes.extend(found.into_iter().map(|n| n.1));
+    Ok(ReplacedFile {
+        bytes: Some(bytes),
+        notes,
+    })
+}
+
+/// Whether this file has the options of an agent, or the formulas of the database script.
+/// It comes after the one with the code.
 pub(crate) fn is_settings(source: &DesignSource, number: usize) -> bool {
-    let code = usize::from(source.codes.len() == 1);
-    source.kind == DesignKind::Agent && number == source.files.len() + code
+    let has_code = match source.kind {
+        DesignKind::Agent => source.codes.len() == 1,
+        DesignKind::DatabaseScript => own_script(source).is_some(),
+        _ => return false,
+    };
+    number == source.files.len() + usize::from(has_code)
+}
+
+/// The number of the LotusScript of the database script, which has a file of its own.
+pub(crate) fn own_script(source: &DesignSource) -> Option<usize> {
+    let is_script = |c: &DesignCode| c.language == CodeLanguage::LotusScript;
+    let mut codes = source.codes.iter();
+    codes
+        .position(is_script)
+        .filter(|_| source.kind == DesignKind::DatabaseScript)
 }
 
 /// The formulas and scripts in the text of an element.
@@ -271,6 +331,13 @@ fn replace_same_tables(
             None => add_events(db, &events, changed)?,
         });
     }
+    if !changes.items.is_empty() {
+        let items = [(note_id, changes.items)];
+        bytes = Some(match &bytes {
+            Some(bytes) => change_item_codes(&Database::open(bytes)?, &items, locale, changed)?,
+            None => change_item_codes(db, &items, locale, changed)?,
+        });
+    }
     if let Some(frames) = changes.frames {
         bytes = Some(change_framesets(db, &[(note_id, frames)], locale, changed)?);
     }
@@ -312,14 +379,34 @@ impl NewKind {
                 let is_known = name == DatabaseProperties::NAME;
                 return is_known.then(|| (NewKind::Properties, name.to_owned()));
             }
+            "help" => {
+                let kind = match name {
+                    "About.txt" => NewKind::AboutDocument,
+                    "Using.txt" => NewKind::UsingDocument,
+                    _ => return None,
+                };
+                return Some((kind, name.trim_end_matches(".txt").to_owned()));
+            }
+            "database-script" => {
+                let kind = match name {
+                    "Database Script.lss" => NewKind::DatabaseScript,
+                    "Database Script.txt" => NewKind::DatabaseFormulas,
+                    _ => return None,
+                };
+                return Some((kind, "Database Script".to_owned()));
+            }
             "images" => NewKind::Image,
             "style-sheets" => NewKind::StyleSheet,
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
-            "views" | "folders" | "shared-columns" | "shared-fields" | "framesets" | "outlines"
+            "forms" | "subforms" | "pages" | "views" | "folders" | "shared-columns"
+            | "shared-fields" | "framesets" | "outlines"
                 if !name.contains('/') =>
             {
                 let kind = match folder {
+                    "forms" => NewKind::Form,
+                    "subforms" => NewKind::Subform,
+                    "pages" => NewKind::Page,
                     "views" => NewKind::View,
                     "shared-columns" => NewKind::SharedColumn,
                     "shared-fields" => NewKind::SharedField,
@@ -440,13 +527,19 @@ mod tests {
         assert_eq!(kind("shared-fields/A.txt"), field);
         let properties = Some((NewKind::Properties, "Properties".to_owned()));
         assert_eq!(kind("database/Properties.txt"), properties);
+        let form = Some((NewKind::Form, "a".to_owned()));
+        assert_eq!(kind("forms/a.txt"), form);
+        let using = Some((NewKind::UsingDocument, "Using".to_owned()));
+        assert_eq!(kind("help/Using.txt"), using);
         let file = Some((NewKind::File, "a/b.txt".to_owned()));
         assert_eq!(kind("files/a/b.txt"), file);
         for wrong in [
             "a.lss",
             "agents/a.js",
             "agents/a/b.lss",
-            "forms/a.txt",
+            "forms/a/b.txt",
+            "help/Other.txt",
+            "database-script/a.txt",
             "views/a",
             "database/a.txt",
         ] {

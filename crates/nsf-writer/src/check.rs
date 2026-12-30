@@ -15,9 +15,10 @@ use nsf_core::{
 use crate::action_lines::is_of_actions;
 use crate::codes::design_text_changes;
 use crate::edit::find_note;
-use crate::element::{is_settings, replace_element_file};
+use crate::element::{is_settings, own_script, replace_element_file};
 use crate::form_lines::{begins_table, can_be_new, can_have_styles, has_other_tables};
 use crate::form_options::IMAGE_FORMULA;
+use crate::item_codes::can_be_code;
 use crate::view_formulas::ROW_FUNCTIONS;
 use crate::{create_design, NewDesign, NewKind, NAME_INDEX};
 
@@ -61,7 +62,9 @@ pub fn check_element_file(
     if number < source.files.len() {
         return Ok(Vec::new());
     }
+    let own_script = own_script(&source).filter(|_| !is_settings(&source, number));
     let (old, is_code) = match &source.codes[..] {
+        codes if own_script.is_some_and(|at| at < codes.len()) => (String::new(), true),
         [code]
             if matches!(source.kind, DesignKind::Agent | DesignKind::ScriptLibrary)
                 && !is_settings(&source, number) =>
@@ -79,7 +82,8 @@ pub fn check_element_file(
             (source.text(view.as_ref()), false)
         }
     };
-    let is_formula = is_code && source.codes[0].language == CodeLanguage::Formula;
+    let is_formula =
+        is_code && own_script.is_none() && source.codes[0].language == CodeLanguage::Formula;
     let contents = contents.trim_start_matches('\u{FEFF}');
     let lines: Vec<&str> = contents.lines().collect();
     let blocks = match (is_code, is_formula) {
@@ -124,6 +128,7 @@ pub fn check_element_file(
             || heading(line) == Some("styles") && can_have_styles(&source)
             || heading(line) == Some("calendar") && source.kind == DesignKind::View
             || heading(line).is_some_and(|h| is_of_actions(&source, contents, h))
+            || heading(line).is_some_and(|h| can_be_code(&source, contents, h))
     };
     let sections: Vec<usize> = (0..lines.len())
         .filter(|l| !is_code && lines[*l].starts_with("----"))
@@ -169,7 +174,13 @@ pub fn check_new_element(
         | NewKind::SharedColumn
         | NewKind::Frameset
         | NewKind::SimpleAgent
-        | NewKind::Outline => blocks(&lines),
+        | NewKind::Outline
+        | NewKind::Form
+        | NewKind::Subform
+        | NewKind::Page
+        | NewKind::AboutDocument
+        | NewKind::UsingDocument
+        | NewKind::DatabaseFormulas => blocks(&lines),
         _ => Vec::new(),
     };
     let mut problems: Vec<_> = blocks
@@ -819,7 +830,7 @@ mod tests {
             one(&[("Title\n", "Title [X]\n"), ("\nA: text", &list)]).0
         };
         for (from, to, place) in [
-            ("title: Form", "title: X", "<title: X>"),
+            ("title: Form", "title: X|Y", "title: <X|Y>"),
             ("---- fields ----\n", "", "<A: text, editable>"),
             ("Title\n", "Title\n[X]\n", "<[X]>"),
             ("Title\n", "Title\n[B]\n", "B: <[B]> [C]"),

@@ -438,7 +438,14 @@ mod tests {
         let wrong = "1 found\n\n2:1-3: unknown function\n";
         assert_eq!(checked(agent, "\n@Al("), Ok(wrong.into()));
         assert_eq!(checked(css, "b {"), Ok("0 found\n\n".into()));
-        assert!(checked("forms/New.txt", "").is_err());
+        assert!(checked("xpages/New.xsp", "").is_err());
+        assert_eq!(
+            checked("forms/New.txt", "title: New\n"),
+            Ok("0 found\n\n".into())
+        );
+        let wrong = "1 found\n\n2:1-";
+        let found = checked("forms/New.txt", "title: New\ncolour: red\n").unwrap();
+        assert!(found.starts_with(wrong), "{found}");
         let script = "script-libraries/New.js";
         let wrong = "2:5-5: JavaScript: a name is expected here\n";
         let found = checked(script, "var a;\nvar 1;");

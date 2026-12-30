@@ -22,6 +22,7 @@ mod button_looks;
 mod calculated_view;
 mod calendar;
 mod cd;
+mod code_items;
 mod colors;
 mod cx;
 mod database;
@@ -36,6 +37,7 @@ mod formula;
 mod frames;
 mod text_styles;
 pub use frames::{ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSize};
+mod head;
 mod header;
 mod header_area;
 mod html;
@@ -84,6 +86,7 @@ pub use cd::{
     parse_link_list, parse_rich_text, walk_cd, Attachment, AttachmentKind, CdNesting, CdRecord,
     CdWalk, Link, LinkTarget, RichText,
 };
+pub use code_items::CodeItem;
 pub use colors::{color_by_number, nearest_color};
 pub use cx::{
     compress_cx, compress_cx_chain, compress_cx_chain_literals, compress_cx_literals,
@@ -109,6 +112,7 @@ pub use formula::{
     Keyword, Locale, NoteDocument, Operator, Settings, Statement, StatementKind, SummerTime,
     SyntaxError, Target, Unary, Value, Zone,
 };
+pub use head::DesignHead;
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
 pub use html::{base64, escape_html, picture_url, Reference, RichTextHtml, RICH_TEXT_CSS};
 pub use item::{

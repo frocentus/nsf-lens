@@ -11,7 +11,7 @@ use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Encoded, Image};
 use crate::events::{event_of_new, event_records, is_button_event, NewEvent};
 use crate::form_lines::font_family;
-use crate::lotusscript::{designer_source, with_click};
+use crate::lotusscript::designer_source_of;
 use crate::record::Record;
 
 const ACTIONS: &str = "$V5ACTIONS";
@@ -132,7 +132,7 @@ impl ActionLine {
                     }
                     Some((CodeLanguage::Formula, text)) => ActionClick::Formula(compile(text)?),
                     Some((_, text)) => {
-                        let text = designer_source(&with_click(&text.replace("\r\n", "\n")))?;
+                        let text = designer_source_of(&text.replace("\r\n", "\n"), Some("BUTTON"))?;
                         let mut text = [&encode_lmbcs(&text)[..], &[0]].concat();
                         text.resize(text.len().next_multiple_of(2), 0);
                         ActionClick::LotusScript(text)

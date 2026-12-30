@@ -135,7 +135,9 @@ These functions are missing. What the existing ones refuse is listed under
 - In documents, write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- Create forms without a source.
+- In new and existing forms: give paragraphs a hide-when formula, and add hotspots, links and copies of shared actions. About half of the texts of 1,000 real forms, subforms and
+  pages need one of these. The names of tables that are only HTML IDs are not taken over into a new form.
+- Create views together with their events and scripts in one step.
 - Add images by a formula to actions; give hotspots their first JavaScript; remove JavaScript of an event; add, remove and move shared actions in their own element; replace the copies of a shared action after it
   was changed; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
@@ -144,7 +146,7 @@ These functions are missing. What the existing ones refuse is listed under
 - Read private agents, whose notes have the class `0x1200`, and change simple actions of forms and views.
 - Agents after an import from DXL and after saving in Designer differ in `$AssistType` and in letters of `$Flags`. Both run; what else Notes does with these
   values is not known.
-- In the properties of forms: OLE objects of a certain class, the data connection, and who may create or read documents.
+- In the properties of forms: OLE objects of a certain class, and the data connection.
 - `$HeaderArea` differs from the counted paragraphs of the header in two forms of the mail template and in one of `events4.ntf`. The reason is not known.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.

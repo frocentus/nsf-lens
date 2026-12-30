@@ -410,37 +410,6 @@ pub(crate) fn level(line: &str) -> Outcome<(usize, &str)> {
     }
 }
 
-/// The head of a new element: title, aliases and comment.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct NewHead {
-    pub title: String,
-    pub aliases: Vec<String>,
-    pub comment: String,
-}
-
-impl NewHead {
-    /// `name` is the title if the text has none.
-    pub(crate) fn read(name: &str, lines: &[&str]) -> Outcome<Self> {
-        let mut out = Self {
-            title: name.to_owned(),
-            ..Self::default()
-        };
-        for line in lines {
-            let value = |start: &str| line.strip_prefix(start).map(|v| v.trim().to_owned());
-            if let Some(title) = value("title:") {
-                out.title = title;
-            } else if let Some(alias) = value("alias:") {
-                out.aliases.push(alias);
-            } else if let Some(comment) = value("comment:") {
-                out.comment = comment;
-            } else {
-                return Err(format!("the line '{line}' is not understood"));
-            }
-        }
-        Ok(out)
-    }
-}
-
 /// The place and the event in the heading of a formula.
 pub(crate) fn formula_heading<'a>(
     heading: &'a str,

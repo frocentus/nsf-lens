@@ -162,7 +162,7 @@ pub fn directory(kind: DesignKind) -> &'static str {
 /// What this version never writes.
 fn missing(kind: DesignKind, no_files: bool) -> Option<&'static str> {
     match kind {
-        DesignKind::Agent | DesignKind::ScriptLibrary | DesignKind::DatabaseScript if no_files => {
+        DesignKind::Agent | DesignKind::ScriptLibrary if no_files => {
             Some("source, which is empty or was removed")
         }
         _ if no_files => Some("contents"),
@@ -223,10 +223,17 @@ pub fn element_files(
         }),
         false => None,
     };
-    let is_script = matches!(
-        element.kind,
-        DesignKind::Agent | DesignKind::ScriptLibrary | DesignKind::DatabaseScript
-    );
+    let is_script = matches!(element.kind, DesignKind::Agent | DesignKind::ScriptLibrary);
+    if element.kind == DesignKind::DatabaseScript {
+        let mut codes = element.codes.iter();
+        if let Some(code) = codes.find(|c| c.language == CodeLanguage::LotusScript) {
+            let source = format!("{}\n", code.source);
+            files.push((vec![format!("{title}.lss")], source.into_bytes()));
+        }
+        let text = element.text(None).into_bytes();
+        files.push((vec![format!("{title}.txt")], text));
+        return files;
+    }
     match element.codes.as_slice() {
         [code] if is_script => {
             let name = format!("{title}.{}", extension(code.language));

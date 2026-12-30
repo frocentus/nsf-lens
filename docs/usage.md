@@ -441,9 +441,7 @@ Without `--write`, the server only reads. With it, there are five more tools:
   "No replica found". The normal properties show the right document in both cases.
 - A change is written to a new file first, which then replaces the working copy. Close the copy in Notes before; otherwise
   the change is refused, and the message says that the database is open.
-- For design files, the same rules apply as for [`write_design`](#write-edited-design-files): in the texts of forms, views and similar elements, only
-  formulas and scripts can be changed, and the columns of views; in forms, lines and fields can be changed as well. Formulas are compiled, and a
-  mistake is reported without a change.
+- For design files, the same rules apply as for [`write_design`](#write-edited-design-files). Formulas are compiled, and a mistake is reported without a change.
 - LotusScript is [compiled](#compile-lotusscript). The answer names what Notes has to compile instead. Agents have to be
   [signed](#sign-design-elements) before they run. XPages, custom controls and Java files keep their old compiled classes until
   Designer builds the project.
@@ -566,7 +564,7 @@ nsf-lens design source.nsf design
 cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf design
 ```
 
-The result is `source.nsf` with all files that were edited since the export. The elements keep their name and properties.
+The result is `source.nsf` with all files that were edited since the export.
 
 - Images, style sheets, themes, other files, XPages, custom controls and Java files can be written, script libraries (`.lss`,
   `.js`, `.jss`) and agents (`.lss`, `.formula`).
@@ -574,6 +572,8 @@ The result is `source.nsf` with all files that were edited since the export. The
 - In the text files of forms, subforms, pages, framesets, outlines, views, folders, shared fields, shared actions and shared columns, the
   [formulas and scripts](#formulas-and-scripts-of-forms) can be edited. In forms, the [lines and fields](#lines-and-fields-of-forms) and
   the [properties](#properties-of-forms) can be changed as well, and in most of them the [actions](#actions-of-forms-and-views).
+- The first lines of these files, and of those of agents, have [the names, the access and the protection](#names-access-and-protection) of the element.
+- The [help documents and the database script](#help-documents-and-the-database-script) can be edited like forms.
 - In [framesets and outlines](#framesets-and-outlines), the frames and entries can be changed, added, moved and removed.
 - `database/Properties.txt` has the [properties of the database](#database-properties).
 - Formulas are compiled, so nothing is written if one is wrong. Mistakes in the [syntax of JavaScript](#check-lotusscript-and-javascript-while-typing) are only
@@ -582,7 +582,7 @@ The result is `source.nsf` with all files that were edited since the export. The
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. The program
   [compiles it](#compile-lotusscript) and names what it cannot compile. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
-  libraries, agents, [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
+  libraries, agents, [forms, subforms, pages](#new-forms-subforms-and-pages), [help documents and the database script](#help-documents-and-the-database-script), [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. A `.txt` file with the same name can [say something else](design-text.md#the-section-agent); without a code file, it
   has [simple actions](design-text.md#the-section-simple-actions). Without the option, new files are only listed.
@@ -601,7 +601,7 @@ The result is `source.nsf` with all files that were edited since the export. The
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
 
-In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas`, `change_agents`, `change_properties` and `replace_compiled_source`.
+In the library, the functions are `replace_design_files`, `replace_code`, `replace_design_codes`, `replace_view_formulas`, `change_item_codes`, `change_heads`, `change_agents`, `change_properties` and `replace_compiled_source`.
 
 #### Database properties
 
@@ -627,6 +627,89 @@ design locking: yes
 - A database without these properties, such as a new one from `create_database`, gets them with `new=add` and a new file with this name.
 - A design refresh by Notes takes some of the properties from the template.
 - The properties cannot be deleted, and there is only one such file.
+
+#### Names, access and protection
+
+The first lines of a text file say how the element is called, who may use it, and what a refresh of the design does to it. [All lines](design-text.md#the-first-lines)
+are on the page of the text format.
+
+```text
+title: Purchase Order
+alias: Order
+comment: For the sales team
+who may create documents: [Sales]
+who may read documents: [Sales]
+protected from refresh: yes
+```
+
+- A document knows its form by the last alias, or by the title if there is none. If a form gets another title, keep the old one
+  as an alias; otherwise its documents are no longer opened with it. The program says so.
+- Formulas, scripts and other elements that use the old name are not changed. The program names it, so that you can search for it.
+- Another element of the same kind must not have the name already. A name cannot contain `|`. A backslash makes a submenu, as in Designer.
+- A shared column that views use keeps its last name, as they know it by this name.
+- `who may read documents` counts for new documents: they get these readers. Existing documents stay as they are. Without this line, everybody
+  who may read the database may read them.
+- Users are written as `Jane Doe/Acme`, roles in brackets. It is not checked whether they exist.
+- The access is no protection against someone with the file: who can open it with another program can read it.
+- After changing the title, the next export has another file name. In the extension for Visual Studio Code, the file has the new name after saving.
+- The signature is removed. LotusScript is compiled again if the name is part of the compiled code.
+
+#### New forms, subforms and pages
+
+With `new=add`, a text file in `forms`, `subforms` or `pages` becomes a new element. It looks like the exported ones, and nothing but a text is needed:
+
+```text
+title: Offer
+alias: offer
+
+---- form ----
+background: #fffbe6
+
+---- styles ----
+font default: Arial 10
+font title: Georgia 18, bold, dark blue
+paragraph default: tabs 5cm
+
+---- text ----
+{title}Offer
+Customer:	[Customer]
+Amount:	[Amount]
+[subform: Contact]
+
+---- fields ----
+Customer: text, editable
+Amount: number, editable
+
+---- field Customer, input validation (formula) ----
+@If(Customer = ""; @Failure("Who is the customer?"); @Success)
+
+---- window title (formula) ----
+"Offer for " + Customer
+```
+
+- Everything that can be [added to a form](#lines-and-fields-of-forms) can be in a new one: fields, buttons, tables, images, actions, a header area, formulas and scripts.
+- What cannot be added to a form is refused here, too. In copies of existing forms, these are mostly hide-when formulas of paragraphs, hotspots,
+  links and copies of shared actions.
+- Without a title, the name of the file is used. Without `styles`, the text is in the usual font of a new form.
+- An empty line in the section `text` is not written. For a distance, use `space before` or `space after` in a paragraph style.
+- A subform that is not in the database can be created in the same step.
+- `default form: yes` in the section `form` makes it the default form.
+
+#### Help documents and the database script
+
+"About This Application" is `help/About.txt`, "Using This Application" is `help/Using.txt`. The code for the events of the database is
+in `database-script/Database Script.lss` (LotusScript) and `Database Script.txt` (formulas):
+
+```text
+title: Database Script
+
+---- query document delete (formula) ----
+@If(@IsMember("[Admin]"; @UserRoles); @Success; @Failure("Only administrators can delete documents."))
+```
+
+- They are edited like pages and script libraries. With `new=add`, they are created if the database has none yet, but only under these names.
+- A refresh of the design leaves help documents alone, unless they have the line `protected from refresh: no`.
+- The signature of a changed database script is removed, so [sign it](#sign-design-elements) before the database is used.
 
 #### New views and folders
 
@@ -657,7 +740,7 @@ column 3: Total "Total" (width 12, right, sum)
 - With a section `actions`, it has [these actions](#actions-of-forms-and-views). Without it, it has those of Notes for its menu, as the views of the
   Notes templates: categorize, edit, send and forward a document, move it to a folder, and remove it from a folder.
 - `(shared column Total)` instead of all properties inserts [a shared column](#shared-columns).
-- An existing view cannot be copied together with its scripts for the whole view this way: these are refused. Its shared columns have to be in the
+- Events and scripts for the whole view cannot be in the file of a new view. They can be added when the view exists. The shared columns have to be in the
   database, or be created in the same step.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
@@ -673,12 +756,13 @@ The text file of a form has a section for each formula and script. The lines bel
 window.close();
 ```
 
-- The headings and all other lines have to stay as they are, and no section can be removed. In forms,
+- Sections for [the events of forms, views and the database](design-text.md#events-of-forms-views-and-the-database) can be added and removed, also `LotusScript`, `globals` and
+  the LotusScript of a field. A formula and a script for the same event are refused, as Notes only runs one of them.
+- The headings of all other sections have to stay as they are, and these cannot be removed. In forms,
   [more can be changed](#lines-and-fields-of-forms), [JavaScript](#javascript-for-events) can be added for events, and [actions](#actions-of-forms-and-views) are different, too.
 - All LotusScript of the element is [compiled](#compile-lotusscript) again, except for shared actions, where only the changed action is.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
-  is added by the program. This procedure, which Designer does not show, has to be there. A form or field without any
-  LotusScript cannot get some.
+  is added by the program, and in a new script this procedure itself, which Designer does not show.
 - Simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
 - A button can have a signature of its own. It is removed if its formula or script changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula. If more than a formula of the actions changes,

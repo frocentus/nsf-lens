@@ -247,6 +247,11 @@ pub(crate) fn abbreviate(text: &str) -> String {
     convert("ABBREVIATE", text).unwrap_or_else(|| text.to_string())
 }
 
+/// The name with its labels, or the text if it is no hierarchical name.
+pub(crate) fn canonicalize(text: &str) -> String {
+    convert("CANONICALIZE", text).unwrap_or_else(|| text.to_string())
+}
+
 impl Call<'_> {
     pub(super) fn part_of_name(&self) -> Outcome {
         let ([action], [names, ..]) = (self.keywords, self.values) else {

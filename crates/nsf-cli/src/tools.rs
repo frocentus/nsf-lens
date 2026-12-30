@@ -19,6 +19,8 @@ use crate::attachments::{message_text, printable};
 use crate::design::{directory, element_files, elements, FilePaths};
 use crate::{export, parse_id, search, status_name, views, Reader};
 
+/// The beginning of a note, which the extension for VS Code looks for.
+const MOVED: &str = "the file is now ";
 /// Databases that stay open, as programs often ask for the same again.
 const KEPT: usize = 2;
 const DEFAULT_ROWS: usize = 100;
@@ -761,8 +763,9 @@ impl Tools {
         let file = file.ok_or_else(|| {
             format!("there is no design file '{path}'; with `create`, some kinds can be created")
         })?;
-        let (id, locale, now) = (file.note.rrv_identifier, &settings.locale, settings.now);
-        let new = replace_element_file(&open.db, id, file.number, contents, locale, now);
+        let (id, number) = (file.note.rrv_identifier, file.number);
+        let (locale, now) = (&settings.locale, settings.now);
+        let new = replace_element_file(&open.db, id, number, contents, locale, now);
         let new = new.map_err(|e| refused(database, &format!("{path} was not written"), &e))?;
         let Some(bytes) = new.bytes else {
             return Ok(format!("{path} has these contents already\n"));
@@ -770,9 +773,17 @@ impl Tools {
         let (bytes, scripts) = self.with_scripts(place, bytes)?;
         let bytes = self.with_author(place, bytes, id)?;
         self.store(place, &bytes)?;
-        let notes = new
-            .notes
+        // With another title, the element has another file.
+        let files = self.open[place].files()?;
+        let mut own = files.iter().filter(|f| f.note.rrv_identifier == id);
+        let moved = match own.clone().any(|f| f.path == path) {
+            true => None,
+            false => own.find(|f| f.number == number),
+        };
+        let moved = moved.map(|f| format!("{MOVED}{}", f.path));
+        let notes = moved
             .into_iter()
+            .chain(new.notes)
             .chain(javascript_mistakes(path, contents));
         let notes = notes.map(|n| format!("Note: {n}\n"));
         Ok(format!(
@@ -1055,8 +1066,10 @@ impl Open {
         }
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
-             views/….txt, folders/….txt, shared-columns/….txt, shared-fields/….txt, \
-             framesets/….txt, outlines/….txt, database/Properties.txt, agents/….lss, .formula or .txt, and \
+             forms/….txt, subforms/….txt, pages/….txt, views/….txt, folders/….txt, \
+             shared-columns/….txt, shared-fields/….txt, framesets/….txt, outlines/….txt, \
+             database/Properties.txt, help/About.txt, help/Using.txt, \
+             database-script/Database Script.lss or .txt, agents/….lss, .formula or .txt, and \
              script-libraries/….lss, .js or .jss",
         )?;
         Ok(new)

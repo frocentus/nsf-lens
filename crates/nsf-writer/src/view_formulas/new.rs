@@ -18,6 +18,7 @@ use super::{
 use crate::action_lines::{new_actions, new_view_actions, ActionChanges};
 use crate::design::OwnItem;
 use crate::edit::refuse;
+use crate::head::only_names;
 
 const TYPE_FORMULA: u16 = 0x0600;
 const TYPE_FORMAT: u16 = 0x0005;
@@ -104,6 +105,7 @@ impl NewView {
             calendar: None,
             actions: None,
         };
+        let text = &only_names(text)[..];
         let taken = new_view_actions(text).map_err(|detail| refuse(name, detail))?;
         out.actions = taken.changes;
         let text = &taken.rest[..];

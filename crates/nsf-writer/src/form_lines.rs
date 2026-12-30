@@ -1913,7 +1913,7 @@ pub(crate) mod tests {
             error(&[("Title\n", "Title [X]\n"), ("\nA: text", &list)])
         };
         for (message, expected) in [
-            (one("title: Form", "title: X"), "only the text, fields"),
+            (one("title: Form", "title: X|Y"), "is no name"),
             (
                 one("---- fields ----\n", ""),
                 "'---- fields ----' is missing",

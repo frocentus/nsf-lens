@@ -34,7 +34,8 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **List of fields:** types, kinds such as `computed`, fields that are in the text only, and below a field its properties and options with their
   values, as far as they fit its type.
 - **Actions:** in the section `actions`, new actions, their properties such as `hidden when editing`, and the options of the bar with their values.
-- **Sections:** after `--`, the headings for formulas that a field, a button or an action can still get.
+- **Sections:** after `--`, the headings for formulas that a field, a button or an action can still get, and those for events of the form, the view or the database.
+- **First lines:** the comment, who may use an element or its documents, and the protection from a refresh of the design.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
 - **Calendars:** the heading of the section `calendar`, its properties, formats, colors and fonts.
 - **Columns of views:** a new column, properties such as `ascending` that fit the others, and below a column its fonts and formats of numbers and dates.
@@ -105,8 +106,12 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - Fonts of columns have names in the section `styles`, too; `default` and `titles` are for the whole view.
 - Each agent has a file `.txt` for what starts it: schedule, server, documents, conditions, rights. An agent with simple actions has them there, too.
 - `database/Properties.txt` has the title, the template names, what is opened first and the switches of the database. A line that you remove sets the property back.
-- New files become new agents (`.lss`, `.formula`, or `.txt` with simple actions), script libraries (`.lss`, `.js`, `.jss`), views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
+- The title, aliases, comment, access and protection of an element are in its first lines. If a form gets another title, keep the old one as an `alias:`,
+  or its documents are no longer opened with it.
+- Sections for events, such as `---- query save (formula) ----` or `---- LotusScript ----`, can be added and removed in forms, pages, views and the database script.
+- New files become new agents (`.lss`, `.formula`, or `.txt` with simple actions), script libraries (`.lss`, `.js`, `.jss`), forms, subforms, pages, views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
   images, style sheets, themes and files. The name of the file is the name of the element.
+  `help/About.txt`, `help/Using.txt` and `database-script/Database Script.lss` can be created once.
 - LotusScript is compiled when you save. If the program cannot do this, the status bar says why, and Notes has to compile it. Agents have to be signed before they run.
 - Close the copy in Notes before you save.
 - Only databases in the format ODS 55 can be edited.

@@ -23,6 +23,9 @@ function notes(text) {
   return text.split('\n').flatMap((line) => (line.startsWith('Note: ') ? [line.slice(6)] : []));
 }
 
+/** Begins a note about a file with a new name. */
+const MOVED = 'the file is now ';
+
 /** Folders whose elements formulas can name, with the kind of name. */
 const NAMED = {
   agents: 'agents',
@@ -97,12 +100,17 @@ const NEW = [
   ...WITH_FOLDERS,
   'agents',
   'database',
+  'database-script',
   'folders',
+  'forms',
   'framesets',
+  'help',
   'outlines',
+  'pages',
   'script-libraries',
   'shared-columns',
   'shared-fields',
+  'subforms',
   'views',
 ];
 
@@ -229,7 +237,10 @@ class Design {
     return bytes(await this.server.call('read_design_file', { path, limit: ALL }));
   }
 
-  /** Returns what the user has to know, such as that a script has to be compiled. */
+  /**
+   * Returns what the user has to know, such as that a script has to be compiled, and the
+   * new path if the element has another title.
+   */
   async write(path, data, create) {
     const text = data.toString('utf8');
     const isText = Buffer.from(text, 'utf8').equals(data);
@@ -237,7 +248,10 @@ class Design {
     const args = { path, contents, base64: !isText, create };
     const answer = await this.server.call('write_design_file', args);
     this.forget();
-    return notes(answer.text);
+    const all = notes(answer.text);
+    // Another title is another file.
+    const moved = all.find((note) => note.startsWith(MOVED));
+    return { notes: all, moved: moved && moved.slice(MOVED.length) };
   }
 
   /** The mistakes in a text, with places that count from 0. Nothing is written. */
