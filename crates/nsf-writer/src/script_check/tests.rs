@@ -421,6 +421,11 @@ fn reads_script_libraries() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].severity, Severity::Error);
     assert_eq!((found[0].line, found[0].start), (1, 4));
+    let source = "Option Declare\n%INCLUDE \"names\"\nSub Initialize\n    n = 2\nEnd Sub\n";
+    let found = check_script(source, &Nothing);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Information);
+    assert_eq!(found[0].line, 1);
 }
 
 #[test]

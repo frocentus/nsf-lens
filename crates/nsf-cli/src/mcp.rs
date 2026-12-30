@@ -457,6 +457,14 @@ mod tests {
         );
         assert!(text("write_design_file", write(db, agent, "@All", true)).is_err());
         text("delete_design_element", read(agent)).unwrap();
+        let include = "%INCLUDE \"names\"\nDim n As Long";
+        let failed = text(
+            "write_design_file",
+            write(db, "script-libraries/More.lss", include, true),
+        );
+        assert!(failed
+            .unwrap()
+            .contains("\nNote: Files for %INCLUDE come from "));
         // LotusScript is compiled, and the answer says so if this fails.
         let library = "script-libraries/Tools.lss";
         let made = text(

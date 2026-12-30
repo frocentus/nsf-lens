@@ -1,0 +1,51 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Class Counter
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:10
+Class Counter
+Public early As Integer: Public later As Integer
+Sub New: early = 1: later = 2
+End Sub
+End Class
+Dim a As Integer: Dim b As Integer
+
+'++LotusScript Development Environment:2:2:Initialize:1:10
+Sub Initialize
+Dim x As Integer, t: Dim n(2) As String
+x = 1: x = 2
+GoTo onward:
+x = 3::
+onward: x = 4 : x = 5 'a remark
+x = 6: 'another one
+If x = 1 Then x = 2: x = 3 Else x = 4: x = 5
+If x = 1 Then
+x = 2: GoTo onward:
+ElseIf x = 2 Then: x = 4
+Else: x = 5
+End If: x = 6
+Select Case x
+Case 1: x = 2: x = 3
+Case 2: x = 5
+End Select
+%If WIN16
+x = 1: x = 2
+%Else
+x = 3: x = 4
+%End If
+For x = 1 To 3: Print x: Next: x = 4
+Do: x = 5: Loop While x < 3
+x = _
+1: x = _
+2 + _
+3: x = 4
+t = {a
+b}: x = 1
+ForAll e In n: Print e: End ForAll: x = 1
+Dim k As New Counter: a = k.early: b = k.later
+GoSub back: Exit Sub
+back: x = Erl: Return
+End Sub

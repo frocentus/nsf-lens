@@ -65,7 +65,8 @@ would not be saved, either. All wrong formulas are found, but only the first of 
 
 **LotusScript** is checked as well: in agents and script libraries, in the scripts of forms, views and similar elements, and in `.lss` files on the disk. This
 also works in databases that are open for reading only. Wrong syntax, unknown names, properties and methods, wrong arguments and more are underlined.
-The names of script libraries with `Use` are known. A blue line is only a hint, for example that a library was not found. Such a script can be saved with
+The names of script libraries with `Use` are known. Files for `%INCLUDE` come from
+the folders in the setting `nsfLens.includeFolders`. A blue line is only a hint, for example that a library was not found. Such a script can be saved with
 mistakes, but it is not compiled. Notes can find [further ones](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#check-lotusscript-and-javascript-while-typing).
 
 The syntax of **JavaScript** is checked in the same places: in the scripts of forms and similar elements, in script libraries, in XPages, and in `.jss` files on the disk.
@@ -120,6 +121,8 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
    ```
 
 3. If `nsf-lens` is not in the `PATH`, enter its full path in the setting `nsfLens.program`.
+4. If your LotusScript includes files with `%INCLUDE`, such as `lsconst.lss`, enter their folders in the setting `nsfLens.includeFolders`, for example
+   `C:\Program Files\HCL\Notes`. They are then used when scripts are checked and compiled.
 
 To pack the extension yourself, run `node pack.js nsf-lens.vsix` in this directory. It needs nothing but Node.js.
 

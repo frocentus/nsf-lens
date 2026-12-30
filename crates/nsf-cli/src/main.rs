@@ -6,6 +6,7 @@ use nsf_core::{
     AddressBook, AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, Locale,
     ResolvedNote, Settings, Timedate,
 };
+use nsf_writer::IncludeFolders;
 use serde_json::json;
 
 use attachments::Selection;
@@ -62,6 +63,15 @@ impl Reader {
             user_name: self.user.clone(),
         })
     }
+}
+
+/// Where files for LotusScript are.
+#[derive(Debug, Args)]
+struct Includes {
+    /// A directory with files for `%INCLUDE` in LotusScript, such as the program
+    /// directory of Notes. Can be given several times.
+    #[arg(long = "include", value_name = "DIRECTORY")]
+    folders: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -277,6 +287,8 @@ enum Command {
         #[arg(long)]
         write: bool,
         #[command(flatten)]
+        includes: Includes,
+        #[command(flatten)]
         reader: Reader,
     },
     /// Check LotusScript and JavaScript while they are written in an editor, with the
@@ -287,6 +299,8 @@ enum Command {
         /// Many editors add this. There is no other way to talk to the server.
         #[arg(long)]
         stdio: bool,
+        #[command(flatten)]
+        includes: Includes,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -918,16 +932,22 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Mcp {
             paths,
             write,
+            includes,
             reader,
         } => {
-            let tools = tools::Tools::new(&paths, reader, write)?;
+            let tools =
+                tools::Tools::new(&paths, reader, write)?.with_includes(includes.folders)?;
             let (input, output) = (std::io::stdin().lock(), std::io::stdout().lock());
             let served = mcp::Server::new(tools).run(input, output);
             served.map_err(|e| e.to_string())
         }
-        Command::Lsp { stdio: _ } => {
+        Command::Lsp { stdio: _, includes } => {
             let input = std::io::BufReader::new(std::io::stdin());
-            lsp::serve(input, std::io::stdout())
+            lsp::serve(
+                input,
+                std::io::stdout(),
+                IncludeFolders::new(includes.folders),
+            )
         }
         Command::Design {
             path,

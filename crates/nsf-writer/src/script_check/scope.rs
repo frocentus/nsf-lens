@@ -410,7 +410,16 @@ impl<'a> Checker<'a> {
                     self.report(place, &message, Severity::Error);
                     self.is_complete = false;
                 }
-                _ => self.is_complete = false,
+                _ => {
+                    self.is_complete = false;
+                    if is_here.is_some() {
+                        let message = format!(
+                            "the file \"{name}\" for %INCLUDE cannot be read here, so unknown names \
+                             are not reported"
+                        );
+                        self.report(place, &message, Severity::Information);
+                    }
+                }
             }
         }
     }

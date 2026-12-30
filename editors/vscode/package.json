@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {
@@ -40,6 +40,13 @@
           "default": "nsf-lens",
           "scope": "machine",
           "description": "The program nsf-lens: its full path, or only its name if it is in the PATH."
+        },
+        "nsfLens.includeFolders": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "description": "Folders with files for %INCLUDE in LotusScript, such as the program folder of Notes. Full paths."
         }
       }
     },

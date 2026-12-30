@@ -64,7 +64,9 @@ the browser. Building them yourself avoids that.
 
 3. If `nsf-lens` is not in the `PATH`, enter its full path in the setting `nsfLens.program`, for example
    `C:\Tools\nsf-lens\nsf-lens.exe`.
-4. Right-click a database in the explorer and choose **Open Notes Database as Folder**.
+4. If your LotusScript includes files with `%INCLUDE`, enter their folders in the setting `nsfLens.includeFolders`, for example
+   `C:\Program Files\HCL\Notes`.
+5. Right-click a database in the explorer and choose **Open Notes Database as Folder**.
 
 [What the extension can do](../editors/vscode/README.md)
 

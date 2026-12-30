@@ -23,7 +23,12 @@ function split(uri) {
   return { database, inside: (match[2] || '').replace(/\/$/, '') };
 }
 
-const program = () => vscode.workspace.getConfiguration('nsfLens').get('program');
+/** The program, and its options for the folders with files for %INCLUDE. */
+function program() {
+  const settings = vscode.workspace.getConfiguration('nsfLens');
+  const folders = settings.get('includeFolders').filter((folder) => folder !== '');
+  return { path: settings.get('program'), options: folders.flatMap((folder) => ['--include', folder]) };
+}
 
 class DesignFiles {
   constructor() {

@@ -28,6 +28,7 @@ mod form_options;
 mod frames;
 pub mod icon;
 mod import;
+mod include;
 mod index;
 mod javascript;
 mod json;
@@ -81,6 +82,7 @@ pub use icon::{set_icon, set_large_icon, Icon, ICON_COLORS};
 pub use import::{
     import_documents, DocumentInput, ImportState, Imported, ImportedDocument, InputValue,
 };
+pub use include::{include_path, IncludeFolders};
 pub use index::NAME_INDEX;
 pub use javascript::{
     check_design_javascript, check_file_javascript, check_javascript, check_xpage_javascript,

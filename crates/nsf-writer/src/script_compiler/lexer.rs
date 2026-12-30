@@ -25,9 +25,6 @@ pub struct Position {
     /// The line of the source, from 1. This is what the compiled form knows. For
     /// an included file it is the line of `%INCLUDE`.
     pub number: u16,
-    /// The line where the user finds it. Each `:` between statements counts as a
-    /// line in the number above.
-    pub source: usize,
     /// The number of the included file, and the line in it.
     pub included: Option<(usize, usize)>,
     /// Whether an included file included another one in front of it. Then the
@@ -39,7 +36,6 @@ impl Position {
     /// The place of errors that belong to no line.
     pub const START: Position = Position {
         number: 1,
-        source: 1,
         included: None,
         nested: false,
     };
@@ -93,8 +89,6 @@ pub struct Source {
     /// The functions of other libraries as the source writes them.
     pub spelled: HashMap<String, String>,
     files: Vec<String>,
-    /// The `:` that Notes has counted as lines.
-    counted: usize,
     /// The last line with files that include others.
     nested: u16,
 }
@@ -124,7 +118,7 @@ impl Source {
             .included
             .map(|(file, line)| (self.files[file].clone(), line));
         CompileError {
-            line: place.source,
+            line: place.number.into(),
             included,
             message: message.to_string(),
         }
@@ -153,16 +147,14 @@ impl Source {
             place = match file {
                 Some((file, place)) => Position {
                     number: place.number,
-                    source: place.source,
                     included: Some((file, index + 1)),
                     nested: self.nested == place.number,
                 },
                 None => Position {
-                    number: u16::try_from(index + 1 + self.counted)
+                    number: u16::try_from(index + 1)
                         .ok()
                         .filter(|&number| number < 0xFF00)
                         .ok_or_else(|| CompileError::new(index + 1, TOO_MANY_LINES))?,
-                    source: index + 1,
                     included: None,
                     nested: false,
                 },
@@ -206,9 +198,8 @@ impl Source {
                     continue;
                 }
                 if is_left_out {
-                    is_skipping = self
-                        .skip(text, place, is_skipping)
-                        .map_err(|m| self.error(place, m))?;
+                    is_skipping =
+                        Self::skip(text, is_skipping).map_err(|m| self.error(place, m))?;
                     continue;
                 }
                 if text.trim_start().starts_with('%') {
@@ -282,9 +273,9 @@ impl Source {
 }
 
 impl Source {
-    /// Reads a line that `%If` leaves out. Notes does not check it, but counts
-    /// each `:` as in other lines. Returns whether the next line continues it.
-    fn skip(&mut self, text: &str, place: Position, continues: bool) -> Result<bool, &'static str> {
+    /// Reads a line that `%If` leaves out, which Notes does not check. Returns
+    /// whether the next line continues it.
+    fn skip(text: &str, continues: bool) -> Result<bool, &'static str> {
         if text.trim_start().starts_with('%') {
             // A remark does not hide anything here.
             let is_known = ["%INCLUDE", "%REM", "%END REM", "%ENDREM"]
@@ -297,25 +288,11 @@ impl Source {
         }
         let mut tokens = Vec::new();
         match read_line(text, &mut tokens, &mut Vec::new(), None) {
-            Ok(LineEnd::Closed) if continues => return Ok(false),
-            Ok(LineEnd::Closed) => {}
-            Ok(LineEnd::Continued) => return Ok(true),
-            _ if text.contains(':') || continues => {
-                return Err("this line, which %If leaves out, cannot be compiled yet");
-            }
-            _ => return Ok(false),
+            Ok(LineEnd::Continued) => Ok(true),
+            Ok(LineEnd::Closed) => Ok(false),
+            _ if continues => Err("this line, which %If leaves out, cannot be compiled yet"),
+            _ => Ok(false),
         }
-        if place.included.is_none() && text.contains(':') {
-            let count = self.lines.len();
-            self.divide(Line {
-                place,
-                tokens,
-                parts: vec![(0, place.number)],
-                apart: Vec::new(),
-            })?;
-            self.lines.truncate(count);
-        }
-        Ok(false)
     }
 
     /// Remembers how a line with `Declare ... Lib` writes the names.
@@ -337,15 +314,10 @@ impl Source {
         }
     }
 
-    /// Adds the statements of a line, which `:` divides. Notes counts each of
-    /// these as a line, but not in a line that is continued or has `a.b() = 1`, and not the first
-    /// one behind `Case`. An `If` with its statements in the same line stays as
-    /// it is.
+    /// Adds the statements of a line, which `:` divides. An `If` with its
+    /// statements in the same line stays as it is.
     fn divide(&mut self, mut line: Line) -> Result<(), &'static str> {
         const COLON: Token = Token::Symbol(":");
-        let counts = line.place.included.is_none()
-            && line.parts.len() < 2
-            && !has_empty_arguments(&line.tokens);
         let mut is_behind_case = false;
         while !line.tokens.is_empty() {
             let is_label = starts_with_label(&line.tokens);
@@ -370,11 +342,6 @@ impl Source {
             if is_if && then.is_some_and(|then| then + 1 == colon) {
                 return Err("a ':' cannot stand behind Then");
             }
-            if line.place.included.is_some() {
-                return Err(
-                    "several statements in one line of an included file cannot be compiled yet",
-                );
-            }
             let rest = line.tokens.split_off(colon + 1);
             line.tokens.truncate(colon);
             let mut next = Line {
@@ -394,13 +361,8 @@ impl Source {
                     _ => next.parts[0].1 = number,
                 }
             }
-            if counts && !is_case {
-                self.counted += 1;
-                next.place.number += 1;
-                next.parts.iter_mut().for_each(|(_, number)| *number += 1);
-            }
             line.parts.retain(|(first, _)| *first <= colon);
-            if let (false, Some(&(_, number))) = (counts, line.parts.last()) {
+            if let Some(&(_, number)) = line.parts.last() {
                 line.place.number = number;
             }
             if !line.tokens.is_empty() {
@@ -411,43 +373,6 @@ impl Source {
         }
         Ok(())
     }
-}
-
-/// Whether a line has a statement like `a.b() = 1`.
-fn has_empty_arguments(tokens: &[Token]) -> bool {
-    let mut depth = 0;
-    let mut is_target = true;
-    let mut before = [None, None];
-    for token in tokens {
-        match token {
-            Token::Symbol("(") => depth += 1,
-            Token::Symbol(")") => depth -= 1,
-            Token::Symbol(":") if depth == 0 => is_target = true,
-            Token::Symbol("=") if depth == 0 => {
-                let is_empty = before == [Some("("), Some(")")];
-                if is_target && is_empty {
-                    return true;
-                }
-                is_target = false;
-            }
-            Token::Symbol(".") => {}
-            Token::Word(word, _) if word == "THEN" || word == "ELSE" => is_target = true,
-            Token::Word(word, _) if word == "LET" => {}
-            Token::Word(word, _) => {
-                let is_name = depth > 0 || before[1] == Some(".");
-                is_target &= is_name || !super::parser::is_reserved(word);
-            }
-            _ => is_target &= depth > 0,
-        }
-        before = [
-            before[1],
-            match token {
-                Token::Symbol(symbol) => Some(*symbol),
-                _ => None,
-            },
-        ];
-    }
-    false
 }
 
 /// Whether the first token is a label. Other words of the language are
