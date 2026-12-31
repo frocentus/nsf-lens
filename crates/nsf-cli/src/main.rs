@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -9,7 +10,7 @@ use nsf_core::{
 use nsf_writer::IncludeFolders;
 use serde_json::json;
 
-use attachments::Selection;
+use attachments::{printable, printable_text, Selection};
 
 mod access;
 mod attachments;
@@ -170,7 +171,8 @@ enum Command {
     ///
     /// Documents belong together if they have the same universal ID, as in
     /// replicas and copies of the file, and design elements if they have the
-    /// same name. Exits with 1 if there are differences.
+    /// same name. Exits with 1 if there are differences, and with 2 if there is an
+    /// error.
     Compare {
         old: PathBuf,
         new: PathBuf,
@@ -359,16 +361,28 @@ enum Command {
     },
 }
 
-fn main() {
-    let cli = Cli::parse();
-    if let Err(e) = run(cli) {
-        eprintln!("nsf-lens: {e}");
-        std::process::exit(1);
+impl Command {
+    /// The exit code for errors. `compare` already uses 1 for differences.
+    fn error_code(&self) -> u8 {
+        match self {
+            Command::Compare { .. } => 2,
+            _ => 1,
+        }
     }
 }
 
-fn run(cli: Cli) -> Result<(), String> {
-    match cli.command {
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let error_code = cli.command.error_code();
+    ExitCode::from(run(cli).unwrap_or_else(|e| {
+        eprintln!("nsf-lens: {e}");
+        error_code
+    }))
+}
+
+/// Returns the exit code if there was no error.
+fn run(cli: Cli) -> Result<u8, String> {
+    let done: Result<(), String> = match cli.command {
         Command::Inspect { path, json } => {
             let bytes = read_file(&path)?;
             let db = Database::open(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -493,13 +507,6 @@ fn run(cli: Cli) -> Result<(), String> {
                     let walk = db.note_fields_walk(n);
                     let form = field_value(&db, bdb.as_ref(), n, "Form").unwrap_or_default();
                     let subject = field_value(&db, bdb.as_ref(), n, "Subject").unwrap_or_default();
-                    let label = if subject.is_empty() {
-                        form
-                    } else if form.is_empty() {
-                        subject
-                    } else {
-                        format!("{form}: {subject}")
-                    };
                     println!(
                         "0x{:08X}  0x{:06X} {:<9} {:>5} {:>5} {:<24}  {}",
                         n.rrv_identifier,
@@ -514,7 +521,7 @@ fn run(cli: Cli) -> Result<(), String> {
                         n.header.number_of_note_items,
                         walk.items.len(),
                         fmt_time(n.header.modification_time),
-                        clip(&label.replace('\n', " "), 80)
+                        note_label(form, subject)
                     );
                 }
                 Ok(())
@@ -640,16 +647,7 @@ fn run(cli: Cli) -> Result<(), String> {
                         .map(|b| b.field_kind(it.name_id))
                         .unwrap_or(FieldKind::Unknown);
                     let rendered = clip(&it.render(kind), max_chars);
-                    if rendered.is_empty() {
-                        println!("  {name}: [{}]", kind.label());
-                    } else if rendered.contains('\n') {
-                        println!("  {name} [{}]:", kind.label());
-                        for line in rendered.lines() {
-                            println!("    {line}");
-                        }
-                    } else {
-                        println!("  {name} [{}] = {rendered}", kind.label());
-                    }
+                    print!("{}", field_lines(&name, kind.label(), &rendered));
                 }
                 if let Some(ns) = db.non_summary_object(found) {
                     println!(
@@ -675,7 +673,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     for f in &files {
                         println!(
                             "  {} ({} bytes, compression {}{})",
-                            attachments::printable(&f.name),
+                            printable(&f.name),
                             f.size,
                             attachments::compression_label(f.compression),
                             if f.sealed { ", encrypted" } else { "" }
@@ -688,30 +686,34 @@ fn run(cli: Cli) -> Result<(), String> {
                         println!(
                             "  {:indent$}{} {}",
                             "",
-                            attachments::printable(&e.content_type),
-                            attachments::printable(e.file_name.as_deref().unwrap_or("")),
+                            printable(&e.content_type),
+                            printable(e.file_name.as_deref().unwrap_or("")),
                             indent = e.depth * 2
                         );
                     }
                     for (item, error) in &mime.unreadable {
-                        println!("  {item}: NOT READ: {error}");
+                        println!("  {}: NOT READ: {error}", printable(item));
                     }
                     if let Some((kind, text)) = attachments::message_text(&db, &mime.entities) {
                         let limit = if full_body { 0 } else { max_chars };
-                        println!("Message text ({kind}):\n{}", clip(&text, limit));
+                        println!(
+                            "Message text ({}):\n{}",
+                            printable(&kind),
+                            printable_text(&clip(&text, limit))
+                        );
                     }
                 }
                 for field in &content {
                     println!(
                         "\nRich text {}: {} record(s)",
-                        attachments::printable(&field.item_name),
+                        printable(&field.item_name),
                         field.record_count
                     );
                     if field.unread_bytes > 0 {
                         println!("  INCOMPLETE: {} bytes not read", field.unread_bytes);
                     }
                     for a in &field.attachments {
-                        let name = attachments::printable(&a.name);
+                        let name = printable(&a.name);
                         match a.kind {
                             AttachmentKind::Image => {
                                 println!("  image: {name} ({} bytes)", a.data.len())
@@ -724,7 +726,8 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                     if !field.text.trim().is_empty() {
                         let limit = if full_body { 0 } else { max_chars };
-                        println!("{}", clip(field.text.trim_matches('\n'), limit));
+                        let text = clip(field.text.trim_matches('\n'), limit);
+                        println!("{}", printable_text(&text));
                     }
                 }
                 Ok(())
@@ -743,7 +746,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!(
                     "{id:>5}  {:<12} {}",
                     bdb.field_kind(id16).label(),
-                    bdb.unk_names[id]
+                    printable(&bdb.unk_names[id])
                 );
             }
             Ok(())
@@ -846,12 +849,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 } else {
                     print!("{}", design.text());
                 }
-                return Ok(());
+                return Ok(0);
             }
             let rows = views::read(&db, &view, sorting, calculate, &reader)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             for warning in rows.warnings() {
-                eprintln!("nsf-lens: {warning}");
+                // It can have the title of a column.
+                eprintln!("nsf-lens: {}", printable(warning));
             }
             if let Some(csv) = csv {
                 rows.table(&reader.settings()?.locale).write(&csv)
@@ -878,10 +882,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 true => print_json(&comparison.json())?,
                 false => print!("{}", comparison.text()),
             }
-            if !comparison.is_same() {
-                std::process::exit(1);
-            }
-            Ok(())
+            return Ok(u8::from(!comparison.is_same()));
         }
         Command::Search {
             path,
@@ -899,13 +900,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 eprintln!("nsf-lens: {warning}");
             }
             if let Some(csv) = csv {
-                return found.table(&reader.settings()?.locale).write(&csv);
+                found.table(&reader.settings()?.locale).write(&csv)
+            } else if json {
+                print_json(&found.json())
+            } else {
+                print!("{}", found.text());
+                Ok(())
             }
-            match json {
-                true => print_json(&found.json())?,
-                false => print!("{}", found.text()),
-            }
-            Ok(())
         }
         Command::Html {
             path,
@@ -1004,7 +1005,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 let names = summary.unknown.len();
                 println!("no internet address is known for {names} name(s):");
                 for name in summary.unknown.iter().take(20) {
-                    println!("  {}", attachments::printable(name));
+                    println!("  {}", printable(name));
                 }
                 if names > 20 {
                     println!("  and {} more", names - 20);
@@ -1037,6 +1038,7 @@ fn run(cli: Cli) -> Result<(), String> {
             )
             .map_err(|e| format!("{}: {e}", path.display()))?;
             let total = found.rows.len();
+            let verb = done_with_files(extract.is_some());
             if json {
                 print_json(&json!({
                     "path": path.display().to_string(),
@@ -1045,10 +1047,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 }))?;
             } else {
                 for row in &found.rows {
-                    let text = |key: &str| attachments::printable(row[key].as_str().unwrap_or(""));
+                    let text = |key: &str| printable(row[key].as_str().unwrap_or(""));
                     let depth = row["depth"].as_u64().unwrap_or(0) as usize;
-                    let detail = match (row["error"].as_str(), row["size"].as_u64()) {
-                        (Some(e), _) => format!("  {}  NOT READ: {e}", text("name")),
+                    let detail = match (failure(row), row["size"].as_u64()) {
+                        (Some(failure), _) => format!("  {}  {failure}", text("name")),
                         (None, Some(size)) => format!("  {}  {size} bytes", text("name")),
                         (None, None) => String::new(),
                     };
@@ -1061,11 +1063,11 @@ fn run(cli: Cli) -> Result<(), String> {
                         indent = depth * 2
                     );
                 }
-                println!("{total} MIME part(s), {} not read", found.failed);
+                println!("{total} MIME part(s), {} not {verb}", found.failed);
             }
             if found.failed > 0 {
                 return Err(format!(
-                    "{} of {total} MIME part(s) could not be read",
+                    "{} of {total} MIME part(s) could not be {verb}",
                     found.failed
                 ));
             }
@@ -1092,7 +1094,42 @@ fn run(cli: Cli) -> Result<(), String> {
             extract,
             json,
         ),
+    };
+    done.map(|()| 0)
+}
+
+/// The form and subject of a note in one line. Both come from the database.
+fn note_label(form: String, subject: String) -> String {
+    let label = if subject.is_empty() {
+        form
+    } else if form.is_empty() {
+        subject
+    } else {
+        format!("{form}: {subject}")
+    };
+    clip(&printable(&label.replace(['\n', '\t'], " ")), 80)
+}
+
+/// The lines of `show` for a field, whose name and value come from the database.
+fn field_lines(name: &str, kind: &str, value: &str) -> String {
+    let (name, value) = (printable(name), printable_text(value));
+    if value.is_empty() {
+        format!("  {name}: [{kind}]\n")
+    } else if value.contains('\n') {
+        let lines = value.lines().map(|line| format!("    {line}\n"));
+        format!("  {name} [{kind}]:\n{}", lines.collect::<String>())
+    } else {
+        format!("  {name} [{kind}] = {value}\n")
     }
+}
+
+/// Why a file or part is not there: it has a hash as soon as it was read.
+fn failure(row: &serde_json::Value) -> Option<String> {
+    let error = printable(row["error"].as_str()?);
+    Some(match row["sha256"].is_null() {
+        true => format!("NOT READ: {error}"),
+        false => format!("NOT WRITTEN: {error}"),
+    })
 }
 
 /// Text and target of a link in one line.
@@ -1126,7 +1163,14 @@ fn describe_link(link: &nsf_core::Link) -> String {
         "" => target,
         text => format!("{} -> {target}", text.replace('\n', " ")),
     };
-    attachments::printable(&line)
+    printable(&line)
+}
+
+fn done_with_files(extracts: bool) -> &'static str {
+    match extracts {
+        true => "saved",
+        false => "read",
+    }
 }
 
 /// The `attachments` and `images` commands.
@@ -1148,6 +1192,7 @@ fn list_files(
     let found = attachments::run(&db, selection, note, documents_only, extract.as_deref())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let total = found.rows.len();
+    let verb = done_with_files(extract.is_some());
     if json {
         print_json(&json!({
             "path": path.display().to_string(),
@@ -1161,18 +1206,15 @@ fn list_files(
                 "0x{}  {:>12}  {}  {}",
                 text("note_id"),
                 row["size"],
-                attachments::printable(text("name")),
-                match row["error"].as_str() {
-                    Some(e) => format!("NOT READ: {e}"),
-                    None => format!("sha256 {}", text("sha256")),
-                }
+                printable(text("name")),
+                failure(row).unwrap_or_else(|| format!("sha256 {}", text("sha256")))
             );
         }
-        println!("{total} {what}, {} not read", found.failed);
+        println!("{total} {what}, {} not {verb}", found.failed);
     }
     if found.failed > 0 {
         return Err(format!(
-            "{} of {total} {what} could not be read",
+            "{} of {total} {what} could not be {verb}",
             found.failed
         ));
     }
@@ -1364,4 +1406,62 @@ fn time_json(t: Timedate) -> Option<serde_json::Value> {
             "tz_offset_minutes": c.tz_offset_minutes,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsf_writer::{create_database, create_document, FieldValue};
+
+    #[test]
+    fn differences_and_errors_have_their_own_exit_codes() {
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.with_file_name(format!("nsf-lens-compare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let empty = create_database("Test", now).unwrap();
+        let fields = [("Form", FieldValue::Text("A"))];
+        let more = create_document(&Database::open(&empty).unwrap(), &fields, now).unwrap();
+        std::fs::write(dir.join("a.nsf"), &empty).unwrap();
+        std::fs::write(dir.join("b.nsf"), &more.image).unwrap();
+        std::fs::write(dir.join("c.nsf"), b"text").unwrap();
+        let exit = |command: &str, names: &[&str]| {
+            let paths = names.iter().map(|name| dir.join(name).into_os_string());
+            let start = ["nsf-lens", command].map(Into::into);
+            let cli = Cli::parse_from(start.into_iter().chain(paths));
+            let error_code = cli.command.error_code();
+            run(cli).map_err(|_| error_code)
+        };
+        let codes = [
+            exit("compare", &["a.nsf", "a.nsf"]),
+            exit("compare", &["a.nsf", "b.nsf"]),
+            exit("compare", &["a.nsf", "c.nsf"]),
+            exit("compare", &["missing.nsf", "a.nsf"]),
+            exit("notes", &["b.nsf"]),
+            exit("notes", &["c.nsf"]),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(codes, [Ok(0), Ok(1), Err(2), Err(2), Ok(0), Err(1)]);
+    }
+
+    #[test]
+    fn texts_from_the_database_do_not_control_the_terminal() {
+        // Notes stores control characters with the prefix 0x0F.
+        let escape = nsf_core::decode_lmbcs(b"\x0F\x3B[2J\x0F\x9B2J");
+        assert_eq!(escape, "\u{1B}[2J\u{9B}2J");
+        let shown = "\u{FFFD}[2J\u{FFFD}2J";
+        assert_eq!(
+            note_label(escape.clone(), format!("a\n{escape}\tb")),
+            format!("{shown}: a {shown} b")
+        );
+        assert_eq!(
+            field_lines(&escape, "TEXT", &escape),
+            format!("  {shown} [TEXT] = {shown}\n")
+        );
+        assert_eq!(
+            field_lines("A", "TEXT", &format!("a\tb\r\n{escape}")),
+            format!("  A [TEXT]:\n    a\tb\n    {shown}\n")
+        );
+        assert_eq!(field_lines("A", "TEXT", ""), "  A: [TEXT]\n");
+    }
 }

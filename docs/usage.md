@@ -132,7 +132,8 @@ access control list: the same
   that differ are shown, for example `$Body` for the layout of a form.
 - Attached files are compared by their contents. `--ignore` leaves out a field.
 - Times, signatures and who changed a design element do not count, nor do the indexes of views.
-- The exit code is 0 only if everything is the same.
+- The exit code is 0 if everything is the same, 1 if there are differences, and 2 if there is an error, for example if a file
+  cannot be read. All other commands end with 1 if there is an error. Wrong arguments give 2 for every command.
 
 ### Tables for spreadsheets
 
@@ -260,7 +261,9 @@ nsf-lens mime mail.nsf --extract mails
 - With `--extract` it writes files to `<folder>\<note-id>\<name>`. The folder must be new or empty.
 - `--note` selects a single note, `--documents-only` only documents.
 - `mime` saves texts in their original character set. `show` and `export` convert them to UTF-8.
-- If something cannot be read, the command ends with an error.
+- Long names are shortened to 120 characters and 240 bytes, without their beginning. Characters that file names cannot have,
+  and invisible ones that hide text or change its order, become `_`.
+- If something cannot be read or saved, the command says so for each file and ends with an error. The rest is written.
 
 ### Save mails for other mail programs
 
@@ -326,7 +329,7 @@ XPages and Java files can be [written back](#write-edited-design-files).
 - The files do not depend on where an element is in the database, so two exports of the same design are the same. Only
   `index.json` has note IDs. Its `sha256` has the hash of each file, in the order of `files`.
 - If two elements have the same title, the second file gets a number. Characters that file names cannot have become `_`.
-- If something cannot be read, the command says so for each element and ends with an error. The rest is written.
+- If something cannot be read or written, the command says so for each element and ends with an error. The rest is written.
 
 In the library, the function is `Database::design_source`.
 
@@ -440,14 +443,14 @@ Many other programs have a file with such an entry:
 - Texts in a database can try to give the AI model instructions. The server tells it not to follow them, which is no
   guarantee.
 - If a database changes, the next request reads it again.
-- It works with the version 2026-07-28 of the protocol and with older ones from 2024-11-05 on.
-
-#### Let AI programs write
 - An answer has at most about 200,000 bytes and says so if something is missing. Longer design files are read in parts with
   `offset`. Of a longer line, only the beginning is returned. Pictures can have up to 5 MB as Base64; of larger ones and of
   other large files that are no text, the answer has only the size. For design files and their list, a `limit` above these
   numbers also raises them.
 - Requests can have up to 64 MB.
+- It works with the version 2026-07-28 of the protocol and with older ones from 2024-11-05 on.
+
+#### Let AI programs write
 
 > **Experimental.** Check the result in Notes before you use it.
 
