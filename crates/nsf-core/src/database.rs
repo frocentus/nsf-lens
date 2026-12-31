@@ -302,6 +302,29 @@ fn parse_non_summary_bucket_map(
         .collect())
 }
 
+/// The allocation bitmaps at these offsets, one after the other.
+///
+/// They have one bit for each page of 256 bytes. The last ones can cover pages
+/// behind the end of the file, but many of them only come from damaged data.
+fn stored_bitmaps(file: &[u8], offsets: &[u64], size: usize) -> Result<Vec<u8>> {
+    const PAGES_BEHIND_END: usize = 1 << 20;
+    let limit = file.len() / 256 / 8 + PAGES_BEHIND_END / 8;
+    let total = offsets.len().saturating_mul(size);
+    if total > limit {
+        return Err(Error::BadField {
+            structure: "superblock body",
+            offset: 0,
+            field: "allocation bitmaps",
+            detail: format!("{total} bytes are too many for a file of {}", file.len()),
+        });
+    }
+    let mut bits = Vec::with_capacity(total);
+    for &offset in offsets {
+        bits.extend_from_slice(slice(file, offset, size, "allocation bitmap")?);
+    }
+    Ok(bits)
+}
+
 /// The slot a non-summary identifier with [`NON_SUMMARY_SLOT_FLAG`] names.
 fn non_summary_slot<'a>(bytes: &'a [u8], buckets: &[u64], id: u32) -> Option<&'a [u8]> {
     let number = (id & 0x00FF_FFFF) as usize;
@@ -745,12 +768,9 @@ impl Database {
         };
         let body = self.superblock_body(&copy)?;
         let layout = SuperblockLayout::new(&copy.header, body.len())?;
-        let mut bits = Vec::new();
         let offsets = layout.bitmap_offsets(&body);
-        for &offset in offsets.iter().take(offsets.len().saturating_sub(1)) {
-            let size = copy.header.bitmap_size as usize;
-            bits.extend_from_slice(slice(&self.bytes, offset, size, "allocation bitmap")?);
-        }
+        let stored = &offsets[..offsets.len().saturating_sub(1)];
+        let mut bits = stored_bitmaps(&self.bytes, stored, copy.header.bitmap_size as usize)?;
         bits.extend_from_slice(&body[layout.bitmap]);
         Ok(Some(AllocationMap { bits }))
     }
@@ -1935,6 +1955,26 @@ mod tests {
             assert_eq!(walk.stop == ItemWalkStop::Complete, found);
         }
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn allocation_bitmaps_must_fit_the_size_of_the_file() {
+        let mut file = vec![0u8; 0x3000];
+        file[0x1000..0x2000].fill(1);
+        file[0x2000..].fill(2);
+        let bits = stored_bitmaps(&file, &[0x2000, 0x1000], 0x1000).unwrap();
+        assert_eq!(bits, [[2; 0x1000], [1; 0x1000]].concat());
+        assert!(matches!(
+            stored_bitmaps(&file, &[0x2001], 0x1000),
+            Err(Error::OutOfBounds { .. })
+        ));
+        for (count, size) in [(1000, 0x1000), (2, usize::MAX)] {
+            let field = "allocation bitmaps";
+            assert!(matches!(
+                stored_bitmaps(&file, &vec![0x1000; count], size),
+                Err(Error::BadField { field: f, .. }) if f == field
+            ));
+        }
     }
 
     #[test]
