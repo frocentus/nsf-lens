@@ -208,7 +208,8 @@ With `--plain`, the file has only the fields with their values, so that people a
 - `@profile` marks a profile document. It is the name, or the name and the user: `["settings", "cn=jane doe/o=acme"]`. Notes
   stores both in lower case. `--profiles` instead of `--select` writes only these documents.
 - `@files` names the attached files and `@omitted` the fields that have no such form, for example MIME contents and encrypted
-  fields. Fields of Notes itself, with `$`, are left out.
+  fields. Fields whose name starts with `@` are only named there, too, because such names are reserved in this file. Fields of
+  Notes itself, with `$`, are left out.
 - A list with one entry is written as a single value. To Notes, both are the same.
 
 ### Write HTML pages
