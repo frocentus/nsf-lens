@@ -88,6 +88,12 @@ fn decode(records: &[CdRecord<'_>]) -> Result<Bitmap, BitmapError> {
         let (count, size) = (word(segment, 8), word(segment, 10));
         let packed = segment[SEGMENT_HEADER_LEN..].get(..size.into());
         let mut packed = packed.ok_or(BitmapError::Damaged)?;
+        // A few bytes can stand for a long line, so more lines than the
+        // picture has are not unpacked.
+        lines += usize::from(count);
+        if lines > usize::from(height) {
+            return Err(BitmapError::Damaged);
+        }
         for _ in 0..count {
             let line = unpack_line(&mut packed, line_len, patterns);
             data.extend(line.ok_or(BitmapError::Damaged)?);
@@ -95,7 +101,6 @@ fn decode(records: &[CdRecord<'_>]) -> Result<Bitmap, BitmapError> {
         if !packed.is_empty() {
             return Err(BitmapError::Damaged);
         }
-        lines += usize::from(count);
     }
     if lines != usize::from(height) {
         return Err(BitmapError::Damaged);
@@ -343,6 +348,28 @@ mod tests {
             parts[1] = super::tests::parts(20, 1, 8, &[line, &[0xD4, 1]])[1].clone();
             assert_eq!(read(&parts), Err(BitmapError::Damaged));
         }
+    }
+
+    #[test]
+    fn lines_beyond_the_height_are_not_unpacked() {
+        // Each segment has 20,000 lines of 2040 pixels in 60 KB.
+        const SEGMENTS: u16 = 50;
+        let lines = vec![&[0x40, 255, 0][..]; 20_000];
+        let mut parts = parts(2040, 1, 8, &lines);
+        parts[0].1[26..28].copy_from_slice(&SEGMENTS.to_le_bytes());
+        let record = |signature, body| CdRecord {
+            signature,
+            bytes: &[],
+            body,
+        };
+        let mut records = vec![record(HEADER, &parts[0].1)];
+        records.extend((0..SEGMENTS).map(|_| record(SEGMENT, &parts[1].1)));
+        records.push(record(COLOR_TABLE, &[1, 2, 3]));
+        records.push(record(PATTERN_TABLE, &[0; PATTERN_LEN]));
+        let start = std::time::Instant::now();
+        let (bitmap, count) = read_bitmap(&records);
+        assert_eq!((bitmap, count), (Err(BitmapError::Damaged), records.len()));
+        assert!(start.elapsed().as_secs() < 1, "{:?}", start.elapsed());
     }
 
     #[test]
