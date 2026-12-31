@@ -443,6 +443,11 @@ Many other programs have a file with such an entry:
 - It works with the version 2026-07-28 of the protocol and with older ones from 2024-11-05 on.
 
 #### Let AI programs write
+- An answer has at most about 200,000 bytes and says so if something is missing. Longer design files are read in parts with
+  `offset`. Of a longer line, only the beginning is returned. Pictures can have up to 5 MB as Base64; of larger ones and of
+  other large files that are no text, the answer has only the size. For design files and their list, a `limit` above these
+  numbers also raises them.
+- Requests can have up to 64 MB.
 
 > **Experimental.** Check the result in Notes before you use it.
 

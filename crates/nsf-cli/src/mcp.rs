@@ -4,7 +4,7 @@
 //! It answers clients of the version 2026-07-28, in which each request has its
 //! own version, and older ones, which begin with `initialize`.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, ErrorKind, Read as _, Write};
 
 use serde_json::{json, Map, Value};
 
@@ -24,6 +24,9 @@ const UNKNOWN_METHOD: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
 const UNSUPPORTED_VERSION: i32 = -32022;
 
+/// Longer requests are not read.
+const MAX_SIZE: usize = 64 << 20;
+
 /// How long clients can keep the list of tools, which never changes.
 const KEEP_MS: u32 = 3_600_000;
 
@@ -38,6 +41,36 @@ fn failure(code: i32, message: impl Into<String>) -> Failure {
         code,
         message: message.into(),
         data: None,
+    }
+}
+
+fn answer_to(id: Value, result: Result<Value, Failure>) -> Value {
+    match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(failure) => {
+            let mut error = json!({ "code": failure.code, "message": failure.message });
+            if let Some(data) = failure.data {
+                error["data"] = data;
+            }
+            json!({ "jsonrpc": "2.0", "id": id, "error": error })
+        }
+    }
+}
+
+/// Reads up to the end of a line without keeping it.
+fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
+    loop {
+        let part = match input.fill_buf() {
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            part => part?,
+        };
+        let end = part.iter().position(|b| *b == b'\n');
+        let is_end = end.is_some() || part.is_empty();
+        let used = end.map_or(part.len(), |at| at + 1);
+        input.consume(used);
+        if is_end {
+            return Ok(());
+        }
     }
 }
 
@@ -58,8 +91,24 @@ impl Server {
     /// Answer requests until the input ends.
     pub fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
         let mut line = Vec::new();
-        while input.read_until(b'\n', &mut line)? > 0 {
-            if let Some(answer) = self.answer(&line) {
+        // One byte more for the line break.
+        while (&mut input)
+            .take(MAX_SIZE as u64 + 1)
+            .read_until(b'\n', &mut line)?
+            > 0
+        {
+            let answer = match line.len() > MAX_SIZE && !line.ends_with(b"\n") {
+                true => {
+                    skip_line(&mut input)?;
+                    let message = format!("the request has more than {MAX_SIZE} bytes");
+                    Some(answer_to(
+                        Value::Null,
+                        Err(failure(INVALID_REQUEST, message)),
+                    ))
+                }
+                false => self.answer(&line),
+            };
+            if let Some(answer) = answer {
                 // Without line breaks, as they are escaped in texts.
                 writeln!(output, "{answer}")?;
                 output.flush()?;
@@ -100,16 +149,7 @@ impl Server {
                 Err(failure(INVALID_REQUEST, "a message has to be an object")),
             ),
         };
-        Some(match result {
-            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-            Err(failure) => {
-                let mut error = json!({ "code": failure.code, "message": failure.message });
-                if let Some(data) = failure.data {
-                    error["data"] = data;
-                }
-                json!({ "jsonrpc": "2.0", "id": id, "error": error })
-            }
-        })
+        Some(answer_to(id, result))
     }
 
     fn result(&mut self, method: &str, params: Option<&Value>) -> Result<Value, Failure> {
@@ -281,6 +321,30 @@ mod tests {
             result["content"][0].clone(),
             result["isError"] == json!(true),
         )
+    }
+
+    #[test]
+    fn requests_that_are_too_long_are_refused() {
+        let place = Place::new("mcp-long");
+        let next = format!("{}\n", request("tools/list", json!({})));
+        // The second one just fits.
+        let long = |size: usize| std::io::repeat(b' ').take(size as u64);
+        let input = long(MAX_SIZE + 100_000)
+            .chain(&b"\n"[..])
+            .chain(long(MAX_SIZE - next.len() + 1))
+            .chain(next.as_bytes());
+        let mut out = Vec::new();
+        let input = std::io::BufReader::new(input);
+        place.server(false).run(input, &mut out).unwrap();
+        let answers = String::from_utf8(out).unwrap();
+        let answers: Vec<Value> = answers
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[0]["id"], Value::Null);
+        assert_eq!(answers[0]["error"]["code"], INVALID_REQUEST);
+        assert!(answers[1]["result"]["tools"].is_array());
     }
 
     #[test]
