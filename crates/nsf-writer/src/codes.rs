@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use nsf_core::{
-    decode_lmbcs, encode_lmbcs, walk_cd, CdRecord, CodeLanguage, Database, DesignCode, DesignHead,
-    DesignKind, DesignSource, FieldKind, Formula, Locale, NoteItem, ResolvedNote, Result, Timedate,
-    ViewDesign,
+    decode_lmbcs, encode_lmbcs, walk_cd, ActionBar, CdRecord, CodeLanguage, Database, DesignCode,
+    DesignHead, DesignKind, DesignSource, FieldKind, Formula, Locale, NoteItem, ResolvedNote,
+    Result, Timedate, ViewDesign,
 };
 
 use crate::action_lines::{can_have_actions, take_actions, ActionChanges};
@@ -240,7 +240,10 @@ fn changes_below_head(
             let can_be_removed = is_piece
                 || kinds.any(|p| code.place.starts_with(p))
                 || code.heading() == IMAGE_FORMULA;
-            if !is_item(source, code) && (view.is_some() || !can_be_removed) {
+            // The formula for an image of the bar with the actions is checked there.
+            let is_of_bar = code.place == ActionBar::PLACE;
+            let is_needed = view.is_some() || !can_be_removed;
+            if !is_item(source, code) && !is_of_bar && is_needed {
                 return fail(format!("the line '{heading}' is missing"));
             }
             parts.push(None);
@@ -300,7 +303,7 @@ fn changes_below_head(
         let missing = codes
             .clone()
             .filter(|(i, (_, text))| text.is_none() && !is_done(*i) && !of_image[*i])
-            .filter(|(i, _)| !is_removed[*i]);
+            .filter(|(i, (code, _))| !is_removed[*i] && code.place != ActionBar::PLACE);
         let missing: Vec<usize> = missing.map(|(i, _)| i).collect();
         let changed = codes
             .filter(|(_, (code, text))| text.is_some_and(|text| !same_text(&code.source, text)));

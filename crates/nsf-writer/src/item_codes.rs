@@ -132,9 +132,9 @@ pub(crate) fn take_codes_of_new(kind: DesignKind, text: &str) -> Outcome<(String
     Ok((rest, codes))
 }
 
-/// The text without the headings of codes that belong to actions.
+/// The text without the headings of codes that belong to actions and their bar.
 fn without_actions(text: &str) -> String {
-    let lines = text.lines().filter(|l| !l.starts_with("---- action "));
+    let lines = text.lines().filter(|l| !l.starts_with("---- action"));
     lines.collect::<Vec<_>>().join("\n")
 }
 

@@ -1232,6 +1232,8 @@ impl<'a, 'd> Contents<'a, 'd> {
     fn read(&mut self, items: &'d Items<'_>, name: &'static str) {
         self.place = match name {
             "$BackgroundR5" => "background".to_owned(),
+            // The actions that follow have places of their own.
+            "$V5ACTIONS" => ActionBar::PLACE.to_owned(),
             _ => String::new(),
         };
         if name == "$Body" {
@@ -1861,7 +1863,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
             BUTTON if body.len() >= 12 => self.button(body),
             s if self.has_button => self.button_part(s, body),
-            s if RESOURCES.contains(&s) && body.len() > 22 => self.resource(body),
+            s if RESOURCES.contains(&s) && body.len() > 22 => self.resource(s, body),
             TARGET_FRAME if body.len() > 8 && u16_at(body, 2) == 1 => {
                 let len = usize::from(u16_at(body, 0));
                 self.formula("target frame", &body[8..body.len().min(8 + len)]);
@@ -2331,7 +2333,7 @@ impl<'a, 'd> Contents<'a, 'd> {
     }
 
     /// The formula that calculates the name of an image, a page and so on.
-    fn resource(&mut self, body: &'d [u8]) {
+    fn resource(&mut self, signature: u16, body: &'d [u8]) {
         if let Some(FrameRecord::Frame(_, contents @ None)) = self.frames.last_mut() {
             *contents = Some(body);
         }
@@ -2342,6 +2344,9 @@ impl<'a, 'd> Contents<'a, 'd> {
                 ["name of the element", "kind of the element"]
             }
             _ if self.place.starts_with("hotspot ") => ["value", "kind of the element"],
+            _ if self.place == ActionBar::PLACE => {
+                [ActionBar::image_event(signature), "kind of a resource"]
+            }
             _ => ["name of a resource", "kind of a resource"],
         };
         if let Some(formula) = name {

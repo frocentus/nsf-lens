@@ -305,7 +305,7 @@ impl NewView {
 
         let actions = match &self.actions {
             Some(actions) => new_actions(&self.title, actions, shared, locale, created)?,
-            None => system_actions(),
+            None => vec![system_actions()],
         };
         let signed = ITEM_SUMMARY | ITEM_SIGN;
         let text = |name, value: &str| (name, TYPE_TEXT, signed, encode_lmbcs(value));
@@ -330,7 +330,8 @@ impl NewView {
             ),
         ];
         if !is_shared {
-            items.push(("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, actions));
+            let parts = actions.into_iter();
+            items.extend(parts.map(|part| ("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, part)));
         }
         items.extend(self.codes.items(kind, locale, created).map_err(fail)?);
         if let Some(calendar) = calendar {

@@ -123,8 +123,27 @@ fn image_record(signature: u16, name: &str) -> Record {
     Record::new(signature, &body)
 }
 
+/// An image whose name a compiled formula gives. An empty one stands for a formula that is
+/// still to come.
+fn computed_image_record(signature: u16, formula: &[u8]) -> Result<Record, String> {
+    if formula.len() > MAX_RECORD - IMAGE_NAME {
+        return Err("the formula for the image is too long".into());
+    }
+    let mut body = vec![0; IMAGE_NAME];
+    (body[0], body[4], body[6]) = (1, 3, 0x13);
+    body[8..10].copy_from_slice(&(formula.len() as u16).to_le_bytes());
+    body.extend(formula);
+    Ok(Record::new(signature, &body))
+}
+
+/// Whether the formula for this image is still to come.
+fn needs_formula(record: &Record) -> bool {
+    image(record) == Image::Formula && record.word(8) == 0
+}
+
 const BY_FORMULA: &str = "image by a formula";
-const FORMULA_IMAGE: &str = "an image by a formula can only be replaced in Designer";
+/// The same for the bar and its buttons.
+const COMPUTED: &str = "by a formula";
 
 impl fmt::Display for Image {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -620,13 +639,11 @@ impl Action {
             self.put_flag(HIDE_IS_OFF, new.is_off);
         }
         if new.image != old.image {
-            if old.image == Some(Image::Formula) {
-                return Err(FORMULA_IMAGE.into());
-            }
             let record = match &new.image {
                 None => None,
                 Some(Image::Name(name)) => Some(image_record(IMAGE, name)),
-                Some(_) => return Err("an image by a formula can only be added in Designer".into()),
+                Some(Image::Formula) => Some(computed_image_record(IMAGE, &[])?),
+                Some(Image::Unknown) => return Err("this image is not known".into()),
             };
             self.put_flag(HAS_IMAGE, record.is_some());
             self.put_record(IMAGE, record);
@@ -709,9 +726,22 @@ impl Action {
         Ok(())
     }
 
+    /// The event of the formula for the name of the image.
+    pub const IMAGE_EVENT: &'static str = "name of a resource";
+
     /// Can the formula of this event be added and removed?
     pub fn is_optional(event: &str) -> bool {
-        event == "hide when" || EVENTS.contains(&event)
+        event == "hide when" || event == Self::IMAGE_EVENT || EVENTS.contains(&event)
+    }
+
+    /// Whether a line with these properties has `image by a formula`.
+    pub fn is_image_computed(properties: &str) -> Result<bool, String> {
+        Ok(Look::parse(properties)?.image == Some(Image::Formula))
+    }
+
+    /// Whether the properties have `image by a formula`, but there is no formula yet.
+    pub fn needs_image_formula(&self) -> bool {
+        self.find(IMAGE).is_some_and(needs_formula)
     }
 
     /// Add or remove the formula of an event for which [`Self::is_optional`] is true.
@@ -722,6 +752,16 @@ impl Action {
             let title = self.first().body()[TITLE..TITLE + size].to_vec();
             self.put_flag(HIDE_IS_OFF, formula.is_empty());
             return self.rebuild(&title, formula);
+        }
+        if event == Self::IMAGE_EVENT {
+            let is_computed = self.find(IMAGE).map(image) == Some(Image::Formula);
+            if !is_computed && !formula.is_empty() {
+                return Err(format!("{event}: this needs the property '{BY_FORMULA}'"));
+            }
+            if is_computed {
+                self.put_record(IMAGE, Some(computed_image_record(IMAGE, formula)?));
+            }
+            return Ok(());
         }
         let place = EVENTS.iter().position(|e| *e == event);
         let place = place.ok_or_else(|| format!("an action has no formula '{event}'"))?;
@@ -857,6 +897,55 @@ fn pixels(value: &str, most: u16) -> Result<u16, String> {
 }
 
 impl ActionBar {
+    /// Where the formulas for the images of the bar and its buttons are, as in
+    /// [`DesignCode::place`](crate::DesignCode::place).
+    pub const PLACE: &'static str = "actions";
+    /// The options with an image that a formula can choose. The events of these formulas have
+    /// the same names.
+    pub const IMAGES: [&'static str; 2] = ["bar image", "button image"];
+
+    pub(crate) fn image_event(signature: u16) -> &'static str {
+        Self::IMAGES[usize::from(signature != BAR_IMAGE)]
+    }
+
+    /// Whether this value of such an option needs a formula.
+    pub fn is_computed_image(value: &str) -> bool {
+        split(value)[0] == COMPUTED
+    }
+
+    /// Set the compiled formula for one of [`Self::IMAGES`]. The option has to be
+    /// `by a formula` already.
+    pub fn set_image_formula(&mut self, option: &str, formula: &[u8]) -> Result<(), String> {
+        let signature = match option {
+            "bar image" => BAR_IMAGE,
+            "button image" => IMAGE,
+            _ => return Err(format!("'{option}' has no formula")),
+        };
+        if self.find(signature).map(image) != Some(Image::Formula) {
+            return Err(format!("{option}: this is not '{COMPUTED}'"));
+        }
+        let record = computed_image_record(signature, formula)?;
+        self.put_record(signature, Some(record));
+        Ok(())
+    }
+
+    /// The record for an image that is a name in quotation marks or `by a formula`. The
+    /// formula stays if there is one.
+    fn new_image(&self, signature: u16, value: &str) -> Result<Record, String> {
+        if value == COMPUTED {
+            let old = self.find(signature);
+            let old = old.filter(|r| image(r) == Image::Formula).cloned();
+            return old.map_or_else(|| computed_image_record(signature, &[]), Ok);
+        }
+        let name = quoted(value, "").ok_or(match signature {
+            BAR_IMAGE => {
+                "this is 'none', 'by a formula' or the name of an image as in '\"back.gif\", tiled'"
+            }
+            _ => "this is 'none', 'by a formula' or the name of an image in quotation marks",
+        })?;
+        Ok(image_record(signature, &short(name)?))
+    }
+
     /// The records of a bar as Notes makes it, without actions.
     pub fn plain() -> Self {
         let mut bar = [0; 26];
@@ -1142,14 +1231,6 @@ impl ActionBar {
             bar.record(BAR)?.put_bits(BAR_FLAGS_2, mask, bits);
             Ok(())
         };
-        let image_of = match name {
-            "bar image" => self.find(BAR_IMAGE),
-            "button image" => self.find(IMAGE),
-            _ => None,
-        };
-        if image_of.map(image) == Some(Image::Formula) {
-            return Err(FORMULA_IMAGE.into());
-        }
         match name {
             "bar background" => {
                 let (kind, rgb) = any_color(value)?;
@@ -1166,21 +1247,19 @@ impl ActionBar {
                     "none" => None,
                     value => {
                         let parts = split(value);
-                        let name = quoted(parts[0], "").ok_or(
-                            "this is 'none', or the name of an image as in '\"back.gif\", tiled'",
-                        )?;
+                        let record = self.new_image(BAR_IMAGE, parts[0])?;
                         let repeat = match parts[1..] {
                             [] => 0,
                             [repeat] => choice(repeat, &REPEATS)?,
                             _ => return Err("there is too much behind the name".into()),
                         };
-                        Some((short(name)?, repeat))
+                        Some((record, repeat))
                     }
                 };
                 flag(self, HAS_BAR_IMAGE, new.is_some())?;
                 let repeat = new.as_ref().map_or(0, |n| n.1);
                 self.record(MORE_ABOUT_BAR)?.put(IMAGE_REPEAT, &[repeat]);
-                self.put_record(BAR_IMAGE, new.map(|n| image_record(BAR_IMAGE, &n.0)));
+                self.put_record(BAR_IMAGE, new.map(|n| n.0));
             }
             "bar height" => {
                 let units = [("ex", 5), ("px", 2)].into_iter();
@@ -1220,14 +1299,10 @@ impl ActionBar {
             "button image" => {
                 let new = match value {
                     "none" => None,
-                    value => {
-                        let name = quoted(value, "")
-                            .ok_or("this is 'none', or the name of an image in quotation marks")?;
-                        Some(short(name)?)
-                    }
+                    value => Some(self.new_image(IMAGE, value)?),
                 };
                 flag(self, HAS_BUTTON_IMAGE, new.is_some())?;
-                self.put_record(IMAGE, new.map(|n| image_record(IMAGE, &n)));
+                self.put_record(IMAGE, new);
             }
             "button borders" => {
                 let style = choice(value, &HOVER)?;

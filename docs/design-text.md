@@ -554,7 +554,8 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | `hotspot <name>` | `click`, `onClick` and others; `value`, `kind of the element` and `target frame`. See [The section `hotspots`](#the-section-hotspots) |
 | `computed text <name>`, `computed subform <name>`, `computed image <name>`, `computed view <name>`, `computed outline <name>`, `embedded element` | `value` (the formula for the text or the name) |
 | `view <name>`, `computed view <name>` | `single category` |
-| `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
+| `actions` | `bar image`, `button image`: the names of these images. See [Actions](#actions) |
+| `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `name of a resource` (that of the image), `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph <style>`, `paragraph <style>, <style>` | `hide when`: hides the paragraphs with these styles. See [The section `styles`](#the-section-styles). Elements without a section `styles` have `paragraph style <number>` |
 | `background` | the name of a picture |
 | none, `onClick` | an image or a part of the text that can be clicked on |
@@ -674,6 +675,9 @@ Status = "done"
 - `shared action 2` is a copy of the shared action with this number; the other properties in its line and its sections are those of the copy.
   **Notes does not use them:** title, label, image, code and formulas come from the shared action, also if the copy is older. Only the menu
   in front of the title and the formula `parent label` belong to the copy.
+- A formula can choose an image. For an action, it has the property `image by a formula`, and the formula is in the section `action Status\Done, name of a resource (formula)`.
+  For the bar and its buttons, the lines are `bar image: by a formula, tiled` and `button image: by a formula`, with the sections `actions, bar image (formula)` and
+  `actions, button image (formula)`. In exports of version 0.4.0 and older, these two sections were named `name of a resource (formula)`. Export such a design again before you edit it.
 - An element without this section has no bar with actions.
 - Some elements still have commands of old versions that Notes 6 and later ignore. They are not shown, and stay as they are.
 
@@ -983,7 +987,7 @@ names what Notes knows about an element and the text does not show.
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; outlines without a name; formulas for target frames |
 | Fields | what a field of the type rich text lite can contain, and its help text |
 | Forms | when an object is launched, the data connection and encryption keys for new documents |
-| Actions | images by a formula: only the formula; actions for swiping on mobile devices and for composite applications |
+| Actions | actions for swiping on mobile devices and for composite applications |
 | Views | form and frame to open, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
 | Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | HTML names and attributes |

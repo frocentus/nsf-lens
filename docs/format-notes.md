@@ -1360,6 +1360,8 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
 - `$V5ACTIONS` has the whole bar: `8B FF` typefaces (if the font needs them), `BD` the bar, `79 FF` more about it, `F6 FF` the image of the buttons, `71 FF` the
   image of the bar, `FC FF` its border. Then follow the actions in their order, each with
   `BE FF`, `F6 FF` image, `F2 FF` target frame, `5E FF` more about it, events, and `5F FF` for the [languages of the events](#languages-of-events). All but `BE FF` can be missing.
+- `F6 FF` and `71 FF` have a head of 30 bytes and then the name of the image: `u16` flags at 0, `u16` 3 (an image) at 4, `u16` `0x13` at 6, and the `u16` length of the
+  name at 8. With the flag `01`, a compiled formula of this length is there instead of the name.
 - 108 views and forms of the templates have actions in front of the others that Notes 6 and later ignore, as the DXL export shows. They are between two
   records `59 1E`, with `u16` 1 (the version) at 0 and `u32` 1 (begin) or 2 (end) at 2. All are commands of Notes.
 - **Action `BE FF`:** `u16` icon at 4, `u32` flags at 6, `u16` number of the shared action at 14. Flags: `01` in the menu, `02` in the bar, `04` shown in the

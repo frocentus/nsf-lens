@@ -894,11 +894,14 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   protection as DXL. In the client, the form, its subform, its button and its validation work, the about document is shown, and an event of the database prevents a deletion.
   Designer opens the elements completely, and a form saved there kept the names of its styles.
 
-- **New views and folders with events:** the texts of all 205 views and folders of 26 templates that have formulas or scripts for their events were used for new ones in the same database. 88 have the
-  same text, 18 differ, mostly because they get the usual actions of a new view, and 99 were refused, 54 of them because a formula chooses the background image. In those that were made, the
-  formulas are stored in the same bytes as in the original.
+- **New views and folders with events:** the texts of all 205 views and folders of 26 templates that have formulas or scripts for their events were used for new ones in the same database. 114 have the
+  same text, 21 differ, mostly because they get the usual actions of a new view, and 70 were refused, most because of functions in columns that are not supported or because of copies that differ from their shared action. In those that were made, the
+  formulas are stored in the same bytes as in the original, also those for the images of bars and actions.
 - A new view and a new folder were tried in the client: the formula for the form, `query close`, `query add to folder` and `post open` as formulas, and `Postopen` and `Queryopendocument` with a global
   variable in LotusScript run. Designer shows them, and after it saved the view, the text is the same.
+- **Images by a formula:** in the client, a new form shows other images in the bar, behind the buttons and in an action for each status of the document. A new view and one that was
+  changed show those of their bars and actions, too. Designer opened and saved the form and the new view, and the formulas stayed the same. The templates have such formulas for bars and
+  actions, but not for buttons, so this one was only compared with what Notes shows.
 
 ### Names, access and events
 

@@ -377,6 +377,16 @@ const tests = {
     assert.ok(labels(bar('bar line: ▮'), 'views').includes('double'));
     assert.ok(labels(bar('bar line: double, ▮'), 'views').includes('dark blue'));
     assert.ok(labels(bar('bar image: "a.gif", ▮'), 'views').includes('tiled'));
+    assert.ok(labels(bar('bar image: by a formula, ▮'), 'views').includes('tiled'));
+    assert.ok(labels(bar('button image: ▮'), 'views').includes('by a formula'));
+    const computed = 'bar image: by a formula, tiled\naction 1: "Go" (edit, image by a formula)';
+    const ofImages = ['actions, bar image (formula)', 'action Go, name of a resource (formula)'];
+    for (const heading of ofImages) {
+      assert.ok(labels(bar(computed, '-▮'), 'views').includes(heading), heading);
+      const there = `---- ${heading} ----\n"a.gif"\n\n--▮`;
+      assert.ok(!labels(bar(computed, there), 'views').includes(heading), heading);
+    }
+    assert.ok(!labels(bar(computed, '-▮'), 'views').includes('actions, button image (formula)'));
     assert.ok(labels(bar('button font: ▮'), 'views').includes('Verdana'));
     assert.ok(labels(bar('button font: Arial 9, ▮'), 'views').includes('bold'));
 

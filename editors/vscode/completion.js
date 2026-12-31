@@ -510,7 +510,7 @@ const BAR = {
   'bar background': ['the color behind the buttons', COLORS, 'white'],
   'bar image': [
     'behind the buttons, such as "back.gif", tiled',
-    { none: '', '"name.gif"': 'an image of the database' },
+    { none: '', '"name.gif"': 'an image of the database', 'by a formula': 'it gets a section of its own' },
     'none',
   ],
   'bar height': ['', HEIGHT, 'default'],
@@ -532,7 +532,7 @@ const BAR = {
   'button background': ['', { none: 'as the bar', system: 'as in Windows', ...COLORS }, 'none'],
   'button image': [
     'behind each button, such as "back.gif"',
-    { none: '', '"name.gif"': 'an image of the database' },
+    { none: '', '"name.gif"': 'an image of the database', 'by a formula': 'it gets a section of its own' },
     'none',
   ],
   'button borders': [
@@ -843,6 +843,7 @@ const ACTION = [
   {
     'icon ': 'the number of an icon of Notes',
     'image "name.gif"': 'an image of the database',
+    'image by a formula': 'it needs a section for the formula',
   },
   { 'not in the bar': '' },
   { 'not in the menu': 'the menu Actions of Notes' },
@@ -1982,7 +1983,20 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   if (kind === 'views' && !names.has('calendar')) {
     items.push(item('calendar', 'the view shows its documents in a calendar'));
   }
+  for (const option of WITH_ACTIONS.includes(kind) ? ['bar image', 'button image'] : []) {
+    const heading = `actions, ${option} (formula)`;
+    const isComputed = lines.some((l) => l.startsWith(`${option}: by a formula`));
+    if (isComputed && !names.has(heading)) {
+      items.push(item(heading, 'the name of the image'));
+    }
+  }
   for (const { title, parts } of actionsOf(lines)) {
+    if (parts.includes('image by a formula')) {
+      const heading = `action ${title}, name of a resource (formula)`;
+      if (!names.has(heading.toLowerCase())) {
+        items.push(item(heading, 'the name of the image'));
+      }
+    }
     const hasCommand = parts.some((part) => Object.hasOwn(COMMANDS, part));
     const has = (event) => names.has(`action ${title}, ${event} (formula)`.toLowerCase());
     const start = `action ${title}, on`.toLowerCase();

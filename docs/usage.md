@@ -777,7 +777,7 @@ column 3: Total "Total" (width 12, right, sum)
   End Sub
   ```
 
-  Folders can have them, too. A background image chosen by a formula, whose section is `name of a resource (formula)`, cannot be written yet.
+  Folders can have them, too.
 - The shared columns have to be in the database, or be created in the same step.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
@@ -1692,12 +1692,14 @@ FIELD Status := "done"; ""
 | rename an action | the title in the line. The headings can have the old or the new title |
 | remove an action | the line and all its sections |
 | add or remove the formula for `hide when`, `label`, `parent label` or `value` | its section |
+| choose the image of an action by a formula | the property `image by a formula`, and a section `action <title>, name of a resource (formula)` whose result is the name of an image of the database |
+| choose the image of the bar or of its buttons by a formula | `bar image: by a formula` or `button image: by a formula`, and a section `actions, bar image (formula)` or `actions, button image (formula)` |
 | give an element without actions a bar | the whole section `actions`, in front of the formulas and scripts |
 
 | Property of an action | Meaning |
 |---|---|
 | `categorize`, `edit`, `send`, `forward`, `move to a folder`, `remove from a folder`, `open`, `open in a new window`, `print`, `delete`, `cut`, `copy`, `copy as a link`, `copy as a table`, `paste`, `mark as read`, `mark as unread`, `show properties`, `add a bookmark` | a command of Notes instead of a formula or script |
-| `icon 5`, `image "ok.gif"` | an icon of Notes, or an image of the database |
+| `icon 5`, `image "ok.gif"`, `image by a formula` | an icon of Notes, or an image of the database |
 | `only the icon`, `icon at the right`, `right aligned` | how the button looks |
 | `not in the bar`, `not in the menu`, `in the right-click menu` | where the action is. The usual places are the bar and the menu Actions |
 | `split button` | the first entry of a menu is a button of its own |
@@ -1710,14 +1712,14 @@ FIELD Status := "done"; ""
 | Option of the bar | Values, the usual one first |
 |---|---|
 | `bar background` | `white`, another color or `system`; always there |
-| `bar image` | `none`, or `"back.gif"`; `, tiled` can follow, or `once`, `tiled horizontally`, `tiled vertically`, `tiled from the center`, `centered`, `resized` |
+| `bar image` | `none`, `"back.gif"` or `by a formula`; `, tiled` can follow, or `once`, `tiled horizontally`, `tiled vertically`, `tiled from the center`, `centered`, `resized` |
 | `bar height` | `default`, `30px`, or `5ex` in heights of a letter |
 | `bar line` | `none`, or `single`, `double` or `triple` with a color or `system` |
 | `bar border` | `none`, or a style, the widths and a color, as in `solid 1px, gray`. With four widths, they are top, right, bottom, left. Styles: `solid`, `double`, `dotted`, `dashed`, `inset`, `outset`, `ridge`, `groove` |
 | `bar alignment` | `left`, `right` |
 | `button font` | `sans-serif 9`, or another one [as in forms](design-text.md#the-section-styles) |
 | `button background` | `none`, `system` or a color |
-| `button image` | `none` or `"back.gif"` |
+| `button image` | `none`, `"back.gif"` or `by a formula` |
 | `button borders` | `on hover`, `always`, `never`, `Notes style` |
 | `button height` | `default`, `minimum`, `25px`, `as the image` |
 | `button width` | `default`, `as the image` |
@@ -1728,6 +1730,9 @@ FIELD Status := "done"; ""
 | `applet in browsers` | `no`, `yes` |
 
 - **An option without a line has its usual value.** A new bar without any line for options looks as a new one of Designer: light gray, with a black line below.
+- The image of the buttons should be at least as wide as the widest button. Notes 14.5 does not repeat it: the rest of the button is black, and its text cannot be read.
+  With `button width: as the image`, all buttons are as wide as the image.
+- Notes 14.5 draws a black line below a bar without `bar border`.
 - With `button background: system`, the Notes client shows black buttons that cannot be read. Notes sets it when it imports DXL without a color.
 - If the whole section is missing in the text of an element with actions, nothing changes.
 - An action is known by its title. If several have the same one, they keep their order. Another one with this title can only be added if it has no
@@ -1739,7 +1744,8 @@ FIELD Status := "done"; ""
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, the
   element is [compiled](#compile-lotusscript) again.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
-- Simple actions and images by a formula stay as they are; they can be moved and removed with their action, but not added.
+- Simple actions stay as they are; they can be moved and removed with their action, but not added.
+- `by a formula` without its section, and the section without `by a formula`, are refused. To use a fixed image instead, write its name and remove the section.
 - An action has either a formula, LotusScript or JavaScript. To change that, remove it and add a new one.
 
 #### XPages, custom controls and Java

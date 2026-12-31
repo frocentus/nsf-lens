@@ -29,6 +29,8 @@ pub struct ActionChanges {
     /// All options of the bar with their values.
     options: Vec<(String, String)>,
     lines: Vec<ActionLine>,
+    /// New formulas for the images of the bar, each with its option.
+    images: Vec<(String, String)>,
     /// How many actions the element had.
     count: usize,
 }
@@ -59,6 +61,17 @@ const NEW_BAR: [(&str, &str); 5] = [
     ("button font", "default, system color"),
     ("button background", "#f0f0f0"),
 ];
+
+/// The heading of the formula for an image of the bar, without the dashes.
+fn image_heading(option: &str) -> String {
+    format!("{}, {option} (formula)", ActionBar::PLACE)
+}
+
+/// The option whose image the formula below this heading chooses.
+fn option_of_image(heading: &str) -> Option<&'static str> {
+    let mut options = ActionBar::IMAGES.into_iter();
+    options.find(|o| image_heading(o) == heading)
+}
 
 /// The event of the formula for the title of the menu that an action is in.
 const MENU_LABEL: &str = "parent label";
@@ -131,6 +144,10 @@ impl ActionChanges {
         let mut out = old.clone();
         for (name, value) in &self.options {
             out.set_option(name, value, font_family)?;
+        }
+        for (option, text) in &self.images {
+            let formula = compile(text).map_err(|e| format!("{}: {e}", image_heading(option)))?;
+            out.set_image_formula(option, &formula)?;
         }
         out.actions.clear();
         for line in &self.lines {
@@ -212,10 +229,23 @@ impl ActionLine {
         if one_line(&action.title()) != one_line(&self.title) {
             action.set_title(&self.title)?;
         }
-        for (event, formula) in &formulas {
+        // That of the image needs the property first.
+        let (images, others): (Vec<_>, Vec<_>) =
+            formulas.iter().partition(|f| f.0 == Action::IMAGE_EVENT);
+        for (event, formula) in others {
             action.set_formula(event, formula.as_deref())?;
         }
         action.set_properties(&self.properties)?;
+        for (event, formula) in images {
+            action.set_formula(event, formula.as_deref())?;
+        }
+        if action.needs_image_formula() {
+            return Err(format!(
+                "'image by a formula' needs a section '---- action {}, {} (formula) ----'",
+                one_line(&self.title),
+                Action::IMAGE_EVENT
+            ));
+        }
         Ok(action)
     }
 }
@@ -329,6 +359,8 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
     };
     let mut sections: Vec<CodeSection> = Vec::new();
     let mut in_action = false;
+    let mut images: Vec<(String, String)> = Vec::new();
+    let mut in_image = false;
     let taken = heading.unwrap_or(0)..end.unwrap_or(0);
     for (i, line) in lines.iter().enumerate() {
         if taken.contains(&i) {
@@ -336,15 +368,27 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
         }
         let name = line.trim_end().strip_prefix("---- ");
         if let Some(name) = name.and_then(|n| n.strip_suffix(" ----")) {
+            in_image = false;
             if others.contains(name) {
                 in_action = false;
             } else if name == "actions" {
                 return Err(format!("line {}: the actions are there twice", i + 1));
+            } else if let Some(option) = option_of_image(name) {
+                if images.iter().any(|i| i.0 == option) {
+                    return Err(format!("the section '{name}' is there twice"));
+                }
+                images.push((option.to_owned(), String::new()));
+                (in_action, in_image) = (false, true);
+                continue;
             } else if let Some(section) = code_section(source, &titles, name)? {
                 in_action = true;
                 sections.push(section);
                 continue;
             }
+        }
+        if let Some(image) = images.last_mut().filter(|_| in_image) {
+            image.1 += line;
+            continue;
         }
         match sections.last_mut().filter(|_| in_action) {
             Some(section) => section.text += line,
@@ -352,9 +396,11 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
         }
     }
 
+    check_images(&options, &mut images, &lines)?;
     let matched = match_lines(&old, &new, &sections, source)?;
     let mut changes = ActionChanges {
         options,
+        images,
         count: old.len(),
         ..ActionChanges::default()
     };
@@ -441,7 +487,8 @@ impl ActionChanges {
     /// Has the element other actions after the changes? `present` is their text.
     fn is_different(&self, source: &DesignSource, present: &str) -> Outcome<bool> {
         let has_formulas = |l: &ActionLine| !l.formulas.is_empty();
-        if self.is_moved() || self.lines.iter().any(has_formulas) {
+        let has_others = self.is_moved() || !self.images.is_empty();
+        if has_others || self.lines.iter().any(has_formulas) {
             return Ok(true);
         }
         let Some(old) = &source.actions else {
@@ -449,6 +496,37 @@ impl ActionChanges {
         };
         Ok(self.apply(old, &[], &|_| Ok(vec![0; 2]))?.text() != present)
     }
+}
+
+/// Whether the images of the bar fit the sections with their formulas. `new` are those that
+/// the element does not have yet.
+fn check_images(
+    options: &[(String, String)],
+    new: &mut [(String, String)],
+    lines: &[&str],
+) -> Outcome<()> {
+    for (_, text) in new.iter_mut() {
+        text.truncate(text.trim_end().len());
+    }
+    for option in ActionBar::IMAGES {
+        let value = options.iter().find(|o| o.0 == option);
+        let is_computed = value.is_some_and(|o| ActionBar::is_computed_image(&o.1));
+        let heading = image_heading(option);
+        let line = format!("---- {heading} ----");
+        let has_section = lines.iter().any(|l| l.trim_end() == line);
+        if is_computed && !has_section {
+            return Err(format!("'{option}: by a formula' needs a section '{line}'"));
+        }
+        if !is_computed && has_section {
+            return Err(format!(
+                "the section '{heading}' needs the line '{option}: by a formula'"
+            ));
+        }
+        if new.iter().any(|i| i.0 == option && i.1.trim().is_empty()) {
+            return Err(format!("{heading}: the code is missing"));
+        }
+    }
+    Ok(())
 }
 
 /// The actions in the text of a view that does not exist yet.
@@ -519,6 +597,9 @@ fn read_lines<'a>(
 pub(crate) fn is_of_actions(source: &DesignSource, text: &str, heading: &str) -> bool {
     if !can_have_actions(source) || heading == "actions" {
         return can_have_actions(source);
+    }
+    if option_of_image(heading).is_some() {
+        return true;
     }
     let lines = text
         .lines()
@@ -860,6 +941,9 @@ fn own_codes(
     line: &mut ActionLine,
     codes: &mut Vec<(usize, String)>,
 ) -> Outcome<()> {
+    // The line of a copy can be short.
+    let has_image = Action::shared_number(&line.properties)?.is_some()
+        || Action::is_image_computed(&line.properties)?;
     for index in source.action_codes.get(number).cloned().unwrap_or_default() {
         let code = &source.codes[index];
         let event = one_line(&code.event);
@@ -867,6 +951,12 @@ fn own_codes(
             .iter()
             .position(|s| s.event == event && s.language == code.language);
         match found {
+            Some(_) if event == Action::IMAGE_EVENT && !has_image => {
+                let heading = code.heading();
+                return Err(format!(
+                    "the section '{heading}' needs the property 'image by a formula'"
+                ));
+            }
             Some(at) => change_code(source, index, sections.remove(at), codes)?,
             None if Action::is_optional(&event) => line.formulas.push((event, None)),
             None => {
@@ -1017,20 +1107,16 @@ fn compiler<'a>(locale: &'a Locale, changed: Timedate) -> impl Fn(&str) -> Outco
     }
 }
 
-/// The contents of the item with the actions of a new element.
+/// The contents of the items with the actions of a new element.
 pub(crate) fn new_actions(
     title: &str,
     changes: &ActionChanges,
     shared: &[SharedAction],
     locale: &Locale,
     created: Timedate,
-) -> Result<Vec<u8>> {
+) -> Result<Vec<Vec<u8>>> {
     let bar = changes.apply(&ActionBar::plain(), shared, &compiler(locale, created));
-    let mut items = divide(&bar.map_err(|e| refuse(title, e))?);
-    match (items.pop(), items.pop()) {
-        (Some(item), None) => Ok(item),
-        _ => Err(refuse(title, "the actions need too much space")),
-    }
+    Ok(divide(&bar.map_err(|e| refuse(title, e))?))
 }
 
 /// The contents of the items: one, if there is enough space.
@@ -1379,6 +1465,105 @@ mod tests {
         let end = removed.find("---- action Save, click").unwrap();
         let new = change(&first, id, &removed[..end]).unwrap();
         assert_eq!(lines(&source(&new, id).text(None)), old[..2]);
+    }
+
+    #[test]
+    fn images_by_a_formula() {
+        const BAR: &str = "---- actions, bar image (formula) ----";
+        const BUTTON: &str = "---- actions, button image (formula) ----";
+        const GO: &str = "---- action Go, name of a resource (formula) ----";
+        const PRINT: &str = "---- action Print, name of a resource (formula) ----";
+        let (raw, id) = database();
+        let long = format!("\"{}\"", "a".repeat(400));
+        let text = format!(
+            "title: Form\n\n---- actions ----\n\
+             bar background: white\n\
+             bar image: by a formula, tiled horizontally\n\
+             button image: by a formula\n\
+             action 1: \"Go\" (image by a formula, only the icon)\n\
+             action 2: \"Print\" (print, image by a formula)\n\n\
+             {BAR}\n{long}\n\n{BUTTON}\n\"button.gif\"\n\n\
+             ---- action Go, click (formula) ----\n@True\n\n\
+             ---- action Go, hide when (formula) ----\n@IsNewDoc\n\n\
+             {GO}\n@If(@IsNewDoc; \"a.gif\"; \"b.gif\")\n\n\
+             {PRINT}\n\"print.gif\"\n"
+        );
+        let new = change(&raw, id, &text).unwrap();
+        let shown = source(&new, id).text(None);
+        for part in text.split("\n\n").skip(2) {
+            assert!(shown.contains(part.trim_end()), "{part}\n\n{shown}");
+        }
+        assert!(shown.contains("bar image: by a formula, tiled horizontally\n"));
+        assert!(shown.contains("action 2: \"Print\" (print, image by a formula)\n"));
+        assert_eq!(change(&new, id, &shown).unwrap(), new);
+
+        // Other formulas, and another way to repeat the image.
+        let other = shown.replace("button.gif", "other.gif");
+        let other = other.replace("\"b.gif\"", "\"c.gif\"");
+        let other = other.replace("tiled horizontally", "once");
+        assert_eq!(
+            source(&change(&new, id, &other).unwrap(), id).text(None),
+            other
+        );
+
+        // Names instead of the formulas, and back.
+        let without = |text: &str, heading: &str| {
+            let start = text.find(heading).unwrap();
+            let end = text[start..]
+                .find("\n\n")
+                .map_or(text.len(), |e| start + e + 2);
+            format!("{}{}", &text[..start], &text[end..])
+        };
+        let named = [BAR, BUTTON, GO, PRINT].iter();
+        let named = named.fold(shown.clone(), |text, heading| without(&text, heading));
+        let named = named.replace("bar image: by a formula", "bar image: \"bar.gif\"");
+        let named = named.replace("button image: by a formula\n", "");
+        let named = named.replace("(image by a formula, ", "(image \"go.gif\", ");
+        let named = named.replace(", image by a formula", "");
+        let fixed = change(&new, id, &named).unwrap();
+        assert_eq!(source(&fixed, id).text(None).trim_end(), named.trim_end());
+        let back = change(&fixed, id, &shown).unwrap();
+        assert_eq!(source(&back, id).text(None), shown);
+
+        for (raw, text) in [(&raw, &text), (&new, &shown)] {
+            for (from, to, expected) in [
+                (
+                    "bar image: by a formula",
+                    "bar image: \"a.gif\"",
+                    "bar image (formula)' needs the line 'bar image: by a formula'",
+                ),
+                (
+                    "(image by a formula, ",
+                    "(",
+                    "needs the property 'image by a formula'",
+                ),
+                (
+                    "bar image: by a formula",
+                    "bar image: b.gif",
+                    "by a formula",
+                ),
+                ("\"button.gif\"", "@If(", "button image (formula)"),
+            ] {
+                let error = change(raw, id, &text.replacen(from, to, 1)).map(|_| to);
+                let error = error.unwrap_err().to_string();
+                assert!(error.contains(expected), "{to}: {error}");
+            }
+            for (heading, expected) in [
+                (BAR, "'bar image: by a formula' needs a section"),
+                (
+                    GO,
+                    "'image by a formula' needs a section '---- action Go, name",
+                ),
+                (
+                    PRINT,
+                    "'image by a formula' needs a section '---- action Print, name",
+                ),
+            ] {
+                let error = change(raw, id, &without(text, heading)).map(|_| heading);
+                let error = error.unwrap_err().to_string();
+                assert!(error.contains(expected), "{heading}: {error}");
+            }
+        }
     }
 
     #[test]
