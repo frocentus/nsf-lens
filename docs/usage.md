@@ -149,7 +149,8 @@ nsf-lens search database.nsf 'Form = "Order"' --column Customer --column Total -
 - The first column has the note IDs. From a view, the file gets the columns that are not hidden. It has no rows for categories
   and totals, but each document has the values of its categories.
 - Several values are in one cell with `; ` between them. Errors leave the cell empty.
-- Texts are not changed. Excel calculates a text that starts with `=`: be careful with documents from people you do not know.
+- Excel would calculate a text that starts with `=`, `+`, `-` or `@`, also after spaces. Such texts and titles, and those that
+  start with a tab or a carriage return, get a `'` in front, so `-5` as a text becomes `'-5`. Numbers and dates stay as they are.
 
 ### Export as JSON
 
