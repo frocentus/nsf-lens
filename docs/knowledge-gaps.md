@@ -135,10 +135,9 @@ These functions are missing. What the existing ones refuse is listed under
 - In documents, write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- In new and existing forms: add copies of shared actions, and links to documents, views and databases by their number. The names of tables that are only HTML IDs are not taken over into a new form.
+- In new and existing forms: add links to documents, views and databases by their number. The names of tables that are only HTML IDs are not taken over into a new form.
 - Create views together with their events and scripts in one step.
-- Add images by a formula to actions; remove JavaScript of an event; add, remove and move shared actions in their own element; replace the copies of a shared action after it
-  was changed; show actions for swiping on mobile devices.
+- Add images by a formula to actions; remove JavaScript of an event; add, remove and move shared actions in their own element; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain.

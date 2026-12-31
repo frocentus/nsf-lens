@@ -1,7 +1,7 @@
 //! Views and folders that are made from their text.
 
 use nsf_core::{
-    encode_lmbcs, Action, DesignKind, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY,
+    encode_lmbcs, DesignKind, Formula, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY,
     STYLE_NAMES,
 };
 
@@ -15,7 +15,7 @@ use super::{
     FORMULA, ITEM_SIGN, SORTING, TOTALS, TYPE_SORTING, TYPE_TEXT, TYPE_TEXT_LIST, USES_TIME,
     VIEW_FORMAT,
 };
-use crate::action_lines::{new_actions, new_view_actions, ActionChanges};
+use crate::action_lines::{new_actions, new_view_actions, ActionChanges, SharedAction};
 use crate::design::OwnItem;
 use crate::edit::refuse;
 use crate::head::only_names;
@@ -234,7 +234,7 @@ impl NewView {
     pub(crate) fn items(
         &self,
         kind: DesignKind,
-        shared: &[Action],
+        shared: &[SharedAction],
         columns: &SharedColumns,
         locale: &Locale,
         created: Timedate,

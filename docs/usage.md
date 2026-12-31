@@ -714,8 +714,7 @@ Amount: number, editable
 ```
 
 - Everything that can be [added to a form](#lines-and-fields-of-forms) can be in a new one: fields, buttons, tables, images, actions, a header area, formulas and scripts.
-- What cannot be added to a form is refused here, too. In copies of existing forms, these are mostly
-  copies of shared actions and links to documents.
+- What cannot be added to a form is refused here, too, such as links to documents. [Shared actions](#actions-of-forms-and-views) and shared fields have to be in the database already.
 - Without a title, the name of the file is used. Without `styles`, the text is in the usual font of a new form.
 - An empty line in the section `text` is not written. For a distance, use `space before` or `space after` in a paragraph style.
 - A subform that is not in the database can be created in the same step.
@@ -1675,7 +1674,8 @@ FIELD Status := "done"; ""
 |---|---|
 | change what is shown | the title and the properties in the line |
 | add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)`, `action <title> (LotusScript)` or [`action <title>, onClick (JavaScript)`](#javascript-for-events) |
-| add a command of Notes or a shared action | only the line, with `edit` or `shared action 2` in parentheses |
+| add a command of Notes | only the line, with `edit` or another one in parentheses |
+| add a shared action | only the line, with its title and `shared action 2` in parentheses, such as `action 5: "More\Close" (shared action 2)` |
 | move an action | its line; its sections can stay where they are |
 | rename an action | the title in the line. The headings can have the old or the new title |
 | remove an action | the line and all its sections |
@@ -1715,11 +1715,15 @@ FIELD Status := "done"; ""
 | `usual right-click commands` | `yes`, `no`: those of Notes are in the menu, too |
 | `applet in browsers` | `no`, `yes` |
 
-- **An option without a line has its usual value.** If the whole section is missing in the text of an element with actions, nothing changes.
+- **An option without a line has its usual value.** A new bar without any line for options looks as a new one of Designer: light gray, with a black line below.
+- With `button background: system`, the Notes client shows black buttons that cannot be read. Notes sets it when it imports DXL without a color.
+- If the whole section is missing in the text of an element with actions, nothing changes.
 - An action is known by its title. If several have the same one, they keep their order. Another one with this title can only be added if it has no
-  sections, such as a separator.
-- A **shared action** can be added, moved and removed, but not changed: this is done in the file in `shared-actions`, where in turn no action can be
-  added, removed or moved. If the number is wrong or belongs to another title, the message says so.
+  sections, such as a separator. Several new ones can have the same title if their sections are in the same order, and if it is clear where those of the next one begin.
+- A **shared action** can be added, moved and removed. To change it, edit the file in `shared-actions`: Notes shows and runs the change in all forms and views at once, even though
+  the text of their copies stays as it was. In that file, no action can be added, removed or moved.
+- In the copy, only the menu in front of the title and the formula `parent label` can be changed, as Notes takes the rest from the shared action. The sections and properties of a
+  new copy can be left out. If they are there, such as in the text of another form, they have to be the same as in the shared action; otherwise, the message names the difference.
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, the
   element is [compiled](#compile-lotusscript) again.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.

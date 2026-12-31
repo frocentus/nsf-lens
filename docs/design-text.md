@@ -669,7 +669,9 @@ Status = "done"
 - Then each action has a line with its title in quotation marks and its properties in parentheses. A backslash in the title stands for a
   menu: `Status\Done` is the entry `Done` in the menu `Status`.
 - What an action does, and its other formulas, are in sections below. A command of Notes such as `edit` has none.
-- `shared action 2` is a copy of the shared action with this number; the other properties in its line are those of the copy.
+- `shared action 2` is a copy of the shared action with this number; the other properties in its line and its sections are those of the copy.
+  **Notes does not use them:** title, label, image, code and formulas come from the shared action, also if the copy is older. Only the menu
+  in front of the title and the formula `parent label` belong to the copy.
 - An element without this section has no bar with actions.
 - Some elements still have commands of old versions that Notes 6 and later ignore. They are not shown, and stay as they are.
 
@@ -993,6 +995,5 @@ names what Notes knows about an element and the text does not show.
 - simple actions of forms, views and shared actions, and the formulas inside of them
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
 
-**Not examined:** whether Notes uses the copy of a shared action that a form has, or the shared action itself. In 26 templates, two of three copies
-differ from the shared action. The three templates have no
+**Not examined:** the three templates have no
 layout regions and no forms with Java applets; what the text shows of them was not compared.

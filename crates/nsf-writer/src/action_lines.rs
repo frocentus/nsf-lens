@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use nsf_core::{
-    encode_lmbcs, Action, ActionBar, ActionClick, CodeLanguage, Database, DesignKind, DesignSource,
-    FieldKind, Formula, Locale, NoteClass, Result, Timedate,
+    encode_lmbcs, Action, ActionBar, ActionClick, CodeLanguage, Database, DesignCode, DesignKind,
+    DesignSource, FieldKind, Formula, Locale, NoteClass, Result, Timedate,
 };
 
 use crate::design::design_changed;
@@ -47,6 +47,71 @@ struct ActionLine {
     events: Vec<NewEvent>,
     /// The number of a shared action that is added.
     shared: Option<u16>,
+    /// What the text shows of its codes. They have to be those of the shared action.
+    copied: Vec<CodeSection>,
+}
+
+/// How Designer makes a new bar. These are the options that do not have their usual value.
+const NEW_BAR: [(&str, &str); 5] = [
+    ("bar background", "#f0f0f0"),
+    ("bar line", "single, black"),
+    ("bar border", "solid 0px 0px 1px 0px, black"),
+    ("button font", "default, system color"),
+    ("button background", "#f0f0f0"),
+];
+
+/// The event of the formula for the title of the menu that an action is in.
+const MENU_LABEL: &str = "parent label";
+
+/// A shared action, and what it does.
+pub(crate) struct SharedAction {
+    action: Action,
+    codes: Vec<DesignCode>,
+}
+
+/// The title without the menus in front of it.
+fn without_menu(title: &str) -> &str {
+    title.rsplit('\\').next().unwrap_or(title)
+}
+
+impl SharedAction {
+    /// The copy that a form or view gets.
+    ///
+    /// Notes takes everything from the shared action, except for the menu in front of the title
+    /// and its label. So a text that says something else is refused.
+    fn copy(&self, number: u16, line: &ActionLine) -> Outcome<Action> {
+        let own = self.action.properties();
+        let short = format!("shared action {number}");
+        if line.properties != short && line.properties != own {
+            return Err(format!(
+                "in the shared actions, its properties are ({own}), and Notes uses these; \
+                 '({short})' is enough"
+            ));
+        }
+        for section in &line.copied {
+            let heading = &section.heading;
+            let is_it = |c: &&DesignCode| {
+                one_line(&c.event) == section.event && c.language == section.language
+            };
+            let Some(code) = self.codes.iter().find(is_it) else {
+                return Err(format!(
+                    "remove the section '{heading}': shared action {number} has no such code, and \
+                     Notes uses the shared action"
+                ));
+            };
+            if !crate::codes::same_text(&code.source, &section.text) {
+                return Err(format!(
+                    "the section '{heading}' is different in shared action {number}, and Notes \
+                     uses the shared action; change the code there, or remove the section here"
+                ));
+            }
+        }
+        let mut copy = self.action.clone();
+        if one_line(&copy.title()) != one_line(&line.title) {
+            copy.set_title(&line.title)?;
+        }
+        Ok(copy)
+    }
 }
 
 impl ActionChanges {
@@ -60,7 +125,7 @@ impl ActionChanges {
     fn apply(
         &self,
         old: &ActionBar,
-        shared: &[Action],
+        shared: &[SharedAction],
         compile: &dyn Fn(&str) -> Outcome<Vec<u8>>,
     ) -> Outcome<ActionBar> {
         let mut out = old.clone();
@@ -81,43 +146,41 @@ impl ActionLine {
     fn action(
         &self,
         old: &ActionBar,
-        shared: &[Action],
+        shared: &[SharedAction],
         compile: &dyn Fn(&str) -> Outcome<Vec<u8>>,
     ) -> Outcome<Action> {
-        if let Some(number) = self.shared {
-            // A database can have several elements with shared actions.
-            let all = shared.iter().filter(|a| a.number() == Some(number));
-            let first = all.clone().next();
-            let first = first.ok_or_else(|| format!("there is no shared action {number}"))?;
-            // In a menu, it has the title of the menu in front of its own.
-            let title = one_line(&self.title);
-            let is_same = |a: &&Action| {
-                let own = one_line(&a.title());
-                title
-                    .strip_suffix(&own)
-                    .is_some_and(|menu| menu.is_empty() || menu.ends_with('\\'))
-            };
-            let found = all.clone().find(is_same).ok_or_else(|| {
-                let title = one_line(&first.title());
-                format!("the title of shared action {number} is \"{title}\"")
-            })?;
-            if ![format!("shared action {number}"), found.properties()].contains(&self.properties) {
-                return Err(format!(
-                    "a shared action has its own properties; '(shared action {number})' is enough"
-                ));
-            }
-            let mut copy = found.clone();
-            if one_line(&copy.title()) != title {
-                copy.set_title(&self.title)?;
-            }
-            return Ok(copy);
-        }
         let mut formulas = Vec::new();
         for (event, text) in &self.formulas {
             let formula = text
                 .as_ref()
                 .map(|text| compile(text).map_err(|e| format!("{event}: {e}")));
             formulas.push((event, formula.transpose()?));
+        }
+        if let Some(number) = self.shared {
+            // A database can have several elements with shared actions.
+            let mut all = shared
+                .iter()
+                .filter(|s| s.action.number() == Some(number))
+                .peekable();
+            let first = all.peek();
+            let first = first.ok_or_else(|| format!("there is no shared action {number}"))?;
+            let first = one_line(&first.action.title());
+            let is_same = |s: &&SharedAction| {
+                let own = one_line(&s.action.title());
+                one_line(without_menu(&own)) == one_line(without_menu(&self.title))
+            };
+            let mut copies = all.filter(is_same).map(|s| s.copy(number, self));
+            let Some(copy) = copies.next() else {
+                return Err(format!(
+                    "the title of shared action {number} is \"{first}\"; only the menu in front \
+                     of it can be another one"
+                ));
+            };
+            let mut copy = copy.or_else(|e| copies.find_map(|c| c.ok()).ok_or(e))?;
+            for (event, formula) in &formulas {
+                copy.set_formula(event, formula.as_deref())?;
+            }
+            return Ok(copy);
         }
         let mut action = match (self.old.and_then(|n| old.actions.get(n)), &self.code) {
             (Some(action), _) => action.clone(),
@@ -180,6 +243,7 @@ pub(crate) fn can_have_actions(source: &DesignSource) -> bool {
 }
 
 /// A section with a code of an action.
+#[derive(Debug, Clone)]
 struct CodeSection {
     /// The title of the action, on one line.
     title: String,
@@ -235,7 +299,19 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
         // Texts from before had no such section.
         _ => present.lines().enumerate().collect(),
     };
-    let (options, new) = read_lines(&section)?;
+    let (mut options, new) = read_lines(&section)?;
+    // Texts that were exported always have the background. Without it, somebody has written
+    // a new bar and left its look to the program.
+    let has_look = section.iter().any(|l| {
+        let name = l.1.split(':').next().map(str::trim);
+        ActionBar::options().any(|o| Some(o.0) == name)
+    });
+    if is_new && !has_look {
+        for (name, value) in NEW_BAR {
+            let mut own = options.iter_mut().filter(|o| o.0 == name);
+            own.by_ref().for_each(|o| value.clone_into(&mut o.1));
+        }
+    }
 
     // The sections with the codes of actions, which can be old or new ones.
     let old: Vec<Action> = source
@@ -282,6 +358,7 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
         count: old.len(),
         ..ActionChanges::default()
     };
+    let owners = owners(&new, &matched, &sections)?;
     let mut sections: Vec<Option<CodeSection>> = sections.into_iter().map(Some).collect();
     let done = repeated_codes(
         source,
@@ -290,15 +367,17 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
         &mut sections,
         &mut out.codes,
     )?;
-    for (line, found) in new.iter().zip(&matched) {
+    for (n, (line, found)) in new.iter().zip(&matched).enumerate() {
         let title = one_line(line.title);
         let fail = |e: String| format!("line {}: {e}", line.at);
         let is_done = found.is_some_and(|n| done.contains(&n));
         let before = found.map(|n| one_line(&old[n].title()));
         let is_own = |s: &CodeSection| s.title == title || Some(&s.title) == before.as_ref();
-        let own = sections.iter_mut();
-        let own = own.filter(|s| !is_done && s.as_ref().is_some_and(is_own));
-        let own: Vec<CodeSection> = own.filter_map(Option::take).collect();
+        let own = sections.iter_mut().zip(&owners);
+        let own = own.filter(|(s, owner)| {
+            !is_done && s.as_ref().is_some_and(is_own) && owner.map_or(true, |o| o == n)
+        });
+        let own: Vec<CodeSection> = own.filter_map(|(s, _)| s.take()).collect();
         let mut changed = ActionLine {
             old: *found,
             title: line.title.to_owned(),
@@ -307,6 +386,7 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
         };
         let is_copy = |a: &&Action| a.is_shared() && source.kind != DesignKind::SharedActions;
         let copy = found.map(|n| &old[n]).filter(is_copy);
+        let count = out.codes.len();
         match found {
             Some(_) if is_done => {}
             // One that was added has no sections until the text is read again.
@@ -319,13 +399,18 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
             let all = action.properties();
             let is_short = number == Some(line.properties) && all.split(", ").next() == number;
             changed.properties = all;
-            let is_same = one_line(&action.title()) == title
+            let own = one_line(&action.title());
+            let is_of_menu = |event: &str| event == MENU_LABEL;
+            let mut codes = out.codes[count..].iter();
+            let is_same = one_line(without_menu(&own)) == one_line(without_menu(&title))
                 && (is_short || changed.properties == line.properties)
-                && changed.formulas.is_empty();
+                && changed.formulas.iter().all(|f| is_of_menu(&f.0))
+                && codes.all(|c| is_of_menu(&source.codes[c.0].event));
             if !is_same {
                 return Err(fail(
-                    "this is the copy of a shared action; change it in the shared actions, or \
-                     remove it here"
+                    "this is the copy of a shared action, and Notes uses the shared action; \
+                     change it there, or remove it here. Only the menu in front of its title \
+                     belongs to the copy"
                         .into(),
                 ));
             }
@@ -550,7 +635,7 @@ fn match_lines(
                  their order; give them different titles first"
             ));
         }
-        if news.len() > olds.len() && news.len() > 1 {
+        if news.len() > olds.len() && !olds.is_empty() {
             // Separators in menus often have the same title. Without codes of their own,
             // there is no doubt which sections belong to them.
             let kept = numbers.iter().flatten().filter(|n| olds.contains(n));
@@ -672,6 +757,60 @@ fn repeated_codes(
     Ok(done)
 }
 
+/// The new lines that share their title with others, for each section.
+///
+/// The sections are in the order of the actions, and those of one action are together.
+fn owners(
+    new: &[EditedLine<'_>],
+    matched: &[Option<usize>],
+    sections: &[CodeSection],
+) -> Outcome<Vec<Option<usize>>> {
+    let mut by_title: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (n, line) in new.iter().enumerate() {
+        if matched[n].is_none() {
+            by_title.entry(one_line(line.title)).or_default().push(n);
+        }
+    }
+    let mut out = vec![None; sections.len()];
+    for (title, lines) in by_title.iter().filter(|t| t.1.len() > 1) {
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (n, section) in sections.iter().enumerate() {
+            if section.title != *title {
+                continue;
+            }
+            match groups.last_mut() {
+                Some(group) if section.goes_with(sections, group, n) => group.push(n),
+                _ => groups.push(vec![n]),
+            }
+        }
+        let Some(first) = groups.first() else {
+            continue;
+        };
+        // Copies of the same shared action have the same codes.
+        let shared = |n: usize| Action::shared_number(new[n].properties);
+        let number = shared(lines[0])?;
+        let mut is_same = number.is_some();
+        for line in lines {
+            is_same &= shared(*line)? == number;
+        }
+        if groups.len() != lines.len() && !(is_same && groups.len() < lines.len()) {
+            return Err(format!(
+                "line {}: {} new actions have the title '{title}', and it is not clear which of \
+                 them the section '{}' belongs to; give them different titles",
+                new[lines[1]].at,
+                lines.len(),
+                sections[first[0]].heading
+            ));
+        }
+        for (group, line) in groups.iter().zip(lines) {
+            for section in group {
+                out[*section] = Some(*line);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn change_code(
     source: &DesignSource,
     number: usize,
@@ -685,6 +824,26 @@ fn change_code(
 }
 
 impl CodeSection {
+    /// Is this the next section of the action that has the sections in `group`? The text
+    /// shows a formula or LotusScript first, then other formulas, and then JavaScript.
+    fn goes_with(&self, all: &[Self], group: &[usize], number: usize) -> bool {
+        let is_script = |s: &Self| s.language == CodeLanguage::JavaScript;
+        let is_main = |s: &Self| !is_script(s) && !Action::is_optional(&s.event);
+        let is_next = group.last().map(|n| n + 1) == Some(number);
+        let mut own = group.iter().map(|n| &all[*n]);
+        is_next
+            && !is_main(self)
+            && own.all(|s| {
+                let is_other = s.event != self.event || s.language != self.language;
+                is_other
+                    && if is_script(self) {
+                        !is_main(s)
+                    } else {
+                        !is_script(s)
+                    }
+            })
+    }
+
     fn code(&self) -> Outcome<String> {
         match self.text.trim_end() {
             text if text.trim().is_empty() => Err(format!("{}: the code is missing", self.heading)),
@@ -741,13 +900,18 @@ fn add_formulas(sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<()
 fn new_codes(mut sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<()> {
     line.shared = Action::shared_number(&line.properties)?;
     if line.shared.is_some() {
-        return match sections.first() {
-            None => Ok(()),
-            Some(section) => Err(format!(
-                "remove the section '{}': the code comes from the shared action",
-                section.heading
-            )),
-        };
+        if sections.is_empty() {
+            return Ok(());
+        }
+        let is_of_menu =
+            |s: &CodeSection| s.event == MENU_LABEL && s.language == CodeLanguage::Formula;
+        let (menu, copied) = sections.into_iter().partition(is_of_menu);
+        line.copied = copied;
+        add_formulas(menu, line)?;
+        if line.formulas.is_empty() {
+            line.formulas.push((MENU_LABEL.to_owned(), None));
+        }
+        return Ok(());
     }
     if !Action::is_command(&line.properties)? {
         let is_click = |s: &CodeSection| match s.language {
@@ -826,7 +990,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The shared actions of a database.
-pub(crate) fn shared_actions(db: &Database) -> Result<Vec<Action>> {
+pub(crate) fn shared_actions(db: &Database) -> Result<Vec<SharedAction>> {
     let notes = db.enumerate_notes()?.notes;
     let notes = notes.iter().filter(|n| {
         let is_form = n.header.note_class.0 & NoteClass::FORM != 0;
@@ -834,10 +998,16 @@ pub(crate) fn shared_actions(db: &Database) -> Result<Vec<Action>> {
     });
     let sources = notes.filter_map(|n| db.design_source(n));
     let shared = sources.filter(|s| s.kind == DesignKind::SharedActions);
-    Ok(shared
-        .filter_map(|s| Some(s.actions?.actions))
-        .flatten()
-        .collect())
+    let mut out = Vec::new();
+    for source in shared {
+        let actions = source.actions.into_iter().flat_map(|a| a.actions);
+        for (n, action) in actions.enumerate() {
+            let codes = source.action_codes.get(n).cloned().unwrap_or_default();
+            let codes = source.codes[codes].to_vec();
+            out.push(SharedAction { action, codes });
+        }
+    }
+    Ok(out)
 }
 
 fn compiler<'a>(locale: &'a Locale, changed: Timedate) -> impl Fn(&str) -> Outcome<Vec<u8>> + 'a {
@@ -851,7 +1021,7 @@ fn compiler<'a>(locale: &'a Locale, changed: Timedate) -> impl Fn(&str) -> Outco
 pub(crate) fn new_actions(
     title: &str,
     changes: &ActionChanges,
-    shared: &[Action],
+    shared: &[SharedAction],
     locale: &Locale,
     created: Timedate,
 ) -> Result<Vec<u8>> {
@@ -1209,6 +1379,130 @@ mod tests {
         let end = removed.find("---- action Save, click").unwrap();
         let new = change(&first, id, &removed[..end]).unwrap();
         assert_eq!(lines(&source(&new, id).text(None)), old[..2]);
+    }
+
+    #[test]
+    fn a_new_bar_looks_like_that_of_designer() {
+        let (raw, id) = database();
+        let bar = |options: &str| {
+            let text =
+                format!("title: Form\n\n---- actions ----\n{options}action 1: \"A\" (edit)\n");
+            let text = source(&change(&raw, id, &text).unwrap(), id).text(None);
+            let lines = text.lines().filter(|l| l.starts_with(['b', 'a']));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        let action = "action 1: \"A\" (edit)";
+        let expected = "bar background: #f0f0f0\nbar line: single, black\n\
+                        bar border: solid 0px 0px 1px 0px, black\n\
+                        button font: default, system color\nbutton background: #f0f0f0\n";
+        assert_eq!(bar(""), format!("{expected}{action}"));
+        // A text with options means what it says.
+        let own = "bar background: white\n";
+        assert_eq!(bar(own), format!("{own}{action}"));
+    }
+
+    #[test]
+    fn copies_of_shared_actions() {
+        let (raw, id) = database();
+        let text = "title: Form\n\n\
+                    ---- actions ----\n\
+                    action 1: \"More\\Shared\" (shared action 7, icon 3)\n\n\
+                    ---- action More\\Shared, click (formula) ----\n\
+                    @Command([FileSave])\n\n\
+                    ---- action More\\Shared, parent label (formula) ----\n\
+                    \"Menu\"\n";
+        let first = change(&raw, id, text).unwrap();
+        let shown = source(&first, id).text(None);
+        for part in text.split("\n\n----").skip(2) {
+            assert!(shown.contains(part.trim_end()), "{shown}");
+        }
+        assert!(shown.contains("(shared action 7, icon 3)"));
+        assert_eq!(change(&first, id, &shown).unwrap(), first);
+
+        // The menu and its label belong to the copy, now and later.
+        for (from, to) in [
+            ("\"Menu\"", "\"Other\""),
+            (
+                "\n---- action More\\Shared, parent label (formula) ----\n\"Menu\"\n",
+                "",
+            ),
+            ("More\\Shared", "Less\\Shared"),
+            ("More\\Shared", "Shared"),
+        ] {
+            assert!(shown.contains(from), "{from}");
+            let edited = shown.replace(from, to);
+            let new = change(&first, id, &edited).unwrap();
+            assert_eq!(source(&new, id).text(None), edited);
+        }
+
+        // Notes takes everything else from the shared action.
+        for (from, to, reason) in [
+            ("FileSave", "FileClose", "is different in shared action 7"),
+            ("icon 3", "icon 4", "are (shared action 7, icon 3)"),
+            ("More\\Shared", "More\\Other", "only the menu in front"),
+            (
+                "parent label",
+                "hide when",
+                "shared action 7 has no such code",
+            ),
+        ] {
+            let error = change(&raw, id, &text.replace(from, to)).map(|_| to);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains(reason), "{to}: {error}");
+        }
+        for (from, to) in [
+            ("FileSave", "FileClose"),
+            ("icon 3", "icon 4"),
+            ("More\\Shared", "More\\Other"),
+            ("parent label", "hide when"),
+        ] {
+            let error = change(&first, id, &shown.replace(from, to)).map(|_| to);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("Notes uses the shared"), "{to}: {error}");
+        }
+    }
+
+    #[test]
+    fn sections_of_new_actions_with_the_same_title() {
+        let (raw, id) = database();
+        let text = "title: Form\n\n\
+                    ---- actions ----\n\
+                    action 1: \"A\" (edit)\n\
+                    action 2: \"A\" (edit)\n";
+        assert!(change(&raw, id, text).is_ok());
+        let hidden = format!("{text}\n---- action A, hide when (formula) ----\n@IsNewDoc\n");
+        let error = change(&raw, id, &hidden).unwrap_err().to_string();
+        assert!(error.contains("it is not clear"), "{error}");
+        // The sections are in the order of the actions.
+        let more = "\n---- action A, hide when (formula) ----\n@IsNewDoc | @True\n";
+        let two = change(&raw, id, &(hidden.clone() + more)).unwrap();
+        let two = source(&two, id);
+        assert_eq!(two.action_codes, [0..1, 1..2]);
+        assert_eq!(two.codes[1].source, "@IsNewDoc | @True");
+        let other = "\n---- action A, click (formula) ----\n@IsNewDoc | @True\n";
+        let text = hidden.replace("2: \"A\" (edit)", "2: \"A\"") + other;
+        let two = source(&change(&raw, id, &text).unwrap(), id);
+        assert_eq!(two.codes[1].heading(), "action A, click (formula)");
+        let script = "\n---- action A, onClick (JavaScript) ----\na();\n";
+        let line = "2: \"A\" (edit)";
+        let both = hidden.replace("\"A\" (edit)", "\"A\"");
+        let two = source(
+            &change(&raw, id, &format!("{both}{script}{script}")).unwrap(),
+            id,
+        );
+        assert_eq!(two.action_codes, [0..2, 2..3]);
+        // Here, the formula could belong to both.
+        let text = format!("{}{script}", hidden.replace(line, "2: \"A\""));
+        let error = change(&raw, id, &text).unwrap_err().to_string();
+        assert!(error.contains("it is not clear"), "{error}");
+        // Those of the same shared action are the same.
+        let text = "title: Form\n\n\
+                    ---- actions ----\n\
+                    action 1: \"Shared\" (shared action 7)\n\
+                    action 2: \"Shared\" (shared action 7)\n\n\
+                    ---- action Shared, click (formula) ----\n@Command([FileSave])\n";
+        let new = source(&change(&raw, id, text).unwrap(), id);
+        assert_eq!(new.codes.len(), 2);
     }
 
     #[test]

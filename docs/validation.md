@@ -607,6 +607,13 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   19,393 options in these templates. `nfixup` reports nothing.
 - **New views:** 312 of 408 views were made again from their columns and actions, with 2,358 actions. The texts and the export of Notes are the same. The others have actions with
   the same title or images by a formula, or use shared actions that do not exist.
+- **Copies of shared actions:** in a test database, the shared actions were changed after their copies in a form, a page and a view had been made. In form and view, the client shows and runs
+  the changed title, label, icon, formula and script, and hides an action by the changed formula. The menu in front of the title and its label come from the copy. Of 4,632 copies in the
+  templates, 3,668 are the same as the shared action, and 479 have another title, 450 of them only another menu.
+- **New elements with such copies:** 363 forms, views and other elements of 26 templates use shared actions. Made again in their own database, 58 have the same text, 20 differ in blanks,
+  empty lines, names of columns or in the code of an old copy, and 285 were refused. Of these, 16 are refused because of a copy that is not like the shared action; most of the others have scripts of
+  the view, images by a formula, shared fields, or several actions with one title that cannot be told apart.
+- **A new form and a new view** with five copies, two of them in a menu with a label by a formula: they show and run the shared actions, also after a change of these. A form saved in Designer kept all of them.
 - In the template for monitoring (`events4.ntf`), Notes cannot export six elements, neither before nor after a change. These were left out.
 
 ### New views and folders
@@ -880,9 +887,9 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   script libraries and 2 agents. Notes compiled and signed them. Its DXL export has the same files and code, `nfixup` reports
   nothing, and an agent with LotusScript that uses the new library ran.
 
-- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 448 of 980 have the same text
-  afterwards, 107 differ in blanks and empty lines or in names of tables and styles, and 425 were refused, each with a reason: most have parts that cannot be
-  added to a form yet, some have no title or one that is there twice. 435 of the new elements were written into one database; `nfixup` reports nothing.
+- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 449 of 980 have the same text
+  afterwards, 110 differ in blanks and empty lines or in names of tables and styles, and 421 were refused, each with a reason: most have parts that cannot be
+  added to a form yet, some have no title or one that is there twice. 436 of the new elements were written into one database; `nfixup` reports nothing.
 - A database with a new form, subform, page, both help documents and the database script, all from text: Notes exports the same texts, codes, users and
   protection as DXL. In the client, the form, its subform, its button and its validation work, the about document is shown, and an event of the database prevents a deletion.
   Designer opens the elements completely, and a form saved there kept the names of its styles.

@@ -1368,10 +1368,11 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   mobile devices, `10000000` in the right-click menu, `20000000` split button, `40000000` new command (with the type 4).
 - More commands: `7D0E` open, `7C7E` open in a new window, `7C8E` print, `7C9E` delete, `7CBE` cut, `7CCE` copy, `7CDE` copy as a link, `7CEE` copy as a table, `7CFE` paste,
   `7C5E` mark as read, `7C6E` mark as unread, `7CAE` show properties, `7D1E` add a bookmark. Old elements have `0A06` for categorize.
-- An element has a copy of each shared action that it uses. The compiled code of an action is in `$SCRIPTOBJ_n`, where `n` is its place from 0; ignored actions count. `$ACTIONS` is a copy
+- An element has a copy of each shared action that it uses. The client looks up the shared action by its number and takes the last part of the title, the label, the
+  icon, the code and the formula to hide it from there. From the copy, it takes the menus in front of the title. The compiled code of an action is in `$SCRIPTOBJ_n`, where `n` is its place from 0; ignored actions count. `$ACTIONS` is a copy
   for Notes 4.
-- If the bar of actions is imported from DXL without `bgcolor`, its buttons have the color `system`. The Notes client shows them as black
-  text on black.
+- If the bar of actions is imported from DXL without `<actionbuttonstyle bgcolor=…>`, its buttons have the color `system`. The Notes client shows them as black
+  text on black. Designer gives a new bar, in forms and views, `#f0f0f0` for the bar and the buttons, a single black line and a border of 1 pixel at the bottom.
 - `$Totals` is a list of texts with a digit per stored column, the kind of its total. It is missing if there is none.
 - If the formulas change, the stored index is outdated, and Notes builds it anew when the view is opened. A folder keeps its
   documents.
