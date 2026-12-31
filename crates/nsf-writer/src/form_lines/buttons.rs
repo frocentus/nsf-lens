@@ -98,20 +98,7 @@ pub(super) fn hotspot(
     changed: Timedate,
 ) -> Result<(Vec<u8>, u16)> {
     let fail = |detail: String| refuse(title, format!("button {name}: {detail}"));
-    let (kinds, flags, code) = match click {
-        None => (FORMULA_HOTSPOT, 0, Vec::new()),
-        // It is in the records that follow.
-        Some((CodeLanguage::JavaScript, _)) => (SCRIPT_HOTSPOT, HAS_JAVASCRIPT, Vec::new()),
-        Some((CodeLanguage::LotusScript, text)) => {
-            let script = designer_source_of(text, Some("BUTTON")).map_err(fail)?;
-            let script = [&encode_lmbcs(&script)[..], &[0]].concat();
-            (SCRIPT_HOTSPOT, HAS_SCRIPT, script)
-        }
-        Some((_, text)) => {
-            let formula = compile_text(text, locale, changed).map_err(fail)?;
-            (FORMULA_HOTSPOT, HAS_FORMULA, formula)
-        }
-    };
+    let (kinds, flags, code) = hotspot_code(click, locale, changed).map_err(fail)?;
     let size = u16::try_from(code.len()).map_err(|_| fail("its code is too long".into()))?;
     let body = [
         &KIND.to_le_bytes()[..],
@@ -120,6 +107,32 @@ pub(super) fn hotspot(
         &code,
     ];
     Ok((long(title, kinds.0, &body.concat())?, kinds.1))
+}
+
+/// The signatures of the records around it, its flags, and the code itself.
+type HotspotCode = ((u16, u16), u32, Vec<u8>);
+
+/// The records at the beginning and end of a button with this code, the flags for it, and the
+/// code as it is stored.
+pub(super) fn hotspot_code(
+    click: Option<(CodeLanguage, &str)>,
+    locale: &Locale,
+    changed: Timedate,
+) -> std::result::Result<HotspotCode, String> {
+    Ok(match click {
+        None => (FORMULA_HOTSPOT, 0, Vec::new()),
+        // It is in the records that follow.
+        Some((CodeLanguage::JavaScript, _)) => (SCRIPT_HOTSPOT, HAS_JAVASCRIPT, Vec::new()),
+        Some((CodeLanguage::LotusScript, text)) => {
+            let script = designer_source_of(text, Some("BUTTON"))?;
+            let script = [&encode_lmbcs(&script)[..], &[0]].concat();
+            (SCRIPT_HOTSPOT, HAS_SCRIPT, script)
+        }
+        Some((_, text)) => {
+            let formula = compile_text(text, locale, changed)?;
+            (FORMULA_HOTSPOT, HAS_FORMULA, formula)
+        }
+    })
 }
 
 /// The records behind that of a button, in the order in which Notes has them.

@@ -74,9 +74,9 @@ End Sub
 
 - The file is UTF-8. It begins with [the names, the comment, the access and the protection](#the-first-lines) of the element.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
-  `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `images`, `embedded elements`, `hotspots`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
-  be there several times, for example if two links have the same text; the order tells them apart.
+  be there several times, for example if an image in a hotspot has a script, too; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
 - Formulas are the source text that Notes shows, with numbers and dates as in the USA: `1.5`, `[12/24/2026]`.
 - LotusScript is shown as in the designer. The declarations that Designer adds to it are left out.
@@ -209,13 +209,13 @@ Kind != "Company"
 | `[horizontal rule: 50% wide, 0.1cm high, red to blue, flat]` | a horizontal rule. All properties can be missing: `[horizontal rule]` is as wide as the window. One or two colors are possible, and widths such as `5cm wide` |
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline, whose look is in the section [`embedded elements`](#the-section-embedded-elements). If it is there again, a number follows, such as `[view: Orders (2)]` |
 | `[computed view: v1]`, `[computed outline: o1]` | an embedded view or outline whose name comes from the formula in the section `computed view v1, value (formula)` or `computed outline o1, value (formula)` |
-| `[pop-up: Help]` | the text that a pop-up shows |
+| `[hotspot h1]our website[end of h1]` | a link, a pop-up or an action hotspot: people click on what is between the marks. What it does is in the section [`hotspots`](#the-section-hotspots) |
 | `[end of header area]` | the lines in front of it are the [header area](usage.md#header-area-of-forms) of the form, which stays when people scroll |
 | `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
 | <code>&#124;&#124;</code>, <code>&#124;</code> in front of a text or alone | the first cell of a row, the next cell. More lines of a cell have no mark |
 | <code>&#124;&gt;</code>, <code>&#124;v</code> | a cell that is merged with the one at its right or below it. The last cell, at the bottom right, has the contents |
 
-Empty paragraphs are left out. Links and hotspots show their text and images only.
+Empty paragraphs are left out.
 
 ### The section `fields`
 
@@ -416,6 +416,48 @@ The title and the entries have more lines. Their names begin with `title`, `top 
 | `title entry` | height and place, such as `0.8cm high, 0.5cm from the left, 0.1cm from the top` |
 | `title label`, `title image` | the place in the entry, such as `left, 0.3cm from the left`. Possible are `top left`, `top`, `top right`, `left`, `middle`, `right`, `bottom left`, `bottom` and `bottom right` |
 
+### The section `hotspots`
+
+Links, pop-ups and texts or images that do something after a click. Each has two marks in the text, and a line with its kind:
+
+```text
+---- text ----
+See [hotspot h1]our website[end of h1] or [hotspot help]the help[end of help].
+
+---- hotspots ----
+h1: link to URL "https://www.example.com"
+    frame: Main
+help: pop-up on click, highlighted
+    text: Please fill in all fields.
+    text: The number comes from the last invoice.
+```
+
+- **Names:** a name is the ID for HTML. Hotspots without one have the names `h1`, `h2` and so on, in the order of the text. Own names consist of
+  letters, digits, `-` and `_`; `table`, `header` and those like `h1` are not possible.
+- Everything that a line can have can be between the marks: texts, images and fields, but no other hotspot: Notes ends a
+  hotspot where another one begins. The end can be in another line, but in the same cell.
+
+| Kind | |
+|---|---|
+| `action` | runs a formula, LotusScript or JavaScript: `hotspot h1, click (formula)`, `hotspot h1 (LotusScript)` or `hotspot h1, onClick (JavaScript)` |
+| `pop-up on click`, `pop-up on mouse over` | shows a text, with one line `text:` for each of its lines |
+| `pop-up on click from a formula` | the same with the text from the section `hotspot h1, value (formula)` |
+| `link to URL "https://…"` | |
+| `link to page "Menu"` | in the same way `form`, `view`, `folder`, `frameset` and `navigator` |
+| `link to view "Orders" in database 852573AB:00112233` | the other contents are those of [frames and entries](#contents-of-frames-and-entries) |
+| `link to URL from a formula`, `link to page from a formula`, … | the section `hotspot h1, value (formula)` calculates the address or the name |
+| `link to element from a formula` | the section `hotspot h1, kind of the element (formula)` calculates the kind as well |
+| `link made in Designer` | a link to a document, a view or a database by its number in a list of the element. It stays as it is |
+
+`with a border` can follow after the kind, and `highlighted` after that of a pop-up.
+
+| Property | |
+|---|---|
+| `text` | a line of the text of a pop-up |
+| `frame` | the frame that shows the target. If a formula calculates it, it is in the section `hotspot h1, target frame (formula)` |
+| `HTML id` | only of hotspots with a number instead of a name |
+| `HTML class`, `HTML style`, `HTML title`, `HTML attributes` | texts for browsers |
+
 ### The section `tables`
 
 Each table in the text has a line `<name>: <width and kind>`, in the order of the text, also those inside of others:
@@ -508,10 +550,10 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | none: the form, subform or page | see [Events of forms, views and the database](#events-of-forms-views-and-the-database) |
 | `globals` | the LotusScript for the whole form |
 | `field <name>` | `default value` (the value of a computed field), `input translation`, `input validation`, `choices`, `input enabled`, `group label`, `online name`, `HTML attributes`, `onFocus`, `onBlur`, `onChange` and others |
-| `button <name>`, `hotspot <text>`, `link` | `click`, `value`, `onClick` and others |
+| `button <name>` | `click`, `onClick` and others |
+| `hotspot <name>` | `click`, `onClick` and others; `value`, `kind of the element` and `target frame`. See [The section `hotspots`](#the-section-hotspots) |
 | `computed text <name>`, `computed subform <name>`, `computed image <name>`, `computed view <name>`, `computed outline <name>`, `embedded element` | `value` (the formula for the text or the name) |
 | `view <name>`, `computed view <name>` | `single category` |
-| `computed text` | `value` of a pop-up whose text is computed |
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
 | `paragraph <style>`, `paragraph <style>, <style>` | `hide when`: hides the paragraphs with these styles. See [The section `styles`](#the-section-styles). Elements without a section `styles` have `paragraph style <number>` |
 | `background` | the name of a picture |
@@ -933,7 +975,7 @@ names what Notes knows about an element and the text does not show.
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
 | Sections and layers | the title and the state of a section; where these areas begin and end |
 | Images | the frame around them; areas that can be clicked on, except for their formulas and scripts; the database of an image from another one; images in layout regions |
-| Links and hotspots | that a text is a link, and where it leads, unless a formula says so; borders and frames |
+| Links and hotspots | where a link leads that was made in Designer to a document, a view or a database; hotspots that begin and end in different cells |
 | Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; outlines without a name; formulas for target frames |
 | Fields | what a field of the type rich text lite can contain, and its help text |
 | Forms | when an object is launched, the data connection and encryption keys for new documents |

@@ -5,6 +5,7 @@ use crate::database_properties::DatabaseProperties;
 use crate::design::{CodeLanguage, DesignCode, DesignKind, DesignSource, HEADER_END};
 use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
+use crate::hotspots::DesignHotspot;
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::pictures::DesignImage;
 use crate::text_styles::{color_text, hide_formulas};
@@ -338,7 +339,7 @@ fn entry_text(number: usize, entry: &OutlineEntry) -> String {
 }
 
 /// Such as `form "Memo" in the mail file`.
-fn link_text(link: &ElementLink) -> String {
+pub(crate) fn link_text(link: &ElementLink) -> String {
     let mut text = match (link.is_formula, link.name.as_str()) {
         (true, _) => format!("{} from a formula", link.kind),
         (false, "") => link.kind.to_owned(),
@@ -402,6 +403,18 @@ fn embedded_lines(elements: &[DesignEmbedded]) -> String {
     for element in elements {
         out += &format!("{}: {}\n", element.listed(), element.look.words());
         for (key, value) in element.lines() {
+            out += &format!("    {key}: {}\n", one_line(&value));
+        }
+    }
+    out
+}
+
+/// The action hotspots, pop-ups and links in the text, always with their kind.
+fn hotspot_lines(hotspots: &[DesignHotspot]) -> String {
+    let mut out = String::new();
+    for hotspot in hotspots {
+        out += &format!("{}: {}\n", hotspot.name, hotspot.look.words());
+        for (key, value) in hotspot.lines() {
             out += &format!("    {key}: {}\n", one_line(&value));
         }
     }
@@ -525,6 +538,9 @@ fn text(
     }
     if !element.embedded.is_empty() {
         section("embedded elements", &embedded_lines(&element.embedded));
+    }
+    if !element.hotspots.is_empty() {
+        section("hotspots", &hotspot_lines(&element.hotspots));
     }
     if !element.tables.is_empty() {
         let mut tables = String::new();

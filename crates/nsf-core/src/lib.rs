@@ -40,6 +40,7 @@ pub use frames::{ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSiz
 mod head;
 mod header;
 mod header_area;
+mod hotspots;
 mod html;
 mod item;
 mod lmbcs;
@@ -114,6 +115,10 @@ pub use formula::{
 };
 pub use head::DesignHead;
 pub use header::{BdbSlot, DbHeader, FileHeader, Info2, SuperblockSlot};
+pub use hotspots::{
+    find_hotspots, hotspot_begin, hotspot_end, is_hotspot_name, DesignHotspot, HotspotLook,
+    HotspotRecords, ACTION, HIGHLIGHTED, LINK_TO, OTHER_LINK, POP_UPS, WITH_BORDER,
+};
 pub use html::{base64, escape_html, picture_url, Reference, RichTextHtml, RICH_TEXT_CSS};
 pub use item::{
     declared_item_bytes, field_kind, parse_items, walk_items_adaptive, walk_items_at, FieldKind,

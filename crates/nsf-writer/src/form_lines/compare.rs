@@ -4,11 +4,12 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use nsf_core::{
-    cell_mark, ButtonLook, DesignKind, DesignSource, EmbeddedKind, EmbeddedLook, ImageLook,
-    RuleLook, TextPartKind, RULE_TEXT,
+    cell_mark, ButtonLook, DesignKind, DesignSource, EmbeddedKind, EmbeddedLook, HotspotLook,
+    ImageLook, RuleLook, TextPartKind, RULE_TEXT, TABLE_END,
 };
 
 use super::grid::{grids, is_structure, Grid};
+use super::hotspots;
 use super::pieces;
 use super::tables::begun;
 use super::*;
@@ -20,9 +21,15 @@ const FIELDS_HEADING: &str = "---- fields ----";
 const BUTTONS_HEADING: &str = "---- buttons ----";
 const IMAGES_HEADING: &str = "---- images ----";
 const EMBEDDED_HEADING: &str = "---- embedded elements ----";
+const HOTSPOTS_HEADING: &str = "---- hotspots ----";
 /// What errors call the pieces with properties.
 const IMAGE: &str = "image";
 const EMBEDDED: &str = "embedded element";
+const HOTSPOT: &str = "hotspot";
+const HOTSPOT_END: &str = "end of a hotspot";
+/// Those whose changes are found by comparing their lines.
+const WITH_LINES: [&str; 4] = [IMAGE, EMBEDDED, HOTSPOT, HOTSPOT_END];
+const HTML_ID: &str = "HTML id";
 /// Designer does not allow longer names.
 const MAX_NAME: usize = 32;
 /// More lines than this are not compared with each other.
@@ -115,8 +122,13 @@ pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
     has_parts(source)
         && (new_section(source, heading).is_some()
             || source.kind != DesignKind::SharedField
-                && [BUTTONS_HEADING, IMAGES_HEADING, EMBEDDED_HEADING]
-                    .contains(&&format!("---- {heading} ----")[..]))
+                && [
+                    BUTTONS_HEADING,
+                    IMAGES_HEADING,
+                    EMBEDDED_HEADING,
+                    HOTSPOTS_HEADING,
+                ]
+                .contains(&&format!("---- {heading} ----")[..]))
 }
 
 /// Whether the text of the element has fields or buttons that can be changed.
@@ -128,6 +140,16 @@ fn has_parts(source: &DesignSource) -> bool {
 fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
     if source.kind == DesignKind::SharedField && !heading.starts_with("field ") {
         return None;
+    }
+    if let Some((name, event, language)) = hotspots::section(heading) {
+        return Some(NewSection {
+            of: Owner::Piece,
+            name,
+            event: event.to_owned(),
+            language,
+            heading: heading.to_owned(),
+            text: String::new(),
+        });
     }
     let of_piece = heading.strip_suffix(" (formula)");
     let of_piece = of_piece.and_then(|h| h.rsplit_once(", "));
@@ -194,6 +216,7 @@ struct Sections<'a> {
     buttons: Vec<&'a str>,
     images: Vec<&'a str>,
     embedded: Vec<&'a str>,
+    hotspots: Vec<&'a str>,
 }
 
 fn sections(text: &str) -> Sections<'_> {
@@ -208,7 +231,11 @@ fn sections(text: &str) -> Sections<'_> {
     let before = text.max(fields).max(buttons).max(images);
     let embedded = lines.iter().rposition(|l| *l == EMBEDDED_HEADING);
     let embedded = embedded.filter(|e| before.map_or(true, |t| t < *e));
-    let after_images = embedded.unwrap_or(lines.len());
+    let before = before.max(embedded);
+    let hotspots = lines.iter().rposition(|l| *l == HOTSPOTS_HEADING);
+    let hotspots = hotspots.filter(|h| before.map_or(true, |t| t < *h));
+    let after_embedded = hotspots.unwrap_or(lines.len());
+    let after_images = embedded.unwrap_or(after_embedded);
     let last = images.unwrap_or(after_images);
     let end = buttons.unwrap_or(last);
     let head = text.or(fields).unwrap_or(end);
@@ -218,7 +245,8 @@ fn sections(text: &str) -> Sections<'_> {
         fields: fields.map(|f| lines[f + 1..end].to_vec()),
         buttons: buttons.map_or(Vec::new(), |b| lines[b + 1..last].to_vec()),
         images: images.map_or(Vec::new(), |i| lines[i + 1..after_images].to_vec()),
-        embedded: embedded.map_or(Vec::new(), |e| lines[e + 1..].to_vec()),
+        embedded: embedded.map_or(Vec::new(), |e| lines[e + 1..after_embedded].to_vec()),
+        hotspots: hotspots.map_or(Vec::new(), |h| lines[h + 1..].to_vec()),
     }
 }
 
@@ -237,6 +265,8 @@ impl Entry<'_> {
         match self.of {
             Owner::Piece if pieces::image_of(self.name).is_some() => IMAGE,
             Owner::Piece if pieces::embedded_kind(self.name).is_some() => EMBEDDED,
+            Owner::Piece if hotspots::name_of(self.name).is_some() => HOTSPOT,
+            Owner::Piece if pieces::ended(self.name).is_some() => HOTSPOT_END,
             of => of.what(),
         }
     }
@@ -247,6 +277,7 @@ impl Entry<'_> {
             IMAGE => pieces::image_of(self.name).unwrap_or(self.name).into(),
             // Such as `view Orders`.
             EMBEDDED => self.name.replacen(": ", " ", 1).into(),
+            HOTSPOT => hotspots::name_of(self.name).unwrap_or(self.name).into(),
             _ => self.name.into(),
         }
     }
@@ -280,11 +311,13 @@ impl Entry<'_> {
         for detail in &self.details {
             let (key, _) = detail.split_once(':').unwrap_or((detail, ""));
             let key = key.trim_end();
-            if key == "choice" && self.of == Owner::Field {
+            if key == "choice" && self.of == Owner::Field || key == "text" && self.what() == HOTSPOT
+            {
                 continue;
             }
             let known: Vec<&str> = match self.of {
                 Owner::Button => ButtonLook::keys().collect(),
+                Owner::Piece if self.what() == HOTSPOT => HotspotLook::keys().to_vec(),
                 Owner::Piece => match pieces::embedded_kind(self.name) {
                     Some(kind) => kind.keys(),
                     None => ImageLook::keys().collect(),
@@ -328,6 +361,22 @@ fn entries<'a>(lines: &[&'a str], of: Owner, what: &str) -> Outcome<Vec<Entry<'a
             let last = out.last_mut();
             let last = last.ok_or_else(|| format!("'{}' belongs to no {what}", line.trim()))?;
             last.details.push(line.trim());
+            continue;
+        }
+        if what == HOTSPOT {
+            let parts = line.split_once(':').filter(|p| !p.1.trim().is_empty());
+            let (name, kind) = parts.ok_or_else(|| {
+                format!(
+                    "'{line}' is no hotspot; a line such as 'h1: link to URL \"https://…\"' is \
+                     expected"
+                )
+            })?;
+            out.push(Entry {
+                of,
+                name,
+                kind: kind.trim(),
+                details: Vec::new(),
+            });
             continue;
         }
         let (name, kind) = match of != Owner::Field {
@@ -405,6 +454,12 @@ fn add_looks<'a>(
                 piece.details.clone_from(&image.details);
             }
             None if known.contains(image) => {}
+            None if what == HOTSPOT => {
+                return Err(format!(
+                    "the hotspot {name} has no place: put [hotspot {name}] and [end of {name}] \
+                     around a text in the section 'text', or remove it from the section 'hotspots'"
+                ));
+            }
             None => {
                 let piece = match what {
                     IMAGE => format!("image: {name}"),
@@ -820,8 +875,11 @@ pub(crate) fn compare(
     }
     if source.kind == SharedField {
         check_single(&old.text, &new.text, &old_fields, &new_fields)?;
-        if !new.buttons.is_empty() || !new.images.is_empty() || !new.embedded.is_empty() {
-            return Err("a shared field cannot have buttons, images or embedded elements".into());
+        let lists = [&new.buttons, &new.images, &new.embedded, &new.hotspots];
+        if lists.iter().any(|l| !l.is_empty()) {
+            return Err(
+                "a shared field cannot have buttons, images, embedded elements or hotspots".into(),
+            );
         }
     }
     // The buttons are placed in the same way.
@@ -833,12 +891,14 @@ pub(crate) fn compare(
     for (what, old, new) in [
         (IMAGE, &old.images, &new.images),
         (EMBEDDED, &old.embedded, &new.embedded),
+        (HOTSPOT, &old.hotspots, &new.hotspots),
     ] {
         let old = entries(old, Owner::Piece, what)?;
         let new = entries(new, Owner::Piece, what)?;
         add_looks(&mut new_pieces, what, new, &old)?;
         add_looks(&mut old_pieces, what, old, &[])?;
     }
+    check_marks(&old_text, &old_pieces, &new_text, &new_pieces)?;
     old_fields.extend(old_pieces);
     new_fields.extend(new_pieces);
     let count = |list: &[Entry], name: &str| list.iter().filter(|f| f.name == name).count();
@@ -1060,6 +1120,9 @@ pub(crate) fn compare(
     let is_same = |old: &&Entry, new: &&&Entry| match old.of {
         Owner::Field => old.kind == new.kind && old.details == new.details,
         Owner::Button => true,
+        Owner::Piece if old.what() == HOTSPOT => {
+            new.what() == HOTSPOT && hotspots::is_same_kind(old.kind, new.kind)
+        }
         Owner::Piece => pieces::can_be_renamed(old.name, new.name),
     };
     // It is another button if its code is another one.
@@ -1084,13 +1147,30 @@ pub(crate) fn compare(
                 match old.of {
                     Owner::Field => out.renamed.push((a.clone(), b.clone())),
                     Owner::Button => {}
-                    Owner::Piece if [IMAGE, EMBEDDED].contains(&old.what()) => {}
+                    Owner::Piece if WITH_LINES.contains(&old.what()) => {}
                     Owner::Piece => out.renamed_pieces.push((a.clone(), b.clone())),
                 }
                 new_names.push((old.of, a, b));
             }
         }
     }
+    // Both marks of a hotspot have to get the new name, or else it is another hotspot.
+    let of_marks = |name: fn(&str) -> Option<&str>| -> Vec<(String, String)> {
+        let names = new_names.iter().filter(|r| r.0 == Owner::Piece);
+        let names = names.filter_map(|r| Some((name(&r.1)?.to_owned(), name(&r.2)?.to_owned())));
+        names.collect()
+    };
+    let (begun, ended) = (of_marks(hotspots::name_of), of_marks(pieces::ended));
+    new_names.retain(|(of, old, new)| {
+        let name = |piece: &str| {
+            let name = hotspots::name_of(piece).or(pieces::ended(piece));
+            name.map(str::to_owned)
+        };
+        let names = name(old).zip(name(new)).filter(|_| *of == Owner::Piece);
+        names.map_or(true, |names| {
+            begun.contains(&names) && ended.contains(&names)
+        })
+    });
     if let Some((name, _)) = out.renamed.iter().find(|r| is_shared(&r.0)) {
         return Err(shared(name));
     }
@@ -1157,6 +1237,20 @@ pub(crate) fn compare(
             let at = added_codes.iter().position(is_code)?;
             Some(added_codes.remove(at))
         });
+        // The kind of a hotspot tells whether it has formulas.
+        let is_needless = hotspots::name_of(name).is_some()
+            && [pieces::VALUE, hotspots::ELEMENT_KIND].contains(&&code.event[..])
+            && new_fields.iter().any(|f| {
+                f.name == renamed.as_deref().unwrap_or(name)
+                    && !hotspots::needs_formula(f.kind, &code.event)
+            });
+        if is_needless && !is_missing {
+            return Err(format!(
+                "remove the section '{}' as well: the line of this hotspot says nothing about a \
+                 formula",
+                code.heading()
+            ));
+        }
         match (section, is_missing) {
             (Some(section), false) => {
                 return Err(format!(
@@ -1173,6 +1267,7 @@ pub(crate) fn compare(
             (None, true) if of == Owner::Piece && code.event == pieces::CATEGORY => {
                 categories.push((name.to_owned(), String::new()));
             }
+            (None, true) if is_needless => {}
             (None, true) if of != Owner::Field => return not_there(code),
             (None, true) => {
                 let event = known(&FORMULAS, &code.event);
@@ -1204,6 +1299,7 @@ pub(crate) fn compare(
                 match field.what() {
                     IMAGE => piece.image = new_image(field)?,
                     EMBEDDED => piece.embedded = new_embedded(field)?,
+                    HOTSPOT => piece.hotspot = new_hotspot(field)?,
                     _ => {}
                 }
                 let is_subform = [PieceKind::Subform, PieceKind::ComputedSubform];
@@ -1232,6 +1328,7 @@ pub(crate) fn compare(
             Owner::Piece if old.what() == EMBEDDED => {
                 out.embedded.extend(embedded_change(source, old, new)?);
             }
+            Owner::Piece if old.what() == HOTSPOT => out.hotspots.extend(hotspot_change(old, new)?),
             _ => {}
         }
     }
@@ -1241,6 +1338,15 @@ pub(crate) fn compare(
     let (of_pieces, others): (Vec<_>, Vec<_>) =
         added_codes.into_iter().partition(|s| s.of == Owner::Piece);
     for section in of_pieces {
+        if hotspots::name_of(&section.name).is_some() {
+            let old = new_names.iter();
+            let mut old = old.filter(|r| r.0 == Owner::Piece && r.2 == section.name);
+            let old = old.next().map_or(section.name.clone(), |r| r.1.clone());
+            let kind = new_fields.iter().find(|f| f.name == section.name);
+            let kind = kind.map(|f| f.kind);
+            add_hotspot_code(source, &mut out, &mut pieces, (&old, kind), section)?;
+            continue;
+        }
         let piece = pieces.iter_mut().find(|p| p.0 == section.name);
         let is_category = section.event == pieces::CATEGORY;
         if is_category && piece.is_none() && count(&new_fields, &section.name) > 0 {
@@ -1271,6 +1377,28 @@ pub(crate) fn compare(
                     ..EmbeddedProperties::default()
                 },
             }),
+        }
+    }
+    let of_hotspots: Vec<_> = pieces.iter().map(|p| p.1.hotspot.clone()).collect();
+    for ((name, _), hotspot) in pieces.iter().zip(&of_hotspots) {
+        if let Some(event) = hotspots::missing_formula(hotspot) {
+            return Err(format!(
+                "[{name}] needs a section '---- {name}, {event} (formula) ----' with its formula"
+            ));
+        }
+    }
+    // The mark at the end of a hotspot also has some of its records.
+    let ends: Vec<Option<usize>> = (pieces.iter())
+        .map(|(name, _)| {
+            let name = pieces::ended(name)?;
+            pieces
+                .iter()
+                .position(|p| hotspots::name_of(&p.0) == Some(name))
+        })
+        .collect();
+    for ((_, piece), begin) in pieces.iter_mut().zip(ends) {
+        if let Some(begin) = begin {
+            piece.hotspot = of_hotspots[begin].clone();
         }
     }
     let mut formulas = pieces.iter().filter(|p| p.1.formula.is_empty());
@@ -1341,6 +1469,114 @@ pub(crate) fn compare(
         }
     }
     Ok((out, new_codes))
+}
+
+/// The names of the hotspots whose marks do not belong together, with what is wrong.
+fn wrong_marks<'a>(lines: &[&str], known: &[Entry<'a>]) -> Vec<(&'a str, String)> {
+    struct Open<'a> {
+        name: &'a str,
+        path: Vec<usize>,
+    }
+    let mut out: Vec<(&str, String)> = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
+    // Those in another one, which they would end.
+    let mut inside: Vec<(&str, &str)> = Vec::new();
+    // The tables and cells that the line is in.
+    let mut path: Vec<usize> = Vec::new();
+    for (number, line) in lines.iter().enumerate() {
+        if begun(line).is_some() {
+            path.push(number);
+            continue;
+        }
+        if *line == TABLE_END {
+            path.pop();
+            continue;
+        }
+        let mark = cell_mark(line);
+        if mark.is_some() {
+            path.pop();
+            path.push(number);
+        }
+        let mut rest = &line[mark.unwrap_or(0)..];
+        while !rest.is_empty() {
+            let name = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+            let name = name.map(|n| n.0);
+            let entry = name.and_then(|n| known.iter().find(|k| k.name == n));
+            let (mark, length) = match entry {
+                Some(entry) => (Some(entry.name), entry.name.len() + 2),
+                None => (None, rest.chars().next().map_or(1, char::len_utf8)),
+            };
+            if let Some(name) = mark.and_then(hotspots::name_of) {
+                inside.extend(open.last().map(|o| (name, o.name)));
+                open.push(Open {
+                    name,
+                    path: path.clone(),
+                });
+            } else if let Some(name) = mark.and_then(pieces::ended) {
+                match open.pop() {
+                    Some(last) if last.name == name => {
+                        if last.path != path {
+                            let error = format!(
+                                "[hotspot {name}] and [end of {name}] have to be in the same cell"
+                            );
+                            out.push((name, error));
+                        }
+                    }
+                    last => {
+                        let error = format!(
+                            "[end of {name}] needs a [hotspot {name}] in front of it, and \
+                             no other hotspot between them"
+                        );
+                        out.push((name, error));
+                        open.extend(last);
+                    }
+                }
+            }
+            rest = &rest[length..];
+        }
+    }
+    let left = open.into_iter().filter(|o| {
+        let is_known = |out: &[(&str, String)]| out.iter().any(|w| w.0 == o.name);
+        !is_known(&out)
+    });
+    let left: Vec<_> = left
+        .map(|o| {
+            let name = o.name;
+            let error = format!("[hotspot {name}] needs an [end of {name}] behind its text");
+            (name, error)
+        })
+        .collect();
+    out.extend(left);
+    let is_wrong = |name: &str| out.iter().any(|w| w.0 == name);
+    inside.retain(|(_, outer)| !is_wrong(outer));
+    out.extend(inside.into_iter().map(|(name, outer)| {
+        let error = format!(
+            "[hotspot {name}] begins inside of [hotspot {outer}]: Notes ends a hotspot where \
+             another one begins, so [end of {outer}] has to be in front of it"
+        );
+        (name, error)
+    }));
+    out
+}
+
+/// Each hotspot needs both marks, and a line in its section. What was there before can stay.
+fn check_marks(old_text: &[&str], old: &[Entry], new_text: &[&str], new: &[Entry]) -> Outcome<()> {
+    let known = wrong_marks(old_text, old);
+    let wrong = wrong_marks(new_text, new).into_iter();
+    let mut wrong = wrong.filter(|w| !known.iter().any(|k| k.0 == w.0));
+    if let Some((_, error)) = wrong.next() {
+        return Err(error);
+    }
+    let mut without = new.iter().filter(|e| e.what() == HOTSPOT);
+    match without.find(|e| e.kind.is_empty()) {
+        Some(entry) => Err(format!(
+            "[{}] needs a line in the section 'hotspots', such as '{}: action' or '{1}: link to \
+             URL \"https://…\"'",
+            entry.name,
+            entry.listed_name()
+        )),
+        None => Ok(()),
+    }
 }
 
 /// A subform needs a line or cell of its own.
@@ -1621,6 +1857,115 @@ fn embedded_change(
         name: old.name.to_owned(),
         properties,
     }))
+}
+
+/// The lines below a hotspot. Those of a text are one property.
+fn hotspot_properties(entry: &Entry) -> Vec<(&'static str, String)> {
+    let texts = entry.details.iter().filter_map(|d| d.strip_prefix("text:"));
+    let texts: Vec<&str> = texts.map(str::trim).collect();
+    let text = [("text", texts.join("\n"))].into_iter();
+    let others = HotspotLook::keys().into_iter().filter(|k| *k != "text");
+    let others = others.map(|key| (key, entry.property(key).to_owned()));
+    text.chain(others).collect()
+}
+
+fn check_hotspot(entry: &Entry, old: Option<&str>, new: &HotspotProperties) -> Outcome<()> {
+    let checked = new.check(entry.kind, old);
+    checked.map_err(|e| format!("{}: {e}", entry.name))
+}
+
+fn new_hotspot(entry: &Entry) -> Outcome<HotspotProperties> {
+    entry.check_details()?;
+    let others = hotspot_properties(entry).into_iter();
+    let others = others.filter(|o| !o.1.is_empty());
+    let properties = HotspotProperties {
+        words: Some(entry.kind.to_owned()),
+        others: others.map(|(k, v)| (k.to_owned(), v)).collect(),
+        ..HotspotProperties::default()
+    };
+    check_id(entry)?;
+    check_hotspot(entry, None, &properties)?;
+    Ok(properties)
+}
+
+/// The ID for HTML is the name, except if that is only a number.
+fn check_id(entry: &Entry) -> Outcome<()> {
+    let has_name = hotspots::name_of(entry.name).is_some_and(nsf_core::is_hotspot_name);
+    match has_name && !entry.property(HTML_ID).is_empty() {
+        true => Err(format!(
+            "{}: its name is already its ID for HTML, so it needs no line '{HTML_ID}:'",
+            entry.name
+        )),
+        false => Ok(()),
+    }
+}
+
+/// What is different in the lines of a hotspot that stays.
+fn hotspot_change(old: &Entry, new: &Entry) -> Outcome<Option<HotspotChange>> {
+    new.check_details()?;
+    if old.name != new.name || old.property(HTML_ID) != new.property(HTML_ID) {
+        check_id(new)?;
+    }
+    let before = hotspot_properties(old);
+    let others = hotspot_properties(new).into_iter().zip(before);
+    let others = others.filter(|(new, old)| new != old).map(|(new, _)| new);
+    let mut others: Vec<(String, String)> = others.map(|(k, v)| (k.to_owned(), v)).collect();
+    if old.name != new.name {
+        let name = hotspots::name_of(new.name).unwrap_or_default();
+        let id = match nsf_core::is_hotspot_name(name) {
+            true => name.to_owned(),
+            false => new.property(HTML_ID).to_owned(),
+        };
+        others.retain(|o| o.0 != HTML_ID);
+        others.push((HTML_ID.to_owned(), id));
+    }
+    let properties = HotspotProperties {
+        words: (old.kind != new.kind).then(|| new.kind.to_owned()),
+        others,
+        ..HotspotProperties::default()
+    };
+    check_hotspot(new, Some(old.kind), &properties)?;
+    Ok((!properties.is_empty()).then(|| HotspotChange {
+        name: old.name.to_owned(),
+        properties,
+    }))
+}
+
+/// The code of a hotspot that is new, or has none yet. `old` is its mark before, and `kind` its
+/// line now.
+fn add_hotspot_code(
+    source: &DesignSource,
+    out: &mut FormChanges,
+    new: &mut [(String, NewPiece)],
+    (old, kind): (&str, Option<&str>),
+    section: NewSection,
+) -> Outcome<()> {
+    let NewSection { name, heading, .. } = &section;
+    let kind = kind.ok_or_else(|| format!("{heading}: the section 'text' has no [{name}]"))?;
+    let code = (&heading[..], &section.event[..], section.language);
+    if let Some((_, piece)) = new.iter_mut().find(|p| p.0 == *name) {
+        return piece.hotspot.add_code(kind, code, section.text.clone());
+    }
+    let is_formula = |c: &DesignCode| c.event == pieces::VALUE || c.event == hotspots::ELEMENT_KIND;
+    let is_value = section.event == pieces::VALUE || section.event == hotspots::ELEMENT_KIND;
+    let mut own = source.codes.iter().filter(|c| c.place == old);
+    if own.any(|c| !is_value && !is_formula(c)) {
+        return Err(format!(
+            "'{heading}' cannot be added: only an action without code can get some"
+        ));
+    }
+    let place = match out.hotspots.iter().position(|h| h.name == old) {
+        Some(place) => place,
+        None => {
+            out.hotspots.push(HotspotChange {
+                name: old.to_owned(),
+                ..HotspotChange::default()
+            });
+            out.hotspots.len() - 1
+        }
+    };
+    let properties = &mut out.hotspots[place].properties;
+    properties.add_code(kind, code, section.text.clone())
 }
 
 /// What is different in the lines of a button that stays.

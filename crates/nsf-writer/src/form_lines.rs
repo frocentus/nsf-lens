@@ -22,6 +22,7 @@ mod compare;
 mod embedded;
 mod grid;
 mod header;
+mod hotspots;
 mod images;
 mod pieces;
 mod plan;
@@ -37,6 +38,7 @@ pub use grid::has_other_tables;
 pub use header::HeaderEnd;
 pub(crate) use header::{check_header, header_look, is_same_end, take_header};
 use header::{header_size, place_header};
+pub use hotspots::{HotspotChange, HotspotProperties};
 pub use images::{ImageChange, ImageProperties};
 pub(crate) use pieces::is_code_of_piece;
 pub use pieces::{NewPiece, PieceKind};
@@ -73,6 +75,8 @@ pub struct FormChanges {
     pub images: Vec<ImageChange>,
     /// Embedded views and outlines.
     pub embedded: Vec<EmbeddedChange>,
+    /// Action hotspots, pop-ups and links.
+    pub hotspots: Vec<HotspotChange>,
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
     pub removed_formulas: Vec<(String, FieldFormula)>,
@@ -91,13 +95,18 @@ impl FormChanges {
         flat(self.lines.iter().map(|l| &l.parts).chain(edited).flatten())
     }
 
-    /// Whether a new button has LotusScript.
+    /// Whether a new button or action hotspot has LotusScript.
     fn adds_script(&self) -> bool {
-        let mut buttons = self.parts().into_iter().filter_map(|p| match p {
+        let new = self.parts().into_iter().filter_map(|p| match p {
             LinePart::Button(button) => button.click.as_ref(),
+            LinePart::Piece(piece) => piece.hotspot.click.as_ref(),
             _ => None,
         });
-        buttons.any(|c| c.0 == CodeLanguage::LotusScript)
+        let changed = self.hotspots.iter();
+        let changed = changed.filter_map(|h| h.properties.click.as_ref());
+        { new }
+            .chain(changed)
+            .any(|c| c.0 == CodeLanguage::LotusScript)
     }
 
     /// The fonts of new and changed buttons and outlines, and of the captions of images.
@@ -377,6 +386,9 @@ pub fn change_forms(
         }
         for change in &changes.embedded {
             plan.change_embedded(change, &mut |f| faces.face(f), locale, changed)?;
+        }
+        for change in &changes.hotspots {
+            plan.change_hotspot(change, &new_parts)?;
         }
         for (old, new) in &changes.renamed_pieces {
             plan.rename_piece(old, new)?;

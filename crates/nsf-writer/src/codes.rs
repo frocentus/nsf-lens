@@ -339,6 +339,7 @@ fn late_section(text: &str) -> Option<&str> {
         "buttons",
         "images",
         "embedded elements",
+        "hotspots",
         "tables",
     ];
     names.find(|n| lists.contains(n))

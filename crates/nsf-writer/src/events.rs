@@ -165,11 +165,6 @@ fn new_event(
                 "{heading}: this element has no events with JavaScript"
             ));
         }
-        (_, place) if place.starts_with("hotspot ") && is_button_event(name) => {
-            return Err(format!(
-                "{heading}: only hotspots that have JavaScript already can get more of it"
-            ));
-        }
         _ => return Ok(None),
     };
     let event = find_event(heading, place, name, (of, possible))?;
@@ -829,7 +824,7 @@ mod tests {
         ];
         assert!(refused("C", &twice).contains("is there twice"));
         let message = refused("C", &[("hotspot X, onClick (JavaScript)", "a();")]);
-        assert!(message.contains("only hotspots that have"), "{message}");
+        assert!(message.contains("has no [hotspot X]"), "{message}");
         let message = refused("C", &[("action X, onClick (JavaScript)", "a();")]);
         assert!(message.contains("belongs to no action"), "{message}");
         // A button with a formula cannot have a script, too.

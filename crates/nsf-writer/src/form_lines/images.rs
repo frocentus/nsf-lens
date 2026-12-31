@@ -117,8 +117,10 @@ impl Plan<'_, '_> {
             GRAPHIC => IMAGE_RECORDS.contains(&part.signature),
             _ => is_enclosed && is_part_of_rule(part.signature, part.body),
         };
-        let own = parts[at + 1..].iter();
-        let end = at + 1 + own.take_while(|p| is_own(p)).count();
+        // The attributes for HTML can also be those of the hotspot around it.
+        let is_end = |i: usize| self.hotspots.iter().any(|h| h.end.start == i);
+        let end = (at + 1..parts.len()).find(|i| !is_own(&parts[*i]) || is_end(*i));
+        let end = end.unwrap_or(parts.len());
         match is_enclosed {
             true => Some(at - 1..end + 1),
             false => Some(at..end),

@@ -714,8 +714,8 @@ Amount: number, editable
 ```
 
 - Everything that can be [added to a form](#lines-and-fields-of-forms) can be in a new one: fields, buttons, tables, images, actions, a header area, formulas and scripts.
-- What cannot be added to a form is refused here, too. In copies of existing forms, these are mostly hotspots, links
-  and copies of shared actions.
+- What cannot be added to a form is refused here, too. In copies of existing forms, these are mostly
+  copies of shared actions and links to documents.
 - Without a title, the name of the file is used. Without `styles`, the text is in the usual font of a new form.
 - An empty line in the section `text` is not written. For a distance, use `space before` or `space after` in a paragraph style.
 - A subform that is not in the database can be created in the same step.
@@ -814,11 +814,11 @@ With `(client)` the script runs in the Notes client, without it in browsers. For
 | subform | `JS header`, `onLoad`, `onUnload`, `onHelp` | the same |
 | page | as in forms, but without `onSubmit` and `onReset` | as in subforms |
 | `field <name>`, also shared ones in their own files | `onChange`, `onFocus`, `onBlur`, `onSelect`, events of the mouse and the keyboard | `onChange`, `onFocus`, `onBlur` |
-| `button <name>`, `hotspot <text>`, `action <title>` | `onClick`, `onFocus`, `onBlur`, `onHelp`, events of the mouse and the keyboard | `onClick` |
+| `button <name>`, `hotspot <name>`, `action <title>` | `onClick`, `onFocus`, `onBlur`, `onHelp`, events of the mouse and the keyboard | `onClick` |
 
 - The events of the mouse and the keyboard are `onClick`, `onDblClick`, `onMouseDown`, `onMouseUp`, `onMouseOver`, `onMouseMove`, `onMouseOut`, `onKeyDown`, `onKeyPress` and `onKeyUp`.
-- [New buttons](#buttons-in-forms) and [new actions](#actions-of-forms-and-views) can have JavaScript at once, and so can a button without code. If they have a formula or LotusScript,
-  remove them and add new ones. A hotspot needs JavaScript for another event already.
+- [New buttons](#buttons-in-forms) and [new actions](#actions-of-forms-and-views) can have JavaScript at once, and so can buttons and hotspots without code. If they have a formula or LotusScript,
+  remove them and add new ones.
 - Notes does not run JavaScript in the actions of views: a click does nothing, also after Designer saved the view. Use a formula or LotusScript there. In actions of forms it runs.
 - A field has to be there before: write a new one first, then its JavaScript.
 - An event cannot be removed. Its code can be replaced by a comment.
@@ -849,9 +849,10 @@ Days: number, computed
 |---|---|
 | change a text | the text; it keeps its font and color |
 | change, add, move or remove a button | the section `buttons` and its name in the text, see [below](#buttons-in-forms) |
+| change, add, move or remove a link, a pop-up or an action hotspot | the section `hotspots` and its marks in the text, see [below](#links-pop-ups-and-hotspots-in-forms) |
 | change fonts, colors, margins and so on | the section `styles`, see [below](#fonts-and-paragraph-styles-of-forms) |
 | change a table or its cells | the sections `tables` and `styles`, see [below](#tables-in-forms) |
-| add a line | a new line at any place, also in a cell of a table, but not in sections and hotspots |
+| add a line | a new line at any place, also in a cell of a table, but not in sections |
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
 | move a field | its brackets; it keeps all its properties |
 | rename a field | the name in the brackets and in `fields`, at the same place; headings with the old name can stay |
@@ -876,8 +877,7 @@ Days: number, computed
 
 These changes are refused:
 
-- New lines in a section or a hotspot (`the place is in a section …`), and new embedded elements other than views and outlines.
-- Removing the whole text of a link or hotspot, or putting a field or button into one.
+- New lines in a section (`the place is in a section …`), and new embedded elements other than views and outlines.
 - Changing a [shared field](#shared-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
 - Turning a field into a shared one with the same name in a single step: remove it first, write the file back, then add the shared one.
 - Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
@@ -1202,7 +1202,7 @@ For example, this adds a row with the sum and a table below:
 
 These changes are refused:
 
-- Removing or merging cells with something that the text does not show, such as a layer or a hotspot. The message names the cell.
+- Removing or merging cells with something that the text does not show, such as a layer. The message names the cell.
 - Rows with different numbers of cells, and merged cells that are no rectangle.
 - A text, a field or a look for a cell that is merged with another one (`|>`, `|v`): the last one has the contents.
 - Two looks of cells that are the same, as Notes cannot tell them apart.
@@ -1246,8 +1246,48 @@ Check: 3cm wide, rounded
 These changes are refused:
 
 - Another kind of code, such as a formula for a button that has a script.
-- Buttons in lines with a link or a pop-up whose text has brackets, and in empty table cells.
+- Buttons in empty table cells.
 - The font color `system color`, which buttons do not have in Notes.
+
+#### Links, pop-ups and hotspots in forms
+
+Forms, subforms, pages and help documents can have links, pop-ups and texts that do something after a click. Two marks in the text
+say where they begin and end, and the section [`hotspots`](design-text.md#the-section-hotspots) says what they do:
+
+```text
+---- text ----
+See [hotspot h1]our website[end of h1], or [hotspot new]write an order[end of new].
+
+---- hotspots ----
+h1: link to URL "https://www.example.com"
+new: action
+
+---- hotspot new, click (formula) ----
+@Command([Compose]; "Order")
+```
+
+| To | Edit |
+|---|---|
+| add a hotspot | `[hotspot h1]` and `[end of h1]` around a text, an image or a field, its line in `hotspots`, and its code if it needs one |
+| change what it shows | what is between the marks |
+| change where it leads, or the text of a pop-up | its lines in `hotspots` |
+| move it | both marks |
+| rename it | the name in both marks, in `hotspots` and in the headings of its codes. The name is its ID for HTML |
+| remove it, but keep the text | the marks, its lines in `hotspots`, and its codes |
+
+- Any name such as `h1` can be used for a new hotspot. Afterwards, those without a name of their own are numbered in the order of the text: read the element again before the next change.
+- A pop-up can appear on click or on mouse over, and a link can get any other target. Another kind, such as an action instead of a link, needs another name or number: this is a new hotspot.
+- A new link looks like the text around it. Give the text a [style](#fonts-and-paragraph-styles-of-forms) with `underlined` and a color.
+- LotusScript has the procedure `Sub Click(Source As Button)`, as in buttons.
+
+These changes are refused:
+
+- A hotspot that begins in one cell of a table and ends in another one.
+- A hotspot inside of another one. Notes ends the outer one where the inner one begins.
+- Another kind of code, such as a formula for an action that has a script.
+- New links to documents, and others `made in Designer`.
+
+**Texts from older versions have to be exported again** if they have hotspots: they do not have the marks.
 
 #### Properties of forms
 

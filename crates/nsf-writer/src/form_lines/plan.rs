@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nsf_core::{decode_lmbcs, ButtonLook, DesignSource, TextPart, TextPartKind};
+use nsf_core::{decode_lmbcs, ButtonLook, DesignSource, HotspotRecords, TextPart, TextPartKind};
 
 use super::*;
 use crate::events::event_records;
@@ -29,7 +29,43 @@ const NOT_IN_LINK: &str = "a field, button or image cannot be put into a link";
 /// What is written at a place in a text.
 enum Piece {
     Text(String),
-    Records(Vec<u8>),
+    Records(Vec<u8>, Mark),
+}
+
+/// What records do that are new in a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// A hotspot begins, so they belong to what follows.
+    Begin,
+    End,
+    Other,
+}
+
+impl Mark {
+    fn of(part: &LinePart) -> Mark {
+        match part {
+            LinePart::Piece(piece) if piece.kind == PieceKind::HotspotBegin => Mark::Begin,
+            LinePart::Piece(piece) if piece.kind == PieceKind::HotspotEnd => Mark::End,
+            LinePart::Present(name) if hotspots::name_of(name).is_some() => Mark::Begin,
+            LinePart::Present(name) if pieces::ended(name).is_some() => Mark::End,
+            _ => Mark::Other,
+        }
+    }
+
+    /// Where the first hotspot begins that does not end in the same pieces.
+    fn begun(pieces: &[Piece]) -> Option<usize> {
+        let mut open = Vec::new();
+        for (i, piece) in pieces.iter().enumerate() {
+            match piece {
+                Piece::Records(_, Mark::Begin) => open.push(i),
+                Piece::Records(_, Mark::End) => {
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+        open.first().copied()
+    }
 }
 
 /// A change in all of the text of a record.
@@ -52,6 +88,8 @@ pub(super) struct Plan<'b, 'a> {
     buttons: BTreeMap<String, usize>,
     /// The same for computed texts, subforms and so on.
     pub(super) pieces: BTreeMap<String, usize>,
+    /// Those that have marks in the text.
+    pub(super) hotspots: Vec<HotspotRecords>,
     /// New definitions of styles, and those whose paragraph is removed.
     pub(super) definitions: Vec<u8>,
 }
@@ -67,6 +105,7 @@ impl<'b, 'a> Plan<'b, 'a> {
             texts: BTreeMap::new(),
             buttons: BTreeMap::new(),
             pieces: BTreeMap::new(),
+            hotspots: hotspots::find(body),
             definitions: Vec::new(),
         }
     }
@@ -121,6 +160,9 @@ impl<'b, 'a> Plan<'b, 'a> {
         if let Some(image) = self.picture(at) {
             return Ok(image);
         }
+        if let Some(mark) = self.mark(at) {
+            return Ok(mark);
+        }
         let is_begin = |i: &usize| is_hotspot(&parts[*i]);
         let is_end = |i: &usize| HOTSPOT_ENDS.contains(&parts[*i].signature);
         let begin = (0..=at).rev().find(is_begin);
@@ -142,6 +184,16 @@ impl<'b, 'a> Plan<'b, 'a> {
                 "[{name}] is stored in an unknown way and cannot be moved, renamed or removed"
             )),
         }
+    }
+
+    /// The records for a mark in the text, in front of the contents of a hotspot or behind
+    /// them.
+    fn mark(&self, at: usize) -> Option<std::ops::Range<usize>> {
+        self.hotspots.iter().find_map(|h| match at {
+            at if at == h.first() => Some(h.begin.clone()),
+            at if at == h.last => Some(h.end.clone()),
+            _ => None,
+        })
     }
 
     /// Give a computed text another name, which is its ID for HTML.
@@ -438,17 +490,24 @@ impl<'b, 'a> Plan<'b, 'a> {
             .ok()
     }
 
-    /// The link or button, without paragraphs, that a record is in.
+    /// The link or button, without paragraphs, that a record is in. Those with marks in the
+    /// text do not count, as their contents can be anything.
     pub(super) fn hotspot(&self, at: usize) -> Option<std::ops::Range<usize>> {
         let parts = &self.body.parts;
+        let is_marked = |i: usize| {
+            let mut marked = self.hotspots.iter();
+            marked.any(|h| h.begin.contains(&i) || h.end.contains(&i))
+        };
+        let is_begin = |i: usize| HOTSPOTS.contains(&parts[i].signature) && !is_marked(i);
+        let is_end = |i: usize| HOTSPOT_ENDS.contains(&parts[i].signature) && !is_marked(i);
         let mut depth = 0;
         let mut start = None;
         for i in (0..=at).rev() {
             match parts[i].signature {
                 PARAGRAPH => break,
-                s if HOTSPOT_ENDS.contains(&s) && i < at => depth += 1,
-                s if HOTSPOTS.contains(&s) && depth > 0 => depth -= 1,
-                s if HOTSPOTS.contains(&s) => start = Some(i),
+                _ if is_end(i) && i < at => depth += 1,
+                _ if is_begin(i) && depth > 0 => depth -= 1,
+                _ if is_begin(i) => start = Some(i),
                 _ => {}
             }
         }
@@ -457,8 +516,8 @@ impl<'b, 'a> Plan<'b, 'a> {
         for (i, part) in parts.iter().enumerate().skip(start) {
             match part.signature {
                 PARAGRAPH => return None,
-                s if HOTSPOTS.contains(&s) => depth += 1,
-                s if HOTSPOT_ENDS.contains(&s) => depth -= 1,
+                _ if is_begin(i) => depth += 1,
+                _ if is_end(i) => depth -= 1,
                 _ => {}
             }
             if depth == 0 {
@@ -724,7 +783,10 @@ impl<'b, 'a> Plan<'b, 'a> {
         for part in new {
             match part {
                 LinePart::Text(text) => new_text += text,
-                _ => inside.push((new_text.len(), records(old[0].1, part)?)),
+                _ => {
+                    let data = Piece::Records(records(old[0].1, part)?, Mark::of(part));
+                    inside.push((new_text.len(), data));
+                }
             }
         }
         // Only what is different is replaced.
@@ -742,7 +804,6 @@ impl<'b, 'a> Plan<'b, 'a> {
         let mut at = start;
         let mut behind = Vec::new();
         for (place, data) in inside {
-            let data = Piece::Records(data);
             if place < start {
                 edits.push((place, place, vec![data]));
             } else if place <= new_end {
@@ -759,10 +820,31 @@ impl<'b, 'a> Plan<'b, 'a> {
         edits.extend(behind);
 
         let is_in_link: Vec<bool> = old.iter().map(|o| self.hotspot(o.1).is_some()).collect();
+        // Those at the same place belong together. A hotspot begins with the text behind it, as
+        // the one in front can be in something else.
+        let mut all: Vec<(usize, usize, Vec<Piece>)> = Vec::new();
         for (start, end, new) in edits {
+            match all.last_mut().filter(|last| last.1 == start) {
+                Some(last) => {
+                    last.1 = end;
+                    last.2.extend(new);
+                }
+                None => all.push((start, end, new)),
+            }
+        }
+        let mut edits = Vec::new();
+        for (start, end, mut new) in all {
+            let next = starts.iter().rposition(|s| *s == end);
+            let next = next.filter(|next| *next > 0 && !is_in_link[*next]);
+            let begun = next.and_then(|_| Mark::begun(&new));
+            let begun = begun.map(|begun| new.split_off(begun));
+            edits.push((start, end, new, None));
+            edits.extend(begun.map(|begun| (end, end, begun, next)));
+        }
+        for (start, end, new, next) in edits {
             let has_new = new.iter().any(|p| match p {
                 Piece::Text(text) => !text.is_empty(),
-                Piece::Records(_) => true,
+                Piece::Records(..) => true,
             });
             if start == end && !has_new {
                 continue;
@@ -776,8 +858,9 @@ impl<'b, 'a> Plan<'b, 'a> {
                 true => after - 1,
                 false => after,
             };
+            let target = next.unwrap_or(target);
             let mut new = new;
-            let first = new.iter().position(|p| matches!(p, Piece::Records(_)));
+            let first = new.iter().position(|p| matches!(p, Piece::Records(..)));
             if let Some(first) = first.filter(|_| is_in_link[target]) {
                 // Behind the text of the link is also behind the link.
                 let is_behind = start == end && start == starts[target] + old[target].0.len;
@@ -787,7 +870,7 @@ impl<'b, 'a> Plan<'b, 'a> {
                 }
                 let place = self.whole(old[target].1).end;
                 for piece in new.drain(first..) {
-                    if let Piece::Records(records) = piece {
+                    if let Piece::Records(records, _) = piece {
                         self.insert(place, &records);
                     }
                 }
@@ -890,7 +973,7 @@ impl<'b, 'a> Plan<'b, 'a> {
                         out.extend(enclosed(TEXT, &[&new_text(&text)?, &colors]));
                     }
                     Piece::Text(text) => out.extend(new_text(&text)?),
-                    Piece::Records(records) => out.extend(records),
+                    Piece::Records(records, _) => out.extend(records),
                 }
             }
             let range = range.unwrap_or(at..at + 1);

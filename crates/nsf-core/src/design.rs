@@ -15,6 +15,10 @@ use crate::formula::Formula;
 use crate::frames::{
     caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAME, FRAMESET,
 };
+use crate::hotspots::{
+    find_hotspots, hotspot_begin, hotspot_end, is_hotspot_name, DesignHotspot, HotspotLook,
+    ADDRESS_KIND, LINK_KIND,
+};
 use crate::item::{FieldKind, NoteItem, ITEM_NO_TYPE_WORD};
 use crate::lmbcs::decode_lmbcs;
 use crate::outline::{read_outline, OutlineEntry};
@@ -29,7 +33,7 @@ use crate::text_styles::{
     TextStyle, STYLE_NAMES,
 };
 use crate::{Locale, NoteClass};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 // Records in the contents of forms, actions and agents.
@@ -286,6 +290,8 @@ pub struct DesignSource {
     pub images: Vec<DesignImage>,
     /// The views and outlines in the text.
     pub embedded: Vec<DesignEmbedded>,
+    /// The action hotspots, pop-ups and links in the text, in this order.
+    pub hotspots: Vec<DesignHotspot>,
     pub tables: Vec<DesignTable>,
     /// The text of a form or page, with fields and buttons as `[name]`. A line with
     /// `[table name]` begins a table, and [`TABLE_END`] ends it. In it, `||` begins the
@@ -725,6 +731,7 @@ impl DesignSource {
             buttons: Vec::new(),
             images: Vec::new(),
             embedded: Vec::new(),
+            hotspots: Vec::new(),
             tables: Vec::new(),
             text: String::new(),
             header_lines: None,
@@ -1119,6 +1126,12 @@ struct Contents<'a, 'd> {
     begun: &'d [u8],
     /// Whether it is in a layout region, whose images have a place of their own.
     is_layout: bool,
+    /// The names of the hotspots that the text shows, by the places in memory of the records
+    /// that begin and end them.
+    hotspot_begins: HashMap<usize, String>,
+    hotspot_ends: HashMap<usize, String>,
+    /// The places of the first records at the ends of hotspots.
+    hotspot_tails: HashSet<usize>,
 }
 
 /// An image or a horizontal rule.
@@ -1207,6 +1220,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             picture: None,
             begun: &[],
             is_layout: false,
+            hotspot_begins: HashMap::new(),
+            hotspot_ends: HashMap::new(),
+            hotspot_tails: HashSet::new(),
             elements: Vec::new(),
             element: None,
             element_link: &[],
@@ -1222,6 +1238,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             let fields = items.named(name).flat_map(|i| walk_cd(i.2.data()).records);
             let fields = fields.filter(|r| r.signature == FIELD && r.body.len() >= 32);
             self.field_names = fields.map(|r| field_name(r.body)).collect();
+            self.name_hotspots(items);
         }
         let mut nesting = CdNesting::default();
         let mut last = None;
@@ -1273,6 +1290,39 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.end_hotspot();
         }
         self.ended = None;
+    }
+
+    /// Find the action hotspots, pop-ups and links, and give them names.
+    fn name_hotspots(&mut self, items: &'d Items<'_>) {
+        let texts = items.named("$Body").filter(|i| i.1 == FieldKind::RichText);
+        let records: Vec<CdRecord<'_>> = texts.flat_map(|i| walk_cd(i.2.data()).records).collect();
+        let place = |at: usize| records[at].bytes.as_ptr() as usize;
+        let parts: Vec<(u16, &[u8])> = records.iter().map(|r| (r.signature, r.body)).collect();
+        let hotspots = &mut self.out.hotspots;
+        let mut without_name = 0;
+        for hotspot in find_hotspots(&parts) {
+            let look = HotspotLook::read(&parts, &hotspot);
+            let id = html_lines(&look.html)
+                .into_iter()
+                .find(|l| l.0 == "HTML id");
+            let id = id.map(|l| l.1).filter(|id| is_hotspot_name(id));
+            let id = id.filter(|id| !hotspots.iter().any(|h| h.name == *id));
+            let name = id.unwrap_or_else(|| {
+                without_name += 1;
+                format!("h{without_name}")
+            });
+            self.hotspot_begins
+                .insert(place(hotspot.first()), name.clone());
+            self.hotspot_ends.insert(place(hotspot.last), name.clone());
+            self.hotspot_tails.insert(place(hotspot.end.start));
+            hotspots.push(DesignHotspot { name, look });
+        }
+    }
+
+    /// The mark of a hotspot in the text.
+    fn hotspot_mark(&mut self, mark: &str) {
+        self.text += &format!("[{mark}]");
+        self.is_embedded = true;
     }
 
     /// Now all of the text is known.
@@ -1327,7 +1377,10 @@ impl<'a, 'd> Contents<'a, 'd> {
     /// Collect the records of an image or a horizontal rule. Returns whether this is one.
     fn picture_part(&mut self, record: &CdRecord<'d>) -> bool {
         let (signature, body) = (record.signature, record.body);
-        let is_part = match &mut self.picture {
+        // The attributes for HTML can also be those of the hotspot around it.
+        let tail = record.bytes.as_ptr() as usize;
+        let is_tail = self.hotspot_tails.contains(&tail);
+        let is_part = match self.picture.as_mut().filter(|_| !is_tail) {
             Some(picture) => match &mut picture.kind {
                 PictureKind::Image(look, resource) => {
                     let is_part = pictures::IMAGE_RECORDS.contains(&signature);
@@ -1386,11 +1439,15 @@ impl<'a, 'd> Contents<'a, 'd> {
             return;
         };
         let start = self.text.len();
+        let is_tail = next.is_some_and(|r| {
+            let place = r.bytes.as_ptr() as usize;
+            self.hotspot_tails.contains(&place)
+        });
         let next = next.map(|r| (r.signature, r.body));
         // Others have something unknown in them, and stay as they are.
         let is_whole = |around: [u8; 4]| match picture.is_enclosed {
             true => next == Some((END, &around)),
-            false => next.map(|n| n.0) != Some(HTML),
+            false => next.map(|n| n.0) != Some(HTML) || is_tail,
         };
         let kind = match picture.kind {
             PictureKind::Rule(rule, color) => {
@@ -1766,11 +1823,16 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.pending.extend(formula.map(|f| ("HTML attributes", f)));
             }
             LINK if body.len() >= 6 => {
-                self.place = "link".to_owned();
+                let name = self.hotspot_begins.get(&(record.bytes.as_ptr() as usize));
+                let mark = name.map(|n| hotspot_begin(n));
+                self.place = mark.clone().unwrap_or("link".to_owned());
+                if let Some(mark) = mark {
+                    self.hotspot_mark(&mark);
+                }
                 self.hotspots.push(Hotspot {
                     code: self.out.codes.len(),
                     text: self.text.len(),
-                    kind: 0,
+                    kind: u16_at(body, 0),
                     label: None,
                     computed: None,
                 });
@@ -1781,13 +1843,21 @@ impl<'a, 'd> Contents<'a, 'd> {
                     }
                 }
             }
+            // The address of the link that has begun, once more.
+            0xFFAD if body.len() >= 8 && self.is_address(body) => {}
             s if HOTSPOTS.contains(&s) && body.len() >= 8 => {
-                self.begin_hotspot(body);
+                let name = self.hotspot_begins.get(&(record.bytes.as_ptr() as usize));
+                let mark = name.map(|n| hotspot_begin(n));
+                self.begin_hotspot(body, mark);
                 self.begin_element(record);
             }
             s if HOTSPOT_ENDS.contains(&s) => {
                 self.end_element();
                 self.end_hotspot();
+                let name = self.hotspot_ends.get(&(record.bytes.as_ptr() as usize));
+                if let Some(mark) = name.map(|n| hotspot_end(n)) {
+                    self.hotspot_mark(&mark);
+                }
             }
             BUTTON if body.len() >= 12 => self.button(body),
             s if self.has_button => self.button_part(s, body),
@@ -1974,11 +2044,23 @@ impl<'a, 'd> Contents<'a, 'd> {
         }
     }
 
-    fn begin_hotspot(&mut self, body: &[u8]) {
+    fn is_address(&self, body: &[u8]) -> bool {
+        let link = self.hotspots.last().filter(|h| h.kind == LINK_KIND);
+        let is_first = link.is_some_and(|link| link.text == self.text.len());
+        is_first && u16_at(body, 0) == ADDRESS_KIND
+    }
+
+    /// `mark` is the one that the text gets, if it shows the hotspot.
+    fn begin_hotspot(&mut self, body: &[u8], mark: Option<String>) {
         let kind = u16_at(body, 0);
         let flags = u32_at(body, 2);
         let code = self.out.codes.len();
-        self.place = hotspot_name(kind, flags).to_owned();
+        self.place = mark
+            .clone()
+            .unwrap_or_else(|| hotspot_name(kind, flags).to_owned());
+        if let Some(mark) = &mark {
+            self.hotspot_mark(mark);
+        }
         self.hotspots.push(Hotspot {
             code,
             text: self.text.len(),
@@ -2005,7 +2087,7 @@ impl<'a, 'd> Contents<'a, 'd> {
                 _ => "value",
             };
             self.formula(event, data);
-        } else {
+        } else if mark.is_none() {
             self.embedded(kind, data);
         }
     }
@@ -2259,6 +2341,7 @@ impl<'a, 'd> Contents<'a, 'd> {
                 self.place = place_of_frame(frame);
                 ["name of the element", "kind of the element"]
             }
+            _ if self.place.starts_with("hotspot ") => ["value", "kind of the element"],
             _ => ["name of a resource", "kind of a resource"],
         };
         if let Some(formula) = name {

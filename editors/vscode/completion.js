@@ -682,6 +682,52 @@ const EMBEDDED_LINES = {
     element: ['the name of the outline, if brackets cannot have it', {}],
   },
 };
+/** What a frame shows or an entry of an outline opens, with the names that are known. */
+const OPENS = {
+  view: ['a view', 'views'],
+  folder: ['a folder', 'views'],
+  form: ['a form with a new document', 'forms'],
+  page: ['a page', 'pages'],
+  frameset: ['a frameset', 'framesets'],
+  navigator: ['a navigator'],
+  URL: ['an address'],
+};
+/** What a link leads to. */
+const TARGETS = {
+  ...Object.fromEntries(Object.entries(OPENS).map(([name, [detail]]) => [`link to ${name} "`, detail])),
+  'link to URL from a formula': 'it needs a section value (formula)',
+  'link to page from a formula': 'it needs a section value (formula)',
+  'link to element from a formula': 'another one calculates the kind',
+};
+/** The kinds and looks of hotspots; only one of a group is possible. */
+const HOTSPOT = [
+  {
+    action: 'it needs a section with its formula or script',
+    'pop-up on click': 'it needs a line text:',
+    'pop-up on mouse over': 'it needs a line text:',
+    'pop-up on click from a formula': 'it needs a section value (formula)',
+    'pop-up on mouse over from a formula': 'it needs a section value (formula)',
+    ...TARGETS,
+  },
+  { 'with a border': '' },
+  { highlighted: 'only a pop-up' },
+];
+/** What the text gets, with the line in the list. */
+const NEW_HOTSPOTS = {
+  link: ['opens an address or an element', 'link to URL "https://www.example.com"'],
+  'pop-up': ['shows a text', 'pop-up on click\n    text: Text'],
+  'action hotspot': ['a text with a formula or script; it needs a section for it', 'action'],
+};
+/** The lines below hotspots. */
+const HOTSPOT_LINES = {
+  text: 'one line of the text of a pop-up',
+  frame: 'the frame that shows the target',
+  'HTML id': 'only without a name of its own',
+  'HTML class': 'for style sheets',
+  'HTML style': '',
+  'HTML title': 'a hint in browsers',
+  'HTML attributes': '',
+};
 /** How the image in a background is repeated. */
 const REPEATED = { tiled: '', 'tiled vertically': '', 'tiled horizontally': '', resized: '' };
 /** The look of horizontal rules. */
@@ -1716,6 +1762,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasStyles && section.name === 'embedded elements') {
     return inEmbedded({ lines, line, before, after, section, invoked, names });
   }
+  if (hasStyles && section.name === 'hotspots') {
+    return inHotspots({ lines, line, before, after, section, invoked, names });
+  }
   if (hasStyles && section.name === 'tables') {
     return inTables({ lines, line, before, after, sections, section, invoked });
   }
@@ -1879,6 +1928,26 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   }
   if (hasStyles && !names.has('embedded elements') && !isLate && embeddedIn(lines).length > 0) {
     items.push(item('embedded elements', 'sizes and more of the views and outlines in the text'));
+  }
+  const hotspots = hasStyles ? hotspotsIn(lines) : [];
+  if (!names.has('hotspots') && !isLate && hotspots.length > 0) {
+    items.push(item('hotspots', 'the links, pop-ups and actions in the text'));
+  }
+  for (const { name, kind: what } of hotspots) {
+    const place = `hotspot ${name}`;
+    const has = (rest) => names.has(`${place}${rest}`.toLowerCase());
+    const hasCode = [...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `));
+    if (/^action\b/.test(what) && !hasCode) {
+      items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
+      items.push(item(`${place} (LotusScript)`, 'a script for the click'));
+      places.push(place);
+    }
+    if (/ from a formula\b/.test(what) && !has(', value (formula)')) {
+      items.push(item(`${place}, value (formula)`, what.startsWith('link') ? 'where the link leads' : 'the text of the pop-up'));
+    }
+    if (/^link to element from a formula\b/.test(what) && !has(', kind of the element (formula)')) {
+      items.push(item(`${place}, kind of the element (formula)`, 'such as "page"'));
+    }
   }
   const ofImage = 'background, name of a resource (formula)';
   if (hasStyles && lines.includes('background image: by a formula') && !names.has(ofImage)) {
@@ -2272,16 +2341,6 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
   ];
 }
 
-/** What a frame shows or an entry of an outline opens, with the names that are known. */
-const OPENS = {
-  view: ['a view', 'views'],
-  folder: ['a folder', 'views'],
-  form: ['a form with a new document', 'forms'],
-  page: ['a page', 'pages'],
-  frameset: ['a frameset', 'framesets'],
-  navigator: ['a navigator'],
-  URL: ['an address'],
-};
 /** The usual names of frames in Notes. */
 const USUAL_FRAMES = ['NotesView', 'NotesPreview', '_self', '_top', '_blank'];
 const CONTENTS = {
@@ -2547,6 +2606,20 @@ function embeddedIn(lines) {
   );
 }
 
+/** The hotspots in the text of a form or page, with what the list says about them. */
+function hotspotsIn(lines) {
+  const sections = sectionsOf(lines);
+  const inside = (name) => {
+    const section = sections.find((s) => s.name === name);
+    return section ? lines.slice(section.first, section.end) : [];
+  };
+  const list = inside('hotspots');
+  return [...inside('text').join('\n').matchAll(/\[hotspot ([\w-]+)\]/g)].map(([, name]) => {
+    const line = list.find((l) => l.startsWith(`${name}:`)) || '';
+    return { name, kind: line.slice(name.length + 1).trim() };
+  });
+}
+
 /** Computed texts, subforms, images, embedded elements and rules to add. Those with a formula get a section at the end. */
 function newPieces({ lines, own, typed, isForm }) {
   const last = lines.length - 1;
@@ -2647,7 +2720,11 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
       }
       return { line: last - 1, character: lines[last - 1].length, text: `\n${text}` };
     }
-    const { end } = (heading === 'buttons' && find('fields')) || section;
+    const before = {
+      buttons: ['fields'],
+      hotspots: ['embedded elements', 'images', 'buttons', 'fields'],
+    }[heading];
+    const { end } = (before || []).map(find).find(Boolean) || section;
     if (end < lines.length) {
       return { line: end, character: 0, text: `---- ${heading} ----\n${text}\n\n` };
     }
@@ -2696,6 +2773,31 @@ function inText({ lines, line: own, before, after, sections, section, fields, na
     const detail = 'a new field: text, editable';
     items.push({ label: typed, detail, kind: 'field', also: line(typed, 'text, editable') });
   }
+  const ended = /^end of [\w-]*$/.test(whole) ? whole : '';
+  const isOpen = (hotspot) => !present.some((p) => p === `end of ${hotspot.name}` && p !== ended);
+  const begun = hotspotsIn([...lines.slice(0, own), before]).filter(isOpen);
+  items.push(...begun.reverse().map(({ name }) => ({
+    label: `end of ${name}`,
+    detail: 'the end of the hotspot',
+    insert: `end of ${name}]`,
+    kind: 'type',
+  })));
+  let number = 1;
+  while (text.includes(`[hotspot h${number}]`) || text.includes(`[end of h${number}]`)) {
+    number += 1;
+  }
+  // Notes ends a hotspot where another one begins.
+  const possible = begun.length === 0 ? Object.entries(NEW_HOTSPOTS) : [];
+  const created = possible.filter(([label]) => label.startsWith(typed));
+  items.push(...created.map(([label, [detail, look]]) => ({
+    label,
+    detail,
+    snippet: `hotspot h${number}]\${1:text}[end of h${number}]$0`,
+    insert: `hotspot h${number}]text[end of h${number}]`,
+    kind: 'type',
+    later: true,
+    also: listed('hotspots', `h${number}: ${look}`),
+  })));
   items.push(...newPieces({ lines, own, typed, isForm: isForm && isAloneInCell }));
   if (isAlone && 'table'.startsWith(typed) && /^\]?$/.test(after)) {
     const known = tableNames(lines.slice(section.first, section.end));
@@ -2928,6 +3030,88 @@ function inEmbedded({ lines, line, before, after, section, invoked, names }) {
     again: true,
     kind: 'name',
     before: before.length,
+    after: 0,
+  }));
+}
+
+/** In the list of hotspots: their kinds, and the lines below. */
+function inHotspots({ lines, line, before, after, section, invoked, names }) {
+  let first = line;
+  while (first > section.first && lines[first].startsWith(' ')) {
+    first -= 1;
+  }
+  const isPopUp = /^[^:]+: *pop-up/.test(lines[first]);
+  const range = { kind: 'type', before: before.length, after: after.length };
+  if (/^ +[\w ]*$/.test(before)) {
+    let end = line + 1;
+    while (end < section.end && lines[end].startsWith(' ')) {
+      end += 1;
+    }
+    const own = lines.slice(first + 1, end).map((l) => l.trim());
+    return Object.entries(HOTSPOT_LINES)
+      .filter(([label]) => (label === 'text' ? isPopUp : !own.some((l) => l.startsWith(`${label}:`))))
+      .filter(([label]) => label !== 'frame' || !isPopUp)
+      .filter(([label]) => label !== 'HTML id' || /^h\d+:/.test(lines[first]))
+      .map(([label, detail]) => ({
+        label,
+        detail,
+        insert: `    ${label}: `,
+        filter: `    ${label}`,
+        again: label === 'frame',
+        ...range,
+      }));
+  }
+  const frame = /^ +frame: ?(.*)$/.exec(before);
+  if (frame) {
+    const all = [...(names.frames || []).map(({ name }) => name), ...USUAL_FRAMES];
+    return unique(all.map((label) => ({ label }))).map(({ label }) => ({
+      label,
+      detail: 'a frame',
+      insert: label,
+      ...range,
+      before: frame[1].length,
+    }));
+  }
+  if (before.startsWith(' ')) {
+    return [];
+  }
+  const target = /^[\w-]+: ?link to (\w+) "([^"]*)$/.exec(before);
+  if (target) {
+    const [, kind, typed] = target;
+    const list = Object.hasOwn(OPENS, kind) ? OPENS[kind][1] : undefined;
+    const rest = /^[^"]*"/.exec(after);
+    return unique((names[list] || []).filter(({ name }) => !name.includes('"')).map(({ name }) => ({ label: name }))).map(
+      ({ label }) => ({
+        label,
+        detail: kind,
+        insert: `${label}"`,
+        kind: 'name',
+        before: typed.length,
+        after: rest ? rest[0].length : 0,
+      }),
+    );
+  }
+  const look = /^[\w-]+: ?(.*)$/.exec(before);
+  if (look) {
+    const items = inList({ groups: HOTSPOT, value: look[1], after, hasFirst: false });
+    const isFirst = !look[1].includes(',');
+    const isKind = (label) => Object.hasOwn(HOTSPOT[0], label);
+    return items
+      .filter(({ label }) => isKind(label) === isFirst && (label !== 'highlighted' || isPopUp))
+      .map((item) => (item.label.endsWith(' "') ? { ...item, again: true } : item));
+  }
+  if (after !== '' || !/^[\w-]*$/.test(before) || (before === '' && !invoked)) {
+    return [];
+  }
+  const listed = lines.slice(section.first, section.end).filter((_, i) => section.first + i !== line);
+  const missing = hotspotsIn(lines).filter(({ name }) => !listed.some((l) => l.startsWith(`${name}:`)));
+  return missing.map(({ name }) => ({
+    label: name,
+    detail: 'in the text',
+    insert: `${name}: `,
+    again: true,
+    ...range,
+    kind: 'name',
     after: 0,
   }));
 }

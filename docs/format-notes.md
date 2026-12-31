@@ -2031,6 +2031,25 @@ did what the stored text says, without a message. So an agent that runs does not
 - Line: `C9 FF`, `u32` flags (1 = has a color, 2 = gradient, 4 = width in percent, 8 = no shadow), `u16` width and height in
   twips. The exact color follows in `D2 08`.
 
+### Hotspots in forms
+
+Action hotspots, pop-ups and links in forms, subforms, pages and help documents have the same records around them: `DD 06` `0000 ADFF` in front, `DE 06` `0000 AE00` behind. In 40 templates of Notes, this is
+so for all 4,000. In between, in this order:
+
+| Hotspot | Begin | End |
+|---|---|---|
+| action | `AD FF` type 2, flags `0x1C` with a formula or without code, `0x10C` with LotusScript, `0x20000C` with JavaScript; `B1 FF` with the compiled script; events; `F2 FF` with the frame | `AE 02`, [languages](#languages-of-events) |
+| pop-up | `A9 FF` type 1 (click) or 22 (mouse over), flags `0x0C`, or `0x1C` with a formula; then the text with a zero byte, lines end with `0A` | `AA 02` |
+| link | `7E FF` type 32, flags 8; `F6 FF` with the target; `F2 FF` with the frame, 8 zeros without one | `7F 02` |
+| link to a fixed address | the same, but with `AD FF` type 11, flags `0x1008`, with the address behind `F6 FF` | `AE 02` |
+
+- Designer writes the frame of a link to a fixed address behind `AD FF`, the import of DXL in front of it. Without a frame, Designer leaves out `F2 FF`.
+- Hotspots cannot be nested: when Designer saves, it ends the outer one in front of the inner one, and the text behind the inner one belongs to none.
+- Flag 8 stands for "no border", `0x100000` for a highlighted pop-up.
+- `7A FF` with the attributes for HTML is directly in front of the end.
+- A link by its number in `$Links` has `DD 06` `0000 91FF`, `91 FF`, `F2 FF`, `DE 06` `0000 91FF` in front of its contents.
+- The import of DXL refuses a highlighted action hotspot, and leaves out the attributes for HTML of pop-ups and links.
+
 ### Links
 
 Link to an address, as Notes writes it when importing DXL. `len` is the length of the address without its zero byte:

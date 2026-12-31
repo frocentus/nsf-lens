@@ -8,6 +8,7 @@ use nsf_core::{
 
 use super::buttons::{record, AROUND};
 use super::embedded::{embedded, EmbeddedProperties};
+use super::hotspots::{self, HotspotProperties, END_OF, HOTSPOT};
 use super::images::{image, ImageProperties};
 use super::{compile_text, enclosed, long, short, Look, BEGIN, END, HTML, TEXT};
 use crate::edit::refuse;
@@ -62,6 +63,8 @@ pub struct NewPiece {
     pub image: ImageProperties,
     /// Those of a view or outline.
     pub embedded: EmbeddedProperties,
+    /// Those of a hotspot, also for the mark at its end.
+    pub hotspot: HotspotProperties,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +76,10 @@ pub enum PieceKind {
     ComputedImage,
     /// An embedded view or outline, and whether its name is computed.
     Embedded(EmbeddedKind, bool),
+    /// What is in front of the contents of an action hotspot, pop-up or link.
+    HotspotBegin,
+    /// What is behind them.
+    HotspotEnd,
 }
 
 impl PieceKind {
@@ -83,6 +90,12 @@ impl PieceKind {
 
 /// The kind and the name in the contents of a pair of brackets.
 fn split(piece: &str) -> Option<(&str, &str)> {
+    for kind in [HOTSPOT, END_OF] {
+        let name = piece.strip_prefix(kind).and_then(|n| n.strip_prefix(' '));
+        if let Some(name) = name.filter(|n| hotspots::is_possible_name(n)) {
+            return Some((kind, name));
+        }
+    }
     let (kind, name) = piece.split_once(": ")?;
     (KINDS.contains(&kind) && !name.trim().is_empty()).then_some((kind, name))
 }
@@ -107,6 +120,9 @@ pub(super) fn place_of(piece: &str) -> Option<String> {
 
 /// The piece that a formula belongs to.
 pub(super) fn piece_of(place: &str) -> Option<String> {
+    if split(place).is_some_and(|p| p.0 == HOTSPOT) {
+        return Some(place.to_owned());
+    }
     let text = place.strip_prefix(COMPUTED_TEXT).map(|n| (COMPUTED, n));
     let kinds = [
         COMPUTED_SUBFORM,
@@ -161,6 +177,11 @@ pub(super) fn element_of(piece: &str) -> Option<&str> {
     name.map(|p| resource_name(p.1))
 }
 
+/// The name of the hotspot that a mark ends.
+pub(super) fn ended(piece: &str) -> Option<&str> {
+    split(piece).filter(|p| p.0 == END_OF).map(|p| p.1)
+}
+
 /// The name of the resource of an image that no line tells, or nothing for those without a
 /// fixed one.
 pub(super) fn resource_of(piece: &str) -> Option<&str> {
@@ -189,6 +210,8 @@ pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
         SUBFORM => PieceKind::Subform,
         IMAGE => PieceKind::Image,
         COMPUTED_IMAGE => PieceKind::ComputedImage,
+        HOTSPOT => PieceKind::HotspotBegin,
+        END_OF => PieceKind::HotspotEnd,
         kind => match embedded_kind(piece) {
             Some(embedded) => PieceKind::Embedded(embedded, kind == embedded.computed()),
             None => {
@@ -221,6 +244,7 @@ pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
         formula: String::new(),
         image: ImageProperties::default(),
         embedded: EmbeddedProperties::default(),
+        hotspot: HotspotProperties::default(),
     })
 }
 
@@ -273,6 +297,13 @@ impl NewPiece {
             let empty = long(title, TEXT, &look.font)?;
             return Ok([&empty[..], &embedded(title, &new)?, &empty].concat());
         }
+        if [PieceKind::HotspotBegin, PieceKind::HotspotEnd].contains(&self.kind) {
+            let [begin, end] = hotspots::records(title, name, &self.hotspot, locale, changed)?;
+            return Ok(match self.kind {
+                PieceKind::HotspotBegin => begin,
+                _ => end,
+            });
+        }
         let mut inside = match self.kind {
             PieceKind::ComputedText => {
                 let formula = compiled(COMPUTED_TEXT)?;
@@ -318,9 +349,7 @@ impl NewPiece {
                     short(end, &[]),
                 ]
             }
-            PieceKind::Image | PieceKind::ComputedImage | PieceKind::Embedded(..) => {
-                return Ok(Vec::new())
-            }
+            _ => return Ok(Vec::new()),
         };
         inside.insert(0, short(BEGIN, AROUND.0));
         inside.push(short(END, AROUND.1));

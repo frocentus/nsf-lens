@@ -590,7 +590,7 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     if let Some(line) = in_text_of_table(lines, detail) {
         return Some(line);
     }
-    let looks = ["embedded elements", "images"];
+    let looks = ["embedded elements", "images", "hotspots"];
     if let Some(line) = looks
         .iter()
         .find_map(|s| look_in(lines, section(s)?, detail))
@@ -642,12 +642,19 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
 /// logo.gif has no place`, or the one below it that has a key or value which the message quotes.
 fn look_in(lines: &[&str], heading_at: usize, detail: &str) -> Option<usize> {
     let what = heading(lines[heading_at])?.trim_end_matches('s');
+    let whole = detail;
     let about = detail.strip_prefix(&format!("the {what} "));
     let is_it = |line: &str| {
         let mut names = line.match_indices(':').map(|m| &line[..m.0]);
         let is_name = |name: &str| match about {
             Some(rest) => rest.strip_prefix(name).is_some_and(|r| r.starts_with(' ')),
-            None => detail.starts_with(&format!("{name}: ")),
+            None => {
+                let detail = detail
+                    .strip_prefix("hotspot ")
+                    .filter(|_| what == "hotspot");
+                let detail = detail.unwrap_or(whole);
+                detail.starts_with(&format!("{name}: "))
+            }
         };
         !line.starts_with([' ', '\t']) && names.any(is_name)
     };

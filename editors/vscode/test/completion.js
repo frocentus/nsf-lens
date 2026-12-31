@@ -61,6 +61,9 @@ function choose(label, text, kind, more) {
 }
 
 const PIECES = [
+  'link',
+  'pop-up',
+  'action hotspot',
   'computed',
   'image',
   'computed image',
@@ -567,6 +570,40 @@ const tests = {
     assert.ok(labels(form(text, 'x:\n    caption: A\n    ▮')).includes('caption place'));
     assert.deepStrictEqual(labels(form(text, 'x:\n    caption place: ▮')), ['below', 'center']);
     assert.ok(labels(form(text, 'x:\n    caption font: Arial 9, ▮')).includes('bold'));
+  },
+  hotspots() {
+    const page = (text, list = '', rest = '') =>
+      `title: P\n\n---- text ----\n${text}\n${list && `\n---- hotspots ----\n${list}\n`}${rest}`;
+    // New ones, with their line in the list.
+    const link = page('See [hotspot h1]text[end of h1]', 'h1: link to URL "https://www.example.com"');
+    assert.strictEqual(choose('link', page('See [li▮'), 'pages'), link);
+    const two = page('[hotspot h1]A[end of h1] [hotspot h2]text[end of h2]', 'h1: action\nh2: pop-up on click\n    text: Text');
+    assert.strictEqual(choose('pop-up', page('[hotspot h1]A[end of h1] [▮', 'h1: action')), two);
+    // The end of one that began.
+    const begun = labels(page('[hotspot h1]A[end of h1] [hotspot menu]B[▮', 'h1: action'));
+    assert.ok(begun.includes('end of menu') && !begun.includes('end of h1'));
+    assert.ok(!begun.includes('link') && begun.includes('image'));
+    // The list.
+    const text = '[hotspot h1]A[end of h1] [hotspot b]B[end of b]';
+    assert.ok(labels(page(`${text}\n\n-▮`)).includes('hotspots'));
+    assert.ok(!labels(page('A\n\n-▮')).includes('hotspots'));
+    const list = (l) => labels(page(text, l));
+    assert.deepStrictEqual(list('h1: action\nb▮'), ['b']);
+    assert.ok(list('h1: ▮').includes('action') && list('h1: ▮').includes('link to page "'));
+    assert.ok(!list('h1: ▮').includes('with a border'));
+    assert.deepStrictEqual(list('h1: action, ▮'), ['with a border']);
+    assert.deepStrictEqual(list('h1: pop-up on click, ▮'), ['with a border', 'highlighted']);
+    assert.ok(list('h1: pop-up on click\n    text: a\n    ▮').includes('text'));
+    assert.ok(!list('h1: action\n    ▮').includes('text') && list('h1: action\n    ▮').includes('frame'));
+    assert.ok(!list('b: action\n    ▮').includes('HTML id'));
+    assert.ok(list('h1: action\n    frame: ▮').includes('Content'));
+    // Their formulas.
+    const codes = labels(page(text, 'h1: action\nb: link to element from a formula', '\n-▮'));
+    for (const heading of ['hotspot h1, click (formula)', 'hotspot h1 (LotusScript)', 'hotspot h1, onClick (JavaScript)']) {
+      assert.ok(codes.includes(heading), heading);
+    }
+    assert.ok(codes.includes('hotspot b, value (formula)') && codes.includes('hotspot b, kind of the element (formula)'));
+    assert.ok(!codes.includes('hotspot b, click (formula)'));
   },
   functions() {
     assert.ok(labels('@▮', 'formula').includes('@DbLookup'));

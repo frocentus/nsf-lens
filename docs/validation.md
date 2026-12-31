@@ -527,6 +527,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - In two more rounds, rows, columns and tables with computed texts and subforms were added, moved and removed; all others stayed as they were.
 - In the window of Notes, the computed texts and subforms of a demo look as wanted.
 
+### Hotspots and links
+
+- **Places:** in 40 templates, the records of all 4,000 action hotspots, pop-ups and links are as in the [format notes](format-notes.md#hotspots-in-forms).
+- **Changes:** in all 309 elements of these templates with hotspots, one got another name, and one was removed and added again. Read again, 305 and 294 of them are as
+  written. In 13, what was only in the hotspot went with it, such as the script of an image, or an empty line got another style. 6 changes were refused, each with a reason, such as an action that has a formula and JavaScript.
+- **New elements:** 435 forms, subforms and pages were made from the texts of 20 databases, with 754 hotspots. The DXL export of Notes has the same kinds and borders, and
+  `nfixup` reports nothing.
+- **In the client:** all kinds were tried in a demo: actions with a formula, LotusScript and JavaScript, pop-ups on click, on mouse over and from a formula, and links to a page, a
+  view, a form and an element from a formula. Links to addresses in the Internet were not opened.
+- **In Designer:** the demo page shows the codes of its hotspots. After it was saved there, they have the same properties and codes. Hotspots inside of others do not survive
+  this, and are therefore refused.
+
 ### Images and horizontal rules
 
 - **Records:** the records of 1,500 images in 26 templates were compared with those that Notes made from DXL. They are in the
@@ -868,9 +880,9 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   script libraries and 2 agents. Notes compiled and signed them. Its DXL export has the same files and code, `nfixup` reports
   nothing, and an agent with LotusScript that uses the new library ran.
 
-- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 351 of 980 have the same text
-  afterwards, 82 differ in blanks and empty lines or in names of tables and styles, and 547 were refused, each with a reason: most have parts that cannot be
-  added to a form yet, some have no title or one that is there twice. 348 of the new elements were written into one database; `nfixup` reports nothing.
+- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 448 of 980 have the same text
+  afterwards, 107 differ in blanks and empty lines or in names of tables and styles, and 425 were refused, each with a reason: most have parts that cannot be
+  added to a form yet, some have no title or one that is there twice. 435 of the new elements were written into one database; `nfixup` reports nothing.
 - A database with a new form, subform, page, both help documents and the database script, all from text: Notes exports the same texts, codes, users and
   protection as DXL. In the client, the form, its subform, its button and its validation work, the about document is shown, and an event of the database prevents a deletion.
   Designer opens the elements completely, and a form saved there kept the names of its styles.

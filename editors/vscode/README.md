@@ -24,6 +24,8 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Buttons:** in the section `buttons`, widths, options, fonts and colors.
 - **Computed texts, subforms and images:** after a `[` in the text; for a computed one, the section with its formula is added, too. After
   `[image: `, the images of the database.
+- **Links, pop-ups and hotspots:** after `[`, a new hotspot with its line in the section `hotspots`; there, the kinds, the elements that a link can lead to, and the
+  other properties.
 - **Embedded views and outlines:** after `[view: ` and `[outline: `, those of the database; in the section `embedded elements`, sizes, options, fonts, colors and more.
 - **Header area of forms:** after `[` at the beginning of a line, `[end of header area]`; the lines above it stay when people scroll.
 - **Properties of images and horizontal rules:** in the section `images`, sizes, places, captions and more; after `[horizontal rule: `, widths and colors.
@@ -98,6 +100,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   the text uses the style `title`.
 - Buttons of forms and pages have their look in the section `buttons`, and their name in brackets in the text is their place: `[Check]`.
 - Computed texts and subforms are in the text as `[computed: name]`, `[subform: Address]` and `[computed subform: s1]`.
+- Links, pop-ups and action hotspots begin with `[hotspot h1]` and end with `[end of h1]`; the section `hotspots` says what they do.
 - Embedded views and outlines are in the text as `[view: Orders]` and `[outline: Menu]`; the section `embedded elements` has their look.
 - The lines of a form above `[end of header area]` are its header area; `header area:` in the section `form` has its height and look.
 - Tables of forms and pages begin with `[table name]`. `||` begins a row, `|` a cell; the section `tables` has their look.
