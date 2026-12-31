@@ -402,6 +402,7 @@ mod tests {
         ($($part:expr, $name:literal;)*) => {
             &[$((
                 $part,
+                concat!("element_", $name),
                 include_str!(concat!("tests/element_", $name, ".lss")),
                 include_bytes!(concat!("tests/element_", $name, ".bin")) as &[u8],
             )),*]
@@ -409,7 +410,12 @@ mod tests {
     }
 
     /// The scripts of an element, in the order of Notes.
-    type Element = &'static [(ElementPart<'static>, &'static str, &'static [u8])];
+    type Element = &'static [(
+        ElementPart<'static>,
+        &'static str,
+        &'static str,
+        &'static [u8],
+    )];
     const FORM: Element = elements![
         ElementPart::Globals, "order_globals";
         ElementPart::Form, "order_form";
@@ -438,17 +444,38 @@ mod tests {
     ];
     const DATABASE: Element = elements![ElementPart::Database, "db_db";];
 
+    /// The titles of the elements, and their scripts.
+    const ELEMENTS: [(&str, Element); 5] = [
+        ("Order of today", FORM),
+        ("Orders|Alle", VIEW),
+        ("Linked", LINKED),
+        ("db", DATABASE),
+        ("W2", JAVA),
+    ];
+
+    /// A script that is in none of the lists above would never be compared.
+    #[test]
+    fn compares_all_scripts() {
+        let scripts = SCRIPTS.iter().map(|(name, ..)| *name);
+        let elements = ELEMENTS.iter().flat_map(|(_, scripts)| *scripts);
+        let mut listed: Vec<_> = scripts.chain(elements.map(|(_, name, ..)| *name)).collect();
+        listed.sort_unstable();
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/script_compiler/tests");
+        let mut found: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "lss"))
+            .map(|path| path.file_stem().unwrap().to_str().unwrap().to_string())
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, listed);
+    }
+
     #[test]
     fn makes_the_scripts_of_elements() {
-        for (title, scripts) in [
-            ("Order of today", FORM),
-            ("Orders|Alle", VIEW),
-            ("Linked", LINKED),
-            ("db", DATABASE),
-            ("W2", JAVA),
-        ] {
+        for (title, scripts) in ELEMENTS {
             let mut compiler = ElementCompiler::new(title, REFERENCES);
-            for (number, (part, source, expected)) in scripts.iter().enumerate() {
+            for (number, (part, _, source, expected)) in scripts.iter().enumerate() {
                 let object = compiler
                     .compile(*part, source)
                     .unwrap_or_else(|e| panic!("{title}, {part:?}: {e}"));
@@ -612,14 +639,14 @@ mod tests {
             ("Print True%", "TRUE"),
             ("Set x = Nothing%", "NOTHING"),
             ("Dim a(5) As Integer\nx = a & 1", "whole array"),
-            ("Dim a(40000)", ""),
-            ("Dim a(1)(2)", ""),
+            ("Dim a(40000)", "too large for the type"),
+            ("Dim a(1)(2)", "the end of this line"),
             ("Dim a() As Integer\nReDim a(1) As Long", "another type"),
             ("Dim a() As Integer\nReDim a(UBound(a()))", "ReDim"),
             ("Dim a List As String\nx = a(1, 2)", "one index"),
             ("Dim a List As String\nx = UBound(a)", "whole array"),
             ("Dim a(5)\nx = IsElement(a(1))", "IsElement"),
-            ("x = ListTag(\"inner\")", ""),
+            ("x = ListTag(\"inner\")", "a name is missing"),
             ("Dim i As Integer\nErase i", "erased"),
             ("Dim x\nForall v In Split(x)\nEnd Forall", "ForAll"),
             ("x = 1\nForall v In x\nEnd Forall\ny = v", "ForAll"),
@@ -628,7 +655,7 @@ mod tests {
                 "Dim a() As Long, x\nForall v In x\nEnd Forall\nForall v In a\nEnd Forall",
                 "another type",
             ),
-            ("Exit Forall", ""),
+            ("Exit Forall", "no loop here"),
             ("%REM\n%REM\n%END REM", "in another one"),
             ("Names = 1", "NAMES is a constant"),
             ("x = Names\nDim names", "before its declaration"),
@@ -660,39 +687,39 @@ mod tests {
             ("On Error 70000 Resume Next", "number of the error"),
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),
-            ("If x Then : y = 2\nEnd If", ""),
+            ("If x Then : y = 2\nEnd If", "statement cannot be compiled"),
             (
                 "Select Case 1\nCase 1: again: x = 1\nEnd Select",
                 "behind Case",
             ),
-            ("Dim v\nv .count = 1", ""),
-            ("Dim i As Integer\nMid(i, 1) = \"inner\"", ""),
-            ("Mid(\"abc\", 1) = \"inner\"", ""),
-            ("With 5\nEnd With", ""),
-            ("Dim d As NotesDocument\nWith d\nx = 1", ""),
+            ("Dim v\nv .count = 1", "only valid here in With"),
+            ("Dim i As Integer\nMid(i, 1) = \"inner\"", "cannot be changed"),
+            ("Mid(\"abc\", 1) = \"inner\"", "a name is missing"),
+            ("With 5\nEnd With", "With needs an object"),
+            ("Dim d As NotesDocument\nWith d\nx = 1", "the statement END"),
             ("x = .Subject", "only valid here in With"),
-            ("Open \"inner\" For Input", ""),
+            ("Open \"inner\" For Input", "AS is missing"),
             ("Write #1,", "a value is missing"),
             ("Dim t As String\nFor t = 1 To 2\nNext", "cannot count"),
-            ("Dim t As String * 0", ""),
+            ("Dim t As String * 0", "length of the string"),
             (
                 "Dim a(1) As String * 2, b(1) As String * 3\nForall v In a\nEnd Forall\nForall v In b\nEnd Forall",
                 "another type",
             ),
-            ("Const SIZE = Len(\"abc\")", ""),
-            ("Static a As Integer\nEnd Sub\nPrivate Static Sub b", ""),
+            ("Const SIZE = Len(\"abc\")", "cannot have a name yet"),
+            ("Static a As Integer\nEnd Sub\nPrivate Static Sub b", "STATIC"),
             // There is no compiler for formulas here.
             ("x = Evaluate(\"@Now\")", "no compiler for formulas"),
-            ("Evaluate", ""),
-            ("Execute", ""),
+            ("Evaluate", "a value is missing"),
+            ("Execute", "a value is missing"),
             ("Dim d As NotesDocument\nSet d = Evaluate(d.a(0))", "object"),
             ("If 1 Then Print {a\nb}", "one line"),
-            ("Print {a\nb", ""),
+            ("Print {a\nb", "the text has no end"),
             ("Dim d As NotesDocument\nPrint d.HasItem(\"inner\")(0)", "index"),
             ("x = 1.5 & \"inner\"", "string"),
             ("x = -&H8000", "too large"),
             ("Const A = -&H8000", "too large"),
-            ("If x Then", ""),
+            ("If x Then", "the statement END"),
             ("Select Case 1\nDim a\nCase 1\nEnd Select", "first Case"),
         ] {
             let error = compile(statements).expect_err(statements);
@@ -807,14 +834,22 @@ mod tests {
             ("", SESSION, "JAVASESSION"),
             ("UseLSX \"*other\"", "", "extension"),
             ("UseLSX \"njavacon\"", SESSION, "extension"),
-            ("Const NAME = \"*javacon\"\nUseLSX NAME", SESSION, ""),
-            ("Dim s As JavaSession\nUse \"Shapes\"", "", ""),
+            (
+                "Const NAME = \"*javacon\"\nUseLSX NAME",
+                SESSION,
+                "NAME is not a valid name",
+            ),
+            ("Dim s As JavaSession\nUse \"Shapes\"", "", "JAVASESSION"),
             ("Use \"Shape\"", "", "Shape"),
-            (JAVA, "Dim c As New JavaClass", ""),
+            (JAVA, "Dim c As New JavaClass", "JAVACLASS"),
             (JAVA, "Dim s As JavaSession\nCall s.Unheard()", "UNHEARD"),
             (JAVA, "Dim s As JavaSession\nCall s.GetClass()", "argument"),
             (JAVA, "Dim o As JavaObject\nPrint o", "object"),
-            (JAVA, "Dim o As JavaObject\nPrint o(1)", ""),
+            (
+                JAVA,
+                "Dim o As JavaObject\nPrint o(1)",
+                "O cannot be called",
+            ),
         ] {
             let error = script(options, line).expect_err(options);
             assert!(
@@ -874,7 +909,7 @@ mod tests {
             (own("Private Sub New\nEnd Sub"), "NEW"),
             (own("Sub b\nx = Me.c\nEnd Sub"), "C"),
             (own("Sub b\nEnd Sub\nSub b\nEnd Sub"), "B"),
-            (own("Class b\nEnd Class"), ""),
+            (own("Class b\nEnd Class"), "AS is missing"),
             (
                 own("Function Left As Integer\nLeft = 1\nEnd Function"),
                 "LEFT",
@@ -893,17 +928,23 @@ mod tests {
                     Property Get c As a\nEnd Property"),
                 "for the result of this function",
             ),
-            (own("x = 1"), ""),
+            (own("x = 1"), "AS is missing"),
             ("Class a As a\nEnd Class".into(), "A"),
             (
                 "Class a As NotesDocument\nEnd Class".into(),
                 "NOTESDOCUMENT",
             ),
             ("Class a".into(), "the end of"),
-            ("End Class".into(), ""),
-            ("Type a\nb() As Integer\nEnd Type".into(), ""),
-            ("Type a\nb As Integer * 5\nEnd Type".into(), ""),
-            ("Type a\nEnd Type".into(), ""),
+            ("End Class".into(), "END cannot"),
+            (
+                "Type a\nb() As Integer\nEnd Type".into(),
+                "B is not valid in a Type",
+            ),
+            (
+                "Type a\nb As Integer * 5\nEnd Type".into(),
+                "the end of this line",
+            ),
+            ("Type a\nEnd Type".into(), "A is empty"),
             (
                 "Sub b\nDim c As a\nEnd Sub\nType a\nb As Integer\nEnd Type".into(),
                 "A",
@@ -939,6 +980,175 @@ mod tests {
         };
         assert!(constants(2030).is_ok());
         assert!(constants(2100).is_err());
+
+        // A debug build needs more of the stack than a thread for tests has.
+        with_large_stack(|| {
+            let refuses = |statement: &str| {
+                let error = compile(statement).expect_err(&statement[..20]);
+                assert_eq!(error.message, "this expression is too long");
+            };
+            refuses(&all_operators(200));
+            // Each part is allowed alone.
+            let inner = all_operators(20).replacen("x = ", "", 1);
+            assert!(compile(&format!("x = ({inner})")).is_ok());
+            refuses(&format!("x = ({inner}) + ({inner})"));
+            let powers = "^1".repeat(200);
+            let products = "*1".repeat(200);
+            assert!(compile(&format!("x = a{powers}{products}")).is_ok());
+            refuses(&format!("x = a{powers}{products} Mod 1"));
+            assert!(compile(&format!("x = a{}", ".b".repeat(400))).is_ok());
+            refuses(&format!("x = a{}", ".b".repeat(401)));
+            refuses(&format!("x = a{}", ".b".repeat(100_000)));
+            // The next expression begins anew.
+            let line = format!("Print a{powers}, b{powers}, c{powers}\n");
+            assert!(compile(&line.repeat(2)).is_ok());
+        });
+    }
+
+    fn with_large_stack(test: impl FnOnce() + Send + 'static) {
+        let thread = std::thread::Builder::new().stack_size(64 << 20);
+        thread.spawn(test).unwrap().join().unwrap();
+    }
+
+    /// Each operator several times, with those first that are calculated first,
+    /// so that all are in the left side of the next one.
+    fn all_operators(count: usize) -> String {
+        const OPERATORS: [&str; 12] = [
+            "^1", "*1", "\\1", " Mod 1", "+1", " & 1", "=1", " And 1", " Or 1", " Xor 1", " Eqv 1",
+            " Imp 1",
+        ];
+        let operators = OPERATORS.map(|operator| operator.repeat(count));
+        format!("x = a{}", operators.concat())
+    }
+
+    /// All this needs some milliseconds, but took minutes or much longer when
+    /// each operator was looked at again for all those above it.
+    #[test]
+    fn compiles_long_expressions_in_time() {
+        with_large_stack(|| {
+            let start = std::time::Instant::now();
+            let variables = all_operators(33);
+            let constants = format!("x = 1{}{}", "+1".repeat(200), " & 1".repeat(200));
+            for statement in [variables, constants] {
+                let lines = format!("{statement}\n").repeat(20);
+                assert!(compile(&lines).is_ok(), "{statement}");
+            }
+            for sign in ["-", "Not "] {
+                for value in ["a", "1"] {
+                    let statement = format!("x = {}{value}", sign.repeat(36));
+                    assert!(compile(&statement).is_ok(), "{statement}");
+                }
+            }
+            let statements = ": If x".repeat(30_000);
+            assert!(compile(&format!("x = 1{statements}")).is_err());
+            assert!(compile(&format!("x = 1{}", ":".repeat(60_000))).is_ok());
+            let seconds = start.elapsed().as_secs();
+            assert!(seconds < 10, "{seconds} seconds");
+        });
+    }
+
+    #[test]
+    fn refuses_numbers_that_are_too_large() {
+        let digits = "9".repeat(400);
+        for number in [
+            "1E999", "1E999#", "1E999!", "1E999@", "1E999&", "-1E999", &digits,
+        ] {
+            let error = compile(&format!("x = {number}")).expect_err(number);
+            assert_eq!(error.message, "the number is too large", "{number}");
+        }
+        assert!(compile("x = 1E308").is_ok());
+        assert!(compile(&format!("x = 0.{digits}")).is_ok());
+    }
+
+    /// Each statement with its line, where its tokens are in other lines, the
+    /// points behind a space, and the tokens.
+    #[test]
+    fn divides_lines_into_statements() {
+        let divide = |source: &str| {
+            let read = match lexer::read(source, &|_| None) {
+                Ok(read) => read,
+                Err(error) => return vec![error.message],
+            };
+            let show = |line: &lexer::Line| {
+                let tokens = line.tokens.iter().enumerate().map(|(index, token)| {
+                    let place = line.place_of(index).number;
+                    let point = if line.is_apart(index) { " " } else { "" };
+                    match token {
+                        lexer::Token::Word(word, _) => format!("{place}{word}"),
+                        lexer::Token::Text(text) => format!("{place}{text:?}"),
+                        lexer::Token::Symbol(symbol) => format!("{place}{point}{symbol}"),
+                        lexer::Token::Number(_) => format!("{place}#"),
+                    }
+                });
+                let tokens: Vec<_> = tokens.collect();
+                format!("{}| {}", line.place.number, tokens.join(" "))
+            };
+            read.lines.iter().map(show).collect()
+        };
+        for (source, statements) in [
+            ("If a Then b : c", vec!["1| 1IF 1A 1THEN 1B 1: 1C"]),
+            (
+                "If a Then b Else c : d",
+                vec!["1| 1IF 1A 1THEN 1B 1ELSE 1C 1: 1D"],
+            ),
+            ("x: y = 1: z = 2", vec!["1| 1X 1: 1Y 1= 1#", "1| 1Z 1= 1#"]),
+            ("x:", vec!["1| 1X 1:"]),
+            ("x::y", vec!["1| 1X 1:", "1| 1Y"]),
+            (":: a : b :", vec!["1| 1A 1: 1B"]),
+            (
+                "Print \"a:b\": Print {c:d}: Print |e:f|",
+                vec![
+                    "1| 1PRINT 1\"a:b\"",
+                    "1| 1PRINT 1\"c:d\"",
+                    "1| 1PRINT 1\"e:f\"",
+                ],
+            ),
+            ("a(1): b(2)", vec!["1| 1A 1( 1# 1)", "1| 1B 1( 1# 1)"]),
+            ("If a Then", vec!["1| 1IF 1A 1THEN"]),
+            ("If a Then: b", vec!["1| 1IF 1A 1THEN 1: 1B"]),
+            ("If a: b", vec!["1| 1IF 1A", "1| 1B"]),
+            ("If a: b Then", vec!["1| 1IF 1A", "1| 1B 1THEN"]),
+            (
+                "If a: If b Then c: d",
+                vec!["1| 1IF 1A 1: 1IF 1B 1THEN 1C 1: 1D"],
+            ),
+            ("Case 1: a: b", vec!["a label cannot stand behind Case"]),
+            (
+                "Case 1: If a Then b: c",
+                vec!["1| 1CASE 1#", "1| 1IF 1A 1THEN 1B", "1| 1C"],
+            ),
+            (
+                "Case 1: If a Then b: Case 2: If c Then d: e",
+                vec![
+                    "1| 1CASE 1#",
+                    "1| 1IF 1A 1THEN 1B",
+                    "1| 1CASE 1#",
+                    "1| 1IF 1C 1THEN 1D",
+                    "1| 1E",
+                ],
+            ),
+            ("Case 1:: again: x", vec!["1| 1CASE 1#", "1| 1AGAIN 1: 1X"]),
+            (
+                "again: If a Then b: c",
+                vec!["1| 1AGAIN 1: 1IF 1A 1THEN 1B 1: 1C"],
+            ),
+            ("again: Case 1: b", vec!["1| 1AGAIN 1: 1CASE 1#", "1| 1B"]),
+            ("again: more: c", vec!["1| 1AGAIN 1: 1MORE", "1| 1C"]),
+            ("Beep: x", vec!["1| 1BEEP", "1| 1X"]),
+            (
+                "a: b _\n: c: _\n .d: e",
+                vec!["2| 1A 1: 1B", "3| 2C 2: 3 . 3D", "3| 3E"],
+            ),
+            (
+                "a: _\nb: .c .d: e .f",
+                vec!["2| 1A 1: 2B", "2| 2 . 2C 2 . 2D", "2| 2E 2 . 2F"],
+            ),
+            ("If a Then b _\n: c", vec!["2| 1IF 1A 1THEN 1B 2: 2C"]),
+            ("a 'x: y", vec!["1| 1A"]),
+            ("a: Rem b: c", vec!["1| 1A 1:"]),
+        ] {
+            assert_eq!(divide(source), statements, "{source}");
+        }
     }
 
     /// Damaged scripts are errors, or other scripts, but never a panic.

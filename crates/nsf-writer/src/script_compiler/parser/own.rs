@@ -719,7 +719,7 @@ impl Parser<'_> {
         }
         let members = &mut self.script.classes[usize::from(class)].members;
         let index = members.iter().position(|member| member.name == name);
-        let index = index.ok_or("")?;
+        let index = index.ok_or("this member cannot be compiled yet")?;
         members[index].symbol = Some(Symbol::At(symbol));
         members[index].kind = MemberKind::Variable {
             type_: Some((type_, shape)),
@@ -793,7 +793,7 @@ impl Parser<'_> {
         type_: Option<Type>,
         parameters: Vec<Parameter>,
     ) -> Result<(usize, u16)> {
-        let type_ = type_.ok_or("")?;
+        let type_ = type_.ok_or("a property needs a type")?;
         let is_private = flags & PUBLIC == 0;
         let member = self.member_mut(class, name)?;
         let is_new = member.symbol.is_none();

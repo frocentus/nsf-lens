@@ -132,6 +132,7 @@ const MESSAGE_BOX: u8 = 7;
 /// What a call takes from the stack, in addition to its arguments.
 const CALL_STACK: u16 = 7;
 const WHOLE: &str = "a whole array or list cannot be used here";
+const NO_TYPE: &str = "a parameter of this type cannot be compiled yet";
 
 /// The type of a procedure, for those who call it.
 struct Signature {
@@ -686,7 +687,8 @@ impl Generator<'_> {
                 let before = self.depth;
                 self.member_owner(&access.object)?;
                 let member = &classes::class(access.class).members[access.member];
-                let type_ = member.result.type_().ok_or("")?;
+                let type_ = member.result.type_();
+                let type_ = type_.ok_or_else(|| format!("{} has no value", member.name))?;
                 let symbol = self.late[access.symbol];
                 self.put(op::SET_PROPERTY, Some(symbol), CALL_STACK as i16);
                 match (as_item(value), type_) {
@@ -1832,7 +1834,13 @@ impl Generator<'_> {
                     self.code.push(op::CONTENT);
                 }
             }
-            Expression::Binary(operator, left, right) => {
+            Expression::Binary(binary) => {
+                let Binary {
+                    operator,
+                    left,
+                    right,
+                    ..
+                } = &**binary;
                 let rule = operator.rule(self.type_of(left)?, self.type_of(right)?);
                 let variant = rule.result == Type::Variant;
                 let sides = [
@@ -2040,7 +2048,7 @@ impl Generator<'_> {
                 let Type::Object(class) = type_ else {
                     return Err("this is no class".into());
                 };
-                let (_, parameters) = classes::class(*class).new.ok_or("")?;
+                let (_, parameters) = classes::class(*class).new.ok_or("the class has no New")?;
                 let before = self.depth;
                 let symbol = self.declarations.class(self.names, *class);
                 self.put(op::NEW, Some(symbol), CALL_STACK as i16 + 2);
@@ -2311,7 +2319,7 @@ impl Generator<'_> {
         parameter: Slot,
         class: u16,
     ) -> Result<()> {
-        let type_ = parameter.type_().ok_or("")?;
+        let type_ = parameter.type_().ok_or(NO_TYPE)?;
         if let Some(item) = as_item(argument) {
             let is_group = matches!(argument, Expression::Group(_));
             return self.item_argument(item, parameter, is_group, class);
@@ -2485,7 +2493,7 @@ impl Generator<'_> {
         is_group: bool,
         class: u16,
     ) -> Result<()> {
-        let type_ = parameter.type_().ok_or("")?;
+        let type_ = parameter.type_().ok_or(NO_TYPE)?;
         if let Type::Object(_) = type_ {
             if is_group {
                 return Err("an object cannot be passed in parentheses here".into());
@@ -3122,6 +3130,11 @@ impl Generator<'_> {
     }
 
     fn type_of(&self, expression: &Expression) -> Result<Type> {
+        if let Expression::Binary(binary) = expression {
+            if let Some(type_) = binary.type_.get() {
+                return Ok(type_);
+            }
+        }
         if let Some(value) = fold(expression)? {
             return Ok(value.type_());
         }
@@ -3129,10 +3142,12 @@ impl Generator<'_> {
             Expression::Constant(value) | Expression::Named(value, _) => value.type_(),
             Expression::Variable(variable) => variable.type_,
             Expression::Group(inner) => self.type_of(inner)?,
-            Expression::Binary(operator, left, right) => {
-                operator
-                    .rule(self.type_of_value(left)?, self.type_of_value(right)?)
-                    .result
+            Expression::Binary(binary) => {
+                let left = self.type_of_value(&binary.left)?;
+                let right = self.type_of_value(&binary.right)?;
+                let type_ = binary.operator.rule(left, right).result;
+                binary.type_.set(Some(type_));
+                type_
             }
             Expression::Negate(inner) | Expression::Not(inner) => {
                 let not = matches!(expression, Expression::Not(_));

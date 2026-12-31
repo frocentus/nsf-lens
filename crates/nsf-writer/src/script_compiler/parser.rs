@@ -208,9 +208,15 @@ const HAS_RECORDS: u16 = 8;
 /// The variables of a procedure cannot need more bytes.
 const MAX_LOCALS: u16 = 0x7FFF;
 const BY_VALUE: u16 = 0x0800;
+const NO_CLASS: &str = "Me is only valid in a class";
+const NO_PROCEDURE: &str = "this is only valid in a procedure";
 /// Limits of this compiler, so that no script needs too much of the stack.
 const MAX_NESTING: usize = 40;
 const MAX_OPERATORS: usize = 200;
+/// Operators and members in a whole expression, with all that is in its
+/// parentheses. Each can make it deeper by one. With this many, a release build
+/// needs about 200 KB of the stack, and the main thread has 1 MB.
+const MAX_STEPS: usize = 400;
 /// An array cannot have more.
 const MAX_DIMENSIONS: usize = 8;
 /// With more bytes of variables, Notes writes a later form.
@@ -400,6 +406,10 @@ pub struct Parser<'a> {
     compared: u8,
     /// How many blocks and expressions are around the current one.
     nesting: usize,
+    /// Whether an expression is being read, and how many operators and members
+    /// it has so far.
+    in_expression: bool,
+    steps: usize,
     /// The members and items that were used already.
     used: HashMap<(Option<u8>, String), usize>,
     /// Where the arguments of the last member began, and where they ended.
@@ -505,6 +515,8 @@ impl<'a> Parser<'a> {
             lengths: HashMap::new(),
             compared: 0,
             nesting: 0,
+            in_expression: false,
+            steps: 0,
             used: HashMap::new(),
             last_arguments: None,
         };
@@ -825,7 +837,8 @@ impl<'a> Parser<'a> {
             return Ok(());
         };
         let export = export.clone();
-        let library = self.script.libraries.origin(name).ok_or("")?;
+        let library = self.script.libraries.origin(name);
+        let library = library.ok_or_else(|| format!("{name} cannot be compiled yet"))?;
         let export = self.linked_export(library, &export)?;
         self.script.names.add(name);
         let number = self.script.late.len();
@@ -1661,7 +1674,7 @@ impl<'a> Parser<'a> {
         if self.word()? != kind.word() {
             return Err("the end does not match the procedure".into());
         }
-        let current = self.current.take().ok_or("")?;
+        let current = self.current.take().ok_or(NO_PROCEDURE)?;
         let size = small(current.size).filter(|&size| size <= MAX_LOCALS);
         let size = size.ok_or("too many variables")?;
         if let Some(label) = current.labels.iter().find(|label| label.symbol.is_none()) {
@@ -1688,7 +1701,7 @@ impl<'a> Parser<'a> {
     /// The number of a label.
     fn label(&mut self, name: &str) -> Result<usize> {
         self.script.names.add(name);
-        let labels = &mut self.current.as_mut().ok_or("")?.labels;
+        let labels = &mut self.current.as_mut().ok_or(NO_PROCEDURE)?.labels;
         let known = labels.iter().position(|label| label.name == name);
         Ok(known.unwrap_or_else(|| {
             let (name, symbol) = (name.to_string(), None);
@@ -1715,7 +1728,7 @@ impl<'a> Parser<'a> {
             return Err(format!("{name} cannot be a label"));
         }
         let number = self.label(name)?;
-        let current = self.current.as_mut().ok_or("")?;
+        let current = self.current.as_mut().ok_or(NO_PROCEDURE)?;
         let label = &mut current.labels[number];
         if label.symbol.is_some() {
             return Err(format!("the label {name} is there twice"));
@@ -1817,13 +1830,13 @@ impl<'a> Parser<'a> {
             }
             "STATIC" => {
                 self.position += 1;
-                let current = self.current.as_mut().ok_or("")?;
+                let current = self.current.as_mut().ok_or(NO_PROCEDURE)?;
                 if current.class.is_some() {
                     return Err("a method cannot have static variables".into());
                 }
                 let before = std::mem::replace(&mut current.is_static, true);
                 let objects = self.read_new_objects()?;
-                self.current.as_mut().ok_or("")?.is_static = before;
+                self.current.as_mut().ok_or(NO_PROCEDURE)?.is_static = before;
                 return Ok(objects);
             }
             "CONST" => {
@@ -2189,7 +2202,7 @@ impl<'a> Parser<'a> {
 
     /// Each handler has some memory of its own.
     fn error_state(&mut self) -> Result<u16> {
-        if !self.current.as_ref().ok_or("")?.is_static {
+        if !self.current.as_ref().ok_or(NO_PROCEDURE)?.is_static {
             return self.reserve(24, 4);
         }
         let offset = u32::from(self.script.globals_size).next_multiple_of(4);
@@ -2201,7 +2214,7 @@ impl<'a> Parser<'a> {
     /// Finds room for something hidden in the memory of the procedure, which it
     /// has also if it keeps its values.
     fn reserve(&mut self, size: u32, alignment: u32) -> Result<u16> {
-        let current = self.current.as_mut().ok_or("")?;
+        let current = self.current.as_mut().ok_or(NO_PROCEDURE)?;
         let offset = current.size.next_multiple_of(alignment);
         current.size = offset.saturating_add(size);
         small(offset).ok_or_else(|| "too many variables".into())
@@ -2579,6 +2592,7 @@ impl<'a> Parser<'a> {
         loop {
             let has_indexes = self.bounds_at != Some(self.position);
             if type_ == Type::Variant && has_indexes && self.accept("(") {
+                self.step()?;
                 let indexes = self.arguments(")")?;
                 if indexes.is_empty() || indexes.len() > 8 {
                     return Err("this index cannot be compiled".into());
@@ -2612,6 +2626,7 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(object);
             }
+            self.step()?;
             if let Type::Own(class) | Type::Record(class) = type_ {
                 let owner = match object {
                     Expression::Me(_) => Owner::Me,
@@ -2887,7 +2902,7 @@ impl<'a> Parser<'a> {
         // Notes has it in a variable without a name.
         let (size, _) = self.layout(type_);
         let offset = self.reserve(size, 4)?;
-        let current = self.current.as_ref().ok_or("")?;
+        let current = self.current.as_ref().ok_or(NO_PROCEDURE)?;
         let late = self.script.late.len();
         self.script.late.push(Late::Variable {
             kind: VARIABLE,
@@ -3040,7 +3055,7 @@ impl<'a> Parser<'a> {
         }
         let flag = if by_value { BY_VALUE } else { 0 };
         let flags = self.local_flags();
-        let current = self.current.as_ref().ok_or("")?;
+        let current = self.current.as_ref().ok_or(NO_PROCEDURE)?;
         let place = Place::Locals(current.number);
         let fixed = if length > 0 { FIXED } else { 0 };
         self.script.late[late] = Late::Variable {
@@ -3436,9 +3451,31 @@ impl<'a> Parser<'a> {
     /// Reads an expression with all operators.
     fn expression(&mut self) -> Result<Expression> {
         self.nest()?;
-        let expression = self.binary(0)?;
+        let expression = self.whole(|parser| parser.binary(0))?;
         self.nesting -= 1;
         Ok(expression)
+    }
+
+    /// Reads an expression or a part of one, and counts its operators and
+    /// members from the beginning if it is not in another one.
+    fn whole(&mut self, read: impl FnOnce(&mut Self) -> Result<Expression>) -> Result<Expression> {
+        if self.in_expression {
+            return read(self);
+        }
+        self.in_expression = true;
+        self.steps = 0;
+        let expression = read(self);
+        self.in_expression = false;
+        expression
+    }
+
+    /// Counts an operator or a member.
+    fn step(&mut self) -> Result<()> {
+        self.steps += 1;
+        match self.steps <= MAX_STEPS {
+            true => Ok(()),
+            false => Err("this expression is too long".into()),
+        }
     }
 
     fn nest(&mut self) -> Result<()> {
@@ -3476,12 +3513,13 @@ impl<'a> Parser<'a> {
         }
         while let Some(operator) = self.operator(level) {
             self.position += 1;
+            self.step()?;
             let right = self.binary(level + 1)?;
             count += 1;
             if count > MAX_OPERATORS {
                 return Err("this expression is too long".into());
             }
-            left = Expression::Binary(operator, Box::new(left), Box::new(right));
+            left = Expression::Binary(Box::new(Binary::new(operator, left, right)));
         }
         Ok(left)
     }
@@ -3511,7 +3549,7 @@ impl<'a> Parser<'a> {
         // This is so for all that is in the arguments, too.
         let is_me = self.is_from_me || self.peek_word() == Some("ME");
         let before = std::mem::replace(&mut self.is_from_me, is_me);
-        let operand = self.read_operand();
+        let operand = self.whole(Self::read_operand);
         self.is_from_me = before;
         operand
     }
@@ -3548,7 +3586,7 @@ impl<'a> Parser<'a> {
             "NULL" if suffix.is_none() => return Ok(Expression::Constant(Value::Null)),
             "ME" if suffix.is_none() => {
                 let class = self.current.as_ref().and_then(|current| current.class);
-                let class = class.ok_or("Me is only valid in a class")?;
+                let class = class.ok_or(NO_CLASS)?;
                 return self.members(Expression::Me(class), Type::Own(class));
             }
             _ => {}
@@ -3564,7 +3602,7 @@ impl<'a> Parser<'a> {
         if self.is_use(&word, self.peek() == Some(&Token::Symbol("("))) {
             self.position -= 1;
             let class = self.current.as_ref().and_then(|current| current.class);
-            let (object, type_) = self.own_member(Owner::Me, class.ok_or("")?)?;
+            let (object, type_) = self.own_member(Owner::Me, class.ok_or(NO_CLASS)?)?;
             return match type_ {
                 Some(type_) => self.members(object, type_),
                 None => Ok(object),
@@ -3769,7 +3807,8 @@ impl<'a> Parser<'a> {
         if matches!(name, "INSTRB" | "INSTRBP") && arguments.len() > 3 {
             return Err(format!("{name} has too many arguments"));
         }
-        let function = builtins::find(name, arguments.len()).ok_or("")?;
+        let function = builtins::find(name, arguments.len())
+            .ok_or_else(|| format!("{name} cannot be compiled here yet"))?;
         let result = match (function.returns, suffix) {
             (Returns::Text, Some(Type::String)) => Some(Type::String),
             (Returns::Text, None) => Some(Type::Variant),
@@ -3980,19 +4019,25 @@ pub fn fold(expression: &Expression) -> Result<Option<Value>> {
     Ok(match expression {
         Expression::Constant(value) | Expression::Named(value, _) => Some(value.clone()),
         Expression::Group(inner) => fold(inner)?,
-        Expression::Binary(operator, left, right) => match (fold(left)?, fold(right)?) {
-            (Some(left), Some(right)) => operator.fold(&left, &right)?,
-            _ => None,
-        },
-        Expression::Negate(inner) | Expression::Not(inner) if fold(inner)? == Some(Value::Null) => {
-            Some(Value::Null)
+        Expression::Binary(binary) if binary.is_variable.get() => None,
+        Expression::Binary(binary) => {
+            let value = match (fold(&binary.left)?, fold(&binary.right)?) {
+                (Some(left), Some(right)) => binary.operator.fold(&left, &right)?,
+                _ => None,
+            };
+            binary.is_variable.set(value.is_none());
+            value
         }
         Expression::Builtin(function, arguments, type_) => call(function, arguments, *type_)?,
+        // The value below is only calculated once, as this can be there many
+        // times in a row.
         Expression::Negate(inner) => match fold(inner)? {
+            Some(Value::Null) => Some(Value::Null),
             Some(value) => Some(negate(&value)?),
             None => None,
         },
         Expression::Not(inner) => match fold(inner)? {
+            Some(Value::Null) => Some(Value::Null),
             Some(Value::Integer(value)) => Some(Value::Integer(!value)),
             Some(Value::Long(value)) => Some(Value::Long(!value)),
             Some(Value::Boolean(value)) => Some(Value::Boolean(!value)),

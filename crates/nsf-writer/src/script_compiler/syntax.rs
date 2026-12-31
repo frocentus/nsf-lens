@@ -1,5 +1,7 @@
 //! The parts of a script after it was read.
 
+use std::cell::Cell;
+
 use super::builtins::{Function, Pass};
 use super::lexer::Position;
 use super::types::{Operator, Type, Value};
@@ -202,7 +204,7 @@ pub enum Expression {
     Use(Box<Use>),
     /// In parentheses. A variable is then passed by value.
     Group(Box<Expression>),
-    Binary(Operator, Box<Expression>, Box<Expression>),
+    Binary(Box<Binary>),
     Negate(Box<Expression>),
     Not(Box<Expression>),
     /// `CInt` and similar
@@ -239,6 +241,33 @@ pub enum Expression {
     IsElement(Box<Expression>),
     /// The name of the element in the variable of a `ForAll`.
     ListTag(Variable),
+}
+
+/// An operator between two values.
+///
+/// Long expressions are deep, and what is known about an operator depends on
+/// everything below it. It is remembered here, as it is needed at each of them.
+#[derive(Debug, Clone)]
+pub struct Binary {
+    pub operator: Operator,
+    pub left: Expression,
+    pub right: Expression,
+    /// Whether it was found that this is not constant.
+    pub is_variable: Cell<bool>,
+    /// The type of the result, as soon as it is known.
+    pub type_: Cell<Option<Type>>,
+}
+
+impl Binary {
+    pub fn new(operator: Operator, left: Expression, right: Expression) -> Self {
+        Self {
+            operator,
+            left,
+            right,
+            is_variable: Cell::new(false),
+            type_: Cell::new(None),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
