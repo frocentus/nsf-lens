@@ -190,7 +190,7 @@ pub(crate) fn decode_payload(
     let data = match file.compression {
         FileCompression::None => payload.to_vec(),
         FileCompression::Huffman => decompress_huffman(payload, file.size as usize)?,
-        FileCompression::Lz1 => decompress_lz1(payload)?,
+        FileCompression::Lz1 => decompress_lz1_within(payload, file.size)?,
         FileCompression::Other(c) => return Err(AttachmentError::UnsupportedCompression(c)),
     };
     if data.len() as u64 != u64::from(file.size) {
@@ -290,7 +290,10 @@ pub(crate) const LZ1_LAST: u16 = 4;
 ///
 /// The format is not documented publicly. It was derived from files attached by
 /// Notes itself; `docs/format-notes.md` has the evidence.
-pub(crate) fn decompress_lz1(raw: &[u8]) -> Result<Vec<u8>, AttachmentError> {
+///
+/// `declared` is a hard upper bound for the output: a chunk that would exceed
+/// it is not unpacked. The error then counts the bytes up to this chunk.
+fn decompress_lz1_within(raw: &[u8], declared: u32) -> Result<Vec<u8>, AttachmentError> {
     let mut out = Vec::new();
     let mut rest = raw;
     loop {
@@ -305,6 +308,10 @@ pub(crate) fn decompress_lz1(raw: &[u8]) -> Result<Vec<u8>, AttachmentError> {
             .get(..stored)
             .ok_or(corrupt("LZ1 chunk is out of bounds"))?;
         rest = &tail[stored..];
+        let found = out.len() as u64 + original as u64;
+        if found > u64::from(declared) {
+            return Err(AttachmentError::SizeMismatch { declared, found });
+        }
         match flags & !LZ1_LAST {
             LZ1_COMPRESSED => lz1_chunk(data, original, &mut out)?,
             LZ1_STORED if stored == original => out.extend_from_slice(data),
@@ -317,6 +324,12 @@ pub(crate) fn decompress_lz1(raw: &[u8]) -> Result<Vec<u8>, AttachmentError> {
             return Ok(out);
         }
     }
+}
+
+/// Unpacks the small files of the tests, whose size is not declared.
+#[cfg(test)]
+pub(crate) fn decompress_lz1(raw: &[u8]) -> Result<Vec<u8>, AttachmentError> {
+    decompress_lz1_within(raw, 1 << 20)
 }
 
 /// One LZ1 chunk, MSB first:
@@ -513,6 +526,33 @@ mod tests {
             assert!(decompress_lz1(&bad).is_err(), "byte {at} = {value}");
         }
         assert!(decompress_lz1(&[good.clone(), vec![0]].concat()).is_err());
+    }
+
+    #[test]
+    fn lz1_output_stops_at_the_declared_size() {
+        // 'A' and nine runs of 1097 bytes in 27 bytes.
+        let run = "10 0000000 1111 11111111".repeat(9);
+        let packed = pack(&format!("0 01000001 {run} {END}"));
+        let n = 1 + 9 * 1097;
+        let mut data = chunk(&packed, n, LZ1_COMPRESSED);
+        data.extend(chunk(&packed, n, LZ1_COMPRESSED));
+        data.extend(chunk(&packed, n, LZ1_COMPRESSED | LZ1_LAST));
+        let unpack = |declared| {
+            let file = FileObject::parse(&descriptor(declared, 2, b"x"), false).unwrap();
+            decode_payload(&file, &data)
+        };
+        assert_eq!(unpack(3 * n).unwrap(), vec![b'A'; 3 * n as usize]);
+        // The chunk that exceeds the size is the last one that is looked at.
+        for (declared, chunks) in [(3 * n - 1, 3), (2 * n - 1, 2), (n - 1, 1), (0, 1)] {
+            let found = u64::from(chunks * n);
+            let error = AttachmentError::SizeMismatch { declared, found };
+            assert_eq!(unpack(declared), Err(error));
+        }
+        // It does not even have to be intact.
+        let bomb = chunk(&[0xFF; 8], u32::MAX, LZ1_COMPRESSED | LZ1_LAST);
+        let found = u64::from(u32::MAX);
+        let error = AttachmentError::SizeMismatch { declared: 5, found };
+        assert_eq!(decompress_lz1_within(&bomb, 5), Err(error));
     }
 
     /// Node 0: 1 = 'A', 0 = node 1. Node 1: 1 = 'B', 0 = end of block.
