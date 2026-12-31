@@ -316,60 +316,72 @@ impl Source {
 
     /// Adds the statements of a line, which `:` divides. An `If` with its
     /// statements in the same line stays as it is.
-    fn divide(&mut self, mut line: Line) -> Result<(), &'static str> {
+    fn divide(&mut self, line: Line) -> Result<(), &'static str> {
         const COLON: Token = Token::Symbol(":");
+        let is_word = |token: Option<&Token>, word: &str| matches!(token, Some(Token::Word(found, _)) if found == word);
+        let find_then = |tokens: &[Token]| {
+            let mut tokens = tokens.iter();
+            tokens.position(|token| is_word(Some(token), "THEN"))
+        };
+        let mut then = find_then(&line.tokens);
+        let mut tokens = line.tokens.into_iter();
+        let mut parts = line.parts.into_iter().peekable();
+        let mut apart = line.apart.into_iter().peekable();
+        // The place of the statement in the line, and the number of the line
+        // that it begins in. A line can have very many statements, so nothing
+        // here looks at all that follows.
+        let mut begin = 0;
+        let mut number = None;
         let mut is_behind_case = false;
-        while !line.tokens.is_empty() {
-            let is_label = starts_with_label(&line.tokens);
+        while !tokens.as_slice().is_empty() {
+            let rest = tokens.as_slice();
+            let is_label = starts_with_label(rest);
             if is_label && is_behind_case {
                 return Err("a label cannot stand behind Case");
             }
             let start = if is_label { 2 } else { 0 };
-            let word = |index: usize, word: &str| matches!(line.tokens.get(index), Some(Token::Word(found, _)) if found == word);
-            let is_if = word(start, "IF");
-            let then = (start..line.tokens.len()).find(|&index| word(index, "THEN"));
-            let is_case = word(start, "CASE");
-            let has_rest = then.is_some_and(|then| then + 1 < line.tokens.len());
+            let is_if = is_word(rest.get(start), "IF");
+            let is_case = is_word(rest.get(start), "CASE");
+            if then.is_some_and(|then| then < begin + start) {
+                then = find_then(&rest[start..]).map(|then| then + begin + start);
+            }
+            let behind_then = then.map(|then| then + 1 - begin);
+            let has_rest = behind_then.is_some_and(|behind| behind < rest.len());
             let is_short = is_if && has_rest && !is_behind_case;
             let colon = match is_short {
                 true => None,
-                false => (start..line.tokens.len()).find(|&index| line.tokens[index] == COLON),
+                false => rest[start..].iter().position(|token| *token == COLON),
             };
-            let Some(colon) = colon else {
-                self.lines.push(line);
-                return Ok(());
-            };
-            if is_if && then.is_some_and(|then| then + 1 == colon) {
+            let colon = colon.map(|colon| colon + start);
+            if is_if && colon.is_some() && behind_then == colon {
                 return Err("a ':' cannot stand behind Then");
             }
-            let rest = line.tokens.split_off(colon + 1);
-            line.tokens.truncate(colon);
-            let mut next = Line {
+            let len = colon.unwrap_or(rest.len());
+            let mut statement = Line {
                 place: line.place,
-                tokens: rest,
-                parts: Vec::new(),
-                apart: line
-                    .apart
-                    .iter()
-                    .filter_map(|token| token.checked_sub(colon + 1))
-                    .collect(),
+                tokens: tokens.by_ref().take(len).collect(),
+                parts: number.map(|number| (0, number)).into_iter().collect(),
+                apart: Vec::new(),
             };
-            for &(first, number) in &line.parts {
-                match first.checked_sub(colon + 1) {
-                    Some(first) if first > 0 => next.parts.push((first, number)),
-                    _ if next.parts.is_empty() => next.parts.push((0, number)),
-                    _ => next.parts[0].1 = number,
+            while let Some((first, number)) = parts.next_if(|(first, _)| *first <= begin + len) {
+                statement.parts.push((first - begin, number));
+            }
+            while let Some(point) = apart.next_if(|point| *point < begin + len) {
+                statement.apart.push(point - begin);
+            }
+            if colon.is_some() {
+                tokens.next();
+                begin += len + 1;
+                number = statement.parts.last().map(|(_, number)| *number);
+                statement.place.number = number.unwrap_or(line.place.number);
+                while let Some((_, next)) = parts.next_if(|(first, _)| *first <= begin) {
+                    number = Some(next);
                 }
             }
-            line.parts.retain(|(first, _)| *first <= colon);
-            if let Some(&(_, number)) = line.parts.last() {
-                line.place.number = number;
-            }
-            if !line.tokens.is_empty() {
-                self.lines.push(line);
+            if !statement.tokens.is_empty() {
+                self.lines.push(statement);
             }
             is_behind_case = is_case;
-            line = next;
         }
         Ok(())
     }
@@ -664,7 +676,10 @@ fn read_number<'a>(text: &'a str, tokens: &mut Vec<Token>) -> Result<&'a str, St
             whole = false;
         }
     }
-    let number: f64 = text[..len].parse().map_err(|_| TOO_LARGE)?;
+    // A number without an end is no error for `parse`.
+    let number = text[..len].parse().ok();
+    let number = number.filter(|number: &f64| number.is_finite());
+    let number = number.ok_or(TOO_LARGE)?;
     let rest = &text[len..];
     let suffix = rest.chars().next().and_then(Type::from_suffix);
     let value = match suffix {

@@ -134,7 +134,7 @@ impl Parser<'_> {
             }
             class.members = own;
         }
-        let number = found.ok_or("")?;
+        let number = found.ok_or("a class of a library cannot be compiled yet")?;
         Ok(match self.class(number).is_record {
             true => Type::Record(number),
             false => Type::Own(number),
@@ -162,7 +162,8 @@ impl Parser<'_> {
             }
         }
         let mut export = export.clone();
-        self.link(library, &mut export).ok_or("")?;
+        self.link(library, &mut export)
+            .ok_or("a declaration of a library cannot be compiled yet")?;
         Ok(export)
     }
 

@@ -3,8 +3,10 @@
 use super::builtins::{Function, Pass, Returns};
 use super::object::{Declarations, Names};
 use super::parser::{fold, Result};
-use super::syntax::Expression;
+use super::syntax::{Binary, Expression};
 use super::types::{Type, Value};
+
+const NOT_CONSTANT: &str = "this is not constant";
 
 pub struct Calculator<'a> {
     pub names: &'a mut Names,
@@ -25,19 +27,34 @@ impl Calculator<'_> {
                 let (value, new) = self.calculate(inner)?;
                 (self.settle(value, new, Type::Variant)?, false)
             }
-            Expression::Binary(operator, left, right) => {
-                let result = fold(expression)?;
-                let types = [type_of(left)?, type_of(right)?];
+            Expression::Binary(binary) => {
+                let Binary {
+                    operator,
+                    left,
+                    right,
+                    ..
+                } = &**binary;
+                // The left side can be very long, so it is only calculated once.
+                let (left_value, is_left_new) = self.calculate(left)?;
+                let folded = match left {
+                    // This is another value than that in the parentheses.
+                    Expression::Group(_) => fold(left)?.ok_or(NOT_CONSTANT)?,
+                    _ => left_value.clone(),
+                };
+                let right_folded = fold(right)?.ok_or(NOT_CONSTANT)?;
+                let types = [folded.type_(), right_folded.type_()];
                 let has_variant = types.contains(&Type::Variant);
-                for (side, first) in [(left, true), (right, false)] {
-                    let (value, new) = self.calculate(side)?;
-                    let type_ = match has_variant {
-                        true => value.next_to(Type::Variant, *operator, first)?,
-                        false => operator.rule(types[0], types[1]).constant,
-                    };
-                    self.settle(value, new, type_)?;
-                }
-                (result.ok_or("")?, true)
+                let wanted = |value: &Value, first| match has_variant {
+                    true => value.next_to(Type::Variant, *operator, first),
+                    false => Ok(operator.rule(types[0], types[1]).constant),
+                };
+                let type_ = wanted(&left_value, true)?;
+                self.settle(left_value, is_left_new, type_)?;
+                let (right_value, is_right_new) = self.calculate(right)?;
+                let type_ = wanted(&right_value, false)?;
+                self.settle(right_value, is_right_new, type_)?;
+                let result = operator.fold(&folded, &right_folded)?;
+                (result.ok_or(NOT_CONSTANT)?, true)
             }
             Expression::Builtin(function, arguments, _) => {
                 let result = fold(expression)?;
@@ -51,7 +68,7 @@ impl Calculator<'_> {
                         self.settle(value, new, type_)?;
                     }
                 }
-                (result.ok_or("")?, true)
+                (result.ok_or(NOT_CONSTANT)?, true)
             }
             Expression::Negate(inner) | Expression::Not(inner) => {
                 let result = fold(expression)?;
@@ -63,9 +80,9 @@ impl Calculator<'_> {
                     _ => Type::Variant,
                 };
                 self.settle(value, new, type_)?;
-                (result.ok_or("")?, true)
+                (result.ok_or(NOT_CONSTANT)?, true)
             }
-            _ => return Err("this is not constant".into()),
+            _ => return Err(NOT_CONSTANT.into()),
         })
     }
 
@@ -373,9 +390,4 @@ pub fn upper(character: char) -> Option<char> {
 pub fn upper_text(name: &str) -> String {
     let upper = |character| upper(character).unwrap_or(character);
     name.chars().map(upper).collect()
-}
-
-/// The type of an expression of constants.
-fn type_of(expression: &Expression) -> Result<Type> {
-    Ok(fold(expression)?.ok_or("this is not constant")?.type_())
 }
