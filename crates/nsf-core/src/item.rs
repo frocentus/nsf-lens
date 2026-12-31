@@ -775,63 +775,108 @@ pub fn declared_item_bytes(record: &[u8], count: u16, header_len: usize) -> Opti
     Some(total)
 }
 
+/// Upper bound for the steps [`choose_inline_items`] may take. A thousand
+/// values in 64 KB need half of it.
+const MAX_LAYOUT_STEPS: usize = 1 << 26;
+
 /// Pick which descriptors' values occupy the inline area so their declared
 /// sizes add up to `inline_sum`, preferring the assignment that disagrees least
-/// with the descriptors' `ITEM_SUMMARY` flags. Returns one bool per descriptor.
+/// with the descriptors' `ITEM_SUMMARY` flags. Returns one bool per descriptor,
+/// and `None` if there is no such assignment or the search would take more than
+/// [`MAX_LAYOUT_STEPS`].
 fn choose_inline_items(
     record: &[u8],
     count: u16,
     header_len: usize,
     inline_sum: usize,
 ) -> Option<Vec<bool>> {
-    let n = usize::from(count);
-    let tc = header_len.checked_add(n.checked_mul(ITEM_DESCRIPTOR_LEN)?)?;
-    record.get(..tc)?;
-    let mut sizes = Vec::with_capacity(n);
-    let mut flagged = Vec::with_capacity(n);
-    let mut base_cost = 0i32;
-    for i in 0..n {
-        let d = header_len + i * ITEM_DESCRIPTOR_LEN;
-        let size = usize::from(u16_at(record, d + 4));
-        let is_flag = u16_at(record, d + 2) & ITEM_SUMMARY != 0;
-        sizes.push(size);
-        flagged.push(is_flag);
-        if size > 0 && is_flag {
-            base_cost += 1;
-        }
+    let table_len = usize::from(count).checked_mul(ITEM_DESCRIPTOR_LEN)?;
+    let table = record.get(header_len..header_len.checked_add(table_len)?)?;
+    let items: Vec<(usize, bool)> = table
+        .chunks_exact(ITEM_DESCRIPTOR_LEN)
+        .map(|d| (usize::from(u16_at(d, 4)), u16_at(d, 2) & ITEM_SUMMARY != 0))
+        .collect();
+    // The flags alone, or all values: no other assignment is as good.
+    let flagged: usize = items.iter().filter(|i| i.1).map(|i| i.0).sum();
+    if flagged == inline_sum {
+        return Some(
+            items
+                .iter()
+                .map(|&(size, flag)| flag || size == 0)
+                .collect(),
+        );
     }
-    let words = n.div_ceil(64);
-    // dp[sum] = (mismatch cost relative to flags, chosen-descriptor bitset).
-    let mut dp: Vec<Option<(i32, Vec<u64>)>> = vec![None; inline_sum.saturating_add(1)];
-    dp[0] = Some((base_cost, vec![0u64; words]));
-    for i in 0..n {
-        let size = sizes[i];
+    if items.iter().map(|i| i.0).sum::<usize>() == inline_sum {
+        return Some(vec![true; items.len()]);
+    }
+
+    // Each value that fits has a row with one bit for every sum the values
+    // before it can have: does the best choice for this sum plus the size of
+    // the value include the value?
+    struct Row {
+        item: usize,
+        start: usize,
+        width: usize,
+    }
+    let mut rows = Vec::new();
+    let mut steps = 0usize;
+    let mut reach = 0usize;
+    for (item, &(size, _)) in items.iter().enumerate() {
         if size == 0 || size > inline_sum {
             continue;
         }
-        for sum in (0..=inline_sum - size).rev() {
-            let Some((cost, mask)) = dp[sum].clone() else {
+        let width = reach.min(inline_sum - size) + 1;
+        rows.push(Row {
+            item,
+            start: steps,
+            width,
+        });
+        steps += width;
+        reach += size;
+        if steps > MAX_LAYOUT_STEPS {
+            return None;
+        }
+    }
+    if reach < inline_sum {
+        return None;
+    }
+
+    // Values whose place differs from their flag, relative to none inline.
+    const UNREACHED: i32 = i32::MAX;
+    let mut costs = vec![UNREACHED; inline_sum + 1];
+    costs[0] = 0;
+    let mut included = vec![0u64; steps.div_ceil(64)];
+    for row in &rows {
+        let (size, flag) = items[row.item];
+        let change = if flag { -1 } else { 1 };
+        for sum in (0..row.width).rev() {
+            if costs[sum] == UNREACHED {
                 continue;
-            };
-            // Including a flagged value removes one mismatch from the base;
-            // including an unflagged value adds one.
-            let new_cost = cost + if flagged[i] { -1 } else { 1 };
-            let better = dp[sum + size]
-                .as_ref()
-                .map_or(true, |(old, _)| new_cost < *old);
-            if better {
-                let mut new_mask = mask;
-                new_mask[i / 64] |= 1u64 << (i % 64);
-                dp[sum + size] = Some((new_cost, new_mask));
+            }
+            let cost = costs[sum] + change;
+            if cost < costs[sum + size] {
+                costs[sum + size] = cost;
+                let bit = row.start + sum;
+                included[bit / 64] |= 1 << (bit % 64);
             }
         }
     }
-    let (_, mask) = dp.into_iter().nth(inline_sum)??;
-    Some(
-        (0..n)
-            .map(|i| sizes[i] == 0 || (mask[i / 64] >> (i % 64)) & 1 != 0)
-            .collect(),
-    )
+    if costs[inline_sum] == UNREACHED {
+        return None;
+    }
+    let mut chosen: Vec<bool> = items.iter().map(|i| i.0 == 0).collect();
+    let mut sum = inline_sum;
+    for row in rows.iter().rev() {
+        let Some(before) = sum.checked_sub(items[row.item].0) else {
+            continue;
+        };
+        let bit = row.start + before;
+        if before < row.width && included[bit / 64] >> (bit % 64) & 1 != 0 {
+            chosen[row.item] = true;
+            sum = before;
+        }
+    }
+    Some(chosen)
 }
 
 /// Modern-ODS item walk with layout reconciliation.
@@ -860,20 +905,15 @@ pub fn walk_items_adaptive<'a>(
 ) -> ItemWalk<'a> {
     if let Some(target) = inline_sum {
         // Inline values cannot occupy more bytes than the record window after
-        // its descriptor table. This also bounds the DP allocation against a
-        // corrupt note that declares gigantic value sizes.
+        // its descriptor table. What is not inline must be the payload.
         let record_room = record
             .len()
             .saturating_sub(table_end(header_len, usize::from(count)));
-        if let (Some(total), Some(choice)) = (
-            declared_item_bytes(record, count, header_len),
-            (target <= record_room).then(|| choose_inline_items(record, count, header_len, target)),
-        ) {
-            let Some(choice) = choice else {
-                return walk_items_at(record, count, header_len, external_payload);
-            };
-            let pool_len = external_payload.map_or(0, <[u8]>::len);
-            if total.checked_sub(target) == Some(pool_len) {
+        let pool_len = external_payload.map_or(0, <[u8]>::len);
+        let external = declared_item_bytes(record, count, header_len)
+            .and_then(|total| total.checked_sub(target));
+        if target <= record_room && external == Some(pool_len) {
+            if let Some(choice) = choose_inline_items(record, count, header_len, target) {
                 let n = usize::from(count);
                 let table_end = table_end(header_len, n);
                 let mut items = Vec::with_capacity(n);
@@ -1132,6 +1172,123 @@ mod tests {
         assert_eq!(w.items[2].as_text(), "SKIP");
         assert_eq!(w.items[3].as_text(), "tail");
         assert_eq!(w.external_bytes_used, pool.len());
+    }
+
+    /// The search with a copy of the choice for each sum, without a limit.
+    fn choose_with_masks(
+        record: &[u8],
+        count: u16,
+        header_len: usize,
+        inline_sum: usize,
+    ) -> Option<Vec<bool>> {
+        let n = usize::from(count);
+        let tc = header_len.checked_add(n.checked_mul(ITEM_DESCRIPTOR_LEN)?)?;
+        record.get(..tc)?;
+        let mut sizes = Vec::with_capacity(n);
+        let mut flagged = Vec::with_capacity(n);
+        let mut base_cost = 0i32;
+        for i in 0..n {
+            let d = header_len + i * ITEM_DESCRIPTOR_LEN;
+            let size = usize::from(u16_at(record, d + 4));
+            let is_flag = u16_at(record, d + 2) & ITEM_SUMMARY != 0;
+            sizes.push(size);
+            flagged.push(is_flag);
+            if size > 0 && is_flag {
+                base_cost += 1;
+            }
+        }
+        let words = n.div_ceil(64);
+        // dp[sum] = (mismatch cost relative to flags, chosen-descriptor bitset).
+        let mut dp: Vec<Option<(i32, Vec<u64>)>> = vec![None; inline_sum.saturating_add(1)];
+        dp[0] = Some((base_cost, vec![0u64; words]));
+        for i in 0..n {
+            let size = sizes[i];
+            if size == 0 || size > inline_sum {
+                continue;
+            }
+            for sum in (0..=inline_sum - size).rev() {
+                let Some((cost, mask)) = dp[sum].clone() else {
+                    continue;
+                };
+                // Including a flagged value removes one mismatch from the base;
+                // including an unflagged value adds one.
+                let new_cost = cost + if flagged[i] { -1 } else { 1 };
+                let better = dp[sum + size]
+                    .as_ref()
+                    .map_or(true, |(old, _)| new_cost < *old);
+                if better {
+                    let mut new_mask = mask;
+                    new_mask[i / 64] |= 1u64 << (i % 64);
+                    dp[sum + size] = Some((new_cost, new_mask));
+                }
+            }
+        }
+        let (_, mask) = dp.into_iter().nth(inline_sum)??;
+        Some(
+            (0..n)
+                .map(|i| sizes[i] == 0 || (mask[i / 64] >> (i % 64)) & 1 != 0)
+                .collect(),
+        )
+    }
+
+    /// A table of values with these sizes and flags, without the values.
+    fn table(items: &[(u16, bool)]) -> Vec<u8> {
+        let descriptor = |&(size, flag): &(u16, bool)| {
+            let flags = if flag { ITEM_SUMMARY } else { 0 };
+            [0, flags, size, 0].map(u16::to_le_bytes).concat()
+        };
+        items.iter().flat_map(descriptor).collect()
+    }
+
+    #[test]
+    fn inline_values_are_those_that_agree_best_with_the_flags() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |range: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % range
+        };
+        let mut found = 0;
+        for _ in 0..20_000 {
+            let largest = [3, 12, 60][next(3) as usize];
+            let items: Vec<(u16, bool)> = (0..next(12))
+                .map(|_| (next(largest) as u16, next(3) > 0))
+                .collect();
+            let record = table(&items);
+            let total: u64 = items.iter().map(|i| u64::from(i.0)).sum();
+            let sum = next(total + 3) as usize;
+            let count = items.len() as u16;
+            let choice = choose_inline_items(&record, count, 0, sum);
+            assert_eq!(
+                choice,
+                choose_with_masks(&record, count, 0, sum),
+                "{items:?} for {sum}"
+            );
+            found += usize::from(choice.is_some());
+        }
+        assert!(found > 5000, "{found}");
+    }
+
+    #[test]
+    fn the_search_for_inline_values_is_limited() {
+        let start = std::time::Instant::now();
+        let mut items = vec![(10, false); 30_000];
+        items[0].1 = true;
+        let record = table(&items);
+        assert_eq!(choose_inline_items(&record, 30_000, 0, 150_000), None);
+        // The flags need no search.
+        let choice = choose_inline_items(&record, 30_000, 0, 10).unwrap();
+        assert!(choice[0] && !choice[1..].contains(&true));
+        let choice = choose_inline_items(&record, 30_000, 0, 300_000).unwrap();
+        assert!(!choice.contains(&false));
+        // Without a choice the flags decide.
+        let mut record = record;
+        record.resize(record.len() + 150_000, 1);
+        let rest = vec![2; 150_000];
+        let walk = walk_items_adaptive(&record, 30_000, 0, Some(150_000), Some(&rest));
+        assert_eq!((walk.items.len(), walk.unreached.len()), (15_001, 14_999));
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]
