@@ -284,7 +284,7 @@ pub fn create_design(
         let view = match kind {
             DesignKind::View | DesignKind::Folder | DesignKind::SharedColumn => {
                 let text = source(element)?;
-                Some(NewView::parse(element.title, &text)?)
+                Some(NewView::parse(kind, element.title, &text)?)
             }
             _ => None,
         };

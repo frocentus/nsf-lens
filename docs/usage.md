@@ -765,8 +765,20 @@ column 3: Total "Total" (width 12, right, sum)
 - With a section `actions`, it has [these actions](#actions-of-forms-and-views). Without it, it has those of Notes for its menu, as the views of the
   Notes templates: categorize, edit, send and forward a document, move it to a folder, and remove it from a folder.
 - `(shared column Total)` instead of all properties inserts [a shared column](#shared-columns).
-- Events and scripts for the whole view cannot be in the file of a new view. They can be added when the view exists. The shared columns have to be in the
-  database, or be created in the same step.
+- It can have sections for [the events of views](design-text.md#events-of-forms-views-and-the-database), as formulas or LotusScript, for the form that opens its documents, and `globals`:
+
+  ```text
+  ---- form (formula) ----
+  @If(Status = "in progress"; "Claim"; "Order")
+
+  ---- LotusScript ----
+  Sub Queryopendocument(Source As Notesuiview, Continue As Variant)
+  	Continue = (Source.Documents.Count = 1)
+  End Sub
+  ```
+
+  Folders can have them, too. A background image chosen by a formula, whose section is `name of a resource (formula)`, cannot be written yet.
+- The shared columns have to be in the database, or be created in the same step.
 - Notes builds the index when the view is opened. `nsf-lens view` calculates the rows until then.
 
 #### Formulas and scripts of forms

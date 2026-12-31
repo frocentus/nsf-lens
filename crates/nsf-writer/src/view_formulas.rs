@@ -1735,7 +1735,7 @@ mod tests {
         let text = "---- columns ----\ncolumn 1: Status (width 10, ascending)\n\
                     column 2: (width 5, click ascending)\n    x := Num; x + 1\n  hidden when:\n    \
                     Num = 1\ncolumn 3: Num (width 5, sum)\n";
-        let view = NewView::parse("a", text).unwrap();
+        let view = NewView::parse(DesignKind::View, "a", text).unwrap();
         let mut format = view
             .format(false, &SharedColumns::default(), &Locale::us(), TIME)
             .unwrap();

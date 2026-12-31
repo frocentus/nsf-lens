@@ -577,6 +577,8 @@ These headings have no place: they belong to the element itself. Such sections c
 | view, folder | `form` (which form opens a document), `help request`, `query open`, `post open`, `region double click`, `query open document`, `query recalc`, `query add to folder`, `query paste`, `post paste`, `query drag drop`, `post drag drop`, `query entry resize`, `post entry resize`, `query close` |
 | database script | `query open`, `post open`, `query document delete`, `post document delete`, `query document undelete`, `query drag drop`, `post drag drop`, `query drop to archive`, `post drop to archive`, `query close` |
 
+- `query add to folder` belongs to the view from which a document is moved or copied, not to the folder that gets it. The formula runs, but its
+  result, also 0, does not stop Notes. In LotusScript, `Continue = False` keeps a document closed in `Queryopendocument`.
 - `LotusScript` without a place has the procedures for the same events, such as `Sub Queryopen(…)`. Notes runs a formula or a procedure for
   an event, but not both.
 - JavaScript for the element itself: `onLoad`, `onUnload`, `onHelp`, `JS header`, and in forms `onSubmit` and others.

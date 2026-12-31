@@ -19,6 +19,7 @@ use crate::action_lines::{new_actions, new_view_actions, ActionChanges, SharedAc
 use crate::design::OwnItem;
 use crate::edit::refuse;
 use crate::head::only_names;
+use crate::item_codes::{take_codes_of_new, ItemCodes};
 
 const TYPE_FORMULA: u16 = 0x0600;
 const TYPE_FORMAT: u16 = 0x0005;
@@ -88,11 +89,13 @@ pub(crate) struct NewView {
     calendar: Option<CalendarChange>,
     /// The usual ones, if the text has no section for them.
     actions: Option<ActionChanges>,
+    /// The formulas and scripts for its events.
+    codes: ItemCodes,
 }
 
 impl NewView {
     /// `name` is the title if the text has none.
-    pub(crate) fn parse(name: &str, text: &str) -> Result<Self> {
+    pub(crate) fn parse(kind: DesignKind, name: &str, text: &str) -> Result<Self> {
         let mut out = Self {
             title: name.to_owned(),
             aliases: Vec::new(),
@@ -104,8 +107,12 @@ impl NewView {
             styles: Vec::new(),
             calendar: None,
             actions: None,
+            codes: ItemCodes::default(),
         };
-        let text = &only_names(text)[..];
+        let text = only_names(&text.replace("\r\n", "\n"));
+        let taken = take_codes_of_new(kind, &text).map_err(|detail| refuse(name, detail))?;
+        out.codes = taken.1;
+        let text = &taken.0[..];
         let taken = new_view_actions(text).map_err(|detail| refuse(name, detail))?;
         out.actions = taken.changes;
         let text = &taken.rest[..];
@@ -175,8 +182,8 @@ impl NewView {
                 in_columns = line == "---- columns ----";
                 if !in_columns && ![options::HEADING, calendar::HEADING, HEADING].contains(&line) {
                     return fail(
-                        "a new view can only have options, a calendar, styles, columns and actions, \
-                         no other sections",
+                        "a new view can only have options, a calendar, styles, columns, actions, \
+                         and formulas and scripts for its events, no other sections",
                     );
                 }
             } else if let Some(hierarchy) = value(HIERARCHY).filter(|_| in_columns) {
@@ -238,7 +245,7 @@ impl NewView {
         columns: &SharedColumns,
         locale: &Locale,
         created: Timedate,
-    ) -> Result<Vec<OwnItem<'static>>> {
+    ) -> Result<Vec<OwnItem<'_>>> {
         let is_shared = kind == DesignKind::SharedColumn;
         // Neither of them has a selection.
         let is_folder = kind == DesignKind::Folder || is_shared;
@@ -325,6 +332,7 @@ impl NewView {
         if !is_shared {
             items.push(("$V5ACTIONS", TYPE_RICH_TEXT, ITEM_SIGN, actions));
         }
+        items.extend(self.codes.items(kind, locale, created).map_err(fail)?);
         if let Some(calendar) = calendar {
             items.push((calendar::ITEM, calendar::TYPE, signed, calendar));
         }
@@ -501,7 +509,7 @@ mod tests {
             inner_0: 6_000_000,
             inner_1: 2_470_000,
         };
-        let view = NewView::parse("a", text).unwrap();
+        let view = NewView::parse(DesignKind::View, "a", text).unwrap();
         let shared = SharedColumns::default();
         let rest = view
             .format(false, &shared, &Locale::us(), time)
@@ -519,7 +527,7 @@ mod tests {
             inner_0: 6_000_000,
             inner_1: 2_470_000,
         };
-        let view = NewView::parse("a", text).unwrap();
+        let view = NewView::parse(DesignKind::View, "a", text).unwrap();
         let shared = SharedColumns::default();
         let items = view
             .items(DesignKind::Folder, &[], &shared, &Locale::us(), time)

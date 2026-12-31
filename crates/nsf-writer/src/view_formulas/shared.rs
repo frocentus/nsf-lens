@@ -58,7 +58,8 @@ impl SharedColumns {
             let mut format = format.ok_or_else(unknown)?;
             let faces = item(FONTS).and_then(|i| i.as_text_list());
             format.faces = faces.unwrap_or_default();
-            let view = NewView::parse(title, &source.text(Some(&design)))?;
+            let view =
+                NewView::parse(DesignKind::SharedColumn, title, &source.text(Some(&design)))?;
             let formula = design.columns.first().and_then(|c| c.formula());
             let formula = formula.transpose()?;
             let aliases = source.aliases.iter().cloned();

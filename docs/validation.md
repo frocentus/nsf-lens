@@ -894,6 +894,12 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   protection as DXL. In the client, the form, its subform, its button and its validation work, the about document is shown, and an event of the database prevents a deletion.
   Designer opens the elements completely, and a form saved there kept the names of its styles.
 
+- **New views and folders with events:** the texts of all 205 views and folders of 26 templates that have formulas or scripts for their events were used for new ones in the same database. 88 have the
+  same text, 18 differ, mostly because they get the usual actions of a new view, and 99 were refused, 54 of them because a formula chooses the background image. In those that were made, the
+  formulas are stored in the same bytes as in the original.
+- A new view and a new folder were tried in the client: the formula for the form, `query close`, `query add to folder` and `post open` as formulas, and `Postopen` and `Queryopendocument` with a global
+  variable in LotusScript run. Designer shows them, and after it saved the view, the text is the same.
+
 ### Names, access and events
 
 - In 47 databases, 5,508 design elements got another title, comment, list of users and protection. All of them have these values and otherwise the same

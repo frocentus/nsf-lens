@@ -46,9 +46,42 @@ impl ItemCodes {
         self.added.is_empty() && self.removed.is_empty()
     }
 
+    /// The items of the new codes, for an element that has none yet.
+    pub(crate) fn items(
+        &self,
+        kind: DesignKind,
+        locale: &Locale,
+        created: Timedate,
+    ) -> Outcome<Vec<OwnItem<'_>>> {
+        let mut out = Vec::new();
+        for code in &self.added {
+            let items = code.items(kind, locale, created);
+            out.extend(items.map_err(|detail| format!("{}: {detail}", code.heading))?);
+        }
+        Ok(out)
+    }
+
     /// Also remove a code of the element.
     pub(crate) fn remove(&mut self, source: &DesignSource, code: &DesignCode) {
         self.removed.extend(item_of(source, code));
+    }
+}
+
+impl NewCode {
+    fn items(
+        &self,
+        kind: DesignKind,
+        locale: &Locale,
+        changed: Timedate,
+    ) -> Outcome<Vec<OwnItem<'_>>> {
+        let item = &self.item[..];
+        if self.language == CodeLanguage::Formula {
+            let data = compile_text(&self.text, locale, changed)?;
+            return Ok(vec![(item, TYPE_FORMULA, flags(kind, item), data)]);
+        }
+        let text = designer_source_of(&self.text, self.object)?;
+        let parts = encode_lotusscript(&text).into_iter();
+        Ok(parts.map(|p| (item, TYPE_TEXT, ITEM_SIGN, p)).collect())
     }
 }
 
@@ -86,6 +119,27 @@ fn item_of(source: &DesignSource, code: &DesignCode) -> Option<String> {
 /// The sections of an edited text for codes that the element does not have, and the text
 /// without them.
 pub(crate) fn take_item_codes(source: &DesignSource, text: &str) -> Outcome<(String, ItemCodes)> {
+    take(source, text, "")
+}
+
+/// The same for an element that does not exist yet. The rest has empty lines in place of the
+/// sections, so that the numbers of its lines stay right.
+pub(crate) fn take_codes_of_new(kind: DesignKind, text: &str) -> Outcome<(String, ItemCodes)> {
+    let nothing = DesignSource::empty(kind, String::new());
+    let (rest, codes) = take(&nothing, text, "\n")?;
+    check_headings(&nothing, &without_actions(&rest))?;
+    check_events(&nothing, &codes)?;
+    Ok((rest, codes))
+}
+
+/// The text without the headings of codes that belong to actions.
+fn without_actions(text: &str) -> String {
+    let lines = text.lines().filter(|l| !l.starts_with("---- action "));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// `gap` replaces each line that is taken out.
+fn take(source: &DesignSource, text: &str, gap: &str) -> Outcome<(String, ItemCodes)> {
     let mut rest = String::new();
     let mut found: Vec<NewCode> = Vec::new();
     let mut is_new = false;
@@ -101,11 +155,15 @@ pub(crate) fn take_item_codes(source: &DesignSource, text: &str) -> Outcome<(Str
                     return Err(format!("the section '{heading}' is there twice"));
                 }
                 found.push(code);
+                rest += gap;
                 continue;
             }
         }
         match found.last_mut().filter(|_| is_new) {
-            Some(code) => code.text += line,
+            Some(code) => {
+                code.text += line;
+                rest += gap;
+            }
             None => rest += line,
         }
     }
@@ -290,8 +348,7 @@ pub fn change_item_codes(
                 if !old.is_empty() && !is_gone {
                     return Err(fail("there is a formula already".into()));
                 }
-                let data = compile_text(&code.text, locale, changed).map_err(fail)?;
-                added.push((&code.item, TYPE_FORMULA, flags(&source, &code.item), data));
+                added.extend(code.items(source.kind, locale, changed).map_err(fail)?);
                 continue;
             }
             let has_code = |c: &DesignCode| c.heading() == code.heading;
@@ -301,9 +358,7 @@ pub fn change_item_codes(
             // What is there has no text.
             record.take_items(&old);
             has_script = true;
-            let text = designer_source_of(&code.text, code.object).map_err(fail)?;
-            let parts = encode_lotusscript(&text).into_iter();
-            added.extend(parts.map(|part| (&code.item[..], TYPE_TEXT, ITEM_SIGN, part)));
+            added.extend(code.items(source.kind, locale, changed).map_err(fail)?);
         }
         if has_script {
             let compiled = compiled_items(db, &note)?;
@@ -321,8 +376,8 @@ pub fn change_item_codes(
 /// As Notes has them for these items. Its import of DXL does not mark the formulas of a
 /// database script to be signed, but then it reports a wrong signature when it opens the
 /// database.
-fn flags(source: &DesignSource, item: &str) -> u16 {
-    let is_view = matches!(source.kind, DesignKind::View | DesignKind::Folder);
+fn flags(kind: DesignKind, item: &str) -> u16 {
+    let is_view = matches!(kind, DesignKind::View | DesignKind::Folder);
     match item {
         "$FormFormula" | "$AppHelpFormula" if is_view => ITEM_SUMMARY | ITEM_SIGN,
         _ => ITEM_SIGN,
@@ -410,6 +465,61 @@ mod tests {
                 };
                 assert!(error.contains(reason), "{error}");
             }
+        }
+    }
+
+    #[test]
+    fn new_views_with_events() {
+        const VIEW: &str = "title: A\n\n---- columns ----\nselection:\n    SELECT @All\n";
+        const FORM: &str = "\n---- form (formula) ----\n\"Order\"\n";
+        const GLOBALS: &str = "\n---- globals (LotusScript) ----\nDim count As Long\n";
+        const ACTION: &str = "\n---- actions ----\naction 1: \"Go\"\n\n\
+                              ---- action Go, click (formula) ----\n@Command([FileCloseWindow])\n";
+        for kind in [NewKind::View, NewKind::Folder] {
+            let view = match kind {
+                NewKind::View => VIEW.to_owned(),
+                _ => VIEW.replace("selection:\n    SELECT @All\n", ""),
+            };
+            let (raw, id) = made(kind, &(view.clone() + ACTION));
+            let old = text_of(&raw, id);
+            let codes = FORM.to_owned() + GLOBALS + SCRIPT;
+            let later = text_of(&edit(&raw, id, &(old + &codes)).unwrap(), id);
+            assert!(later.contains("On Event Queryclose From Source Call Queryclose"));
+            // Their place in the text does not matter.
+            for text in [
+                view.clone() + ACTION + &codes,
+                view.clone() + &codes + ACTION,
+                (view.clone() + &codes + ACTION).replace('\n', "\r\n"),
+                later.clone(),
+            ] {
+                let (raw, id) = made(kind, &text);
+                assert_eq!(text_of(&raw, id), later);
+            }
+            let raw = create_database("Test", TIME).unwrap();
+            let refused = |text: String, reason: &str| {
+                let new = NewDesign {
+                    kind,
+                    title: "A",
+                    contents: text.as_bytes(),
+                };
+                let db = Database::open(&raw).unwrap();
+                let error = create_design(&db, &[new], &Locale::us(), TIME).unwrap_err();
+                assert!(error.to_string().contains(reason), "{error}");
+            };
+            refused(view.clone() + CLOSE + SCRIPT, "this event has LotusScript");
+            refused(view.clone() + CLOSE + CLOSE, "there twice");
+            refused(
+                view.clone() + &CLOSE.replace("@Success", "@If("),
+                "query close (formula): ",
+            );
+            refused(
+                view.clone() + &CLOSE.replace("close", "send"),
+                "there is no place for the section 'query send (formula)'",
+            );
+            // The number of the line is that of the whole text.
+            let wrong = view.clone() + CLOSE + "\n---- fields ----\n";
+            let line = format!("line {}: ", wrong.lines().count());
+            refused(wrong, &line);
         }
     }
 
