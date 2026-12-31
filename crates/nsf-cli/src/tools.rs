@@ -26,8 +26,12 @@ const KEPT: usize = 2;
 const DEFAULT_ROWS: usize = 100;
 const DEFAULT_LINES: usize = 2000;
 const DEFAULT_FILES: usize = 500;
-/// Longest text of an answer in bytes, except for design files and their list.
+/// Longest text of an answer in bytes. For design files and their list, a higher
+/// `limit` counts instead, with which the extension for VS Code reads whole files:
+/// it writes them back.
 const MAX_TEXT: usize = 200_000;
+/// The same for pictures, which AI models do not read as text.
+const MAX_IMAGE: usize = 5_000_000;
 /// Longest part of a line that a search shows, in characters.
 const MAX_LINE: usize = 300;
 /// How deep directories are searched for databases.
@@ -474,9 +478,16 @@ impl Tools {
                 let kind = arguments.optional_text("kind")?;
                 let files = open.files_of(kind)?;
                 let (offset, limit) = (offset(0)?, limit(DEFAULT_FILES)?);
+                let mut left = MAX_TEXT.max(limit);
                 let lines = files.iter().skip(offset).take(limit).map(|file| {
                     let title = printable(&file.title);
                     format!("{}\t{}\t{title}\n", file.path, file.size)
+                });
+                // The heading says which ones these are.
+                let lines = lines.take_while(|line| {
+                    let fits = line.len() <= left;
+                    left = left.saturating_sub(line.len());
+                    fits
                 });
                 let list = page(files.len(), offset, &lines.collect::<Vec<_>>());
                 Ok(vec![json!({ "type": "text", "text": list })])
@@ -1198,14 +1209,19 @@ fn find_databases(path: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 fn text(mut text: String) -> Content {
     if text.len() > MAX_TEXT {
-        let mut end = MAX_TEXT;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
+        text.truncate(start(&text, MAX_TEXT).len());
         text += "\n[The answer is cut off here because it is too long.]\n";
     }
     vec![json!({ "type": "text", "text": text })]
+}
+
+/// The first characters, which have at most `max` bytes.
+fn start(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// Lines, and in front which ones of all they are.
@@ -1230,8 +1246,21 @@ fn table(total: usize, offset: usize, warnings: &[String], rows: &str) -> String
     format!("{warnings}{}{rows}", heading(total, offset, shown))
 }
 
-/// Text by lines, pictures and other files as Base64.
+/// Text by lines, pictures and other files as Base64. Says so if the file is too
+/// long for an answer.
 fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
+    let size = data.len();
+    // A part of such a file is of no use.
+    let too_long = |max: usize| {
+        let is_too_long = size.div_ceil(3) * 4 > max.max(limit);
+        is_too_long.then(|| {
+            let text = format!(
+                "[{path} has {size} bytes, too many for an answer, and is no text. \
+                 `nsf-lens design` writes it to a directory.]\n"
+            );
+            json!({ "type": "text", "text": text })
+        })
+    };
     let extension = path.rsplit('.').next().unwrap_or_default().to_lowercase();
     let kind = match extension.as_str() {
         "png" => "image/png",
@@ -1240,22 +1269,42 @@ fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
         _ => "application/octet-stream",
     };
     if kind.starts_with("image/") {
-        return json!({ "type": "image", "data": base64(data), "mimeType": kind });
+        return too_long(MAX_IMAGE)
+            .unwrap_or_else(|| json!({ "type": "image", "data": base64(data), "mimeType": kind }));
     }
     match std::str::from_utf8(data).ok().filter(|t| !t.contains('\0')) {
         Some(text) => {
             let count = text.split_inclusive('\n').count();
-            let lines = text.split_inclusive('\n').skip(offset).take(limit);
-            let mut shown: String = lines.collect();
-            if offset.saturating_add(limit) < count {
-                let next = offset + limit;
+            let max = MAX_TEXT.max(limit);
+            let mut shown = String::new();
+            let mut next = offset;
+            for line in text.split_inclusive('\n').skip(offset).take(limit) {
+                if shown.is_empty() && line.len() > max {
+                    next += 1;
+                    shown = format!(
+                        "{}\n[Line {next} is cut off here because it is too long. The file has \
+                         {size} bytes.]\n",
+                        start(line, max)
+                    );
+                    break;
+                }
+                if shown.len() + line.len() > max {
+                    shown += &format!("\n[Cut off here: the file has {size} bytes.]\n");
+                    break;
+                }
+                shown += line;
+                next += 1;
+            }
+            if next < count {
                 shown += &format!("\n[{count} lines in all, more with offset {next}]\n");
             }
             json!({ "type": "text", "text": shown })
         }
-        None => json!({
-            "type": "resource",
-            "resource": { "uri": format!("nsf:///{path}"), "mimeType": kind, "blob": base64(data) },
+        None => too_long(MAX_TEXT).unwrap_or_else(|| {
+            json!({
+                "type": "resource",
+                "resource": { "uri": format!("nsf:///{path}"), "mimeType": kind, "blob": base64(data) },
+            })
         }),
     }
 }
@@ -1263,6 +1312,46 @@ fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_files_are_cut_off() {
+        let read = |path: &str, data: &[u8], offset, limit| {
+            let content = file_content(path, data, offset, limit);
+            content["text"].as_str().map(str::to_owned)
+        };
+        let all = 1_000_000_000;
+        let binary = vec![0; MAX_TEXT];
+        let shown = read("files/a.bin", &binary, 0, DEFAULT_LINES).unwrap();
+        assert!(shown.starts_with("[files/a.bin has 200000 bytes, too many"));
+        assert_eq!(read("files/a.bin", &binary, 0, all), None);
+        assert_eq!(read("files/a.bin", &[0; 3], 0, DEFAULT_LINES), None);
+        assert_eq!(read("images/a.png", &binary, 0, DEFAULT_LINES), None);
+        assert!(read("images/a.png", &vec![0; MAX_IMAGE], 0, DEFAULT_LINES).is_some());
+
+        // One line, in which a character is at the place of the cut.
+        let line = format!("a{}\nb\n", "ä".repeat(MAX_TEXT));
+        let shown = read("files/a.js", line.as_bytes(), 0, DEFAULT_LINES).unwrap();
+        assert!(shown.len() < MAX_TEXT + 200);
+        assert!(
+            shown.ends_with(
+                "ä\n[Line 1 is cut off here because it is too long. The file has 400004 \
+                 bytes.]\n\n[2 lines in all, more with offset 1]\n"
+            ),
+            "{}",
+            &shown[shown.len() - 200..]
+        );
+        let rest = read("files/a.js", line.as_bytes(), 1, DEFAULT_LINES);
+        assert_eq!(rest.as_deref(), Some("b\n"));
+        // An editor that writes files back gets all of them.
+        assert_eq!(read("files/a.js", line.as_bytes(), 0, all), Some(line));
+
+        // Every line comes once.
+        let lines: String = (0..1000).map(|n| format!("{n:0>999}\n")).collect();
+        let shown = read("files/a.txt", lines.as_bytes(), 0, DEFAULT_LINES).unwrap();
+        let end = "\n[Cut off here: the file has 1000000 bytes.]\n\n\
+                   [1000 lines in all, more with offset 200]\n";
+        assert_eq!(shown, format!("{}{end}", &lines[..MAX_TEXT]));
+    }
 
     #[test]
     fn a_database_that_is_open_in_notes_is_named() {

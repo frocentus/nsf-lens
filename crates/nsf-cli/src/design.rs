@@ -82,14 +82,13 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
     for (note, element) in &elements {
         let kind = directory(element.kind);
         let mut problems = element.problems.clone();
-        let files = element_files(db, note, element, &mut problems);
-        let mut files = write_files(&files, dir, kind, &mut paths)?;
+        let mut files = element_files(db, note, element, &mut problems);
         if classes {
-            let classes: Vec<_> = element.classes.iter().map(with_path).collect();
-            files.extend(write_files(&classes, dir, kind, &mut paths)?);
+            files.extend(element.classes.iter().map(with_path));
         }
         *summary.elements.entry(kind).or_default() += 1;
         let missing = missing(element.kind, files.is_empty());
+        let files = write_files(&files, dir, kind, &mut paths, &mut problems);
         if missing.is_some() {
             *summary.partial.entry(kind).or_default() += 1;
         }
@@ -97,12 +96,6 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
         for problem in &problems {
             let problem = attachments::printable(&format!("{}: {problem}", element.title));
             eprintln!("0x{:X}: {problem}", note.rrv_identifier);
-        }
-        // With these, a program can tell which files were edited later on.
-        let mut hashes = Vec::new();
-        for file in &files {
-            let data = std::fs::read(dir.join(kind).join(file)).map_err(|e| e.to_string())?;
-            hashes.push(format!("{:x}", Sha256::digest(data)));
         }
         index.push(json!({
             "kind": kind,
@@ -113,8 +106,9 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
             "note_id": format!("{:X}", note.rrv_identifier),
             "unid": note.header.unid_hex(),
             "classes": element.classes.iter().map(|c| &c.0).collect::<Vec<_>>(),
-            "files": files.iter().map(|f| format!("{kind}/{f}")).collect::<Vec<_>>(),
-            "sha256": hashes,
+            "files": files.iter().map(|f| format!("{kind}/{}", f.0)).collect::<Vec<_>>(),
+            // With these, a program can tell which files were edited later on.
+            "sha256": files.iter().map(|f| &f.1).collect::<Vec<_>>(),
             "agent": element.agent.as_ref().map(|agent| json!({
                 "enabled": agent.is_enabled(),
                 "trigger": agent.trigger(),
@@ -183,21 +177,29 @@ fn with_path((name, data): &(String, Vec<u8>)) -> ElementFile {
     (parts, data.clone())
 }
 
-/// Returns the paths of the files below the directory of the kind.
+/// Returns the paths of the files below the directory of the kind, and their
+/// hashes. Those that cannot be written are added to the problems.
 fn write_files(
     files: &[ElementFile],
     dir: &Path,
     kind: &str,
     paths: &mut FilePaths,
-) -> Result<Vec<String>, String> {
+    problems: &mut Vec<String>,
+) -> Vec<(String, String)> {
     let dir = &dir.join(kind);
     let save = |(names, data): &ElementFile| {
         let path = paths.next(kind, names);
         let mut parts: Vec<&str> = path.iter().map(String::as_str).collect();
         let name = parts.pop().unwrap_or("untitled");
-        attachments::save_below(dir, &parts, name, data)
+        match attachments::save_below(dir, &parts, name, data) {
+            Ok(path) => Some((path, format!("{:x}", Sha256::digest(data)))),
+            Err(e) => {
+                problems.push(e);
+                None
+            }
+        }
     };
-    files.iter().map(save).collect()
+    files.iter().filter_map(save).collect()
 }
 
 /// The files of a design element except for compiled classes.
@@ -281,5 +283,40 @@ fn extension(language: CodeLanguage) -> &'static str {
         CodeLanguage::JavaScript => "js",
         CodeLanguage::ServerJavaScript => "jss",
         CodeLanguage::SimpleAction => "txt",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsf_core::{Locale, Timedate};
+    use nsf_writer::{create_database, create_design, NewDesign, NewKind};
+
+    #[test]
+    fn a_file_that_cannot_be_written_does_not_stop_the_others() {
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let raw = create_database("Test", now).unwrap();
+        // The first one takes the place of the directory for the second.
+        let new = ["a.css", "a.css/b.css", "c.css"].map(|title| NewDesign {
+            kind: NewKind::StyleSheet,
+            title,
+            contents: b"a {}",
+        });
+        let db = Database::open(&raw).unwrap();
+        let (raw, _) = create_design(&db, &new, &Locale::us(), now).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.with_file_name(format!("nsf-lens-design-{}", std::process::id()));
+        let summary = write_design(&Database::open(&raw).unwrap(), &dir, false);
+        let index = std::fs::read(dir.join("index.json"));
+        let last = std::fs::read(dir.join("style-sheets/c.css"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(summary.unwrap().incomplete, 1);
+        assert_eq!(last.unwrap(), b"a {}");
+        let index: Vec<Value> = serde_json::from_slice(&index.unwrap()).unwrap();
+        let failed = index.iter().find(|e| e["title"] == "a.css/b.css").unwrap();
+        assert_eq!(failed["files"], json!([]));
+        assert_eq!(failed["not_written"], Value::Null);
+        let problem = failed["problems"][0].as_str().unwrap();
+        assert!(problem.starts_with("cannot write "), "{problem}");
     }
 }

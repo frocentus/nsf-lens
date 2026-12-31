@@ -150,7 +150,7 @@ impl Attached {
         name: String,
         size: Option<usize>,
         read: impl FnOnce() -> Result<Vec<u8>, String>,
-    ) -> Result<Self, String> {
+    ) -> Self {
         let mut out = Self {
             name,
             size,
@@ -158,17 +158,14 @@ impl Attached {
         };
         if let Some(dir) = dir {
             let folder = format!("{:X}", note.rrv_identifier);
-            out.saved = Some(match read() {
-                Ok(data) => {
-                    let dir = dir.join("files").join(&folder);
-                    let name = attachments::save(&dir, &out.name, &data)?;
-                    out.size = Some(data.len());
-                    Ok(format!("files/{folder}/{}", percent_encoded(&name)))
-                }
-                Err(error) => Err(error),
-            });
+            let target = dir.join("files").join(&folder);
+            out.saved = Some(read().and_then(|data| {
+                let name = attachments::save(&target, &out.name, &data)?;
+                out.size = Some(data.len());
+                Ok(format!("files/{folder}/{}", percent_encoded(&name)))
+            }));
         }
-        Ok(out)
+        out
     }
 
     fn address(&self) -> Option<&String> {
@@ -295,7 +292,7 @@ impl Page {
         for file in db.file_objects(note).iter().filter(|f| !is_part(f)) {
             let (name, size) = (file.name.clone(), Some(file.size as usize));
             let read = || db.read_file_object(file).map_err(|e| e.to_string());
-            files.push(Attached::new(note, save_to, name, size, read)?);
+            files.push(Attached::new(note, save_to, name, size, read));
         }
         let rich = db.rich_text_html(note, Some(settings), &|reference| match reference {
             Reference::Link(target) => page_of(target),
@@ -349,7 +346,7 @@ impl Page {
             let part = &mime.entities[at];
             let name = attachments::part_name(part, at + 1);
             let read = || db.read_mime_entity(part).map_err(|e| e.to_string());
-            files.push(Attached::new(note, save_to, name, size, read)?);
+            files.push(Attached::new(note, save_to, name, size, read));
         }
         if !files.is_empty() {
             body.push_str("<h2>Attached files</h2>\n<ul>\n");
@@ -385,6 +382,27 @@ mod tests {
             now: Timedate::EMPTY,
             user_name: String::new(),
         }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_saved_is_named_on_the_page() {
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let raw = nsf_writer::create_database("Test", now).unwrap();
+        let raw = nsf_writer::create_document(&Database::open(&raw).unwrap(), &[], now);
+        let db = Database::open(&raw.unwrap().image).unwrap();
+        let note = db.enumerate_notes().unwrap().notes.remove(0);
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.with_file_name(format!("nsf-lens-html-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Takes the place of the directory for the files.
+        std::fs::write(dir.join("files"), b"").unwrap();
+        let read = || Ok(b"1".to_vec());
+        let file = Attached::new(&note, Some(&dir), "a<b.txt".into(), None, read);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(file.address().is_none());
+        let html = file.html();
+        let start = "<li>a&lt;b.txt <span class=\"warning\">not saved: cannot write ";
+        assert!(html.starts_with(start), "{html}");
     }
 
     #[test]

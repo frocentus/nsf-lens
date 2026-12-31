@@ -20,7 +20,11 @@ impl<'a> Table<'a> {
             locale,
             text: "\u{FEFF}".into(),
         };
-        table.line(titles.iter().map(|t| t.as_ref().trim().to_owned()));
+        table.line(
+            titles
+                .iter()
+                .map(|t| plain_text(t.as_ref().trim().to_owned())),
+        );
         table
     }
 
@@ -39,7 +43,7 @@ impl<'a> Table<'a> {
             if i > 0 {
                 self.text.push(separator);
             }
-            if cell.contains(special) || cell.trim() != cell {
+            if cell.contains(special) || cell.starts_with('\'') || cell.trim() != cell {
                 self.text += &format!("\"{}\"", cell.replace('"', "\"\""));
             } else {
                 self.text += &cell;
@@ -56,6 +60,16 @@ impl<'a> Table<'a> {
     }
 }
 
+/// A text from the database that a spreadsheet must not run as a formula: it gets
+/// a `'` in front if it starts like one.
+fn plain_text(text: String) -> String {
+    let is_break = text.starts_with(['\t', '\r']);
+    if is_break || text.trim_start().starts_with(['=', '+', '-', '@']) {
+        return format!("'{text}");
+    }
+    text
+}
+
 /// Several values are in one cell. Errors and missing values leave it empty.
 fn cell(value: &Value, locale: &Locale) -> String {
     let number = |n: &f64| match n.is_finite() {
@@ -70,7 +84,7 @@ fn cell(value: &Value, locale: &Locale) -> String {
         }
     };
     let cells: Vec<String> = match value {
-        Value::Text(texts) => texts.clone(),
+        Value::Text(texts) => return plain_text(texts.join("; ")),
         Value::Number(numbers) => numbers.iter().map(number).collect(),
         Value::Time(times) => times.iter().map(time).collect(),
         _ => Vec::new(),
@@ -81,6 +95,32 @@ fn cell(value: &Value, locale: &Locale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_are_no_formulas_for_excel() {
+        let values = [
+            Value::text("=1+1"),
+            Value::text("+49 30"),
+            Value::text("-5"),
+            Value::text("@SUM(A1)"),
+            Value::text("\t=1"),
+            Value::text("\rx"),
+            Value::text(" =\"a\""),
+            Value::Text(vec!["=1".into(), "b".into()]),
+            Value::text("a=b"),
+            Value::Number(vec![-1.5]),
+            Value::Number(vec![-5.0]),
+        ];
+        let german = Locale::german();
+        let mut table = Table::new(&german, &["Note", "=A1", " -B", "C-D"]);
+        table.row(0x8FA, values.iter().map(Some));
+        assert_eq!(
+            table.text,
+            "\u{FEFF}Note;\"'=A1\";\"'-B\";C-D\r\n\
+             0x8FA;\"'=1+1\";\"'+49 30\";\"'-5\";\"'@SUM(A1)\";\"'\t=1\";\"'\rx\";\
+             \"' =\"\"a\"\"\";\"'=1; b\";a=b;-1,5;-5\r\n"
+        );
+    }
 
     #[test]
     fn cells_are_written_for_the_region() {

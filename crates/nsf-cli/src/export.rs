@@ -99,7 +99,9 @@ pub fn plain_document(
     }
     let mut omitted: Vec<String> = Vec::new();
     for (name, value) in db.plain_fields(note) {
-        match plain_value(value) {
+        // Names with `@` are for what is not a field, such as `@unid`. A field with
+        // such a name must not decide which document an import changes.
+        match plain_value(value).filter(|_| !name.starts_with('@')) {
             Some(value) => {
                 out.insert(name, value);
             }
@@ -248,7 +250,56 @@ pub fn build_export(db: &Database, source: &Path, all_notes: bool) -> Result<Val
 mod tests {
     use super::*;
     use nsf_core::Locale;
-    use nsf_writer::{create_database, documents_from_json, import_documents, ImportState};
+    use nsf_writer::{
+        create_database, create_document, documents_from_json, import_documents, FieldValue,
+        ImportState,
+    };
+
+    #[test]
+    fn fields_do_not_replace_what_describes_the_document() {
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let empty = create_database("Test", now).unwrap();
+        let other = "0123456789ABCDEF0123456789ABCDEF";
+        let fields = [
+            "@unid",
+            "@response_to",
+            "@profile",
+            "@files",
+            "@omitted",
+            "@x",
+        ];
+        let fields = fields.map(|name| (name, FieldValue::Text(other)));
+        let fields = [&fields[..], &[("Form", FieldValue::Text("A"))]].concat();
+        let new = create_document(&Database::open(&empty).unwrap(), &fields, now).unwrap();
+        let db = Database::open(&new.image).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.header.note_class.is_document());
+        let note = note.unwrap();
+        let plain = plain_document(&db, note, None);
+        let mut names = plain["@omitted"].as_array().unwrap().clone();
+        names.sort_by_key(|n| n.as_str().map(str::to_owned));
+        assert_eq!(
+            json!(names),
+            json!([
+                "@files",
+                "@omitted",
+                "@profile",
+                "@response_to",
+                "@unid",
+                "@x"
+            ])
+        );
+        let expected = json!({
+            "@unid": note.header.unid_hex(), "@omitted": plain["@omitted"], "Form": "A",
+        });
+        assert_eq!(plain, expected);
+
+        let read = documents_from_json(&plain.to_string()).unwrap();
+        assert_eq!(read[0].universal_id, Some(note.header.unid_hex()));
+        assert_eq!((&read[0].parent, &read[0].profile), (&None, &None));
+        let again = import_documents(&db, &read, None, false, now).unwrap();
+        assert_eq!(again.documents[0].state, ImportState::Same);
+    }
 
     #[test]
     fn plain_documents_can_be_read_again() {

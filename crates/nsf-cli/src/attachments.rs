@@ -26,7 +26,7 @@ impl Outcome {
         name: &str,
         data: Result<Vec<u8>, String>,
         target: Option<&Path>,
-    ) -> Result<(), String> {
+    ) {
         row["note_id"] = json!(format!("{:08X}", note.rrv_identifier));
         row["unid"] = json!(note.header.unid_hex());
         match data {
@@ -35,8 +35,13 @@ impl Outcome {
                 row["sha256"] = json!(format!("{:x}", Sha256::digest(&data)));
                 if let Some(dir) = target {
                     let dir = dir.join(format!("{:08X}", note.rrv_identifier));
-                    let path = write_new(&dir, &safe_name(name), &data)?;
-                    row["written_to"] = json!(path.display().to_string());
+                    match write_new(&dir, &safe_name(name), &data) {
+                        Ok(path) => row["written_to"] = json!(path.display().to_string()),
+                        Err(e) => {
+                            self.failed += 1;
+                            row["error"] = json!(e);
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -45,7 +50,6 @@ impl Outcome {
             }
         }
         self.rows.push(row);
-        Ok(())
     }
 }
 
@@ -60,7 +64,8 @@ pub enum Selection {
 }
 
 /// Read the selected content of the selected notes. With `target` it is written
-/// to `target/<note id>/<name>`; existing files are never replaced.
+/// to `target/<note id>/<name>`; existing files are never replaced. What cannot be
+/// read or written has an `error` in its row, and `sha256` only if it was read.
 pub fn run(
     db: &Database,
     selection: Selection,
@@ -92,7 +97,7 @@ pub fn run(
         if selection == Selection::Files {
             for file in db.file_objects(n) {
                 let data = db.read_file_object(&file).map_err(|e| e.to_string());
-                out.add(describe(&file), n, &file.name, data, target)?;
+                out.add(describe(&file), n, &file.name, data, target);
             }
         }
         if selection == Selection::Images {
@@ -109,7 +114,7 @@ pub fn run(
                         true => Ok(image.data),
                         false => Err("image data is incomplete".to_string()),
                     };
-                    out.add(row, n, &name, data, target)?;
+                    out.add(row, n, &name, data, target);
                 }
             }
             continue;
@@ -133,12 +138,12 @@ pub fn run(
                 continue;
             }
             let data = db.read_mime_entity(entity).map_err(|e| e.to_string());
-            out.add(row, n, &name, data, target)?;
+            out.add(row, n, &name, data, target);
         }
         for (item, error) in &mime.unreadable {
             let name = format!("(MIME part in {item})");
             let row = json!({ "name": name, "source": "mime_part", "item": item });
-            out.add(row, n, &name, Err(error.to_string()), None)?;
+            out.add(row, n, &name, Err(error.to_string()), None);
         }
     }
     Ok(out)
@@ -232,10 +237,35 @@ pub fn compression_label(c: FileCompression) -> String {
     }
 }
 
+/// Control characters, and those that hide text or change its order, with which
+/// `exe.pdf` can be shown for `fdp.exe`.
+fn is_deceptive(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// Names come from the database and may hold control characters.
 pub fn printable(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+        .map(|c| if is_deceptive(c) { '\u{FFFD}' } else { c })
+        .collect()
+}
+
+/// The same for texts with several lines: line breaks and tabs stay.
+pub fn printable_text(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\t' => c,
+            c if is_deceptive(c) => '\u{FFFD}',
+            c => c,
+        })
         .collect()
 }
 
@@ -252,21 +282,22 @@ pub fn prepare_target(dir: &Path) -> Result<(), String> {
 /// untrusted: it must not lead out of the target directory.
 fn safe_name(name: &str) -> String {
     const MAX_CHARS: usize = 120;
+    // Linux allows 255. The rest is for a number, see `numbered`.
+    const MAX_BYTES: usize = 240;
     let mut out: String = name
         .chars()
         .map(|c| {
-            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+            if is_deceptive(c) || "<>:\"/\\|?*".contains(c) {
                 '_'
             } else {
                 c
             }
         })
         .collect();
-    let count = out.chars().count();
-    if count > MAX_CHARS {
-        // Keep the end, which has the extension.
-        out = out.chars().skip(count - MAX_CHARS).collect();
-    }
+    // Keep the end, which has the extension.
+    let ends = out.char_indices().rev().take(MAX_CHARS).map(|(at, _)| at);
+    let start = ends.take_while(|at| out.len() - at <= MAX_BYTES).last();
+    out.drain(..start.unwrap_or(0));
     out.truncate(out.trim_end_matches(['.', ' ']).len());
     let stem = out.split('.').next().unwrap_or("").trim_end();
     let upper = stem.to_uppercase();
@@ -335,8 +366,16 @@ fn write_new(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String> {
             .open(&path)
         {
             Ok(mut file) => {
-                file.write_all(data).map_err(|e| error(&path, e))?;
-                return Ok(path);
+                let written = file.write_all(data);
+                drop(file);
+                return match written {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        // Nobody should take a part of it for the file.
+                        let _ = fs::remove_file(&path);
+                        Err(error(&path, e))
+                    }
+                };
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 path = dir.join(numbered(name, number));
@@ -378,6 +417,52 @@ mod tests {
         let long = safe_name(&format!("{}.pdf", "ü".repeat(500)));
         assert_eq!(long.chars().count(), 120);
         assert!(long.ends_with(".pdf"));
+        let long = safe_name(&format!("{}.pdf", "漢".repeat(200)));
+        assert_eq!(long, format!("{}.pdf", "漢".repeat(78)));
+        assert!(numbered(&long, u32::MAX).len() <= 255);
+    }
+
+    #[test]
+    fn names_cannot_look_like_others() {
+        let name = "a\u{202E}fdp.exe\u{2066}\u{200B}\u{200F}\u{FEFF}\u{1B}";
+        assert_eq!(safe_name(name), "a_fdp.exe_____");
+        let shown = "a\u{FFFD}fdp.exe\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}";
+        assert_eq!(printable(name), shown);
+        assert_eq!(printable("Größe – 漢字"), "Größe – 漢字");
+        let text = "a\tb\r\nc\u{1B}[2J\u{9B}2J\rd\u{202E}\n";
+        assert_eq!(
+            printable_text(text),
+            "a\tb\nc\u{FFFD}[2J\u{FFFD}2J\u{FFFD}d\u{FFFD}\n"
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_does_not_stop_the_others() {
+        let now = nsf_core::Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let raw = nsf_writer::create_database("Test", now).unwrap();
+        let raw = nsf_writer::create_document(&Database::open(&raw).unwrap(), &[], now);
+        let db = Database::open(&raw.unwrap().image).unwrap();
+        let note = db.enumerate_notes().unwrap().notes.remove(0);
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.with_file_name(format!("nsf-lens-blocked-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // There cannot be a directory with the name of this file.
+        let blocked = dir.join("file");
+        fs::write(&blocked, b"").unwrap();
+        let mut out = Outcome {
+            rows: Vec::new(),
+            failed: 0,
+        };
+        for target in [&blocked, &dir] {
+            out.add(json!({}), &note, "a.txt", Ok(b"1".to_vec()), Some(target));
+        }
+        assert_eq!((out.failed, out.rows.len()), (1, 2));
+        let error = out.rows[0]["error"].as_str().unwrap();
+        assert!(error.starts_with("cannot write "), "{error}");
+        assert!(out.rows[0]["written_to"].is_null());
+        let written = out.rows[1]["written_to"].as_str().unwrap();
+        assert_eq!(fs::read(written).unwrap(), b"1");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
