@@ -11,7 +11,8 @@ use crate::cd::{parse_link_list, parse_with_links, walk_cd};
 use crate::header::{BdbSlot, DbHeader, Info2};
 use crate::item::{
     declared_item_bytes, non_summary_total, walk_items_adaptive, walk_items_at, ItemWalk,
-    ItemWalkStop, NoteItem, ITEM_COMPRESSED, ITEM_PLACEHOLDER, ITEM_SEALED,
+    ItemWalkStop, NoteItem, ITEM_COMPRESSED, ITEM_DESCRIPTOR_LEN, ITEM_PLACEHOLDER, ITEM_SEALED,
+    ITEM_SUMMARY,
 };
 use crate::lmbcs::{decode_lmbcs, try_decode_lmbcs};
 use crate::mime::{decode_transfer, Collector, MimeContent, MimeEntity, MimeError, MimePart};
@@ -301,6 +302,29 @@ fn parse_non_summary_bucket_map(
         .collect())
 }
 
+/// The allocation bitmaps at these offsets, one after the other.
+///
+/// They have one bit for each page of 256 bytes. The last ones can cover pages
+/// behind the end of the file, but many of them only come from damaged data.
+fn stored_bitmaps(file: &[u8], offsets: &[u64], size: usize) -> Result<Vec<u8>> {
+    const PAGES_BEHIND_END: usize = 1 << 20;
+    let limit = file.len() / 256 / 8 + PAGES_BEHIND_END / 8;
+    let total = offsets.len().saturating_mul(size);
+    if total > limit {
+        return Err(Error::BadField {
+            structure: "superblock body",
+            offset: 0,
+            field: "allocation bitmaps",
+            detail: format!("{total} bytes are too many for a file of {}", file.len()),
+        });
+    }
+    let mut bits = Vec::with_capacity(total);
+    for &offset in offsets {
+        bits.extend_from_slice(slice(file, offset, size, "allocation bitmap")?);
+    }
+    Ok(bits)
+}
+
 /// The slot a non-summary identifier with [`NON_SUMMARY_SLOT_FLAG`] names.
 fn non_summary_slot<'a>(bytes: &'a [u8], buckets: &[u64], id: u32) -> Option<&'a [u8]> {
     let number = (id & 0x00FF_FFFF) as usize;
@@ -310,6 +334,49 @@ fn non_summary_slot<'a>(bytes: &'a [u8], buckets: &[u64], id: u32) -> Option<&'a
     let (value, _) = Bucket::parse(bucket, offset).ok()?.slot(slot).ok()?;
     Some(value)
 }
+
+/// How many bytes the first items of a table declare, for each count of items
+/// whose descriptors are inside the record.
+struct ItemSizes(Vec<DeclaredBytes>);
+
+#[derive(Clone, Copy, Default)]
+struct DeclaredBytes {
+    all: usize,
+    /// Without the flag [`ITEM_SUMMARY`].
+    non_summary: usize,
+}
+
+impl ItemSizes {
+    fn new(record: &[u8], count: u16, header_len: usize) -> Self {
+        let Some(table) = record.get(header_len..) else {
+            return Self(Vec::new());
+        };
+        let mut sum = DeclaredBytes::default();
+        let mut sums = vec![sum];
+        for descriptor in table
+            .chunks_exact(ITEM_DESCRIPTOR_LEN)
+            .take(usize::from(count))
+        {
+            let size = usize::from(u16_at(descriptor, 4));
+            sum.all += size;
+            if u16_at(descriptor, 2) & ITEM_SUMMARY == 0 {
+                sum.non_summary += size;
+            }
+            sums.push(sum);
+        }
+        Self(sums)
+    }
+
+    fn first(&self, count: u16) -> Option<DeclaredBytes> {
+        self.0.get(usize::from(count)).copied()
+    }
+}
+
+/// Upper bound for the bytes that are checked to find the number of items of a
+/// note whose header does not tell it. Then the note keeps the first layout.
+const MAX_ITEM_COUNT_SEARCH: usize = 1 << 26;
+/// An item takes about as long as this number of bytes.
+const ITEM_COST: usize = 16;
 
 impl Database {
     pub fn open(bytes: &[u8]) -> Result<Self> {
@@ -701,12 +768,9 @@ impl Database {
         };
         let body = self.superblock_body(&copy)?;
         let layout = SuperblockLayout::new(&copy.header, body.len())?;
-        let mut bits = Vec::new();
         let offsets = layout.bitmap_offsets(&body);
-        for &offset in offsets.iter().take(offsets.len().saturating_sub(1)) {
-            let size = copy.header.bitmap_size as usize;
-            bits.extend_from_slice(slice(&self.bytes, offset, size, "allocation bitmap")?);
-        }
+        let stored = &offsets[..offsets.len().saturating_sub(1)];
+        let mut bits = stored_bitmaps(&self.bytes, stored, copy.header.bitmap_size as usize)?;
         bits.extend_from_slice(&body[layout.bitmap]);
         Ok(Some(AllocationMap { bits }))
     }
@@ -971,8 +1035,8 @@ impl Database {
                 let Ok(bucket) = LegacyRrvBucket::parse(buf, pos) else {
                     break;
                 };
-                pos = u64::from(bucket.previous_bucket_position);
                 out.push((pos, bucket));
+                pos = u64::from(bucket.previous_bucket_position);
             }
         }
         out
@@ -1042,30 +1106,23 @@ impl Database {
         if name_count == 0 {
             return (declared, false);
         }
-        let plausible = |n: usize| -> bool {
-            let Some(end) = n.checked_mul(8).and_then(|v| header_len.checked_add(v)) else {
-                return false;
-            };
-            if end > record.len() {
-                return false;
-            }
-            (0..n).all(|i| usize::from(u16_at(record, header_len + i * 8)) < name_count)
-        };
-        if plausible(usize::from(declared)) {
+        let Some(table) = record.get(header_len..) else {
             return (declared, false);
-        }
-        for n in (0..usize::from(declared)).rev() {
-            if plausible(n) {
-                return (n as u16, true);
-            }
-        }
-        (declared, false)
+        };
+        let known = table
+            .chunks_exact(ITEM_DESCRIPTOR_LEN)
+            .take(usize::from(declared))
+            .take_while(|d| usize::from(u16_at(d, 0)) < name_count)
+            .count() as u16;
+        (known, known != declared)
     }
 
+    /// `object` is the non-summary object of the note, if it has one.
     fn modern_layout_for<'b>(
-        &'b self,
         note: &ResolvedNote,
         record: &'b [u8],
+        object: Option<&'b [u8]>,
+        sizes: &ItemSizes,
         n: u16,
         header_len: usize,
     ) -> (Option<usize>, Option<&'b [u8]>) {
@@ -1073,19 +1130,19 @@ impl Database {
         let nsid = note.header.non_summary_data_identifier as usize;
         let nssize = note.header.non_summary_data_size as usize;
         if nsid != 0 && nssize != 0 {
-            if self.non_summary_in_record(note, table_end, record.len()) {
+            if object.is_none() && Self::non_summary_in_record(note, table_end, record.len()) {
                 // Non-summary values stored at a relative offset at the end of
                 // the note's own record (common for inline msgpack values).
                 return (Some(nsid - table_end), record.get(nsid..nsid + nssize));
             }
-            if let Some(obj) = self.non_summary_object(note) {
+            if let Some(obj) = object {
                 if obj.len() >= NON_SUMMARY_HEADER_LEN {
                     let payload = &obj[NON_SUMMARY_HEADER_LEN..];
-                    if let Some(total) = declared_item_bytes(record, n, header_len) {
+                    if let Some(declared) = sizes.first(n) {
                         // The object may end in unused bytes; Notes leaves 68 of
                         // them after sealing a small note. The flags decide when
                         // they account for the whole record.
-                        let external = non_summary_total(record, n, header_len).unwrap_or(total);
+                        let (total, external) = (declared.all, declared.non_summary);
                         let inline = total - external;
                         if external < payload.len()
                             && Self::item_table_covers_note(
@@ -1106,29 +1163,30 @@ impl Database {
             }
             (None, None)
         } else if nsid == 0 && nssize == 0 {
-            (declared_item_bytes(record, n, header_len), None)
+            (sizes.first(n).map(|declared| declared.all), None)
         } else {
             (None, None)
         }
     }
 
-    /// Count values whose bytes contradict the field kind declared by the BDB
-    /// (for example a "text" value containing binary bytes). Used only to pick
+    /// Do the bytes of all values fit the field kind declared by the BDB (a
+    /// "text" value containing binary bytes does not)? Used only to pick
     /// between competing descriptor counts on an inconsistent note header.
-    fn invalid_typed_values(&self, walk: &ItemWalk<'_>) -> usize {
+    /// `checked` grows by the bytes this had to look at.
+    fn values_have_their_type(&self, walk: &ItemWalk<'_>, checked: &mut usize) -> bool {
         let Some(bdb) = self.cached_bdb() else {
-            return 0;
+            return true;
         };
-        let mut invalid = 0usize;
         for item in &walk.items {
             if item.type_flags & (ITEM_SEALED | ITEM_COMPRESSED) == ITEM_COMPRESSED
                 && item.is_damaged()
             {
-                invalid += 1;
+                return false;
             }
             if item.data().is_empty() || item.type_flags & ITEM_SEALED != 0 {
                 continue;
             }
+            *checked += item.data().len();
             let declared = bdb.field_kind(item.name_id);
             let ok = match item.effective_kind(declared) {
                 // The first piece of a long HTML value starts with 76 zero bytes.
@@ -1154,10 +1212,10 @@ impl Database {
                 _ => true,
             };
             if !ok {
-                invalid += 1;
+                return false;
             }
         }
-        invalid
+        true
     }
 
     fn walk_is_structurally_complete(walk: &ItemWalk<'_>) -> bool {
@@ -1166,20 +1224,40 @@ impl Database {
             && walk.external_bytes_used == walk.external_bytes_available
     }
 
-    fn walk_is_clean(&self, walk: &ItemWalk<'_>) -> bool {
-        Self::walk_is_structurally_complete(walk) && self.invalid_typed_values(walk) == 0
+    fn walk_is_clean(&self, walk: &ItemWalk<'_>, checked: &mut usize) -> bool {
+        Self::walk_is_structurally_complete(walk) && self.values_have_their_type(walk, checked)
     }
 
-    /// Is the non-summary identifier an offset into the note's own record?
+    /// Can [`walk_items_adaptive`] reach all of the first `n` items? This is
+    /// quick to tell and spares most of the walks.
+    fn walk_can_be_complete(
+        record: &[u8],
+        sizes: &ItemSizes,
+        n: u16,
+        table_end: usize,
+        inline_sum: Option<usize>,
+        payload: Option<&[u8]>,
+    ) -> bool {
+        let Some(declared) = sizes.first(n) else {
+            return false;
+        };
+        let external = payload.map_or(0, <[u8]>::len);
+        let by_layout =
+            inline_sum.is_some_and(|sum| declared.all.checked_sub(sum) == Some(external));
+        // Otherwise the flags tell where the values are.
+        let summary = declared.all - declared.non_summary;
+        by_layout || table_end + summary <= record.len() && declared.non_summary <= external
+    }
+
+    /// Can the non-summary identifier be an offset into the note's own record?
     ///
     /// It is a page number otherwise, and a small page number can look like an
-    /// offset into a long record. An object that names this note settles it.
-    fn non_summary_in_record(&self, note: &ResolvedNote, table_end: usize, len: usize) -> bool {
+    /// offset into a long record. A non-summary object that names this note
+    /// settles it, so this only decides for a note without one.
+    fn non_summary_in_record(note: &ResolvedNote, table_end: usize, len: usize) -> bool {
         let id = note.header.non_summary_data_identifier as usize;
         let size = note.header.non_summary_data_size as usize;
-        id >= table_end
-            && id.checked_add(size).is_some_and(|e| e <= len)
-            && self.non_summary_object(note).is_none()
+        id >= table_end && id.checked_add(size).is_some_and(|e| e <= len)
     }
 
     /// Does an item table of `n` entries account for the whole note record?
@@ -1244,25 +1322,40 @@ impl Database {
             }
 
             let (upper, _) = self.effective_item_count(record, declared, header_len);
+            let sizes = ItemSizes::new(record, upper, header_len);
+            let object = self.non_summary_object(note);
+            let mut checked = 0usize;
             let mut fallback: Option<ItemWalk<'_>> = None;
             for n in (1..=upper).rev() {
-                let (inline_sum, payload) = self.modern_layout_for(note, record, n, header_len);
+                let (inline_sum, payload) =
+                    Self::modern_layout_for(note, record, object, &sizes, n, header_len);
                 let table_end = header_len + usize::from(n) * 8;
                 let size = note.header.size as usize;
-                let in_record = self.non_summary_in_record(note, table_end, size);
+                let in_record =
+                    object.is_none() && Self::non_summary_in_record(note, table_end, size);
                 let covers =
                     Self::item_table_covers_note(note, n, header_len, inline_sum, in_record);
-                if n != declared && !covers && fallback.is_some() {
-                    continue;
+                if n != declared && fallback.is_some() {
+                    if !covers
+                        || !Self::walk_can_be_complete(
+                            record, &sizes, n, table_end, inline_sum, payload,
+                        )
+                    {
+                        continue;
+                    }
+                    if checked > MAX_ITEM_COUNT_SEARCH {
+                        break;
+                    }
                 }
+                checked += usize::from(n) * ITEM_COST;
                 let mut walk = walk_items_adaptive(record, n, header_len, inline_sum, payload);
                 // The declared count is trusted when it explains the record,
                 // whatever the values look like. A smaller one needs both.
                 let accepted = if n == declared {
-                    self.walk_is_clean(&walk)
+                    self.walk_is_clean(&walk, &mut checked)
                         || (covers && Self::walk_is_structurally_complete(&walk))
                 } else {
-                    covers && self.walk_is_clean(&walk)
+                    covers && self.walk_is_clean(&walk, &mut checked)
                 };
                 if accepted {
                     if n != declared {
@@ -1741,6 +1834,165 @@ mod tests {
             slot_len: Some(size),
             in_trash: false,
         }
+    }
+
+    /// A database with these bytes and a header of its own. Its fields are
+    /// texts.
+    fn database(bytes: Vec<u8>, ods: u32, fields: usize) -> Database {
+        let mut head = vec![0u8; 134];
+        head[..6].copy_from_slice(&[0x1A, 0, 0, 4, 0, 0]);
+        head[6..10].copy_from_slice(&ods.to_le_bytes());
+        let bdb = Bdb {
+            write_count: 0,
+            rrv_buckets: Vec::new(),
+            unk_names: vec![String::new(); fields],
+            unk_type_bytes: vec![0; fields],
+            unk_class_bytes: vec![5; fields],
+        };
+        Database {
+            bytes,
+            header: DbHeader::parse(&head).unwrap(),
+            bdb_cache: OnceLock::from(Ok(Some(bdb))),
+            profiles: OnceLock::new(),
+            file_positions: OnceLock::new(),
+            non_summary_buckets: Vec::new(),
+        }
+    }
+
+    /// The record of a note with these items (field, flags, size) and the bytes
+    /// behind the table.
+    fn note_record(items: &[(u16, u16, u16)], rest: &[u8]) -> Vec<u8> {
+        let mut record = vec![0u8; 100];
+        for &(field, flags, size) in items {
+            record.extend([field, flags, size, 0].map(u16::to_le_bytes).concat());
+        }
+        record.extend(rest);
+        let size = record.len() as u32;
+        record[..2].copy_from_slice(&crate::NOTE_SIGNATURE);
+        record[2..6].copy_from_slice(&size.to_le_bytes());
+        record[50..52].copy_from_slice(&(items.len() as u16).to_le_bytes());
+        record
+    }
+
+    fn only_note(record: &[u8]) -> ResolvedNote {
+        ResolvedNote {
+            rrv_identifier: 0,
+            file_offset: 0,
+            header: NoteHeader::parse_modern(record).unwrap(),
+            slot_len: None,
+            in_trash: false,
+        }
+    }
+
+    const TEXT: u16 = ITEM_SUMMARY | crate::item::ITEM_NO_TYPE_WORD;
+
+    #[test]
+    fn items_end_at_the_first_unknown_field() {
+        let record = note_record(
+            &[(0, TEXT, 0), (2, TEXT, 0), (3, TEXT, 0), (1, TEXT, 0)],
+            &[],
+        );
+        let count = |fields, declared, header_len| {
+            database(Vec::new(), 53, fields).effective_item_count(&record, declared, header_len)
+        };
+        assert_eq!(count(3, 4, 100), (2, true));
+        assert_eq!(count(3, 2, 100), (2, false));
+        assert_eq!(count(1, 4, 100), (1, true));
+        assert_eq!(count(4, 4, 100), (4, false));
+        // The table ends with the record.
+        assert_eq!(count(4, 9, 100), (4, true));
+        assert_eq!(count(4, 9, 101), (0, true));
+        assert_eq!(count(4, 9, record.len()), (0, true));
+        // Nothing to compare with.
+        assert_eq!(count(0, 9, 100), (9, false));
+        assert_eq!(count(4, 9, record.len() + 1), (9, false));
+    }
+
+    #[test]
+    fn the_right_number_of_items_is_found() {
+        // The header claims two items more. Their descriptors are the text of
+        // the first item, which looks like known fields.
+        let text = b"0123456789abcdeflast";
+        let mut record = note_record(&[(0, TEXT, 16), (1, TEXT, 4)], text);
+        let clean = database(record.clone(), 53, 0x7000);
+        let walk = clean.note_items_walk(&only_note(&record));
+        assert_eq!((walk.items.len(), walk.header_count_adjusted), (2, false));
+        record[50] = 4;
+        let stale = database(record.clone(), 53, 0x7000);
+        let walk = stale.note_items_walk(&only_note(&record));
+        assert_eq!((walk.items.len(), walk.claimed), (2, 4));
+        assert!(walk.header_count_adjusted);
+        assert_eq!(walk.stop, ItemWalkStop::Complete);
+        assert_eq!(walk.items[1].data(), b"last");
+    }
+
+    #[test]
+    fn long_damaged_item_tables_take_no_long_time() {
+        let start = std::time::Instant::now();
+        // The unknown field in the middle ends the table.
+        let mut items = vec![(0, TEXT, 1); 65_535];
+        items[33_000].0 = 7;
+        let record = note_record(&items, &[]);
+        let db = database(record.clone(), 53, 1);
+        let walk = db.note_items_walk(&only_note(&record));
+        assert_eq!(walk.stop, ItemWalkStop::LayoutNotConfirmed);
+        assert!(walk.header_count_adjusted);
+
+        // Values in the record that are not summary data make every number of
+        // items account for the record. One value is no text, wherever it is.
+        for bad in [0, 30_000, 65_533] {
+            let mut items = vec![(1, TEXT, 0); 65_535];
+            items[bad].2 = 1;
+            items[65_534].0 = 7;
+            let table_end = 100 + 8 * items.len();
+            let mut record = note_record(&items, &[1; 12]);
+            record[56..60].copy_from_slice(&(table_end as u32 + 4).to_le_bytes());
+            record[60..64].copy_from_slice(&8u32.to_le_bytes());
+            let db = database(record.clone(), 53, 2);
+            let walk = db.note_items_walk(&only_note(&record));
+            assert_eq!(walk.claimed, 65_535);
+            let found = bad == 65_533;
+            assert_eq!(walk.stop == ItemWalkStop::Complete, found);
+        }
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn allocation_bitmaps_must_fit_the_size_of_the_file() {
+        let mut file = vec![0u8; 0x3000];
+        file[0x1000..0x2000].fill(1);
+        file[0x2000..].fill(2);
+        let bits = stored_bitmaps(&file, &[0x2000, 0x1000], 0x1000).unwrap();
+        assert_eq!(bits, [[2; 0x1000], [1; 0x1000]].concat());
+        assert!(matches!(
+            stored_bitmaps(&file, &[0x2001], 0x1000),
+            Err(Error::OutOfBounds { .. })
+        ));
+        for (count, size) in [(1000, 0x1000), (2, usize::MAX)] {
+            let field = "allocation bitmaps";
+            assert!(matches!(
+                stored_bitmaps(&file, &vec![0x1000; count], size),
+                Err(Error::BadField { field: f, .. }) if f == field
+            ));
+        }
+    }
+
+    #[test]
+    fn old_rrv_buckets_come_with_their_own_offset() {
+        let mut file = vec![0u8; 0x300];
+        for (at, previous, first) in [(0x100usize, 0x200u32, 9u32), (0x200, 0, 5)] {
+            file[at..at + 2].copy_from_slice(&[6, 10]);
+            file[at + 2..at + 6].copy_from_slice(&previous.to_le_bytes());
+            file[at + 6..at + 10].copy_from_slice(&first.to_le_bytes());
+        }
+        let mut db = database(file, 20, 1);
+        db.header.rrv_bucket_size = 0x40;
+        db.header.data_rrv_position = 0x100;
+        let buckets = db.legacy_rrv_buckets();
+        let found = buckets
+            .iter()
+            .map(|(at, b)| (*at, b.initial_rrv_identifier));
+        assert_eq!(found.collect::<Vec<_>>(), [(0x100, 9), (0x200, 5)]);
     }
 
     #[test]
