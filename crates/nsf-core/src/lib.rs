@@ -145,9 +145,9 @@ pub use table_looks::{
     TRANSITION, WHOLE,
 };
 pub use text_styles::{
-    cell_mark, color_number, font_faces, is_style_name, parse_color, read_marks,
-    stored_column_styles, stored_styles, FontStyle, Margin, ParagraphStyle, StyleKind, StyleLook,
-    TextStyle, DEFAULT_STYLE, STYLE_NAMES, TITLE_STYLE,
+    cell_mark, color_number, font_faces, hide_formulas, is_style_name, parse_color, read_marks,
+    stored_column_styles, stored_styles, styles_of_hide_heading, FontStyle, Margin, ParagraphStyle,
+    StyleKind, StyleLook, TextStyle, DEFAULT_STYLE, STYLE_NAMES, TITLE_STYLE,
 };
 pub use time::{DecodedTimedate, TimeEntry, Timedate};
 pub use view::{

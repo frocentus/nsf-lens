@@ -135,7 +135,7 @@ These functions are missing. What the existing ones refuse is listed under
 - In documents, write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- In new and existing forms: give paragraphs a hide-when formula, and add hotspots, links and copies of shared actions. About half of the texts of 1,000 real forms, subforms and
+- In new and existing forms: add hotspots, links and copies of shared actions. About a third of the texts of 1,000 real forms, subforms and
   pages need one of these. The names of tables that are only HTML IDs are not taken over into a new form.
 - Create views together with their events and scripts in one step.
 - Add images by a formula to actions; give hotspots their first JavaScript; remove JavaScript of an event; add, remove and move shared actions in their own element; replace the copies of a shared action after it

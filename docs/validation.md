@@ -419,6 +419,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   lines, new paragraph styles, other names, and unused styles.
 - All 1,674 styles in 128 forms, subforms and pages of four templates got another look. The DXL export of Notes then had the new
   look for all 2,058 compared texts and 2,282 paragraph styles, and `nfixup` reported nothing.
+- Formulas that hide paragraphs, in 40 templates: in 457 forms, subforms and pages, all of them were removed and added again, which gave the same text, and
+  formulas shared by several styles were divided. One subform was refused, as it has no text.
+- The formulas that styles share are resolved like in the DXL export of Notes in all 278 compared forms of the mail template.
+- In a form made from text, the client hides and shows lines and a table row at once when a choice changes, by an amount, for new documents and while editing.
+  The DXL export has all of these formulas. Designer gave some paragraphs new numbers when it saved the form; their style names stayed.
 
 ### New lines and fields in forms
 
@@ -863,9 +868,9 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   script libraries and 2 agents. Notes compiled and signed them. Its DXL export has the same files and code, `nfixup` reports
   nothing, and an agent with LotusScript that uses the new library ran.
 
-- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 288 of 980 have the same text
-  afterwards, 61 differ in single blanks or in names of tables and styles, and 631 were refused, each with a reason: most have parts that cannot be
-  added to a form yet, some have no title or one that is there twice. 285 of the new elements were written into one database; `nfixup` reports nothing.
+- The texts of all forms, subforms, pages and help documents of 20 databases were used for new elements in an empty database. 351 of 980 have the same text
+  afterwards, 82 differ in blanks and empty lines or in names of tables and styles, and 547 were refused, each with a reason: most have parts that cannot be
+  added to a form yet, some have no title or one that is there twice. 348 of the new elements were written into one database; `nfixup` reports nothing.
 - A database with a new form, subform, page, both help documents and the database script, all from text: Notes exports the same texts, codes, users and
   protection as DXL. In the client, the form, its subform, its button and its validation work, the about document is shown, and an event of the database prevents a deletion.
   Designer opens the elements completely, and a form saved there kept the names of its styles.

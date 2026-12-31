@@ -45,7 +45,7 @@ pub(crate) use reshape::change_with_tables;
 use reshape::{flat, flat_mut, TablePlace};
 pub use reshape::{NewCell, NewTable};
 pub(crate) use shared_fields::{parse_shared_field, shared_field_items};
-pub(crate) use styles::{can_have_styles, font_family, take_styles};
+pub(crate) use styles::{can_have_styles, font_family, take_hide_formulas, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
 use styles::{Faces, FONTS};
 pub(crate) use tables::begins_table;

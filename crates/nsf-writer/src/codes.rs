@@ -17,7 +17,8 @@ use crate::element::own_script;
 use crate::events::{take_new_events, NewEvent};
 use crate::form_lines::{
     check_header, compare, header_look, is_code_of_piece, is_same_end, take_header,
-    take_new_sections, take_styles, take_tables, FormChanges, StyleChanges, TableChange,
+    take_hide_formulas, take_new_sections, take_styles, take_tables, FormChanges, StyleChanges,
+    TableChange,
 };
 use crate::form_options::{
     check_image_formula, take_image_formula, take_options, NewOptions, IMAGE_FORMULA,
@@ -191,6 +192,7 @@ fn changes_below_head(
     let head = without_codes.text(view);
     let edited = edited.replace("\r\n", "\n");
     let (edited, header_end) = take_header(source, &edited).map_err(error)?;
+    let (edited, hidden) = take_hide_formulas(source, &edited).map_err(error)?;
     let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
     let (edited, events) = take_new_events(source, &edited).map_err(error)?;
     let (edited, mut items) = take_item_codes(source, &edited).map_err(error)?;
@@ -253,7 +255,7 @@ fn changes_below_head(
     }
     let new_head = &edited[..head_end.unwrap_or(edited.len())];
     let (new_head, tables) = take_tables(source, new_head).map_err(error)?;
-    let (new_head, styles) = take_styles(source, &new_head).map_err(error)?;
+    let (new_head, styles) = take_styles(source, &new_head, &hidden).map_err(error)?;
     let options = take_options(source, &new_head, image_formula.as_deref());
     let look = header_look(source, &new_head);
     let (new_head, mut options) = options.map_err(error)?;

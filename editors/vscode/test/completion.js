@@ -135,6 +135,16 @@ const tests = {
     const paragraph = labels(font('paragraph b: left 3cm, ▮'));
     assert.ok(paragraph.includes('centered') && paragraph.includes('first line'));
     assert.ok(!paragraph.includes('left'));
+    const look = 'centered, hidden by a formula';
+    const hidden = (more) =>
+      labels(`---- styles ----\nparagraph a: ${look}\nparagraph b: ${look}\nparagraph c: plain\n\n${more}--▮`).filter((l) =>
+        l.startsWith('paragraph '),
+      );
+    const heading = (styles) => `paragraph ${styles}, hide when (formula)`;
+    assert.deepStrictEqual(hidden(''), [heading('a'), heading('b'), heading('a, b')]);
+    assert.deepStrictEqual(hidden(`---- ${heading('a')} ----\n@True\n\n`), [heading('b')]);
+    assert.deepStrictEqual(hidden(`---- ${heading('b, a')} ----\n@True\n\n`), []);
+    assert.ok(labels(font('paragraph b: h▮')).includes('hidden by a formula'));
     const added = items(font('▮'), 'forms', { invoked: true });
     assert.deepStrictEqual(added.map((i) => i.label), ['font', 'paragraph', 'cell']);
     assert.strictEqual(added[0].snippet, 'font ${1:name}: ${2:Arial} ${3:10}');

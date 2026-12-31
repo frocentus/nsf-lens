@@ -7,7 +7,7 @@ use crate::embedded::DesignEmbedded;
 use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::pictures::DesignImage;
-use crate::text_styles::color_text;
+use crate::text_styles::{color_text, hide_formulas};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::{
     Calendar, ColumnLook, FontStyle, Formula, Locale, Result, TextStyle, ViewOptions,
@@ -538,6 +538,9 @@ fn text(
     }
     if let Some(actions) = &element.actions {
         section("actions", &actions.text());
+    }
+    for (heading, formula) in hide_formulas(&element.styles) {
+        section(&heading, formula);
     }
     // The LotusScript of the database script is a file of its own.
     let is_file = |c: &&DesignCode| {

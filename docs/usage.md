@@ -714,8 +714,8 @@ Amount: number, editable
 ```
 
 - Everything that can be [added to a form](#lines-and-fields-of-forms) can be in a new one: fields, buttons, tables, images, actions, a header area, formulas and scripts.
-- What cannot be added to a form is refused here, too. In copies of existing forms, these are mostly hide-when formulas of paragraphs, hotspots,
-  links and copies of shared actions.
+- What cannot be added to a form is refused here, too. In copies of existing forms, these are mostly hotspots, links
+  and copies of shared actions.
 - Without a title, the name of the file is used. Without `styles`, the text is in the usual font of a new form.
 - An empty line in the section `text` is not written. For a distance, use `space before` or `space after` in a paragraph style.
 - A subform that is not in the database can be created in the same step.
@@ -1120,13 +1120,17 @@ Customer: [Customer]
 | add a style | a new line, such as `font hint: Arial 8, italic, gray` |
 | use a style | `{hint}` in front of a text or field, or at the beginning of a line for a paragraph style |
 | remove a style | its marks, then its line |
+| hide paragraphs by a formula | `hidden by a formula` in the line of their style, and a section such as `---- paragraph hint, hide when (formula) ----` with the formula |
+| change the formula | its section. If it names several styles, all of them change; a section for each gives them different formulas |
+| show the paragraphs always | remove `hidden by a formula` and the section |
 
 These changes are refused:
 
 - Two fonts that look the same, as Notes cannot tell them apart; names that are there twice; a file without the lines `default`.
 - Marks of fonts and paragraphs at a line without a text or field, such as an empty cell, and different paragraph styles for lines of one paragraph.
 - More than 20 tabs, or another kind than `3cm` after the 16th, as Notes has no place for it.
-- Adding `hidden by a formula`. A style that has it can be changed and used for more lines; its formula has its own section.
+- `hidden by a formula` without the section of the formula, and the section without it.
+- Sections with the heading `paragraph style <number>` of older versions, if the element has a section `styles`. Read the element again.
 
 The fonts of links and titles of sections, and effects such as shadow, are not in the text and stay as they are. Those of buttons are in
 their [own section](#buttons-in-forms).

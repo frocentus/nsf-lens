@@ -25,8 +25,8 @@ use crate::pictures::{
 use crate::reader::{u16_at, u32_at};
 use crate::table_looks::{self, html_lines, CellParts, DesignTable, RowText, TableLook};
 use crate::text_styles::{
-    font_faces, is_style_name, name_styles, Definitions, FontStyle, PieceStyles, TextStyle,
-    STYLE_NAMES,
+    font_faces, is_style_name, name_styles, Definitions, FontStyle, ParagraphStyle, PieceStyles,
+    TextStyle, STYLE_NAMES,
 };
 use crate::{Locale, NoteClass};
 use std::collections::HashMap;
@@ -63,6 +63,8 @@ const FIELD_MORE: u16 = 0xFFB0;
 const FIELD_HINT: u16 = 0xFFE9;
 const HTML: u16 = 0xFF7A;
 const STYLE_FORMULA: u16 = 0xFFBB;
+/// A paragraph style has the formula of another one.
+const SHARED_FORMULA: u16 = 0xBC;
 const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
 const HOTSPOT_ENDS: [u16; 3] = [0xAA, 0xAE, 0x7F];
 const LINK: u16 = 0xFF7E;
@@ -1076,6 +1078,8 @@ struct Contents<'a, 'd> {
     /// The number of the present paragraph style.
     style: u16,
     definitions: Definitions<'d>,
+    /// Paragraph styles with the formula of another one, whose number comes first.
+    shared_formulas: Vec<(u16, u16)>,
     faces: HashMap<u8, String>,
     /// How many pieces there were when the present enclosure began.
     enclosure: Option<usize>,
@@ -1183,6 +1187,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             parts: Vec::new(),
             style: 0,
             definitions: Definitions::new(),
+            shared_formulas: Vec::new(),
             faces: HashMap::new(),
             enclosure: None,
             field_look: FieldLook::default(),
@@ -1288,11 +1293,22 @@ impl<'a, 'd> Contents<'a, 'd> {
         );
         let looks = match has_styles {
             true if !text.trim().is_empty() => {
+                self.share_formulas();
                 let looks = self.name_styles(&pieces, &text, &items.style_names());
                 self.out.styles = looks.0;
+                self.read_hide_formulas();
                 looks.1
             }
-            _ => vec![PieceStyles::default(); pieces.len()],
+            _ => {
+                // Without styles, only the numbers are left as names.
+                for (number, (_, formula)) in std::mem::take(&mut self.definitions) {
+                    if !formula.is_empty() {
+                        let place = format!("paragraph style {number}");
+                        self.out.formula(&place, "hide when", formula);
+                    }
+                }
+                vec![PieceStyles::default(); pieces.len()]
+            }
         };
         self.out.parts = text_parts(&text, pieces, &looks, find);
         let lines = |len: usize| text.get(leading..len).unwrap_or_default().lines().count();
@@ -1511,6 +1527,10 @@ impl<'a, 'd> Contents<'a, 'd> {
                 let definition = self.definitions.entry(u16_at(body, 0)).or_default();
                 definition.1 = &body[10..];
             }
+            SHARED_FORMULA if body.len() >= 4 => {
+                self.shared_formulas
+                    .push((u16_at(body, 0), u16_at(body, 2)));
+            }
             BEGIN => {
                 self.enclosure = Some(self.parts.len());
                 self.has_color = false;
@@ -1528,6 +1548,43 @@ impl<'a, 'd> Contents<'a, 'd> {
                 fonts.for_each(|font| font.read_color(body));
             }
             _ => {}
+        }
+    }
+
+    /// Give the paragraph styles the formulas that they have together with others, and take
+    /// away those that do not count.
+    fn share_formulas(&mut self) {
+        for (from, to) in std::mem::take(&mut self.shared_formulas) {
+            let formula = self.definitions.get(&from).map_or(&[][..], |d| d.1);
+            if let Some(to) = self.definitions.get_mut(&to).filter(|d| d.1.is_empty()) {
+                to.1 = formula;
+            }
+        }
+        for (look, formula) in self.definitions.values_mut() {
+            if !ParagraphStyle::read(look).is_hidden_by_formula() {
+                *formula = &[];
+            }
+        }
+    }
+
+    /// The formulas of the paragraph styles that have names now.
+    fn read_hide_formulas(&mut self) {
+        for style in &mut self.out.styles {
+            let mut numbers = style.numbers.iter();
+            let Some((_, formula)) = numbers.find_map(|n| self.definitions.get(n)) else {
+                continue;
+            };
+            if formula.is_empty() {
+                continue;
+            }
+            match source(formula) {
+                Ok(text) => style.hide_when = Some(text),
+                Err(e) => {
+                    let name = &style.name;
+                    let problem = format!("paragraph {name}: hide when: {e}");
+                    self.out.problems.push(problem);
+                }
+            }
         }
     }
 
@@ -1707,14 +1764,6 @@ impl<'a, 'd> Contents<'a, 'd> {
             FIELD_MORE => {
                 let formula = FieldLook::html_formula(body);
                 self.pending.extend(formula.map(|f| ("HTML attributes", f)));
-            }
-            STYLE_FORMULA if body.len() > 10 => {
-                let place = std::mem::replace(
-                    &mut self.place,
-                    format!("paragraph style {}", u16_at(body, 0)),
-                );
-                self.formula("hide when", &body[10..]);
-                self.place = place;
             }
             LINK if body.len() >= 6 => {
                 self.place = "link".to_owned();

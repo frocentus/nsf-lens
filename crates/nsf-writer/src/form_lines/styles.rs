@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use nsf_core::{
-    cell_mark, color_by_number, color_number, encode_lmbcs, font_faces, is_table_line, read_marks,
-    stored_styles, CellStyle, DesignKind, FontStyle, ParagraphStyle, StyleKind, StyleLook,
-    TextPartKind, TextStyle, DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
+    cell_mark, color_by_number, color_number, encode_lmbcs, font_faces, hide_formulas,
+    is_table_line, read_marks, stored_styles, styles_of_hide_heading, CellStyle, DesignKind,
+    FontStyle, Formula, ParagraphStyle, StyleKind, StyleLook, TextPartKind, TextStyle,
+    DEFAULT_STYLE, ITEM_NO_TYPE_WORD, STYLE_NAMES,
 };
 
 use super::buttons::BUTTON;
-use super::plan::{Plan, CELLS};
+use super::plan::{number_of, shared_formula, Plan, CELLS, SHARED_FORMULA, STYLE_FORMULA};
 use super::tables::{begun, TABLE_ENDS};
 use super::*;
 use crate::edit::Encoded;
@@ -31,6 +32,8 @@ const FACE: usize = 34;
 /// Notes has numbers of its own for the typefaces below.
 const FIRST_FACE: u8 = 5;
 const STYLE_DEFINITION: u16 = 0xFF82;
+/// Where the formula is in its record, behind the number of the style.
+const FORMULA: usize = 10;
 /// The mark for a field that has an ID for HTML.
 const FIELD_ID: u16 = 0xFFF7;
 /// The font of a field in its record.
@@ -101,9 +104,9 @@ impl StyleChanges {
 
     /// Whether the form looks like this, with the same names.
     fn fits(&self, source: &DesignSource) -> bool {
-        let shown = |s: &TextStyle| s.to_string();
+        let shown = |s: &TextStyle| (s.to_string(), s.hide_when.clone());
         let sorted = |styles: &[TextStyle]| {
-            let mut styles: Vec<String> = styles.iter().map(shown).collect();
+            let mut styles: Vec<_> = styles.iter().map(shown).collect();
             styles.sort();
             styles
         };
@@ -315,13 +318,126 @@ pub(crate) fn can_have_styles(source: &DesignSource) -> bool {
     matches!(source.kind, Form | Subform | Page | Help)
 }
 
+/// A section with a formula that hides paragraphs.
+pub(crate) struct HideSection {
+    heading: String,
+    names: Vec<String>,
+    formula: String,
+}
+
+/// Takes the sections with formulas that hide paragraphs out of the text of an element.
+pub(crate) fn take_hide_formulas(
+    source: &DesignSource,
+    text: &str,
+) -> Outcome<(String, Vec<HideSection>)> {
+    let mut found: Vec<HideSection> = Vec::new();
+    if !can_have_styles(source) {
+        return Ok((text.to_owned(), found));
+    }
+    let mut rest = String::new();
+    let mut is_inside = false;
+    for line in text.split_inclusive('\n') {
+        let heading = line.trim_end().strip_prefix("---- ");
+        if let Some(heading) = heading.and_then(|h| h.strip_suffix(" ----")) {
+            // An element without texts shows the numbers of the styles only.
+            let is_known = || source.codes.iter().any(|c| c.heading() == heading);
+            let names = styles_of_hide_heading(heading).filter(|_| !is_known());
+            is_inside = names.is_some();
+            if let Some(names) = names {
+                found.push(HideSection {
+                    heading: heading.to_owned(),
+                    names: names.into_iter().map(str::to_owned).collect(),
+                    formula: String::new(),
+                });
+                continue;
+            }
+        }
+        match found.last_mut().filter(|_| is_inside) {
+            Some(section) => section.formula += line,
+            None => rest += line,
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for section in &mut found {
+        section.formula.truncate(section.formula.trim_end().len());
+        let heading = &section.heading;
+        if section.formula.trim().is_empty() {
+            return Err(format!("{heading}: the code is missing"));
+        }
+        for name in &section.names {
+            if seen.contains(&&name[..]) {
+                return Err(format!("{heading}: '{name}' has a formula already"));
+            }
+            seen.push(name);
+        }
+    }
+    Ok((rest, found))
+}
+
+/// Give the styles the formulas of the sections. Each style that is hidden by a formula
+/// needs one, and no other has one. `lines` are those of the styles, and `number` is that
+/// of the first one.
+fn set_formulas(
+    source: &DesignSource,
+    styles: &mut [TextStyle],
+    sections: &[HideSection],
+    lines: &[&str],
+    number: usize,
+) -> Outcome<()> {
+    for section in sections {
+        for name in &section.names {
+            let heading = &section.heading;
+            let is_named = |s: &&mut TextStyle| s.kind() == StyleKind::Paragraph && s.name == *name;
+            let Some(style) = styles.iter_mut().find(is_named) else {
+                let number = name.strip_prefix("style ").unwrap_or_default();
+                let is_old = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+                return Err(match is_old {
+                    true => format!(
+                        "{heading}: older texts have numbers here, now it is the names of the \
+                         paragraph styles: read the element again"
+                    ),
+                    false => format!("{heading}: there is no paragraph style '{name}'"),
+                });
+            };
+            if !hides_by_formula(style) {
+                return Err(format!(
+                    "{heading}: the line of the paragraph style '{name}' needs \
+                     'hidden by a formula'"
+                ));
+            }
+            style.hide_when = Some(section.formula.clone());
+        }
+    }
+    let olds = same_styles(source, styles);
+    for (style, old) in styles.iter().zip(olds) {
+        // One that is not readable stays as it is.
+        let is_unknown = |old: usize| {
+            let old = &source.styles[old];
+            hides_by_formula(old) && old.hide_when.is_none()
+        };
+        let has_formula = style.hide_when.is_some() || old.is_some_and(is_unknown);
+        if hides_by_formula(style) && !has_formula {
+            let name = &style.name;
+            let start = format!("paragraph {name}:");
+            let line = lines.iter().position(|l| l.trim().starts_with(&start));
+            let line = number + line.unwrap_or(0);
+            return Err(format!(
+                "line {line}: 'hidden by a formula' of the paragraph style '{name}' needs the section \
+                 '---- paragraph {name}, hide when (formula) ----'"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Takes the section `styles` and the names of styles in the lines out of a text,
-/// which is that of an element up to its first code.
+/// which is that of an element up to its first code. `formulas` are the other sections.
 ///
 /// Without the section, the text is one without styles, and the element keeps them.
 pub(crate) fn take_styles(
     source: &DesignSource,
     text: &str,
+    formulas: &[HideSection],
 ) -> Outcome<(String, Option<StyleChanges>)> {
     if !can_have_styles(source) {
         return Ok((text.to_owned(), None));
@@ -357,11 +473,22 @@ pub(crate) fn take_styles(
                 ));
             }
         }
+        let own = hide_formulas(&source.styles);
+        let is_own = |s: &&HideSection| own.iter().any(|(h, f)| *h == s.heading && *f == s.formula);
+        if let Some(section) = formulas.iter().find(|s| !is_own(s)) {
+            return Err(format!(
+                "{}: this needs the line '{HEADING}' with the paragraph styles",
+                section.heading
+            ));
+        }
         return Ok((text.to_owned(), None));
     };
 
+    let mut styles = read_styles(source, &lines[heading + 1..head], heading + 2)?;
+    let own = &lines[heading + 1..head];
+    set_formulas(source, &mut styles, formulas, own, heading + 2)?;
     let mut out = StyleChanges {
-        styles: read_styles(source, &lines[heading + 1..head], heading + 2)?,
+        styles,
         ..Default::default()
     };
     let mut plain: Vec<String> = lines[..heading].iter().map(|l| (*l).to_owned()).collect();
@@ -384,7 +511,9 @@ pub(crate) fn take_styles(
         }
     }
     // Without any text left, the styles that it had are gone too.
-    let is_known = |s: &TextStyle| source.styles.iter().any(|o| o.to_string() == s.to_string());
+    let is_same =
+        |a: &TextStyle, b: &TextStyle| a.to_string() == b.to_string() && a.hide_when == b.hide_when;
+    let is_known = |s: &TextStyle| source.styles.iter().any(|o| is_same(o, s));
     let is_gone = out.lines.is_empty() && out.styles.iter().all(is_known);
     let is_same = is_gone || out.fits(source);
     Ok((plain.join("\n"), (!is_same).then_some(out)))
@@ -427,7 +556,6 @@ fn same_styles(source: &DesignSource, new: &[TextStyle]) -> Vec<Option<usize>> {
 /// The lines of the section. `number` is that of the first one.
 fn read_styles(source: &DesignSource, lines: &[&str], number: usize) -> Outcome<Vec<TextStyle>> {
     let mut out: Vec<TextStyle> = Vec::new();
-    let mut numbers = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -455,7 +583,6 @@ fn read_styles(source: &DesignSource, lines: &[&str], number: usize) -> Outcome<
                 other.name
             ));
         }
-        numbers.push(number + i);
         out.push(style);
     }
     let missing = source
@@ -466,14 +593,7 @@ fn read_styles(source: &DesignSource, lines: &[&str], number: usize) -> Outcome<
         return Err(format!("the line '{style}' is missing"));
     }
     let olds = same_styles(source, &out);
-    for ((style, old), number) in out.iter_mut().zip(olds).zip(numbers) {
-        let had_formula = old.is_some_and(|old| hides_by_formula(&source.styles[old]));
-        if hides_by_formula(style) && !had_formula {
-            let name = &style.name;
-            return Err(format!(
-                "line {number}: style {name}: 'hidden by a formula' cannot be added here"
-            ));
-        }
+    for (style, old) in out.iter_mut().zip(olds) {
         let old = old.map(|old| source.styles[old].numbers.clone());
         style.numbers = old.unwrap_or_default();
     }
@@ -525,21 +645,22 @@ fn read_line(changes: &StyleChanges, line: &str) -> Outcome<StyledLine> {
 ///
 /// The names of styles are stored in the element if they are not those that
 /// [`DesignSource::styles`] would find without them. Returns `None` if nothing is
-/// different.
+/// different. Numbers and dates in the formulas that hide paragraphs follow `locale`.
 ///
 /// Returns an error, and never a partial result, if a text is stored in a way that
 /// does not allow it. Only ODS 55 can be written.
 pub fn change_styles(
     db: &Database,
     forms: &[(u32, StyleChanges)],
+    locale: &Locale,
     changed: Timedate,
 ) -> Result<Option<Vec<u8>>> {
     check_version(db, "form")?;
     let mut out: Option<Vec<u8>> = None;
     for (id, changes) in forms {
         let new = match &out {
-            Some(bytes) => change_form(&Database::open(bytes)?, *id, changes, changed)?,
-            None => change_form(db, *id, changes, changed)?,
+            Some(bytes) => change_form(&Database::open(bytes)?, *id, changes, locale, changed)?,
+            None => change_form(db, *id, changes, locale, changed)?,
         };
         out = new.or(out);
     }
@@ -550,13 +671,15 @@ fn change_form(
     db: &Database,
     id: u32,
     changes: &StyleChanges,
+    locale: &Locale,
     changed: Timedate,
 ) -> Result<Option<Vec<u8>>> {
     let source = source_of(db, id)?;
+    let mut changes = changes.clone();
+    let formulas = compile_formulas(&source.title, &mut changes.styles, locale, changed)?;
     if changes.fits(&source) {
         return Ok(None);
     }
-    let mut changes = changes.clone();
     // The first text of all brings the first styles, and the first table a look of cells.
     for kind in [StyleKind::Font, StyleKind::Paragraph, StyleKind::Cell] {
         let is_given = |s: &&TextStyle| s.kind() == kind;
@@ -575,7 +698,7 @@ fn change_form(
             return Ok(None);
         }
     }
-    let looks = restyle(db, id, &source, &mut changes, changed)?;
+    let looks = restyle(db, id, &source, &mut changes, &formulas, changed)?;
     let fits = |bytes: &[u8]| -> Result<bool> {
         let source = source_of(&Database::open(bytes)?, id)?;
         Ok(changes.fits(&source))
@@ -598,6 +721,35 @@ fn change_form(
             "these styles cannot be stored: a text of this form is not like others",
         )),
     }
+}
+
+/// The formulas that hide paragraphs, compiled, by their text. The styles get the text that
+/// the element will show.
+fn compile_formulas(
+    title: &str,
+    styles: &mut [TextStyle],
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<HashMap<String, Vec<u8>>> {
+    let mut out = HashMap::new();
+    for style in styles {
+        let Some(text) = &mut style.hide_when else {
+            continue;
+        };
+        let named = |error: String| {
+            let name = &style.name;
+            refuse(
+                title,
+                format!("paragraph {name}, hide when (formula): {error}"),
+            )
+        };
+        let formula = Formula::parse(text, locale).map_err(|e| named(e.to_string()))?;
+        let compiled = formula.compile(locale, changed)?;
+        let shown = Formula::from_compiled(&compiled).map_err(|e| named(e.to_string()))?;
+        *text = shown.source(&Locale::us());
+        out.insert(text.clone(), compiled);
+    }
+    Ok(out)
 }
 
 fn source_of(db: &Database, id: u32) -> Result<DesignSource> {
@@ -740,13 +892,15 @@ fn restyle(
     id: u32,
     source: &DesignSource,
     changes: &mut StyleChanges,
+    formulas: &HashMap<String, Vec<u8>>,
     changed: Timedate,
 ) -> Result<Option<Vec<u8>>> {
     let lines = matched(source, changes).map_err(|e| refuse(&source.title, e))?;
     check_marks(source, &lines).map_err(|e| refuse(&source.title, e))?;
     rewrite(db, id, changed, |plan, faces| {
         let title = plan.title;
-        plan.set_paragraphs(source, changes)?;
+        plan.set_paragraphs(source, changes, formulas)?;
+        plan.set_hide_formulas(source, changes, formulas)?;
         let lines = matched(source, changes).map_err(|e| refuse(title, e))?;
         plan.set_fonts(source, changes, &lines, faces)?;
         let mut looks = BTreeMap::new();
@@ -852,6 +1006,14 @@ fn name_lists(lines: &[&str]) -> Result<Encoded> {
         out.values.extend(encoded(list)?.values);
     }
     Ok(out)
+}
+
+/// The record with the formula of a paragraph style.
+fn formula_record(title: &str, number: u16, formula: &[u8]) -> Result<Vec<u8>> {
+    let mut body = vec![0; FORMULA];
+    body[..2].copy_from_slice(&number.to_le_bytes());
+    body.extend(formula);
+    long(title, STYLE_FORMULA, &body)
 }
 
 /// Where the font is in the contents of a text or field.
@@ -1093,27 +1255,125 @@ impl<'a> Plan<'_, 'a> {
         Ok(())
     }
 
-    /// Change the definitions of paragraph styles, and which of them a paragraph has.
-    fn set_paragraphs(&mut self, source: &DesignSource, changes: &mut StyleChanges) -> Result<()> {
+    /// Change the formulas of the paragraph styles that the element has already. Some have
+    /// one of their own, and others use that of another style.
+    fn set_hide_formulas(
+        &mut self,
+        source: &DesignSource,
+        changes: &StyleChanges,
+        formulas: &HashMap<String, Vec<u8>>,
+    ) -> Result<()> {
         let title = self.title;
         let parts = &self.body.parts;
-        let number_of = |p: &Part<'_>| p.body.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let mut definitions: BTreeMap<u16, usize> = BTreeMap::new();
+        let mut own: BTreeMap<u16, usize> = BTreeMap::new();
+        let mut shared: BTreeMap<u16, (u16, Vec<usize>)> = BTreeMap::new();
+        for (i, part) in parts.iter().enumerate() {
+            match (part.signature, number_of(part), shared_formula(part)) {
+                (STYLE_DEFINITION, Some(number), _) => {
+                    definitions.insert(number, i);
+                }
+                (STYLE_FORMULA, Some(number), _) => {
+                    own.insert(number, i);
+                }
+                (SHARED_FORMULA, _, Some((from, to))) => {
+                    shared.entry(to).or_insert((from, Vec::new())).1.push(i);
+                }
+                _ => {}
+            }
+        }
+        let formula_at = |i: usize| parts[i].body.get(FORMULA..).unwrap_or_default();
+        let stored = |number: u16| {
+            let from = shared.get(&number).and_then(|s| own.get(&s.0));
+            own.get(&number).or(from).map(|i| formula_at(*i))
+        };
+        // The styles with another formula than before.
+        let mut wanted: BTreeMap<u16, Option<&[u8]>> = BTreeMap::new();
+        for style in &changes.styles {
+            for number in style.numbers.iter().filter(|n| definitions.contains_key(n)) {
+                let mut olds = source.styles.iter();
+                let old = olds.find(|s| s.numbers.contains(number));
+                // That of a style without a line is not shown before it has a name.
+                let is_same = match (&style.hide_when, old) {
+                    (new, Some(old)) => *new == old.hide_when,
+                    (None, None) => true,
+                    (Some(new), None) => {
+                        stored(*number) == formulas.get(new).map(|formula| &formula[..])
+                    }
+                };
+                if !is_same {
+                    let new = style.hide_when.as_ref().and_then(|f| formulas.get(f));
+                    wanted.insert(*number, new.map(|f| &f[..]));
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let new_of = |number: u16| {
+            wanted
+                .get(&number)
+                .map_or_else(|| stored(number), |new| *new)
+        };
+        let mut added: Vec<(usize, Vec<u8>)> = Vec::new();
+        for (number, definition) in &definitions {
+            let new = new_of(*number);
+            let is_own = own.get(number);
+            // Another style can have another formula now.
+            let from = shared.get(number);
+            let is_shared = is_own.is_none() && from.is_some_and(|s| new_of(s.0) == new);
+            if let Some((_, records)) = from.filter(|_| !is_shared || new.is_none()) {
+                for i in records {
+                    self.replaced[*i] = Some(Vec::new());
+                }
+            }
+            match (new, is_own) {
+                (Some(new), Some(i)) if formula_at(*i) != new => {
+                    self.replaced[*i] = Some(formula_record(title, *number, new)?);
+                }
+                (None, Some(i)) => self.replaced[*i] = Some(Vec::new()),
+                (Some(new), None) if !is_shared => {
+                    added.push((*definition, formula_record(title, *number, new)?));
+                }
+                _ => {}
+            }
+        }
+        for (definition, record) in added {
+            self.add_behind(definition, &record);
+        }
+        Ok(())
+    }
+
+    /// Change the definitions of paragraph styles, and which of them a paragraph has.
+    fn set_paragraphs(
+        &mut self,
+        source: &DesignSource,
+        changes: &mut StyleChanges,
+        formulas: &HashMap<String, Vec<u8>>,
+    ) -> Result<()> {
+        let title = self.title;
+        let parts = &self.body.parts;
         let known = |p: &&Part<'_>| [STYLE, STYLE_DEFINITION].contains(&p.signature);
         let mut last = parts.iter().filter(known).filter_map(number_of).max();
-        // Those that are used get a number.
+        // Those that are used get a number, and those with a formula, which needs a place.
         let used: Vec<&str> = changes.lines.iter().map(|l| &l.paragraph[..]).collect();
         for style in &mut changes.styles {
             let is_used = used.contains(&&style.name[..]);
             let StyleLook::Paragraph(look) = &style.look else {
                 continue;
             };
-            if style.numbers.is_empty() && is_used {
+            let formula = style.hide_when.as_ref().and_then(|f| formulas.get(f));
+            if style.numbers.is_empty() && (is_used || formula.is_some()) {
                 let next = last.map_or(Some(1), |n| n.checked_add(1));
                 let next = next.ok_or_else(|| refuse(title, "has too many paragraph styles"))?;
                 last = Some(next);
                 let body = look.new_definition(next);
                 self.definitions
                     .extend(long(title, STYLE_DEFINITION, &body)?);
+                if let Some(formula) = formula {
+                    self.definitions
+                        .extend(formula_record(title, next, formula)?);
+                }
                 style.numbers.push(next);
             }
         }
@@ -1162,6 +1422,10 @@ impl<'a> Plan<'_, 'a> {
             };
             let place = parts[..at].iter().rposition(|p| p.signature == STYLE);
             let start = parts[..at].iter().rposition(|p| p.signature == PARAGRAPH);
+            let is_present = |s: &TextStyle| s.numbers.iter().any(|n| style.numbers.contains(n));
+            if place < start && shown.is_some_and(is_present) {
+                continue;
+            }
             let (Some(place), true) = (place, place >= start) else {
                 return self.fail(format!(
                     "the paragraph with '{}' is stored in an unknown way",
@@ -1280,6 +1544,202 @@ mod tests {
             |p: &&nsf_core::TextPart| source.text.lines().nth(p.line).unwrap().starts_with('|');
         let part = parts.find(blank).unwrap();
         assert_eq!(source.styles[part.paragraph.unwrap()].name, "p2");
+    }
+
+    const HIDE_P2: &str = "\n---- paragraph p2, hide when (formula) ----\nA = 1\n";
+
+    /// The numbers of the styles with formulas, and of those that use them.
+    type Formulas = (Vec<(u16, String)>, Vec<(u16, u16)>);
+
+    fn formulas_of(raw: &[u8], id: u32) -> Formulas {
+        let db = Database::open(raw).unwrap();
+        let note = find_note(&db, id, "form").unwrap();
+        let (mut own, mut shared) = (Vec::new(), Vec::new());
+        for item in db.note_items(&note) {
+            let names = db.bucket_descriptor_block().unwrap().unwrap();
+            if names.name(item.name_id) != Some("$Body") {
+                continue;
+            }
+            for record in walk_cd(item.data()).records {
+                let word = |at: usize| u16::from(record.body[at]);
+                if record.signature == STYLE_FORMULA {
+                    let formula = Formula::from_compiled(&record.body[FORMULA..]).unwrap();
+                    own.push((word(0), formula.source(&Locale::us())));
+                } else if record.signature == SHARED_FORMULA {
+                    shared.push((word(0), word(2)));
+                }
+            }
+        }
+        (own, shared)
+    }
+
+    #[test]
+    fn formulas_hide_paragraphs() {
+        let (raw, id) = form();
+        let hidden = ("p2: centered", "p2: centered, hidden by a formula");
+        let end = ("columns: 0cm\n", &*format!("columns: 0cm\n{HIDE_P2}"));
+        let (new, text) = changed(&raw, id, &[hidden, end]);
+        assert_eq!(formulas_of(&new, id).0, [(2, "A = 1".to_owned())]);
+
+        // Another formula, and the same for two styles.
+        let (other, _) = changed(&new, id, &[("A = 1", "@IsNewDoc | A = 2")]);
+        assert_eq!(
+            formulas_of(&other, id).0,
+            [(2, "@IsNewDoc | A = 2".to_owned())]
+        );
+        let more = [
+            (
+                "p2: centered, hidden by a formula",
+                "p2: centered, hidden by a formula\nparagraph hint: left 5cm, hidden by a formula",
+            ),
+            ("End\n", "{hint}End\n"),
+            ("paragraph p2, hide", "paragraph p2, hint, hide"),
+        ];
+        let (two, long) = changed(&new, id, &more);
+        let same = |n| (n, "A = 1".to_owned());
+        let mut found = formulas_of(&two, id).0;
+        found.sort();
+        assert_eq!(found, [same(2), same(3)]);
+        // A style without a line keeps it.
+        let (unused, _) = changed(&two, id, &[("{hint}End\n", "End\n")]);
+        assert_eq!(formulas_of(&unused, id).0.len(), 2);
+        // Each gets its own.
+        let own = "p2, hide when (formula) ----\nA = 1\n\n---- paragraph hint, hide when (formula) ----\nB";
+        let (_, _) = changed(
+            &two,
+            id,
+            &[("p2, hint, hide when (formula) ----\nA = 1", own)],
+        );
+        assert!(long.contains("---- paragraph p2, hint, hide when (formula) ----"));
+
+        let none = [(", hidden by a formula", ""), (HIDE_P2, "")];
+        let (old, _) = changed(&new, id, &none);
+        assert!(formulas_of(&old, id).0.is_empty());
+
+        let cases = [
+            (
+                HIDE_P2,
+                "",
+                "needs the section '---- paragraph p2, hide when",
+            ),
+            (
+                ", hidden by a formula",
+                "",
+                "'p2' needs 'hidden by a formula'",
+            ),
+            (
+                "paragraph p2, hide",
+                "paragraph p2, x, hide",
+                "no paragraph style 'x'",
+            ),
+            (
+                "paragraph p2, hide",
+                "paragraph p2, f1, hide",
+                "no paragraph style 'f1'",
+            ),
+            (
+                "paragraph p2, hide",
+                "paragraph p2, p2, hide",
+                "'p2' has a formula already",
+            ),
+            (
+                "paragraph p2, hide",
+                "paragraph style 2, hide",
+                "older texts have numbers",
+            ),
+            ("A = 1\n", "", "the code is missing"),
+            ("A = 1\n", "A = \n", "paragraph p2, hide when (formula):"),
+        ];
+        for (old, new_text, expected) in cases {
+            let error = write(&new, id, &with(&text, &[(old, new_text)])).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains(expected), "{new_text}: {error}");
+        }
+        // Without the styles, the sections cannot be changed.
+        let start = text.find("---- styles").unwrap();
+        let plain = [&text[..start], &text[text.find("---- text").unwrap()..]].concat();
+        let plain = plain
+            .replace("{p2}", "")
+            .replace("{f1}T", "T")
+            .replace("{{", "{");
+        assert!(write(&new, id, &plain).unwrap().is_none());
+        let error = write(&new, id, &plain.replace("A = 1", "A = 2")).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("needs the line '---- styles ----'"));
+    }
+
+    /// A form where the paragraph `B` uses the formula that belongs to that of `A`.
+    fn with_shared_formula() -> (Vec<u8>, u32) {
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let define = |number: u16, look: &str| {
+            let look = ParagraphStyle::parse(look).unwrap();
+            long("", STYLE_DEFINITION, &look.new_definition(number)).unwrap()
+        };
+        let formula = Formula::parse("X = 1", &Locale::us()).unwrap();
+        let formula = formula.compile(&Locale::us(), TIME).unwrap();
+        let plain = [1, 0, 0, 10];
+        let body = [
+            short(PARAGRAPH, &[]),
+            define(1, "plain"),
+            short(STYLE, &[1, 0]),
+            text(plain, "Title"),
+            short(PARAGRAPH, &[]),
+            define(2, "hidden by a formula"),
+            formula_record("", 2, &formula).unwrap(),
+            short(STYLE, &[2, 0]),
+            text(plain, "A"),
+            short(PARAGRAPH, &[]),
+            define(3, "centered, hidden by a formula"),
+            short(STYLE, &[3, 0]),
+            short(SHARED_FORMULA, &[2, 0, 3, 0]),
+            text(plain, "B"),
+            paragraph(3),
+            text(plain, "C"),
+        ];
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, b"C".to_vec()),
+            ("$Body", 1, 0, body.concat()),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        (image.finish().unwrap(), id)
+    }
+
+    #[test]
+    fn shared_formulas_are_shown_and_divided() {
+        let (raw, id) = with_shared_formula();
+        let text = text_of(&raw, id);
+        let heading = "---- paragraph default, p2, hide when (formula) ----\nX = 1\n";
+        assert!(text.contains(heading), "{text}");
+        let formula = |number, text: &str| (number, text.to_owned());
+
+        // Both together keep what they share.
+        let (new, _) = changed(&raw, id, &[("X = 1", "X = 2")]);
+        assert_eq!(
+            formulas_of(&new, id),
+            (vec![formula(2, "X = 2")], vec![(2, 3)])
+        );
+        // Only one of them.
+        let divided = "---- paragraph default, hide when (formula) ----\nX = 1\n\n\
+                       ---- paragraph p2, hide when (formula) ----\nX = 2\n";
+        let (new, _) = changed(&raw, id, &[(heading, divided)]);
+        let expected = vec![formula(2, "X = 2"), formula(3, "X = 1")];
+        assert_eq!(formulas_of(&new, id), (expected, Vec::new()));
+        // The one that has the formula loses it.
+        let rest = "---- paragraph default, hide when (formula) ----\nX = 1\n";
+        let changes = [(heading, rest), ("p2: hidden by a formula", "p2: plain")];
+        let (new, _) = changed(&raw, id, &changes);
+        assert_eq!(
+            formulas_of(&new, id),
+            (vec![formula(3, "X = 1")], Vec::new())
+        );
+        // The paragraph with the record goes, and another one has the style.
+        let (new, _) = changed(&raw, id, &[("B\n", "")]);
+        let expected = vec![formula(3, "X = 1"), formula(2, "X = 1")];
+        assert_eq!(formulas_of(&new, id), (expected, Vec::new()));
     }
 
     fn text_of(raw: &[u8], id: u32) -> String {
@@ -1490,6 +1950,12 @@ mod tests {
         assert_eq!(place("Cell", "{x}Cell"), ["{x}"]);
         assert_eq!(place("Cell", "{p2}Cell"), Vec::<String>::new());
         assert_eq!(place("Name", "{p2}Name"), ["{p2}Name: {{f1}"]);
+        let hidden = "p2: hidden by a formula";
+        assert_eq!(place("p2: centered", hidden), ["hidden by a formula"]);
+        let heading = "---- paragraph p2, hide when (formula) ----";
+        let end = |code: &str| format!("columns: 0cm\n\n{heading}\n{code}\n");
+        assert_eq!(place("columns: 0cm\n", &end("A = 1")), ["p2"]);
+        assert_eq!(place("columns: 0cm\n", &end("A = = 1")), ["p2", "="]);
     }
 
     #[test]
@@ -1542,7 +2008,7 @@ mod tests {
             (
                 "p2: centered",
                 "p2: hidden by a formula",
-                "cannot be added here",
+                "'hidden by a formula' of the paragraph style 'p2' needs the section",
             ),
             (
                 "---- styles ----\n",

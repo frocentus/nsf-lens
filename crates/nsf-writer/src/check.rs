@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use nsf_core::{
-    cell_mark, read_marks, AgentOptions, CodeLanguage, Database, DesignKind, Error, Formula,
-    Locale, Result, Timedate,
+    cell_mark, read_marks, styles_of_hide_heading, AgentOptions, CodeLanguage, Database,
+    DesignKind, Error, Formula, Locale, Result, Timedate,
 };
 
 use crate::action_lines::is_of_actions;
@@ -126,6 +126,8 @@ pub fn check_element_file(
             || heading(line).is_some_and(|h| can_be_new(&source, h))
             || heading(line) == Some(IMAGE_FORMULA) && source.options.is_some()
             || heading(line) == Some("styles") && can_have_styles(&source)
+            || heading(line).is_some_and(|h| styles_of_hide_heading(h).is_some())
+                && can_have_styles(&source)
             || heading(line) == Some("calendar") && source.kind == DesignKind::View
             || heading(line).is_some_and(|h| is_of_actions(&source, contents, h))
             || heading(line).is_some_and(|h| can_be_code(&source, contents, h))

@@ -391,7 +391,7 @@ fn write(
     let styles = texts.iter();
     let styles = styles.filter_map(|c| Some((c.id, c.changes.styles.clone()?)));
     let styles: Vec<_> = styles.collect();
-    if let Some(new) = change_styles(&Database::open(&image)?, &styles, now()?)? {
+    if let Some(new) = change_styles(&Database::open(&image)?, &styles, &Locale::us(), now()?)? {
         image = new;
     }
     let tables = texts.iter().map(|c| (c.id, c.changes.tables.clone()));

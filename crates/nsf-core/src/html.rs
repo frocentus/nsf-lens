@@ -22,6 +22,8 @@ const STYLE_REFERENCE: u16 = 0x83;
 const STYLE_DEFINITION: u16 = 0xFF82;
 /// The formula that hides the paragraphs of a style.
 const STYLE_FORMULA: u16 = 0xFFBB;
+/// The number of a style with a formula, and that of another one that has it too.
+const SHARED_FORMULA: u16 = 0xBC;
 const TEXT: u16 = 0xFF85;
 const FONT_TABLE: u16 = 0xFF8B;
 /// A shadow for the text that follows.
@@ -241,6 +243,7 @@ pub(crate) fn render(name: &str, values: &[&[u8]], context: &Context<'_>) -> Ric
         context,
         styles: HashMap::new(),
         conditions: HashMap::new(),
+        calculated: HashSet::new(),
         style: Style::default(),
         stack: vec![Container::new(Kind::Root)],
         paragraph: None,
@@ -524,6 +527,8 @@ struct Renderer<'a> {
     styles: HashMap<u16, Style>,
     /// The formulas that hide the paragraphs of a style.
     conditions: HashMap<u16, &'a [u8]>,
+    /// The styles whose formulas are calculated.
+    calculated: HashSet<u16>,
     style: Style,
     stack: Vec<Container>,
     paragraph: Option<Paragraph>,
@@ -545,6 +550,7 @@ impl Renderer<'_> {
                 self.begin_paragraph();
             }
             STYLE_DEFINITION if body.len() >= 2 => {
+                self.calculated.remove(&u16_at(body, 0));
                 self.styles.insert(u16_at(body, 0), Style::parse(body));
             }
             STYLE_REFERENCE if body.len() >= 2 => {
@@ -555,6 +561,7 @@ impl Renderer<'_> {
             }
             // The number of the style, 8 bytes, and the formula.
             STYLE_FORMULA if body.len() > 10 => {
+                self.calculated.remove(&u16_at(body, 0));
                 self.conditions.insert(u16_at(body, 0), &body[10..]);
             }
             TEXT if self.hotspots.last() == Some(&Hotspot::Computed) => {}
@@ -640,7 +647,18 @@ impl Renderer<'_> {
         let (Some(_), Some(formulas)) = (style, self.context.formulas) else {
             return;
         };
-        let Some(condition) = self.conditions.remove(&number) else {
+        // The record with the other style comes later than its first use.
+        let mut shared = self.records.iter().filter(|r| {
+            r.signature == SHARED_FORMULA && r.body.len() >= 4 && u16_at(r.body, 2) == number
+        });
+        let condition = self.conditions.get(&number).or_else(|| {
+            let from = shared.next()?;
+            self.conditions.get(&u16_at(from.body, 0))
+        });
+        let Some(condition) = condition
+            .copied()
+            .filter(|_| self.calculated.insert(number))
+        else {
             return;
         };
         let hidden = formulas.value(condition).map(|value| value.is_true());
@@ -1846,6 +1864,21 @@ mod tests {
         );
         assert_eq!(out.uncalculated, ["a formula cannot be read"]);
         assert!(!html(&all).contains("hidden"));
+        // One style uses the formula of another one.
+        let mut all = vec![
+            define(1, &[]),
+            hide(2, 0x0800, &number(1.0)),
+            define(3, &[(58, 0x0800)]),
+        ];
+        let shared = byte(SHARED_FORMULA as u8, &[2, 0, 3, 0]);
+        all.extend([paragraph(), style(3), shared, plain("a")]);
+        for (id, content) in [(1, "b"), (2, "c"), (3, "d")] {
+            all.extend([paragraph(), style(id), plain(content)]);
+        }
+        assert_eq!(
+            calculated(&all).html,
+            "<div hidden>a</div><div>b</div><div hidden>c</div><div hidden>d</div>"
+        );
     }
 
     #[test]

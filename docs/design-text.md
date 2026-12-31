@@ -149,7 +149,7 @@ paragraph middle: centered, space after 2
 - `{middle}` at the beginning of a line gives the paragraph this style. Without it, the paragraph has the style `default`.
 - In the text, `{{title}` stands for `{title}` itself. Other braces are normal text.
 - Notes stores no names for fonts. The program calls the most frequent ones `default` and the others `f1`, `p2` and so on. The number of a
-  paragraph style is that in Notes; the headings `paragraph style <number>` have the same. Own names and their order are stored in the
+  paragraph style is that in Notes. Own names and their order are stored in the
   element, in the item `$NsfLensStyles`, which Notes does not show. Designer kept it when it saved a form.
   Without it, the looks stay and the names are `f1`, `p2` again.
 
@@ -170,6 +170,28 @@ paragraph middle: centered, space after 2
 | pages | `new page`, `keep with next`, `keep together` |
 | hiding | `hidden when reading`, `hidden when editing`, `hidden when printing`, `hidden when copying`, `hidden in the preview`, `hidden when editing in the preview`, `hidden in Notes`, `hidden on the web`, `hidden on mobile devices`, `hidden when embedded`, `hidden by a formula` |
 | direction | `right to left` |
+
+A style with `hidden by a formula` has a section with the formula. The paragraphs are hidden when it is true:
+
+```text
+---- styles ----
+font default: Arial 10
+paragraph default: tabs 6cm
+paragraph company: tabs 6cm, hidden by a formula
+paragraph hint: left 4cm, hidden by a formula
+
+---- text ----
+Kind:	[Kind]
+{company}VAT number:	[VAT]
+{hint}Only companies need a VAT number.
+
+---- paragraph company, hint, hide when (formula) ----
+Kind != "Company"
+```
+
+- Styles with the same formula share a section. A change there counts for all of them. To give one another formula, write a section of its own.
+- The line of the style and the section belong together: one without the other is a mistake.
+- A formula is not shown if no line has the style, or if it is stored but switched off. It stays in the element.
 
 ### The section `text`
 
@@ -491,7 +513,7 @@ the look `default`. The font and the paragraph style follow after the blank: `||
 | `view <name>`, `computed view <name>` | `single category` |
 | `computed text` | `value` of a pop-up whose text is computed |
 | `action <title>` | `click`, `hide when`, `label`, `parent label`, `value`, `onClick`; without an event, it is LotusScript. See [Actions](#actions) |
-| `paragraph style <number>` | `hide when`: hides the paragraphs with this style |
+| `paragraph <style>`, `paragraph <style>, <style>` | `hide when`: hides the paragraphs with these styles. See [The section `styles`](#the-section-styles). Elements without a section `styles` have `paragraph style <number>` |
 | `background` | the name of a picture |
 | none, `onClick` | an image or a part of the text that can be clicked on |
 | `frame <name>` | `caption`, `name of the element`, `kind of the element`. See [Framesets](#framesets) |

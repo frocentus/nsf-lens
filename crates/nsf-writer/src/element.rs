@@ -295,8 +295,8 @@ fn replace_same_tables(
     if let Some(styles) = changes.styles {
         let form = [(note_id, styles)];
         let new = match &bytes {
-            Some(bytes) => change_styles(&Database::open(bytes)?, &form, changed)?,
-            None => change_styles(db, &form, changed)?,
+            Some(bytes) => change_styles(&Database::open(bytes)?, &form, locale, changed)?,
+            None => change_styles(db, &form, locale, changed)?,
         };
         bytes = new.or(bytes);
     }

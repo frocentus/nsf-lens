@@ -651,7 +651,7 @@ always has an inset border, unless `40'0000` (single line) or `20'0000` (none) i
 If a field gets another type, these records can keep parts of the old one, which Notes ignores.
 
 Each cell of a table begins with a paragraph of its own. The definitions of a style, `82 FF` and `BB FF`, are only there once, between `81 02` and `83 04`
-of any paragraph.
+of any paragraph. `BC 06` comes after the `83 04` of the first paragraph with its style. If this paragraph is removed, all of them have to move to another one.
 
 A form can have a copy of a shared field, or only its name (type 0). Notes calculates with the shared field in both cases: another
 default value in the copy has no effect. In a reference with only the name, all other values of the field record are 0 except for the flag `0x0800`, and a record `FE FF`
@@ -1973,7 +1973,9 @@ did what the stored text says, without a message. So an agent that runs does not
 - Flags: 1 new page, `0x0010` hidden when reading, `0x0020` when editing, `0x0040` when printing, `0x0400` bullets,
   `0x0800` hidden by a formula, `0x1000` numbers, `0x2000` hidden in the preview, `0x8000` hidden in Notes.
 - The formula that hides paragraphs is in the record `BB FF`: `u16` number of the style, 8 bytes, the compiled formula. It
-  also exists without the flag `0x0800` and has no effect then.
+  also exists without the flag `0x0800` and has no effect then. It comes directly after the definition `82 FF` of its style.
+- Styles can share a formula: `BC 06`, `u16` number of the style with the formula, `u16` number of the style that uses it, too.
+- Designer gives styles new numbers when it saves a form.
 - Hidden paragraphs do not count in lists, and lists go on after them. A row of a table in which all cells have only
   hidden contents is not shown, nor is a table that has only such rows. The style of the paragraph with the table itself
   does not matter.

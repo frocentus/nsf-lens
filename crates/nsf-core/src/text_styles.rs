@@ -697,6 +697,8 @@ pub struct TextStyle {
     pub look: StyleLook,
     /// The numbers of the paragraph styles in the element.
     pub numbers: Vec<u16>,
+    /// The formula that hides the paragraphs, if the look has `hidden by a formula`.
+    pub hide_when: Option<String>,
 }
 
 impl TextStyle {
@@ -722,6 +724,7 @@ impl TextStyle {
             name: name.to_owned(),
             look: look.map_err(|e| format!("style {name}: {e}"))?,
             numbers: Vec::new(),
+            hide_when: None,
         })
     }
 
@@ -752,6 +755,34 @@ impl fmt::Display for TextStyle {
         };
         write!(f, "{kind} {}: {}", self.name, self.look)
     }
+}
+
+const HIDDEN_BEGIN: &str = "paragraph ";
+const HIDDEN_END: &str = ", hide when (formula)";
+
+/// The formulas that hide paragraphs, each with the heading of its section and all styles
+/// that have it.
+pub fn hide_formulas(styles: &[TextStyle]) -> Vec<(String, &str)> {
+    let mut found: Vec<(&str, Vec<&str>)> = Vec::new();
+    for style in styles {
+        let Some(formula) = style.hide_when.as_deref() else {
+            continue;
+        };
+        match found.iter_mut().find(|f| f.0 == formula) {
+            Some((_, names)) => names.push(&style.name),
+            None => found.push((formula, vec![&style.name])),
+        }
+    }
+    let heading = |names: &[&str]| format!("{HIDDEN_BEGIN}{}{HIDDEN_END}", names.join(", "));
+    let found = found.into_iter();
+    found.map(|(text, names)| (heading(&names), text)).collect()
+}
+
+/// The names in the heading of a section with a formula that hides paragraphs.
+pub fn styles_of_hide_heading(heading: &str) -> Option<Vec<&str>> {
+    let names = heading.strip_prefix(HIDDEN_BEGIN)?;
+    let names = names.strip_suffix(HIDDEN_END)?;
+    Some(names.split(',').map(str::trim).collect())
 }
 
 pub fn is_style_name(name: &str) -> bool {
@@ -853,8 +884,10 @@ pub(crate) fn name_styles(
         let look = ParagraphStyle::read(body);
         // Unless the user has given them different names.
         let name = names.of_number(*number, &look);
+        // Designer gives new numbers, which have no name yet.
+        let fits = |g: &Option<usize>| *g == name || name.is_none();
         let mut same = groups.iter_mut();
-        let same = same.find(|g| g.look == look && g.formula == *formula && g.name == name);
+        let same = same.find(|g| g.look == look && g.formula == *formula && fits(&g.name));
         match same {
             Some(group) => {
                 group.numbers.push(*number);
@@ -869,7 +902,8 @@ pub(crate) fn name_styles(
             }),
         }
     }
-    groups.retain(|g| g.count > 0);
+    // A formula stays with a style that has a name, also if no line has it.
+    groups.retain(|g| g.count > 0 || g.name.is_some() && !g.formula.is_empty());
     let default = most(&mut groups.iter().map(|g| g.count));
     let looks = groups.into_iter();
     let looks = looks.map(|g| (StyleLook::Paragraph(g.look), g.numbers));
@@ -989,6 +1023,7 @@ pub(crate) fn name_column_fonts(
                 name,
                 look: StyleLook::Font((*look).clone()),
                 numbers: Vec::new(),
+                hide_when: None,
             });
         }
         let found = looks.iter().enumerate();
@@ -1117,6 +1152,7 @@ impl StoredNames {
                 name,
                 look,
                 numbers,
+                hide_when: None,
             });
         }
         // The default comes first.
@@ -1356,6 +1392,28 @@ mod tests {
         ] {
             assert!(ParagraphStyle::parse(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn new_numbers_join_a_style_with_a_name() {
+        let plain = ParagraphStyle::default();
+        let bodies: Vec<_> = (1..=4).map(|n| plain.new_definition(n)).collect();
+        let formulas: [&[u8]; 4] = [&[], &[], &[], &[1]];
+        let numbers = 1..=4u16;
+        let all = numbers.zip(bodies.iter().map(|b| &b[..]).zip(formulas));
+        let paragraphs = [1, 2, 3, 4].map(Some);
+        let pieces = [(None, 0), (None, 0), (None, 0), (None, 0)];
+        let stored = ["paragraph default: plain = 1", "paragraph a: plain = 2"];
+        let stored = stored.map(str::to_owned);
+        let cells = [None, None, None, None];
+        let (styles, _) = name_styles(&pieces, &paragraphs, &cells, &all.collect(), &stored);
+        let found: Vec<_> = styles
+            .iter()
+            .map(|s| (&s.name[..], &s.numbers[..]))
+            .collect();
+        // Another formula is another style.
+        let expected: [(&str, &[u16]); 3] = [("default", &[1, 3]), ("a", &[2]), ("p4", &[4])];
+        assert_eq!(found, expected);
     }
 
     #[test]

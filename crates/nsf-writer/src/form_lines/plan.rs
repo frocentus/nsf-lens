@@ -9,6 +9,10 @@ use crate::events::event_records;
 
 pub(super) const STYLE_DEFINITION: u16 = 0xFF82;
 pub(super) const STYLE_FORMULA: u16 = 0xFFBB;
+/// The number of a paragraph style, and that of another one that has its formula too.
+pub(super) const SHARED_FORMULA: u16 = 0xBC;
+/// What belongs to paragraph styles and not to the paragraph that it is in.
+pub(super) const DEFINITIONS: [u16; 3] = [STYLE_DEFINITION, STYLE_FORMULA, SHARED_FORMULA];
 const CLIENT_EVENT: u16 = 0xFF5F;
 /// The compiled script of a button.
 const BUTTON_SCRIPT: u16 = 0xFFB1;
@@ -898,6 +902,45 @@ impl<'b, 'a> Plan<'b, 'a> {
         Ok(())
     }
 
+    /// Before a record goes: move what other paragraphs need of it.
+    pub(super) fn keep_definition(&mut self, at: usize) {
+        let part = &self.body.parts[at];
+        if self.is_removed(at) || !DEFINITIONS.contains(&part.signature) {
+            return;
+        }
+        if part.signature != SHARED_FORMULA {
+            // With a formula that it has got here.
+            let own = self.replaced[at].take();
+            add_record(&mut self.definitions, own.as_deref().unwrap_or(part.raw));
+            return;
+        }
+        // The style gets the formula itself, as the other one could come later now.
+        let Some((from, to)) = shared_formula(part) else {
+            return;
+        };
+        let own = |number: u16, signature: u16| {
+            let mut parts = self.body.parts.iter();
+            parts.rposition(|p| p.signature == signature && number_of(p) == Some(number))
+        };
+        let formula = own(from, STYLE_FORMULA).filter(|_| own(to, STYLE_FORMULA).is_none());
+        let (Some(formula), Some(definition)) = (formula, own(to, STYLE_DEFINITION)) else {
+            return;
+        };
+        let record = with_number(&self.body.parts[formula], to);
+        match self.is_removed(definition) {
+            true => add_record(&mut self.definitions, &record),
+            false => self.add_behind(definition, &record),
+        }
+    }
+
+    /// Put a record behind another one, which stays.
+    pub(super) fn add_behind(&mut self, at: usize, record: &[u8]) {
+        let own = self.replaced[at].take();
+        let mut own = own.unwrap_or_else(|| self.body.parts[at].raw.to_vec());
+        add_record(&mut own, record);
+        self.replaced[at] = Some(own);
+    }
+
     /// Remove the paragraphs of these lines if nothing else is in them. A cell or
     /// section keeps one.
     pub(super) fn remove_paragraphs(&mut self, source: &DesignSource, lines: &[usize]) {
@@ -908,7 +951,7 @@ impl<'b, 'a> Plan<'b, 'a> {
             let at = self.number(part);
             paragraphs.extend(at.and_then(|at| parts[..at].iter().rposition(is_paragraph)));
         }
-        let is_definition = |s: u16| [STYLE_DEFINITION, STYLE_FORMULA].contains(&s);
+        let is_definition = |s: u16| DEFINITIONS.contains(&s);
         let is_limit = |p: &Part<'_>| CELLS.contains(&p.signature) || ENDS.contains(&p.signature);
         let mut removed = BTreeSet::new();
         for start in paragraphs {
@@ -942,9 +985,7 @@ impl<'b, 'a> Plan<'b, 'a> {
             if { others }.any(|i| !removed.contains(&i)) {
                 removed.insert(start);
                 for i in start..end {
-                    if is_definition(parts[i].signature) {
-                        self.definitions.extend(parts[i].raw);
-                    }
+                    self.keep_definition(i);
                     self.replaced[i] = Some(Vec::new());
                 }
             }
@@ -989,6 +1030,31 @@ impl<'b, 'a> Plan<'b, 'a> {
         }
         out
     }
+}
+
+fn add_record(records: &mut Vec<u8>, record: &[u8]) {
+    records.resize(records.len().next_multiple_of(2), 0);
+    records.extend(record);
+}
+
+/// The number that the record of a paragraph style begins with.
+pub(super) fn number_of(part: &Part<'_>) -> Option<u16> {
+    let bytes = part.body.get(..2)?;
+    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+/// Which style has the formula, and the other one that uses it.
+pub(super) fn shared_formula(part: &Part<'_>) -> Option<(u16, u16)> {
+    let to = part.body.get(2..4)?;
+    Some((number_of(part)?, u16::from_le_bytes([to[0], to[1]])))
+}
+
+/// The record with a formula for another style.
+fn with_number(part: &Part<'_>, number: u16) -> Vec<u8> {
+    let mut out = part.raw.to_vec();
+    let at = part.bytes.len() - part.body.len();
+    out[at..at + 2].copy_from_slice(&number.to_le_bytes());
+    out
 }
 
 fn is_hotspot(part: &Part<'_>) -> bool {

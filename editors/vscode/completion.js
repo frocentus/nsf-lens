@@ -1236,6 +1236,7 @@ const PARAGRAPH = [
   { 'hidden on the web': '' },
   { 'hidden on mobile devices': '' },
   { 'hidden when embedded': '' },
+  { 'hidden by a formula': 'it needs a section with the name of this style' },
   { 'right to left': '' },
 ];
 const STATEMENTS = {
@@ -1379,6 +1380,20 @@ function stylesOf(lines) {
     const match = /^(font|paragraph|cell) ([^\s:]+): *(.*)$/.exec(line);
     return match ? [{ kind: match[1], name: match[2], look: match[3] }] : [];
   });
+}
+
+/** Paragraph styles that need a formula for hiding: each one, and all together. */
+function stylesWithoutFormula(lines, sections) {
+  const named = sections.flatMap(({ name }) => {
+    const match = /^paragraph (.+), hide when \(formula\)$/.exec(name);
+    return match ? match[1].split(',').map((style) => style.trim()) : [];
+  });
+  const styles = stylesOf(lines).filter(
+    ({ kind, name, look }) =>
+      kind === 'paragraph' && /(^|, *)hidden by a formula *(,|$)/.test(look) && !named.includes(name),
+  );
+  const open = styles.map((style) => style.name);
+  return open.length > 1 ? [...open, open.join(', ')] : open;
 }
 
 /** The actions that the text lists, without the copies of shared ones. */
@@ -1888,6 +1903,9 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     if (what.endsWith('view') && !names.has(heading.toLowerCase())) {
       items.push(item(heading, 'it only shows this category'));
     }
+  }
+  for (const styles of hasStyles ? stylesWithoutFormula(lines, sections) : []) {
+    items.push(item(`paragraph ${styles}, hide when (formula)`, 'the paragraphs are hidden if this is true'));
   }
   if (!names.has('actions') && WITH_ACTIONS.includes(kind) && kind !== 'shared-actions') {
     items.push(item('actions', 'the bar with the actions'));

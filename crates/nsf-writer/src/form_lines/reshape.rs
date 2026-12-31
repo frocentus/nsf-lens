@@ -1,7 +1,7 @@
 //! Give tables other rows, columns and merged cells, and write new ones.
 
 use super::grid::{covered, grid_changes, own_text, Merged, Shape, Shown};
-use super::plan::{Plan, CELLS, STYLE_DEFINITION, STYLE_FORMULA};
+use super::plan::{Plan, CELLS, DEFINITIONS, STYLE_DEFINITION};
 use super::tables::{edges, with_edges, Places, AROUND, FIRST, TABLES, TABLE_ENDS};
 use super::*;
 
@@ -10,7 +10,6 @@ use nsf_core::{
 };
 
 /// A paragraph is hidden like another one.
-const STYLE_REFERENCE: u16 = 0xBC;
 /// Bits in the flags of a cell that goes on at the right or below.
 const RIGHT: u8 = 4;
 const BELOW: u8 = 8;
@@ -323,7 +322,8 @@ impl Plan<'_, '_> {
     fn check_gone(&self, range: std::ops::Range<usize>, shown: &Shown) -> Result<()> {
         let parts = &self.body.parts;
         let is_known = |i: usize| match parts[i].signature {
-            PARAGRAPH | STYLE | COLOR | STYLE_DEFINITION | STYLE_FORMULA | STYLE_REFERENCE => true,
+            PARAGRAPH | STYLE | COLOR => true,
+            other if DEFINITIONS.contains(&other) => true,
             BEGIN | END => true,
             TEXT => self.text(i).trim().is_empty(),
             nsf_core::TIMER => true,
@@ -351,11 +351,7 @@ impl Plan<'_, '_> {
     /// Remove records with all that is new in them. The definitions of styles stay.
     fn remove(&mut self, range: std::ops::Range<usize>) {
         for i in range.clone() {
-            let part = &self.body.parts[i];
-            let is_definition = [STYLE_DEFINITION, STYLE_FORMULA].contains(&part.signature);
-            if is_definition && !self.is_removed(i) {
-                self.definitions.extend(part.raw);
-            }
+            self.keep_definition(i);
             self.replaced[i] = Some(Vec::new());
             if i > range.start {
                 self.before[i].clear();
@@ -393,7 +389,8 @@ impl Plan<'_, '_> {
             .rposition(|p| p.signature == PARAGRAPH);
         // The paragraph goes as well if nothing else is in it, and another one follows.
         let is_empty = |i: usize| match parts[i].signature {
-            STYLE | COLOR | STYLE_DEFINITION | STYLE_FORMULA => true,
+            STYLE | COLOR => true,
+            other if DEFINITIONS.contains(&other) => true,
             BEGIN | END => parts[i].body.ends_with(&TEXT.to_le_bytes()),
             TEXT => self.text(i).trim().is_empty(),
             _ => self.is_removed(i),

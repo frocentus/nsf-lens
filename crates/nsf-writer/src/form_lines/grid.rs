@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use nsf_core::{cell_mark, read_marks, DesignKind, DesignSource};
+use nsf_core::{cell_mark, hide_formulas, read_marks, DesignKind, DesignSource};
 
 use super::tables::{begun, is_mixed, mixed, BEGUN, END_LINE, HEADING, OTHERS, TEXT_HEADING};
 
@@ -770,7 +770,9 @@ impl GridChanges<'_> {
         own: &Text<'_>,
     ) -> Vec<String> {
         let headings: Vec<String> = { source.codes.iter() }
-            .map(|c| format!("---- {} ----", c.heading()))
+            .map(|c| c.heading())
+            .chain(hide_formulas(&source.styles).into_iter().map(|f| f.0))
+            .map(|heading| format!("---- {heading} ----"))
             .collect();
         let sections = |text: &Text<'_>| -> Vec<Range<usize>> {
             let first = text.place_of_tables().end;
