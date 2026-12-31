@@ -1035,8 +1035,8 @@ impl Database {
                 let Ok(bucket) = LegacyRrvBucket::parse(buf, pos) else {
                     break;
                 };
-                pos = u64::from(bucket.previous_bucket_position);
                 out.push((pos, bucket));
+                pos = u64::from(bucket.previous_bucket_position);
             }
         }
         out
@@ -1975,6 +1975,24 @@ mod tests {
                 Err(Error::BadField { field: f, .. }) if f == field
             ));
         }
+    }
+
+    #[test]
+    fn old_rrv_buckets_come_with_their_own_offset() {
+        let mut file = vec![0u8; 0x300];
+        for (at, previous, first) in [(0x100usize, 0x200u32, 9u32), (0x200, 0, 5)] {
+            file[at..at + 2].copy_from_slice(&[6, 10]);
+            file[at + 2..at + 6].copy_from_slice(&previous.to_le_bytes());
+            file[at + 6..at + 10].copy_from_slice(&first.to_le_bytes());
+        }
+        let mut db = database(file, 20, 1);
+        db.header.rrv_bucket_size = 0x40;
+        db.header.data_rrv_position = 0x100;
+        let buckets = db.legacy_rrv_buckets();
+        let found = buckets
+            .iter()
+            .map(|(at, b)| (*at, b.initial_rrv_identifier));
+        assert_eq!(found.collect::<Vec<_>>(), [(0x100, 9), (0x200, 5)]);
     }
 
     #[test]
