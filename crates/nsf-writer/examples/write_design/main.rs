@@ -363,8 +363,11 @@ fn write(
             println!("agents only run after they were signed again");
         }
     }
-    // Views can use new shared columns, and forms new shared fields.
-    let is_first = |a: &&Added| matches!(a.kind, NewKind::SharedColumn | NewKind::SharedField);
+    // Views can use new shared columns, forms new shared fields, and both new shared actions.
+    let is_first = |a: &&Added| {
+        use NewKind::*;
+        matches!(a.kind, SharedColumn | SharedField | SharedActions)
+    };
     let (first, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_first);
     if !first.is_empty() {
         image = create(image, db, &first, options)?;
@@ -402,6 +405,11 @@ fn write(
     if texts.iter().any(|c| !c.changes.options.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.options.clone()))).collect();
         image = change_form_options(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
+    }
+    // Before the actions: a shared action can only be removed when nothing uses it any more.
+    if !deleted.is_empty() {
+        image = delete_design(&Database::open(&image)?, deleted, now()?)?;
+        println!("{} element(s) deleted", deleted.len());
     }
     let actions = texts.iter();
     let actions = actions.filter_map(|c| Some((c.id, c.changes.actions.clone()?)));
@@ -482,10 +490,6 @@ fn write(
     let all = sources.iter().chain(&simple).chain(&codes);
     let all: HashSet<u32> = all.chain(&texts).chain(&reshaped).map(|c| c.id).collect();
     println!("{} element(s) changed", all.len());
-    if !deleted.is_empty() {
-        image = delete_design(&Database::open(&image)?, deleted, now()?)?;
-        println!("{} element(s) deleted", deleted.len());
-    }
     if !added.is_empty() {
         image = create(image, db, &added, options)?;
     }

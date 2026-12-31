@@ -539,6 +539,19 @@ impl Action {
         Ok(Look::parse(properties)?.shared)
     }
 
+    /// The same, and the properties without this number.
+    pub fn split_number(properties: &str) -> Result<(Option<u16>, String), String> {
+        let mut look = Look::parse(properties)?;
+        let number = look.shared.take();
+        Ok((number, look.parts().join(", ")))
+    }
+
+    /// Make it a shared action with this number, by which its copies know it.
+    pub fn share(&mut self, number: u16) {
+        self.put_flag(IS_SHARED, true);
+        self.records[0].put(SHARED, &number.to_le_bytes());
+    }
+
     /// Do the properties of a line have a command of Notes?
     pub fn is_command(properties: &str) -> Result<bool, String> {
         Ok(Look::parse(properties)?.command.is_some())
@@ -788,6 +801,8 @@ const BUTTON_MARGIN: usize = 24;
 const HAS_BACKGROUND: u8 = 0x01;
 const TRANSPARENT_BUTTONS: u8 = 0x04;
 const SYSTEM_BUTTONS: u8 = 0x08;
+/// The highest number of a shared action so far.
+const LAST_NUMBER: usize = 14;
 const HAS_BUTTON_IMAGE: u8 = 0x10;
 const HAS_BAR_IMAGE: u8 = 0x20;
 const FIXED_MARGIN: u8 = 0x40;
@@ -1045,6 +1060,20 @@ impl ActionBar {
         let actions = self.actions.iter().flat_map(|a| &a.records);
         let records = self.bar.iter().chain(&self.ignored).chain(actions);
         records.map(|r| r.bytes.clone()).collect()
+    }
+
+    /// The highest number that a shared action of this bar ever had. Those of removed ones
+    /// are not given again.
+    pub fn last_number(&self) -> u16 {
+        let actions = self.actions.iter().filter_map(Action::number);
+        let stored = self.find(BAR).map_or(0, |bar| bar.word(LAST_NUMBER));
+        actions.max().unwrap_or(0).max(stored)
+    }
+
+    /// Store this number.
+    pub fn set_last_number(&mut self, number: u16) -> Result<(), String> {
+        self.record(BAR)?.put(LAST_NUMBER, &number.to_le_bytes());
+        Ok(())
     }
 
     /// All options of the bar with their usual values.

@@ -6,6 +6,8 @@
 //! its own: a header, which repeats the identity of the note, and the values.
 //! Both kinds of values are in the order of the descriptors.
 
+use std::collections::BTreeMap;
+
 use nsf_core::{
     decode_lmbcs, read_mime_part, walk_cd, Bdb, CdRecord, Database, Error, FieldKind, ItemWalkStop,
     MimeKind, MimeSource, NameKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED,
@@ -440,6 +442,25 @@ impl Record {
         self.items = rest;
         self.non_summary_changed |= taken.iter().any(|i| !i.summary);
         taken
+    }
+
+    /// Give items other names: from the old name to the number of the new one, and whether
+    /// this name implies the type `kind_word`, as it does for the old one.
+    pub(crate) fn rename_items(&mut self, renames: &BTreeMap<String, (u16, bool)>, kind_word: u16) {
+        let names = self.names.as_ref();
+        for item in &mut self.items {
+            let new = names.and_then(|n| renames.get(n.name(item.name)?));
+            let Some(&(name, same_type)) = new else {
+                continue;
+            };
+            item.name = name;
+            if !item.typed && !same_type {
+                item.value.splice(..0, kind_word.to_le_bytes());
+                item.flags &= !ITEM_NO_TYPE_WORD;
+                item.typed = true;
+            }
+            self.non_summary_changed |= !item.summary;
+        }
     }
 
     /// Put items back that [`Record::take_items`] returned.

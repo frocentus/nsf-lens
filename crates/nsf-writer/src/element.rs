@@ -400,7 +400,7 @@ impl NewKind {
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
             "forms" | "subforms" | "pages" | "views" | "folders" | "shared-columns"
-            | "shared-fields" | "framesets" | "outlines"
+            | "shared-fields" | "shared-actions" | "framesets" | "outlines"
                 if !name.contains('/') =>
             {
                 let kind = match folder {
@@ -410,6 +410,7 @@ impl NewKind {
                     "views" => NewKind::View,
                     "shared-columns" => NewKind::SharedColumn,
                     "shared-fields" => NewKind::SharedField,
+                    "shared-actions" => NewKind::SharedActions,
                     "framesets" => NewKind::Frameset,
                     "outlines" => NewKind::Outline,
                     _ => NewKind::Folder,

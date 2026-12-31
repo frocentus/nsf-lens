@@ -614,6 +614,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   empty lines, names of columns or in the code of an old copy, and 285 were refused. Of these, 16 are refused because of a copy that is not like the shared action; most of the others have scripts of
   the view, images by a formula, shared fields, or several actions with one title that cannot be told apart.
 - **A new form and a new view** with five copies, two of them in a menu with a label by a formula: they show and run the shared actions, also after a change of these. A form saved in Designer kept all of them.
+- **Shared actions themselves:** the 21 elements with shared actions of 20 databases that come with Notes got another order and a new action. The numbers, texts and compiled scripts of all others stayed with their
+  actions, 127 scripts in the mail template alone, and the way back gave the first text again. Only the code of an action that no longer has a script was dropped. Of the first 12 actions of each,
+  those that a form or view uses cannot be removed, and all others can. As new elements in an empty database, 17 have the same text; the others have actions without code or with events
+  that the Notes client does not know, which are refused.
+- In a test database, moved, new and removed shared actions, also a new element with them, show and run in the client in a form and a view, with formulas and with LotusScript that this program
+  had compiled. Designer lists them, and gave a new one the next number.
 - In the template for monitoring (`events4.ntf`), Notes cannot export six elements, neither before nor after a change. These were left out.
 
 ### New views and folders

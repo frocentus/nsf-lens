@@ -608,7 +608,7 @@ The result is `source.nsf` with all files that were edited since the export.
 - LotusScript is divided into its parts as in the designer, which needs complete procedures. The program
   [compiles it](#compile-lotusscript) and names what it cannot compile. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
-  libraries, agents, [forms, subforms, pages](#new-forms-subforms-and-pages), [help documents and the database script](#help-documents-and-the-database-script), [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
+  libraries, agents, [forms, subforms, pages](#new-forms-subforms-and-pages), [help documents and the database script](#help-documents-and-the-database-script), [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [shared actions](#shared-actions), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
   language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. A `.txt` file with the same name can [say something else](design-text.md#the-section-agent); without a code file, it
   has [simple actions](design-text.md#the-section-simple-actions). Without the option, new files are only listed.
@@ -714,7 +714,7 @@ Amount: number, editable
 ```
 
 - Everything that can be [added to a form](#lines-and-fields-of-forms) can be in a new one: fields, buttons, tables, images, actions, a header area, formulas and scripts.
-- What cannot be added to a form is refused here, too, such as links to documents. [Shared actions](#actions-of-forms-and-views) and shared fields have to be in the database already.
+- What cannot be added to a form is refused here, too, such as links to documents. [Shared actions](#shared-actions) and shared fields have to be in the database already, or be created in the same step.
 - Without a title, the name of the file is used. Without `styles`, the text is in the usual font of a new form.
 - An empty line in the section `text` is not written. For a distance, use `space before` or `space after` in a paragraph style.
 - A subform that is not in the database can be created in the same step.
@@ -1737,8 +1737,7 @@ FIELD Status := "done"; ""
 - If the whole section is missing in the text of an element with actions, nothing changes.
 - An action is known by its title. If several have the same one, they keep their order. Another one with this title can only be added if it has no
   sections, such as a separator. Several new ones can have the same title if their sections are in the same order, and if it is clear where those of the next one begin.
-- A **shared action** can be added, moved and removed. To change it, edit the file in `shared-actions`: Notes shows and runs the change in all forms and views at once, even though
-  the text of their copies stays as it was. In that file, no action can be added, removed or moved.
+- The copy of a **shared action** can be added, moved and removed. To change what it does, edit [the shared action itself](#shared-actions).
 - In the copy, only the menu in front of the title and the formula `parent label` can be changed, as Notes takes the rest from the shared action. The sections and properties of a
   new copy can be left out. If they are there, such as in the text of another form, they have to be the same as in the shared action; otherwise, the message names the difference.
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, the
@@ -1746,6 +1745,33 @@ FIELD Status := "done"; ""
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
 - Simple actions stay as they are; they can be moved and removed with their action, but not added.
 - `by a formula` without its section, and the section without `by a formula`, are refused. To use a fixed image instead, write its name and remove the section.
+
+#### Shared actions
+
+The file `shared-actions/$ACTIONS.txt` has all shared actions of a database. They are edited [like those of a form](#actions-of-forms-and-views). With `new=add`, the file is
+created if the database has no shared actions yet, under this name:
+
+```text
+title: $ACTIONS
+
+---- actions ----
+action 1: "Close" (icon 8)
+action 2: "Set to done" (shared action 7)
+
+---- action Close, click (formula) ----
+@Command([FileCloseWindow])
+
+---- action Set to done, click (formula) ----
+FIELD Status := "done"; ""
+```
+
+- `shared action 7` is the fixed number by which forms and views know the action. It has nothing to do with its place in the list, and stays when the action is moved or renamed.
+- **A new action** gets the next free number if its line has none; the next export shows it. To use it in a form or view in the same step, choose a number that is still free, and
+  write it in both files. A number that another action had is not given again by itself, but it can be written to bring back a removed action.
+- **A changed action** is shown and run in all forms and views at once, even though the text of their copies stays as it was.
+- **An action is only removed if nothing uses it any more.** Otherwise, the message names one of the forms or views. Its copies can be removed in the same step.
+- Compiled LotusScript moves with its action. Only new and changed scripts are [compiled](#compile-lotusscript).
+- Some databases have several elements with shared actions. A number is free if none of them has it.
 - An action has either a formula, LotusScript or JavaScript. To change that, remove it and add a new one.
 
 #### XPages, custom controls and Java

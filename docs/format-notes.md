@@ -450,7 +450,7 @@ set, 5 other), name (`P Get` for a property), line of the cursor, flags (`0x01` 
 there, `0x04` event, `0x08` has contents, `0x40` options, `0x80` not to be edited). The parts are `(Options)`, `(Forward)`,
 `(Declarations)` and then the procedures. `(Forward)` has declarations that Designer makes itself: `Declare` and the first line
 of each class and procedure. The text ends with a zero byte, and an item has up to 61,310 bytes. Items with `_O` at the end hold the compiled script,
-and `$SCRIPTOBJ_n` those of buttons, hotspots and actions. In shared actions, `n` is the number of the action, from 0.
+and `$SCRIPTOBJ_n` those of buttons, hotspots and actions. In shared actions, `n` is the place of the action, from 0, and not its fixed number.
 
 The script of a form, view, field, button or database has a hidden procedure `BindEvents`, with a line such as
 `On Event Click From Source Call Click` for each procedure of an event. It is not among the declarations of `(Forward)`.
@@ -1370,6 +1370,9 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   mobile devices, `10000000` in the right-click menu, `20000000` split button, `40000000` new command (with the type 4).
 - More commands: `7D0E` open, `7C7E` open in a new window, `7C8E` print, `7C9E` delete, `7CBE` cut, `7CCE` copy, `7CDE` copy as a link, `7CEE` copy as a table, `7CFE` paste,
   `7C5E` mark as read, `7C6E` mark as unread, `7CAE` show properties, `7D1E` add a bookmark. Old elements have `0A06` for categorize.
+- **Numbers of shared actions:** the bar `BD` of the shared actions has at 14 the highest number (`u16`) that one of them ever had. A new action gets the next one, also if the last one was
+  removed; Designer 14.5 does the same after a change by this program. A place in the list means nothing. In some templates, copies have numbers that no shared action has or that are
+  higher than this one, so the program takes the highest of all.
 - An element has a copy of each shared action that it uses. The client looks up the shared action by its number and takes the last part of the title, the label, the
   icon, the code and the formula to hide it from there. From the copy, it takes the menus in front of the title. The compiled code of an action is in `$SCRIPTOBJ_n`, where `n` is its place from 0; ignored actions count. `$ACTIONS` is a copy
   for Notes 4.

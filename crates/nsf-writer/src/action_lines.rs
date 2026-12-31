@@ -7,12 +7,14 @@ use nsf_core::{
     DesignSource, FieldKind, Formula, Locale, NoteClass, Result, Timedate,
 };
 
+use crate::codes::compiled_items;
 use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Encoded, Image};
 use crate::events::{event_of_new, event_records, is_button_event, NewEvent};
 use crate::form_lines::font_family;
 use crate::lotusscript::designer_source_of;
 use crate::record::Record;
+use crate::scripts::TYPE_ACTION_COMPILED;
 
 const ACTIONS: &str = "$V5ACTIONS";
 /// The same for older clients. Designer no longer writes it.
@@ -33,6 +35,8 @@ pub struct ActionChanges {
     images: Vec<(String, String)>,
     /// How many actions the element had.
     count: usize,
+    /// Are these the shared actions themselves, and not copies of them?
+    is_own: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,8 +51,10 @@ struct ActionLine {
     code: Option<(CodeLanguage, String)>,
     /// JavaScript of a new action, instead of another code.
     events: Vec<NewEvent>,
-    /// The number of a shared action that is added.
+    /// The number of a shared action that is added as a copy.
     shared: Option<u16>,
+    /// The number that a new shared action gets, if the text tells it.
+    given: Option<u16>,
     /// What the text shows of its codes. They have to be those of the shared action.
     copied: Vec<CodeSection>,
 }
@@ -139,6 +145,7 @@ impl ActionChanges {
         &self,
         old: &ActionBar,
         shared: &[SharedAction],
+        last: u16,
         compile: &dyn Fn(&str) -> Outcome<Vec<u8>>,
     ) -> Outcome<ActionBar> {
         let mut out = old.clone();
@@ -155,7 +162,36 @@ impl ActionChanges {
             let fail = |e| format!("action \"{}\": {e}", line.title);
             out.actions.push(action.map_err(fail)?);
         }
+        if self.is_own {
+            self.share_new(&mut out, last)?;
+        }
         Ok(out)
+    }
+
+    /// Give new shared actions their numbers. `last` is the highest one that the database
+    /// knows: an old copy must not become one of the new action.
+    fn share_new(&self, bar: &mut ActionBar, last: u16) -> Outcome<()> {
+        let given = self.lines.iter().filter_map(|l| l.given).max();
+        let mut last = last.max(bar.last_number()).max(given.unwrap_or(0));
+        let lines = self.lines.iter().zip(&mut bar.actions);
+        for (line, action) in lines.filter(|l| l.0.old.is_none()) {
+            let next = || last.checked_add(1).ok_or("there is no free number left");
+            let number = line.given.map_or_else(next, Ok)?;
+            action.share(number);
+            last = last.max(number);
+        }
+        let mut numbers = HashSet::new();
+        for number in bar.actions.iter().filter_map(Action::number) {
+            if !numbers.insert(number) {
+                return Err(format!(
+                    "there are two shared actions with the number {number}"
+                ));
+            }
+        }
+        if self.is_moved() {
+            bar.set_last_number(bar.last_number().max(last))?;
+        }
+        Ok(())
     }
 }
 
@@ -401,6 +437,7 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
     let mut changes = ActionChanges {
         options,
         images,
+        is_own: source.kind == DesignKind::SharedActions,
         count: old.len(),
         ..ActionChanges::default()
     };
@@ -438,7 +475,24 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
             // One that was added has no sections until the text is read again.
             Some(_) if copy.is_some() && own.is_empty() => {}
             Some(n) => own_codes(source, *n, own, &mut changed, &mut out.codes)?,
-            None => new_codes(own, &mut changed).map_err(fail)?,
+            None => {
+                if changes.is_own {
+                    let (number, others) = Action::split_number(line.properties).map_err(fail)?;
+                    let is_same = |a: &(usize, &Action)| {
+                        !matched.contains(&Some(a.0)) && one_line(&a.1.title()) == title
+                    };
+                    let mut before = old.iter().enumerate();
+                    let before = before.find(is_same).and_then(|a| a.1.number());
+                    if let (None, Some(before)) = (number, before) {
+                        return Err(fail(format!(
+                            "write 'shared action {before}' into its properties: forms and views \
+                             know the action by this number"
+                        )));
+                    }
+                    (changed.given, changed.properties) = (number, others);
+                }
+                new_codes(own, &mut changed).map_err(fail)?;
+            }
         }
         if let Some(action) = copy {
             let number = line.properties.split(", ").next();
@@ -469,13 +523,6 @@ pub(crate) fn take_actions(source: &DesignSource, edited: &str) -> Outcome<Edite
             section.title, section.heading
         ));
     }
-    if source.kind == DesignKind::SharedActions && changes.is_moved() {
-        return Err(
-            "shared actions can only be added, removed and moved in Designer, as forms and views \
-             refer to their numbers"
-                .into(),
-        );
-    }
     check(source, &section, &new, &changes)?;
     if is_new || changes.is_different(source, &present)? {
         out.changes = Some(changes);
@@ -494,7 +541,7 @@ impl ActionChanges {
         let Some(old) = &source.actions else {
             return Ok(false);
         };
-        Ok(self.apply(old, &[], &|_| Ok(vec![0; 2]))?.text() != present)
+        Ok(self.apply(old, &[], 0, &|_| Ok(vec![0; 2]))?.text() != present)
     }
 }
 
@@ -678,6 +725,7 @@ fn match_lines(
     sections: &[CodeSection],
     source: &DesignSource,
 ) -> Outcome<Vec<Option<usize>>> {
+    let is_own = source.kind == DesignKind::SharedActions;
     // With another command or language, it is another action.
     let fits = |n: usize, line: &EditedLine<'_>| {
         let title = one_line(line.title);
@@ -726,7 +774,7 @@ fn match_lines(
             let has_no_code = |p: &str| {
                 Action::is_command(p) == Ok(true)
                     || Action::is_separator(p) == Ok(true)
-                    || matches!(Action::shared_number(p), Ok(Some(_)))
+                    || !is_own && matches!(Action::shared_number(p), Ok(Some(_)))
             };
             if !kept.eq(olds) || !added.all(has_no_code) {
                 return Err(format!(
@@ -1115,7 +1163,7 @@ pub(crate) fn new_actions(
     locale: &Locale,
     created: Timedate,
 ) -> Result<Vec<Vec<u8>>> {
-    let bar = changes.apply(&ActionBar::plain(), shared, &compiler(locale, created));
+    let bar = changes.apply(&ActionBar::plain(), shared, 0, &compiler(locale, created));
     Ok(divide(&bar.map_err(|e| refuse(title, e))?))
 }
 
@@ -1138,11 +1186,94 @@ fn divide(bar: &ActionBar) -> Vec<Vec<u8>> {
 /// Notes 4 is removed, as Designer no longer writes it. So is the signature, and the
 /// compiled LotusScript of actions that have another place now.
 ///
-/// Returns an error, and never a partial result, if a formula cannot be compiled or
-/// a shared action does not exist. Only ODS 55 can be written.
+/// Changes of the shared actions themselves come first, so that the others can use new
+/// ones. New ones get numbers that no action or copy has or had.
+///
+/// Returns an error, and never a partial result, if a formula cannot be compiled, if
+/// a shared action does not exist, or if one is removed that still has copies. Only
+/// ODS 55 can be written.
 pub fn change_actions(
     db: &Database,
     elements: &[(u32, ActionChanges)],
+    locale: &Locale,
+    changed: Timedate,
+) -> Result<Vec<u8>> {
+    let (own, others): (Vec<_>, Vec<_>) = elements.iter().cloned().partition(|e| e.1.is_own);
+    if own.is_empty() {
+        return change_bars(db, elements, 0, locale, changed);
+    }
+    let last = last_number(db)?;
+    let before = shared_actions(db)?;
+    let mut bytes = change_bars(db, &own, last, locale, changed)?;
+    if !others.is_empty() {
+        bytes = change_bars(&Database::open(&bytes)?, &others, 0, locale, changed)?;
+    }
+    if own.iter().any(|e| e.1.is_moved()) {
+        let db = Database::open(&bytes)?;
+        let after = shared_actions(&db)?;
+        let is_gone = |a: &&SharedAction| {
+            let number = a.action.number();
+            after.iter().all(|n| n.action.number() != number)
+        };
+        let gone: Vec<&SharedAction> = before.iter().filter(is_gone).collect();
+        let copies = if gone.is_empty() {
+            Vec::new()
+        } else {
+            copies(&db)?
+        };
+        for action in gone {
+            let title = action.action.title();
+            let own = copies
+                .iter()
+                .filter(|c| Some(c.1) == action.action.number());
+            let mut users: Vec<&str> = own.map(|c| &c.0[..]).collect();
+            users.dedup();
+            if let Some(first) = users.first() {
+                let others = match users.len() {
+                    1 => String::new(),
+                    n => format!(" and {} other(s)", n - 1),
+                };
+                return Err(refuse(
+                    &title,
+                    format!("this shared action is still used by '{first}'{others}; remove it there first"),
+                ));
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// The copies of shared actions: the title of the element that has it, and its number.
+fn copies(db: &Database) -> Result<Vec<(String, u16)>> {
+    let notes = db.enumerate_notes()?.notes;
+    let notes = notes.iter();
+    let notes = notes.filter(|n| !n.in_trash && !n.header.is_likely_deletion_stub());
+    let sources = notes.filter_map(|n| db.design_source(n));
+    let mut out = Vec::new();
+    for source in sources.filter(|s| s.kind != DesignKind::SharedActions) {
+        let actions = source.actions.iter().flat_map(|a| &a.actions);
+        let numbers = actions.filter_map(Action::number);
+        out.extend(numbers.map(|n| (source.title.clone(), n)));
+    }
+    Ok(out)
+}
+
+/// The highest number that a shared action has or had, or that a copy refers to.
+fn last_number(db: &Database) -> Result<u16> {
+    let notes = db.enumerate_notes()?.notes;
+    let notes = notes.iter();
+    let notes = notes.filter(|n| !n.in_trash && !n.header.is_likely_deletion_stub());
+    let sources = notes.filter_map(|n| db.design_source(n));
+    let shared = sources.filter(|s| s.kind == DesignKind::SharedActions);
+    let stored = shared.filter_map(|s| Some(s.actions?.last_number()));
+    let copied = copies(db)?.into_iter().map(|c| c.1);
+    Ok(stored.chain(copied).max().unwrap_or(0))
+}
+
+fn change_bars(
+    db: &Database,
+    elements: &[(u32, ActionChanges)],
+    last: u16,
     locale: &Locale,
     changed: Timedate,
 ) -> Result<Vec<u8>> {
@@ -1162,15 +1293,33 @@ pub fn change_actions(
         if count != changes.count {
             return Err(refuse(&source.title, "the actions were changed in between"));
         }
-        let new = changes.apply(&old, &shared, &compiler(locale, changed));
+        let new = changes.apply(&old, &shared, last, &compiler(locale, changed));
         let new = divide(&new.map_err(|e| refuse(&source.title, e))?);
 
         let mut record = Record::read(db, &note, &source.title)?;
         record.count_version(changed);
         let mut outdated = vec![OLD_ACTIONS.to_owned(), "$Signature".to_owned()];
-        outdated.extend(changes.moved_scripts(&old));
+        let moved = changes.moved_scripts(&old);
+        if changes.is_own && changes.is_moved() {
+            outdated.extend(ownerless_scripts(&old, compiled_items(db, &note)?));
+        }
+        let mut renamed = Vec::new();
+        for (name, new) in moved {
+            match new.filter(|_| changes.is_own) {
+                // Some cannot be compiled without the form that has a copy.
+                Some(new) => renamed.push((name, new)),
+                None => outdated.push(name),
+            }
+        }
         let outdated: Vec<&str> = outdated.iter().map(String::as_str).collect();
         record.take_items(&outdated);
+        renamed.retain(|(name, _)| record.position(name).is_some());
+        let new_names = renamed
+            .iter()
+            .map(|(_, new)| (&new[..], TYPE_ACTION_COMPILED));
+        let numbers = image.typed_name_numbers(&new_names.collect::<Vec<_>>())?;
+        let renamed = renamed.iter().map(|r| r.0.clone()).zip(numbers).collect();
+        record.rename_items(&renamed, TYPE_ACTION_COMPILED);
         match record.positions(ACTIONS)[..] {
             [first, ref others @ ..] => {
                 for other in others.iter().rev() {
@@ -1202,16 +1351,31 @@ pub fn change_actions(
     image.finish()
 }
 
+/// The items with compiled code whose shared actions are gone since long, or have other
+/// code now. An action that comes to this place must not get the code. In forms, buttons
+/// can have such items, too.
+fn ownerless_scripts(old: &ActionBar, compiled: Vec<String>) -> impl Iterator<Item = String> {
+    let first = old.ignored_actions();
+    let actions = old.actions.iter().enumerate();
+    let scripts: HashSet<usize> = actions
+        .filter_map(|(n, a)| a.has_script().then_some(first + n))
+        .collect();
+    compiled.into_iter().filter(move |name| {
+        let place = name.strip_prefix("$SCRIPTOBJ_").map(str::parse);
+        matches!(place, Some(Ok(n)) if n >= first && !scripts.contains(&n))
+    })
+}
+
 impl ActionChanges {
-    /// The items with compiled code of actions that have another number now. The
-    /// items are named after the numbers.
-    fn moved_scripts(&self, old: &ActionBar) -> Vec<String> {
-        let is_moved = |n: &usize| self.lines.get(*n).map_or(true, |l| l.old != Some(*n));
+    /// The items with compiled code of actions that have another place now, and their new
+    /// names if the actions are still there. The items are named after the places.
+    fn moved_scripts(&self, old: &ActionBar) -> Vec<(String, Option<String>)> {
         let scripts = old.actions.iter().enumerate().filter(|a| a.1.has_script());
-        let scripts = scripts.map(|(n, _)| n).filter(is_moved);
         let first = old.ignored_actions();
-        let names = scripts.map(|n| format!("$SCRIPTOBJ_{}", first + n));
-        names.collect()
+        let name = |n: usize| format!("$SCRIPTOBJ_{}", first + n);
+        let places = scripts.map(|(n, _)| (n, self.lines.iter().position(|l| l.old == Some(n))));
+        let moved = places.filter(|(old, new)| *new != Some(*old));
+        moved.map(|(old, new)| (name(old), new.map(name))).collect()
     }
 }
 
@@ -1584,6 +1748,176 @@ mod tests {
         // A text with options means what it says.
         let own = "bar background: white\n";
         assert_eq!(bar(own), format!("{own}{action}"));
+    }
+
+    /// The titles and numbers of the shared actions, the highest number, and the items with
+    /// compiled code.
+    type SharedState = (Vec<(String, Option<u16>)>, u16, Vec<(String, Vec<u8>)>);
+
+    fn shared_state(raw: &[u8], id: u32) -> SharedState {
+        let db = Database::open(raw).unwrap();
+        let bar = source(raw, id).actions.unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let note = find_note(&db, id, "").unwrap();
+        let items = db.note_items(&note);
+        let named = items
+            .iter()
+            .map(|i| (names.name(i.name_id).unwrap(), i.data()));
+        let scripts = named.filter(|i| i.0.starts_with("$SCRIPTOBJ_"));
+        let mut scripts: Vec<_> = scripts.map(|i| (i.0.to_owned(), i.1.to_vec())).collect();
+        scripts.sort();
+        let actions = bar.actions.iter().map(|a| (a.title(), a.number()));
+        (actions.collect(), bar.last_number(), scripts)
+    }
+
+    #[test]
+    fn shared_actions_are_added_moved_and_removed() {
+        use crate::{compile_scripts, create_design, NewDesign, NewKind};
+        let script =
+            |text: &str| format!("Sub Click(Source As Button)\n\tPrint \"{text}\"\nEnd Sub");
+        let text = format!(
+            "title: $ACTIONS\n\n---- actions ----\n\
+             action 1: \"One\" (icon 5)\n\
+             action 2: \"Two\" (shared action 9)\n\
+             action 3: \"Three\"\n\
+             action 4: \"Print\" (print)\n\n\
+             ---- action One, click (formula) ----\n@True\n\n\
+             ---- action Two (LotusScript) ----\n{}\n\n\
+             ---- action Three (LotusScript) ----\n{}\n",
+            script("two"),
+            script("three")
+        );
+        let empty = create_database("Test", TIME).unwrap();
+        let us = Locale::us();
+        let create = |raw: &[u8], kind, title, contents: &str| {
+            let contents = contents.as_bytes();
+            let new = NewDesign {
+                kind,
+                title,
+                contents,
+            };
+            create_design(&Database::open(raw).unwrap(), &[new], &us, TIME)
+        };
+        let kind = NewKind::SharedActions;
+        assert!(create(&empty, kind, "Others", &text).is_err());
+        let (raw, ids) = create(&empty, kind, "$ACTIONS", &text).unwrap();
+        let id = ids[0];
+        assert!(create(&raw, kind, "$ACTIONS", &text).is_err());
+        let form = "title: Form\n\n---- actions ----\naction 1: \"More\\Two\" (shared action 9)\n";
+        let (raw, forms) = create(&raw, NewKind::Form, "Form", form).unwrap();
+        let compiled = |raw: &[u8]| {
+            let before = Database::open(&empty).unwrap();
+            let db = Database::open(raw).unwrap();
+            let new = compile_scripts(&db, &before, &|_| None, TIME).unwrap();
+            assert!(new.refused.is_empty(), "{:?}", new.refused);
+            new.bytes.unwrap()
+        };
+        let raw = compiled(&raw);
+        let list = |all: &[(&str, u16)]| -> Vec<(String, Option<u16>)> {
+            let all = all.iter().map(|(title, n)| ((*title).to_owned(), Some(*n)));
+            all.collect()
+        };
+        let (actions, last, scripts) = shared_state(&raw, id);
+        assert_eq!(
+            actions,
+            list(&[("One", 10), ("Two", 9), ("Three", 11), ("Print", 12)])
+        );
+        assert_eq!(last, 12);
+        let names: Vec<&str> = scripts.iter().map(|s| &s.0[..]).collect();
+        assert_eq!(names, ["$SCRIPTOBJ_1", "$SCRIPTOBJ_2"]);
+
+        // In another order, with a new one and without the last one.
+        let shown = source(&raw, id).text(None);
+        let line = |n: usize| {
+            let start = format!("action {n}: ");
+            shown.lines().find(|l| l.starts_with(&start)).unwrap()
+        };
+        let lines = [1, 2, 3, 4].map(line).join("\n");
+        let new = format!(
+            "{}\naction 9: \"New\" (edit)\n{}\n{}",
+            line(3),
+            line(1),
+            line(2)
+        );
+        let moved = change(&raw, id, &shown.replace(&lines, &new)).unwrap();
+        let (actions, last, after) = shared_state(&moved, id);
+        assert_eq!(
+            actions,
+            list(&[("Three", 11), ("New", 13), ("One", 10), ("Two", 9)])
+        );
+        assert_eq!(last, 13);
+        // The compiled code goes with its action.
+        let expected = [
+            ("$SCRIPTOBJ_0".to_owned(), scripts[1].1.clone()),
+            ("$SCRIPTOBJ_3".to_owned(), scripts[0].1.clone()),
+        ];
+        assert_eq!(after, expected);
+        let shown = source(&moved, id).text(None);
+        assert_eq!(change(&moved, id, &shown).unwrap(), moved);
+
+        // The number of a removed one is not given again, except if the text says so.
+        let gone = shown
+            .lines()
+            .filter(|l| !l.contains("\"New\""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let gone = change(&moved, id, &gone).unwrap();
+        assert_eq!(shared_state(&gone, id).1, 13);
+        let shown = source(&gone, id).text(None);
+        let heading = "\n---- action ";
+        let add = |line: &str| shown.replacen(heading, &format!("{line}\n{heading}"), 1);
+        for (line, number) in [
+            ("action 4: \"Next\" (edit)", 14),
+            ("action 4: \"Next\" (shared action 13, edit)", 13),
+        ] {
+            let new = change(&gone, id, &add(line)).unwrap();
+            let (actions, last, _) = shared_state(&new, id);
+            assert_eq!(actions.last().unwrap(), &("Next".to_owned(), Some(number)));
+            assert_eq!(last, number.max(13));
+        }
+
+        let without = |title: &str| {
+            let own = format!("---- action {title}");
+            let mut is_own = false;
+            let kept = shown.lines().filter(|l| {
+                is_own = l.starts_with(&own) || is_own && !l.starts_with("---- ");
+                !is_own
+            });
+            let text = kept.collect::<Vec<_>>().join("\n");
+            let name = format!("\"{title}\"");
+            let lines = text.lines().filter(|l| !l.contains(&name));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        assert!(change(&gone, id, &without("One")).is_ok());
+        for (text, expected) in [
+            (without("Two"), "is still used by 'Form'"),
+            (
+                add("action 4: \"Next\" (shared action 9, edit)"),
+                "two shared actions with the number 9",
+            ),
+            (
+                shown.replace("shared action 10, ", ""),
+                "write 'shared action 10' into its properties",
+            ),
+        ] {
+            let error = change(&gone, id, &text).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+        // The other way of storing the code of a used one.
+        let start = shown.find("---- action Two").unwrap();
+        let end = shown[start + 1..]
+            .find("---- action ")
+            .map_or(shown.len(), |e| start + 1 + e);
+        let formula = "---- action Two, click (formula) ----\n@False\n";
+        let other = format!("{}{formula}{}", &shown[..start], &shown[end..]);
+        let new = change(&gone, id, &other).unwrap();
+        let shown = source(&new, id).text(None);
+        assert!(shown.contains(formula) && shown.contains("\"Two\" (shared action 9)"));
+        assert_eq!(shared_state(&new, id).2.len(), 1);
+        assert_eq!(
+            source(&new, forms[0]).actions.unwrap().actions[0].number(),
+            Some(9)
+        );
     }
 
     #[test]

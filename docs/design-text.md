@@ -963,8 +963,9 @@ remove its line.
 
 ## Shared actions, help documents and the database script
 
-- The shared actions of a database are one element with the section [`actions`](#actions), and a section for each formula and script. A database
-  can have several of them.
+- The shared actions of a database are one element with the section [`actions`](#actions), and a section for each formula and script. There,
+  `shared action 2` is the number of the action itself, by which its copies in forms and views know it. A database can have several of them.
+  [How to add, move and remove them](usage.md#shared-actions) is on the usage page.
 - The help documents are `help/About.txt` ("About This Application") and `help/Using.txt` ("Using This Application"). They have the
   same sections as [a page](#forms-subforms-pages-and-shared-fields), but no events of their own.
 - The database script is the code for the events of the database. `database-script/Database Script.lss` has its LotusScript, and

@@ -1444,13 +1444,14 @@ function stylesWithoutFormula(lines, sections) {
 }
 
 /** The actions that the text lists, without the copies of shared ones. */
-function actionsOf(lines) {
+function actionsOf(lines, kind) {
   const section = sectionsOf(lines).find((s) => s.name === 'actions');
   const found = section ? lines.slice(section.first, section.end) : [];
   return found.flatMap((line) => {
     const match = /^action \d+: "(.*?)"(?: \((.*)\))?$/.exec(line);
     const parts = match ? partsOf(match[2] || '').map((part) => part.trim()) : [];
-    const isOwn = match && !parts.some((part) => part.startsWith('shared action '));
+    const isCopy = kind !== 'shared-actions' && parts.some((part) => part.startsWith('shared action '));
+    const isOwn = match && !isCopy;
     return isOwn ? [{ title: match[1].trim(), parts }] : [];
   });
 }
@@ -1977,7 +1978,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   for (const styles of hasStyles ? stylesWithoutFormula(lines, sections) : []) {
     items.push(item(`paragraph ${styles}, hide when (formula)`, 'the paragraphs are hidden if this is true'));
   }
-  if (!names.has('actions') && WITH_ACTIONS.includes(kind) && kind !== 'shared-actions') {
+  if (!names.has('actions') && WITH_ACTIONS.includes(kind)) {
     items.push(item('actions', 'the bar with the actions'));
   }
   if (kind === 'views' && !names.has('calendar')) {
@@ -1990,7 +1991,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
       items.push(item(heading, 'the name of the image'));
     }
   }
-  for (const { title, parts } of actionsOf(lines)) {
+  for (const { title, parts } of actionsOf(lines, kind)) {
     if (parts.includes('image by a formula')) {
       const heading = `action ${title}, name of a resource (formula)`;
       if (!names.has(heading.toLowerCase())) {
@@ -2305,7 +2306,8 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
     const others = partsOf(after.replace(/\)$/, ''));
     const rest = others.shift();
     const used = [...parts, ...others].map((part) => part.trim());
-    if (typed.includes('"') || used.some((part) => part.startsWith('shared action '))) {
+    const isCopy = kind !== 'shared-actions' && used.some((part) => part.startsWith('shared action '));
+    if (typed.includes('"') || isCopy) {
       return [];
     }
     const start = (name) => name.replace(/".*"$/, '"');
@@ -2332,7 +2334,7 @@ function inActions({ lines, line, before, after, section, invoked, kind }) {
   }
   const items = inOptions({ lines, before, after, section, invoked, options: BAR });
   const canBegin = /^\w*$/.test(before) && after === '' && (before !== '' || invoked);
-  if (!canBegin || kind === 'shared-actions') {
+  if (!canBegin) {
     return items;
   }
   const isAction = (l) => /^action \d+:/.test(l);

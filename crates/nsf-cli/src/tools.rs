@@ -1067,8 +1067,8 @@ impl Open {
         let new = NewKind::of_file(path).ok_or(
             "such a file cannot be created, only images/…, style-sheets/…, themes/…, files/…, \
              forms/….txt, subforms/….txt, pages/….txt, views/….txt, folders/….txt, \
-             shared-columns/….txt, shared-fields/….txt, framesets/….txt, outlines/….txt, \
-             database/Properties.txt, help/About.txt, help/Using.txt, \
+             shared-columns/….txt, shared-fields/….txt, shared-actions/$ACTIONS.txt, \
+             framesets/….txt, outlines/….txt, database/Properties.txt, help/About.txt, help/Using.txt, \
              database-script/Database Script.lss or .txt, agents/….lss, .formula or .txt, and \
              script-libraries/….lss, .js or .jss",
         )?;

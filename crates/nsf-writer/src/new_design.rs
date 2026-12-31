@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 
 use nsf_core::{
-    Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ViewOptions, ITEM_SUMMARY,
-    TABLE_END,
+    ActionBar, Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ViewOptions,
+    ITEM_SUMMARY, TABLE_END,
 };
 
 use crate::action_lines::shared_actions;
@@ -50,6 +50,9 @@ const TYPE_AGENT_INFO: u16 = 0x0011;
 const ITEM_SIGN: u16 = 0x0001;
 /// As Designer has them for frames and entries: signed, and one more bit.
 const DESIGN_DATA: u16 = 0x0009;
+
+/// The name of the element with the shared actions.
+const SHARED_ACTIONS: &str = "$ACTIONS";
 
 /// The rich text of a form without any text: a paragraph, how it looks, and its beginning.
 const EMPTY_BODY: [u8; 96] = [
@@ -104,6 +107,9 @@ pub enum NewKind {
     SharedColumn,
     /// Its contents are a text as well, with one line in the section `fields`.
     SharedField,
+    /// All shared actions of a database, which has them only once. Its contents are a text with
+    /// the section `actions`.
+    SharedActions,
     /// Its contents are a text with the section `frames`.
     Frameset,
     /// Its contents are a text with the section `entries`.
@@ -143,6 +149,7 @@ impl NewKind {
             NewKind::Folder => DesignKind::Folder,
             NewKind::SharedColumn => DesignKind::SharedColumn,
             NewKind::SharedField => DesignKind::SharedField,
+            NewKind::SharedActions => DesignKind::SharedActions,
             NewKind::Frameset => DesignKind::Frameset,
             NewKind::Outline => DesignKind::Outline,
             NewKind::Form => DesignKind::Form,
@@ -161,6 +168,7 @@ impl NewKind {
             NewKind::Form
                 | NewKind::Subform
                 | NewKind::Page
+                | NewKind::SharedActions
                 | NewKind::AboutDocument
                 | NewKind::UsingDocument
                 | NewKind::DatabaseFormulas
@@ -207,6 +215,7 @@ impl NewKind {
             | NewKind::UsingDocument => "",
             NewKind::Subform => "CU3xA",
             NewKind::Page => "C34WQ",
+            NewKind::SharedActions => "34yQC",
             NewKind::DatabaseScript | NewKind::DatabaseFormulas => "t34Q",
             NewKind::Frameset => "#34CQ",
             NewKind::Outline => "m34",
@@ -573,6 +582,19 @@ fn items<'a>(
         let field = parse_shared_field(title, &only_names(&source(element)?))?;
         return shared_field_items(&field, locale, created);
     }
+    if kind == NewKind::SharedActions {
+        if title != SHARED_ACTIONS {
+            return Err(refuse(
+                title,
+                format!("its name has to be {SHARED_ACTIONS}"),
+            ));
+        }
+        out.push(text("$$ScriptName", SHARED_ACTIONS));
+        let bar = ActionBar::plain().pieces().concat();
+        out.push(("$V5ACTIONS", TYPE_RICH_TEXT, DESIGN_DATA, bar));
+        out.push(("$Body", TYPE_RICH_TEXT, DESIGN_DATA, EMPTY_BODY.to_vec()));
+        return Ok(out);
+    }
     if kind.starts_empty() || kind == NewKind::DatabaseScript {
         if kind.design_kind() == DesignKind::DatabaseScript {
             out.push(text("$PublicAccess", "1"));
@@ -679,6 +701,7 @@ fn items<'a>(
         | NewKind::Folder
         | NewKind::SharedColumn
         | NewKind::SharedField
+        | NewKind::SharedActions
         | NewKind::Frameset
         | NewKind::SimpleAgent
         | NewKind::Outline

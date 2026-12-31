@@ -373,7 +373,12 @@ const tests = {
     const lines = labels(bar('b▮'), 'forms');
     assert.ok(lines.includes('action') && lines.includes('bar height'));
     assert.ok(!lines.includes('bar background'));
-    assert.ok(!labels(bar('b▮'), 'shared-actions').includes('action'));
+    assert.ok(labels(bar('b▮'), 'shared-actions').includes('action'));
+    // The shared actions themselves have their own properties and code.
+    const shared = 'action 1: "A" (shared action 3)';
+    assert.ok(labels(bar(shared.replace(')', ', ▮)')), 'shared-actions').includes('right aligned'));
+    assert.ok(labels(bar(shared, '-▮'), 'shared-actions').includes('action A, click (formula)'));
+    assert.ok(!labels(bar(shared, '-▮'), 'forms').includes('action A, click (formula)'));
     assert.ok(labels(bar('bar line: ▮'), 'views').includes('double'));
     assert.ok(labels(bar('bar line: double, ▮'), 'views').includes('dark blue'));
     assert.ok(labels(bar('bar image: "a.gif", ▮'), 'views').includes('tiled'));
