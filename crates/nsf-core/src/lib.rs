@@ -24,6 +24,7 @@ mod calendar;
 mod cd;
 mod code_items;
 mod colors;
+mod controls;
 mod cx;
 mod database;
 mod database_properties;
@@ -36,7 +37,9 @@ mod field_looks;
 mod formula;
 mod frames;
 mod text_styles;
-pub use frames::{ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSize};
+pub use frames::{
+    ElementLink, Frame, FrameArea, FrameCaption, FrameSet, FrameSize, USER_DATABASES,
+};
 mod head;
 mod header;
 mod header_area;
@@ -59,6 +62,7 @@ mod reader;
 mod row_codes;
 mod rrv;
 mod search;
+mod sections;
 pub use search::DocumentUpdate;
 mod form_items;
 mod form_options;
@@ -90,6 +94,7 @@ pub use cd::{
 };
 pub use code_items::CodeItem;
 pub use colors::{color_by_number, nearest_color};
+pub use controls::{LINK_ICON, LINK_IDS, NUMBERED_LINK, USUAL_SIZE};
 pub use cx::{
     compress_cx, compress_cx_chain, compress_cx_chain_literals, compress_cx_literals,
     decompress_cx, decompress_cx_chain,
@@ -139,6 +144,10 @@ pub use pictures::{
 };
 pub use row_codes::replace_row_codes;
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
+pub use sections::{
+    find_sections, section_begin, section_end, DesignSection, SectionLook, SectionRecords,
+    AROUND_SECTION_END, CONTROLLED, CONTROLLED_KIND, SECTION_END, SECTION_TITLE,
+};
 pub use superblock::{
     swap_map_page_nibbles, AllocationMap, SummaryBucketDescriptor, Superblock, SuperblockCopy,
     SuperblockFooter, SuperblockLayout, SUMMARY_MAP_PAGE_LEN, SUPERBLOCK_SIGNATURE,

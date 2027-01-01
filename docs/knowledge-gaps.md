@@ -135,7 +135,7 @@ These functions are missing. What the existing ones refuse is listed under
 - In documents, write pictures in the background of tables, and frames that differ from side to side.
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
-- In new and existing forms: add links to documents, views and databases by their number. The names of tables that are only HTML IDs are not taken over into a new form.
+- Show what a link leads to if Notes made it from DXL by a number without an entry in `$Links`, as in framesets.
 - Remove JavaScript of an event of an action; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
@@ -147,7 +147,7 @@ These functions are missing. What the existing ones refuse is listed under
 - `$HeaderArea` differs from the counted paragraphs of the header in two forms of the mail template and in one of `events4.ntf`. The reason is not known.
 - Make folders calendars, and calculate the 16 old color numbers of views exactly as
   Notes does for every color. In 10 of 80 colors, another similar number is written. It only counts where the exact color is missing.
-- In forms, add lines in sections, and embedded elements other than views and outlines; rename fields with LotusScript.
+- In forms, add group schedulers and sections with controlled access, and change the look of group schedulers. Applets, OLE objects and the other elements of older versions are only kept.
 - In fields of forms: what a field of the type rich text lite can contain, and the types `rich text lite` and `formula` for new fields.
 - In tables of forms: change the image of a frame, and let a
   text go on in the next cell. In 3 of 1,500 tables of the mail

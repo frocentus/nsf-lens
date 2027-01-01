@@ -128,7 +128,7 @@ const FRAME_STYLES: [&str; 9] = [
 ];
 /// The name of a table for HTML, and for the field with the row that it shows.
 pub const HTML_ID: &str = "HTML id";
-const HTML_KEYS: [&str; 5] = [
+pub(crate) const HTML_KEYS: [&str; 5] = [
     HTML_ID,
     "HTML class",
     "HTML style",

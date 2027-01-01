@@ -873,7 +873,8 @@ Days: number, computed
 | change, add, move or remove a link, a pop-up or an action hotspot | the section `hotspots` and its marks in the text, see [below](#links-pop-ups-and-hotspots-in-forms) |
 | change fonts, colors, margins and so on | the section `styles`, see [below](#fonts-and-paragraph-styles-of-forms) |
 | change a table or its cells | the sections `tables` and `styles`, see [below](#tables-in-forms) |
-| add a line | a new line at any place, also in a cell of a table, but not in sections |
+| add a line | a new line at any place, also in a cell of a table or in a section |
+| change, add, move or remove a section that people can collapse | the section `sections` and its marks in the text, see [below](#sections-in-forms) |
 | add a field | `[Name]` in a line, also in a table, and its line in `fields` |
 | move a field | its brackets; it keeps all its properties |
 | rename a field | the name in the brackets and in `fields`, at the same place; headings with the old name can stay |
@@ -894,14 +895,14 @@ Days: number, computed
   style, it hides the new line too.
 - New dates are shown without the time, in the format of the user. If a field gets another type, its old format of numbers or dates, or
   its choices, are removed. Its size, hint and so on stay.
-- If a field with LotusScript is removed, its script is removed too, and the form is [compiled](#compile-lotusscript) again.
+- If a field with LotusScript is removed, its script is removed too, and the form is [compiled](#compile-lotusscript) again. The same happens if it gets another name:
+  its script then belongs to the new one. Scripts that use the old name in a text, as in `doc.GetItemValue("Total")`, are not changed.
 
 These changes are refused:
 
-- New lines in a section (`the place is in a section …`), and new embedded elements other than views and outlines.
 - Changing a [shared field](#shared-fields) in the form, or a field that is there several times. Both can be moved or removed if they are there once.
 - Turning a field into a shared one with the same name in a single step: remove it first, write the file back, then add the shared one.
-- Another name for a field with LotusScript, and another type for one that is `rich text lite`, `formula` or `other`.
+- Another type for a field that is `rich text lite`, `formula` or `other`.
 - Pages can get lines with text and buttons, but no fields.
 
 An empty line is not written. Whether a subform has a field with the same name is only checked with the list of fields that Designer
@@ -979,7 +980,8 @@ These changes are refused: a subform next to other text in its line, a name that
 
 #### Embedded views and outlines
 
-They have a place in the text of forms, subforms and pages, and their look in the section `embedded elements`:
+They have a place in the text of forms, subforms and pages, and their look in the section `embedded elements`. [Other elements](#other-embedded-elements) such as
+date pickers are there, too:
 
 ```text
 ---- text ----
@@ -1010,7 +1012,79 @@ Region
 - **Whether the view or outline exists is not checked.** The names of images and frames are not checked, either.
 - `as high as the window` is only useful for the last element of a page or form.
 
-These changes are refused: new ones in sections, and other kinds such as date pickers or group schedules.
+#### Other embedded elements
+
+They are in the text in the same way:
+
+```text
+---- text ----
+Day: [date picker: d1]
+Files: [file upload: f1]
+See [link icon: l1]
+[view: Customers]
+[editor: Customer]
+
+---- embedded elements ----
+date picker d1: 8cm wide, 5cm high
+    header color: teal
+file upload f1: usual size
+    HTML class: files
+link icon l1: view "0123456789ABCDEF0123456789ABCDEF" in database 85255F6B:005A8AFA
+    comment: All customers
+view Customers: 100% wide, 4cm high, scrollbars
+    target frame: Detail
+editor Customer: 100% wide, 5cm high, scrollbars, without action bar
+    name: Detail
+```
+
+| Element | In the text |
+|---|---|
+| date picker, a calendar for one day | `[date picker: d1]` |
+| control for uploading files in browsers | `[file upload: f1]` |
+| views and folders of the database | `[folder pane: f1]` |
+| navigator | `[navigator: Name]`, or `[computed navigator: n1]` with its section `computed navigator n1, value (formula)` |
+| editor for the document that is selected in an embedded view, whose `target frame` is the `name` of the editor | `[editor: Form]`, or `[computed editor: e1]` with its formula |
+| icon that leads to a document, a view or a database | `[link icon: l1]`. It always needs its line in `embedded elements` |
+| group scheduler | `[group scheduler: g1]` |
+
+- Those without a name are numbered in the order of the text. Use any number for a new one, and read the element again before the next change.
+- Notes shows the IDs of documents, views and databases in their properties. The universal IDs of design elements are in `index.json` as `unid`, those of documents in the output of `nsf-lens export`.
+- [All properties](design-text.md#other-embedded-elements) are on the page about the text format.
+
+These changes are refused: a new group scheduler, and another look of one. It can be moved and removed, and its script can be changed.
+
+#### Sections in forms
+
+A section is a part of the text that people can collapse to its title. Two marks, each in a line of its own, say where it begins and ends, and the
+section [`sections`](design-text.md#the-section-sections) of the file has its title and look:
+
+```text
+---- text ----
+[section s1]
+Street: [Street]
+City: [City]
+[end of section s1]
+
+---- sections ----
+s1: collapsed
+    title: Address
+    border: single line, teal
+    when editing: expanded
+```
+
+| To | Edit |
+|---|---|
+| add a section | both marks around some lines, and its line in `sections` |
+| add, change or remove lines in it | the lines between the marks |
+| let it begin or end at another place | the mark |
+| take its title from a formula | `collapsed, title from a formula`, and the section `section s1, title (formula)` |
+| remove it, but keep its lines | both marks, its lines in `sections`, and its formula |
+
+- The names `s1`, `s2` are their numbers in the text. Use any other number for a new one, and read the element again before the next change.
+- Sections can be in others, in cells of tables, and have tables in them.
+- A section with `controlled access` has a field that says who can change its contents. It can be changed and removed, but not added or moved.
+
+These changes are refused: a section that begins in one cell of a table and ends in another one, and one that begins or ends in the middle of a paragraph with several lines.
 
 #### Images and horizontal rules
 
@@ -1299,6 +1373,8 @@ new: action
 - Any name such as `h1` can be used for a new hotspot. Afterwards, those without a name of their own are numbered in the order of the text: read the element again before the next change.
 - A pop-up can appear on click or on mouse over, and a link can get any other target. Another kind, such as an action instead of a link, needs another name or number: this is a new hotspot.
 - A new link looks like the text around it. Give the text a [style](#fonts-and-paragraph-styles-of-forms) with `underlined` and a color.
+- A link to a document needs its universal ID: `link to document "FEDCBA9876543210FEDCBA9876543210" in view "0123456789ABCDEF0123456789ABCDEF" in database 85255F6B:005A8AFA`. The view and the database can be missing;
+  without the latter, the one that the file is written to is added. A link to a whole database is `link to database 85255F6B:005A8AFA`.
 - LotusScript has the procedure `Sub Click(Source As Button)`, as in buttons.
 
 These changes are refused:
@@ -1306,7 +1382,7 @@ These changes are refused:
 - A hotspot that begins in one cell of a table and ends in another one.
 - A hotspot inside of another one. Notes ends the outer one where the inner one begins.
 - Another kind of code, such as a formula for an action that has a script.
-- New links to documents, and others `made in Designer`.
+- New ones with the kind `link made in Designer`. It stands for a link whose target is missing in the element.
 
 **Texts from older versions have to be exported again** if they have hotspots: they do not have the marks.
 

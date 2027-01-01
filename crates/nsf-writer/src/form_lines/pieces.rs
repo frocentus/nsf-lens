@@ -10,6 +10,7 @@ use super::buttons::{record, AROUND};
 use super::embedded::{embedded, EmbeddedProperties};
 use super::hotspots::{self, HotspotProperties, END_OF, HOTSPOT};
 use super::images::{image, ImageProperties};
+use super::sections::{self, SectionProperties, END_OF_SECTION, SECTION};
 use super::{compile_text, enclosed, long, short, Look, BEGIN, END, HTML, TEXT};
 use crate::edit::refuse;
 
@@ -33,17 +34,11 @@ pub(super) const CATEGORY: &str = "single category";
 
 /// The kinds of pieces with a name, as they begin in brackets.
 const SUBFORM: &str = "subform";
-const VIEW: &str = "view";
-const COMPUTED_VIEW: &str = "computed view";
-const COMPUTED_OUTLINE: &str = "computed outline";
-const KINDS: [&str; 10] = [
+/// Those of embedded elements are more of them.
+const KINDS: [&str; 6] = [
     COMPUTED,
     COMPUTED_SUBFORM,
     SUBFORM,
-    VIEW,
-    "outline",
-    COMPUTED_VIEW,
-    COMPUTED_OUTLINE,
     IMAGE,
     COMPUTED_IMAGE,
     EMBEDDED_IMAGE,
@@ -65,6 +60,8 @@ pub struct NewPiece {
     pub embedded: EmbeddedProperties,
     /// Those of a hotspot, also for the mark at its end.
     pub hotspot: HotspotProperties,
+    /// Those of a section, for both marks as well.
+    pub section: SectionProperties,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +77,9 @@ pub enum PieceKind {
     HotspotBegin,
     /// What is behind them.
     HotspotEnd,
+    /// The same for a section.
+    SectionBegin,
+    SectionEnd,
 }
 
 impl PieceKind {
@@ -90,6 +90,12 @@ impl PieceKind {
 
 /// The kind and the name in the contents of a pair of brackets.
 fn split(piece: &str) -> Option<(&str, &str)> {
+    if let Some(name) = sections::ended(piece) {
+        return Some((END_OF_SECTION, name));
+    }
+    if let Some(name) = sections::name_of(piece) {
+        return Some((SECTION, name));
+    }
     for kind in [HOTSPOT, END_OF] {
         let name = piece.strip_prefix(kind).and_then(|n| n.strip_prefix(' '));
         if let Some(name) = name.filter(|n| hotspots::is_possible_name(n)) {
@@ -97,7 +103,14 @@ fn split(piece: &str) -> Option<(&str, &str)> {
         }
     }
     let (kind, name) = piece.split_once(": ")?;
-    (KINDS.contains(&kind) && !name.trim().is_empty()).then_some((kind, name))
+    let is_element = || EmbeddedKind::ALL.iter().any(|k| is_of(*k, kind));
+    let is_known = KINDS.contains(&kind) || is_element();
+    (is_known && !name.trim().is_empty()).then_some((kind, name))
+}
+
+/// Whether an element of this kind has these words in front of its name.
+fn is_of(kind: EmbeddedKind, words: &str) -> bool {
+    words == kind.text() || kind.has_name() && words == kind.computed()
 }
 
 /// The pieces in brackets in a line, such as `computed: c1`.
@@ -111,27 +124,29 @@ pub(super) fn pieces_in(line: &str) -> Vec<&str> {
 pub(super) fn place_of(piece: &str) -> Option<String> {
     match split(piece)? {
         (COMPUTED, name) => Some(format!("{COMPUTED_TEXT} {name}")),
-        (kind @ (COMPUTED_SUBFORM | COMPUTED_IMAGE | COMPUTED_VIEW | COMPUTED_OUTLINE), name) => {
-            Some(format!("{kind} {name}"))
+        (kind @ (COMPUTED_SUBFORM | COMPUTED_IMAGE), name) => Some(format!("{kind} {name}")),
+        (words, name) => {
+            let kind = embedded_kind(piece)?;
+            let is_computed = kind.has_name() && words == kind.computed();
+            is_computed.then(|| format!("{words} {name}"))
         }
-        _ => None,
     }
 }
 
 /// The piece that a formula belongs to.
 pub(super) fn piece_of(place: &str) -> Option<String> {
-    if split(place).is_some_and(|p| p.0 == HOTSPOT) {
+    if split(place).is_some_and(|p| [HOTSPOT, SECTION].contains(&p.0)) {
         return Some(place.to_owned());
     }
     let text = place.strip_prefix(COMPUTED_TEXT).map(|n| (COMPUTED, n));
-    let kinds = [
-        COMPUTED_SUBFORM,
-        COMPUTED_IMAGE,
-        COMPUTED_VIEW,
-        COMPUTED_OUTLINE,
-        VIEW,
-    ];
-    let mut others = kinds.into_iter();
+    let computed = EmbeddedKind::ALL.into_iter().filter(|k| k.has_name());
+    let computed = computed.map(EmbeddedKind::computed);
+    // These two have code even if nothing calculates their names.
+    let own = [EmbeddedKind::View, EmbeddedKind::Scheduler].map(EmbeddedKind::text);
+    let mut others = [COMPUTED_SUBFORM, COMPUTED_IMAGE]
+        .into_iter()
+        .chain(computed)
+        .chain(own);
     let other = || others.find_map(|kind| Some((kind, place.strip_prefix(kind)?)));
     let (kind, name) = text.or_else(other)?;
     Some(format!("{kind}: {}", name.strip_prefix(' ')?))
@@ -148,6 +163,7 @@ pub(super) fn piece_of_section(place: &str, event: &str) -> Option<String> {
     let is_possible = match event {
         VALUE => place_of(&piece).is_some(),
         CATEGORY => embedded_kind(&piece) == Some(EmbeddedKind::View),
+        sections::TITLE => sections::name_of(&piece).is_some(),
         _ => false,
     };
     is_possible.then_some(piece)
@@ -155,7 +171,8 @@ pub(super) fn piece_of_section(place: &str, event: &str) -> Option<String> {
 
 /// Whether a piece needs a line of its own.
 pub(super) fn is_alone(piece: &str) -> bool {
-    split(piece).is_some_and(|p| [SUBFORM, COMPUTED_SUBFORM].contains(&p.0))
+    let alone = [SUBFORM, COMPUTED_SUBFORM, SECTION, END_OF_SECTION];
+    split(piece).is_some_and(|p| alone.contains(&p.0))
 }
 
 /// The name of an image without its kind.
@@ -166,13 +183,13 @@ pub(super) fn image_of(piece: &str) -> Option<&str> {
 /// Which kind of embedded element it is, if it is one.
 pub(super) fn embedded_kind(piece: &str) -> Option<EmbeddedKind> {
     let (kind, _) = split(piece)?;
-    let mut kinds = [EmbeddedKind::View, EmbeddedKind::Outline].into_iter();
-    kinds.find(|k| [k.text(), k.computed()].contains(&kind))
+    let mut kinds = EmbeddedKind::ALL.into_iter();
+    kinds.find(|k| is_of(*k, kind))
 }
 
 /// The name of an embedded element that no line tells, or nothing if it is computed.
 pub(super) fn element_of(piece: &str) -> Option<&str> {
-    let kind = embedded_kind(piece)?;
+    let kind = embedded_kind(piece).filter(|k| k.has_name())?;
     let name = split(piece).filter(|p| p.0 == kind.text());
     name.map(|p| resource_name(p.1))
 }
@@ -201,6 +218,12 @@ pub(super) fn id_of(piece: &str) -> &str {
     name.filter(|n| is_computed_name(n)).unwrap_or_default()
 }
 
+/// Whether the name is this letter with a number.
+fn is_number(name: &str, begin: char) -> bool {
+    let number = name.strip_prefix(begin).unwrap_or_default();
+    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// A piece to add, without its formula.
 pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
     let (kind, name) = split(piece).unwrap_or_default();
@@ -212,22 +235,34 @@ pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
         COMPUTED_IMAGE => PieceKind::ComputedImage,
         HOTSPOT => PieceKind::HotspotBegin,
         END_OF => PieceKind::HotspotEnd,
+        SECTION => PieceKind::SectionBegin,
+        END_OF_SECTION => PieceKind::SectionEnd,
         kind => match embedded_kind(piece) {
-            Some(embedded) => PieceKind::Embedded(embedded, kind == embedded.computed()),
+            Some(EmbeddedKind::Scheduler) => {
+                return Err(format!(
+                    "'[{piece}]' cannot be added: a group scheduler can only be made in Designer"
+                ))
+            }
+            Some(embedded) => {
+                let begin = embedded.text().chars().next().unwrap_or_default();
+                if !embedded.has_name() && !is_number(name, begin) {
+                    return Err(format!(
+                        "'[{piece}]': the name of such an element is '{begin}' with a number, as \
+                         in '[{kind}: {begin}1]'"
+                    ));
+                }
+                PieceKind::Embedded(embedded, kind == embedded.computed())
+            }
             None => {
                 return Err(format!(
-                    "'[{piece}]' cannot be added: only computed texts, subforms, views, outlines \
-                     and images from resources are possible"
+                    "'[{piece}]' cannot be added: only computed texts, subforms, images from \
+                     resources and embedded elements such as views are possible"
                 ))
             }
         },
     };
-    let is_automatic = |begin: char| {
-        let number = name.strip_prefix(begin).unwrap_or_default();
-        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
-    };
     match kind {
-        PieceKind::ComputedText if !is_computed_name(name) && !is_automatic('c') => {
+        PieceKind::ComputedText if !is_computed_name(name) && !is_number(name, 'c') => {
             return Err(format!(
                 "'{name}' cannot be the name of a computed text: it needs a letter at the \
                  beginning, then letters, digits, '-' and '_', and at most 32 of them"
@@ -245,6 +280,7 @@ pub(super) fn new_piece(piece: &str) -> std::result::Result<NewPiece, String> {
         image: ImageProperties::default(),
         embedded: EmbeddedProperties::default(),
         hotspot: HotspotProperties::default(),
+        section: SectionProperties::default(),
     })
 }
 
@@ -287,7 +323,8 @@ impl NewPiece {
             let mut new = EmbeddedLook::new(kind);
             match is_computed {
                 true => new.set_formula(&compiled(kind.computed())?),
-                false => new.set_element(name),
+                false if kind.has_name() => new.set_element(name),
+                false => Ok(()),
             }
             .map_err(fail)?;
             self.embedded.apply(&mut new, face).map_err(fail)?;
@@ -301,6 +338,13 @@ impl NewPiece {
             let [begin, end] = hotspots::records(title, name, &self.hotspot, locale, changed)?;
             return Ok(match self.kind {
                 PieceKind::HotspotBegin => begin,
+                _ => end,
+            });
+        }
+        if [PieceKind::SectionBegin, PieceKind::SectionEnd].contains(&self.kind) {
+            let [begin, end] = self.section.records(title, name, face, locale, changed)?;
+            return Ok(match self.kind {
+                PieceKind::SectionBegin => begin,
                 _ => end,
             });
         }
@@ -568,7 +612,7 @@ mod tests {
             ),
             (
                 &[("End\n", "[embedded image: X]\n")],
-                "only computed texts, subforms, views, outlines and images",
+                "only computed texts, subforms, images from resources and embedded elements",
             ),
             (
                 &[

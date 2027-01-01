@@ -25,7 +25,7 @@ use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
 use crate::head::{add_head, check_first_lines, check_lines, new_head, only_names, shift_line};
 use crate::index::IdIndex;
 use crate::item_codes::object_of;
-use crate::links::{self, Sections};
+use crate::links::{self, with_own_database, Sections};
 use crate::lotusscript::{designer_source, designer_source_of};
 use crate::outline::{new_entries, EntryChanges, ENTRIES};
 use crate::properties::create_properties;
@@ -261,6 +261,18 @@ pub fn create_design(
         ids.insert(at, id);
         return Ok((bytes, ids));
     }
+    let own = db.replica_id();
+    let contents = elements.iter().map(|e| {
+        let text = std::str::from_utf8(e.contents);
+        let text = text.ok().filter(|_| e.kind.is_text());
+        text.map(|text| with_own_database(text, String::new, own.as_deref()))
+    });
+    let contents: Vec<Option<String>> = contents.collect();
+    let elements = elements.iter().zip(&contents).map(|(e, text)| NewDesign {
+        contents: text.as_ref().map_or(e.contents, |text| text.as_bytes()),
+        ..*e
+    });
+    let elements = &elements.collect::<Vec<_>>()[..];
     let notes = db.enumerate_notes()?.notes;
     let mut names = HashSet::new();
     for note in &notes {

@@ -6,6 +6,7 @@ use crate::agents::AgentOptions;
 use crate::button_looks::{self, button_name, ButtonLook, DesignButton, BUTTON};
 use crate::cd::{image_ext, walk_cd, CdNesting, CdRecord};
 use crate::code_items::CODE_ITEMS;
+use crate::controls::{icon_with_ids, LINK_ICON, NUMBERED_LINK};
 use crate::database::{Database, ResolvedNote};
 use crate::database_properties::DatabaseProperties;
 use crate::embedded::{self, DesignEmbedded, EmbeddedKind, EmbeddedLook};
@@ -13,7 +14,8 @@ use crate::field_looks::FieldLook;
 use crate::form_options::FormOptions;
 use crate::formula::Formula;
 use crate::frames::{
-    caption_data, frame_name, link_formulas, read_frames, FrameRecord, FrameSet, FRAME, FRAMESET,
+    caption_data, frame_name, link_formulas, link_with_ids, read_frames, FrameRecord, FrameSet,
+    FRAME, FRAMESET,
 };
 use crate::hotspots::{
     find_hotspots, hotspot_begin, hotspot_end, is_hotspot_name, DesignHotspot, HotspotLook,
@@ -27,6 +29,9 @@ use crate::pictures::{
     IMAGE, RULE_TEXT,
 };
 use crate::reader::{u16_at, u32_at};
+use crate::sections::{
+    find_sections, section_begin, section_end, DesignSection, SectionLook, SECTION_TITLE,
+};
 use crate::table_looks::{self, html_lines, CellParts, DesignTable, RowText, TableLook};
 use crate::text_styles::{
     font_faces, is_style_name, name_styles, Definitions, FontStyle, ParagraphStyle, PieceStyles,
@@ -99,6 +104,8 @@ const AGENT_JAVA: u16 = 0xFF93;
 const LAYOUT: u16 = 0xB7;
 const LAYOUT_END: u16 = 0xB9;
 
+/// The event of a formula in a record with the name of a resource.
+const RESOURCE_NAME: &str = "name of a resource";
 const HOTSPOT_FORMULA: u32 = 0x10;
 const HOTSPOT_SCRIPT: u32 = 0x100;
 /// The kind of a hotspot that is a subform.
@@ -202,7 +209,7 @@ impl CodeLocation {
 }
 
 /// A place where paragraphs can be added to a form or page: before a paragraph or at the end
-/// of the text or a cell. It is in no section or hotspot, but can be in a cell.
+/// of the text, a section or a cell. It is in no hotspot, but can be in a cell or section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextPlace {
     /// How many lines of [`DesignSource::text`] come before it.
@@ -210,6 +217,7 @@ pub struct TextPlace {
     /// The number of the item in [`Database::note_items`].
     pub item: usize,
     pub start: usize,
+    pub is_in_section: bool,
 }
 
 /// What a piece of [`DesignSource::text`] comes from.
@@ -282,6 +290,8 @@ pub struct DesignSource {
     pub readers: Vec<String>,
     /// The template of the element alone.
     pub template: String,
+    /// The replica ID of the database that the element is in.
+    pub replica_id: Option<String>,
     pub codes: Vec<DesignCode>,
     pub fields: Vec<DesignField>,
     /// Those in the text, in this order.
@@ -292,6 +302,8 @@ pub struct DesignSource {
     pub embedded: Vec<DesignEmbedded>,
     /// The action hotspots, pop-ups and links in the text, in this order.
     pub hotspots: Vec<DesignHotspot>,
+    /// The sections in the text, in this order.
+    pub sections: Vec<DesignSection>,
     pub tables: Vec<DesignTable>,
     /// The text of a form or page, with fields and buttons as `[name]`. A line with
     /// `[table name]` begins a table, and [`TABLE_END`] ends it. In it, `||` begins the
@@ -381,6 +393,7 @@ impl Database {
             },
             readers: items.texts("$Readers"),
             template: items.text("$Class"),
+            replica_id: self.replica_id(),
             options: items.form_options(kind),
             ..DesignSource::empty(kind, title)
         };
@@ -423,7 +436,7 @@ impl Database {
             reader.read(&items, name);
         }
         if kind == DesignKind::Frameset {
-            reader.out.frames = read_frames(&reader.frames, &reader.faces);
+            reader.out.frames = read_frames(&reader.frames, &reader.faces, &items.links());
             if reader.out.frames.is_none() {
                 let problem = "the arrangement of the frames is not readable";
                 reader.out.problems.push(problem.into());
@@ -596,6 +609,14 @@ impl<'a> Items<'a> {
         self.texts(name).join("|")
     }
 
+    /// The IDs of links that only have a number. Designer keeps them in a field with another
+    /// name than documents have.
+    fn links(&self) -> Vec<u8> {
+        let links = self.named("$FormLinks").next();
+        let links = links.or_else(|| self.named("$Links").next());
+        links.map_or(Vec::new(), |i| i.2.data().to_vec())
+    }
+
     /// The names of styles. A long list is in several items.
     fn style_names(&self) -> Vec<String> {
         let lists = self.named(STYLE_NAMES);
@@ -726,12 +747,14 @@ impl DesignSource {
             creators: Vec::new(),
             readers: Vec::new(),
             template: String::new(),
+            replica_id: None,
             codes: Vec::new(),
             fields: Vec::new(),
             buttons: Vec::new(),
             images: Vec::new(),
             embedded: Vec::new(),
             hotspots: Vec::new(),
+            sections: Vec::new(),
             tables: Vec::new(),
             text: String::new(),
             header_lines: None,
@@ -1078,7 +1101,7 @@ struct Contents<'a, 'd> {
     frames: Vec<FrameRecord<'d>>,
     /// Places for new paragraphs: the length of the text before them, a record,
     /// and whether they are after it.
-    places: Vec<(usize, CodeLocation, bool)>,
+    places: Vec<Place>,
     /// The length of the text in the header area of a form.
     header: Option<usize>,
     parts: Vec<Piece>,
@@ -1120,6 +1143,10 @@ struct Contents<'a, 'd> {
     elements: Vec<String>,
     element: Option<EmbeddedLook>,
     element_link: &'d [u8],
+    /// What the field `$FormLinks` has.
+    links: Vec<u8>,
+    /// The places of the links by their number that are only a part of a hotspot.
+    hotspot_icons: HashSet<usize>,
     /// The image or rule whose records come now, and the contents of the record before this
     /// one if it begins an enclosure.
     picture: Option<Picture<'d>>,
@@ -1132,6 +1159,22 @@ struct Contents<'a, 'd> {
     hotspot_ends: HashMap<usize, String>,
     /// The places of the first records at the ends of hotspots.
     hotspot_tails: HashSet<usize>,
+    /// The same for sections.
+    section_begins: HashMap<usize, String>,
+    section_ends: HashMap<usize, String>,
+    section_tails: HashSet<usize>,
+    /// The section whose title comes now.
+    section: Option<String>,
+}
+
+/// A place for new paragraphs.
+struct Place {
+    /// The length of the text before it.
+    len: usize,
+    record: CodeLocation,
+    /// Whether it is after the record, or before it.
+    is_after: bool,
+    is_in_section: bool,
 }
 
 /// An image or a horizontal rule.
@@ -1223,9 +1266,15 @@ impl<'a, 'd> Contents<'a, 'd> {
             hotspot_begins: HashMap::new(),
             hotspot_ends: HashMap::new(),
             hotspot_tails: HashSet::new(),
+            section_begins: HashMap::new(),
+            section_ends: HashMap::new(),
+            section_tails: HashSet::new(),
+            section: None,
             elements: Vec::new(),
             element: None,
             element_link: &[],
+            links: Vec::new(),
+            hotspot_icons: HashSet::new(),
         }
     }
 
@@ -1240,7 +1289,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             let fields = items.named(name).flat_map(|i| walk_cd(i.2.data()).records);
             let fields = fields.filter(|r| r.signature == FIELD && r.body.len() >= 32);
             self.field_names = fields.map(|r| field_name(r.body)).collect();
+            self.links = items.links();
             self.name_hotspots(items);
+            self.name_sections(items);
         }
         let mut nesting = CdNesting::default();
         let mut last = None;
@@ -1259,8 +1310,14 @@ impl<'a, 'd> Contents<'a, 'd> {
                     }
                     continue;
                 }
+                let is_end = self
+                    .section_tails
+                    .contains(&(record.bytes.as_ptr() as usize));
+                if is_end && nesting.is_in_section() {
+                    self.add_place(record, false, true);
+                }
                 if name == "$Body" && nesting.is_in_cell() {
-                    self.place_in_cell(record);
+                    self.place_in_cell(record, nesting.is_in_section());
                 }
                 nesting.read(record);
                 if is_own {
@@ -1268,10 +1325,9 @@ impl<'a, 'd> Contents<'a, 'd> {
                     continue;
                 }
                 let is_paragraph = name == "$Body" && record.signature == PARAGRAPH;
-                if is_paragraph && nesting.is_outside() {
+                if is_paragraph && nesting.is_outside_or_in_section() {
                     self.new_line();
-                    let place = CodeLocation::in_memory(record.bytes);
-                    self.places.push((self.text.len(), place, false));
+                    self.add_place(record, false, nesting.is_in_section());
                 }
                 let start = self.text.len();
                 self.record(record);
@@ -1284,8 +1340,12 @@ impl<'a, 'd> Contents<'a, 'd> {
         }
         self.end_picture(None);
         if name == "$Body" && nesting.is_outside() {
-            let end = last.map(|last| (self.text.len(), last, true));
-            self.places.extend(end);
+            self.places.extend(last.map(|record| Place {
+                len: self.text.len(),
+                record,
+                is_after: true,
+                is_in_section: false,
+            }));
         }
         self.end_event();
         while !self.hotspots.is_empty() {
@@ -1303,7 +1363,12 @@ impl<'a, 'd> Contents<'a, 'd> {
         let hotspots = &mut self.out.hotspots;
         let mut without_name = 0;
         for hotspot in find_hotspots(&parts) {
-            let look = HotspotLook::read(&parts, &hotspot);
+            let inside = &records[hotspot.begin.clone()];
+            let inside = inside.iter().filter(|r| r.signature == NUMBERED_LINK);
+            let inside = inside.map(|r| r.bytes.as_ptr() as usize);
+            self.hotspot_icons.extend(inside);
+            let mut look = HotspotLook::read(&parts, &hotspot);
+            look.link = link_with_ids(&look.link, &self.links).into_owned();
             let id = html_lines(&look.html)
                 .into_iter()
                 .find(|l| l.0 == "HTML id");
@@ -1319,6 +1384,46 @@ impl<'a, 'd> Contents<'a, 'd> {
             self.hotspot_tails.insert(place(hotspot.end.start));
             hotspots.push(DesignHotspot { name, look });
         }
+    }
+
+    fn add_place(&mut self, record: &CdRecord<'_>, is_after: bool, is_in_section: bool) {
+        self.places.push(Place {
+            len: self.text.len(),
+            record: CodeLocation::in_memory(record.bytes),
+            is_after,
+            is_in_section,
+        });
+    }
+
+    /// Find the sections. Their names are only numbers.
+    fn name_sections(&mut self, items: &'d Items<'_>) {
+        let texts = items.named("$Body").filter(|i| i.1 == FieldKind::RichText);
+        let records: Vec<CdRecord<'_>> = texts.flat_map(|i| walk_cd(i.2.data()).records).collect();
+        let place = |at: usize| records[at].bytes.as_ptr() as usize;
+        let parts: Vec<(u16, &[u8])> = records.iter().map(|r| (r.signature, r.body)).collect();
+        for (number, section) in find_sections(&parts).into_iter().enumerate() {
+            let look = SectionLook::read(&parts, &section);
+            let name = format!("s{}", number + 1);
+            self.section_begins
+                .insert(place(section.first), name.clone());
+            self.section_ends.insert(place(section.last), name.clone());
+            self.section_tails.insert(place(section.end.start));
+            self.out.sections.push(DesignSection {
+                name,
+                title_font: look.title_font(&self.faces),
+                look,
+            });
+        }
+    }
+
+    /// The mark of a section in the text, which has a line of its own, except for the first
+    /// one in a cell.
+    fn section_mark(&mut self, mark: &str) {
+        if self.cell_start != Some(self.text.len()) {
+            self.new_line();
+        }
+        self.text += &format!("[{mark}]\n");
+        self.is_embedded = true;
     }
 
     /// The mark of a hotspot in the text.
@@ -1365,11 +1470,13 @@ impl<'a, 'd> Contents<'a, 'd> {
         self.out.parts = text_parts(&text, pieces, &looks, find);
         let lines = |len: usize| text.get(leading..len).unwrap_or_default().lines().count();
         self.out.header_lines = self.header.map(lines);
-        for (len, record, is_after) in std::mem::take(&mut self.places) {
+        for place in std::mem::take(&mut self.places) {
+            let record = place.record;
             let place = find(record.start).map(|(item, start)| TextPlace {
-                lines: lines(len),
+                lines: lines(place.len),
                 item,
-                start: start + if is_after { record.len } else { 0 },
+                start: start + if place.is_after { record.len } else { 0 },
+                is_in_section: place.is_in_section,
             });
             self.out.places.extend(place);
         }
@@ -1511,23 +1618,22 @@ impl<'a, 'd> Contents<'a, 'd> {
     }
 
     /// Before a record in a cell, which can be the place for new paragraphs.
-    fn place_in_cell(&mut self, record: &CdRecord<'_>) {
+    fn place_in_cell(&mut self, record: &CdRecord<'_>, is_in_section: bool) {
         let Some(Some(_)) = self.open_tables.last().map(|t| t.cell) else {
             return;
         };
-        let place = CodeLocation::in_memory(record.bytes);
         if record.signature == PARAGRAPH {
             self.is_cell_complete = false;
             // The first text of a cell belongs to the line with its mark.
             if self.cell_start != Some(self.text.len()) {
                 self.new_line();
-                self.places.push((self.text.len(), place, false));
+                self.add_place(record, false, is_in_section);
             }
             return;
         }
         let ends = [&CELLS[..], &TABLE_ENDS, &table_looks::CELL_LOOKS].concat();
         if ends.contains(&record.signature) && !self.is_cell_complete {
-            self.places.push((self.text.len(), place, false));
+            self.add_place(record, false, false);
             self.is_cell_complete = true;
         }
     }
@@ -1562,13 +1668,14 @@ impl<'a, 'd> Contents<'a, 'd> {
             };
             let font: Option<[u8; 4]> = font.and_then(|f| f.try_into().ok());
             // The paragraph in front of these is not theirs.
+            let ends = self.section_ends.contains_key(&place);
             let marks = [CELLS, TABLE_ENDS].concat();
             self.parts.push(Piece {
                 kind,
                 range: start..self.text.len(),
                 record: place,
                 font: font.map(|f| FontStyle::read(f, &self.faces)),
-                style: (!marks.contains(&record.signature)).then_some(self.style),
+                style: (!ends && !marks.contains(&record.signature)).then_some(self.style),
             });
         }
     }
@@ -1847,16 +1954,47 @@ impl<'a, 'd> Contents<'a, 'd> {
             }
             // The address of the link that has begun, once more.
             0xFFAD if body.len() >= 8 && self.is_address(body) => {}
+            s if self
+                .section_begins
+                .contains_key(&(record.bytes.as_ptr() as usize)) =>
+            {
+                debug_assert_eq!(s, 0xFFAD);
+                let name = self.section_begins.get(&(record.bytes.as_ptr() as usize));
+                let mark = section_begin(name.map_or("", |n| n));
+                self.section_mark(&mark);
+                self.begin_hotspot(body, None);
+                self.section = Some(mark);
+            }
+            SECTION_TITLE => {
+                let Some(mark) = self.section.take() else {
+                    return;
+                };
+                self.place = mark;
+                let look = SectionLook {
+                    title: body.to_vec(),
+                    ..SectionLook::default()
+                };
+                if let Some(formula) = look.formula() {
+                    self.formula("title", &body[formula]);
+                }
+                self.place.clear();
+            }
             s if HOTSPOTS.contains(&s) && body.len() >= 8 => {
                 let name = self.hotspot_begins.get(&(record.bytes.as_ptr() as usize));
                 let mark = name.map(|n| hotspot_begin(n));
                 self.begin_hotspot(body, mark);
                 self.begin_element(record);
             }
+            NUMBERED_LINK | LINK_ICON if !self.is_layout => self.link_icon(record),
             s if HOTSPOT_ENDS.contains(&s) => {
                 self.end_element();
                 self.end_hotspot();
-                let name = self.hotspot_ends.get(&(record.bytes.as_ptr() as usize));
+                let own = record.bytes.as_ptr() as usize;
+                if let Some(name) = self.section_ends.get(&own) {
+                    let mark = section_end(name);
+                    self.section_mark(&mark);
+                }
+                let name = self.hotspot_ends.get(&own);
                 if let Some(mark) = name.map(|n| hotspot_end(n)) {
                     self.hotspot_mark(&mark);
                 }
@@ -2075,6 +2213,9 @@ impl<'a, 'd> Contents<'a, 'd> {
         // Old buttons do not say that they have a formula.
         let is_formula = flags & HOTSPOT_FORMULA != 0 || matches!(kind, 2 | 3);
         if flags & HOTSPOT_SCRIPT != 0 {
+            if EmbeddedKind::of(kind) == Some(EmbeddedKind::Scheduler) {
+                self.name_element(EmbeddedKind::Scheduler, &[], false);
+            }
             let text = record_script(data);
             let place = self.place.clone();
             self.out
@@ -2113,6 +2254,10 @@ impl<'a, 'd> Contents<'a, 'd> {
         let is_taken = |name: &str| self.elements.iter().any(|e| e == name);
         let (what, begin) = (kind.text(), format!("{}: ", kind.text()));
         let piece = match is_formula {
+            _ if !kind.has_name() => {
+                let mut names = (1..).map(|n| format!("{what}: {}{n}", &begin[..1]));
+                names.find(|n| !is_taken(n)).unwrap_or_default()
+            }
             true => {
                 let what = kind.computed();
                 let mut names = (1..).map(|n| format!("{what}: {}{n}", &begin[..1]));
@@ -2131,7 +2276,20 @@ impl<'a, 'd> Contents<'a, 'd> {
         self.is_embedded = true;
         self.place = piece.replacen(": ", " ", 1);
         self.elements.push(piece);
-        if is_formula {
+        if is_formula && kind.has_name() {
+            // The record in front of it has the same formula.
+            let twin = self.element_link.get(22 + 8..).unwrap_or_default();
+            let is_twin = self
+                .out
+                .codes
+                .last()
+                .is_some_and(|c| c.event == RESOURCE_NAME);
+            if is_twin && twin == data {
+                self.out.codes.pop();
+                if let Some(hotspot) = self.hotspots.last_mut() {
+                    hotspot.code = hotspot.code.min(self.out.codes.len());
+                }
+            }
             self.formula("value", data);
         }
     }
@@ -2149,6 +2307,27 @@ impl<'a, 'd> Contents<'a, 'd> {
         }
     }
 
+    /// The icon of a link that is not one of the other records of a hotspot.
+    fn link_icon(&mut self, record: &CdRecord<'d>) {
+        let is_part = self
+            .hotspot_icons
+            .contains(&(record.bytes.as_ptr() as usize));
+        let is_link = |h: &Hotspot| [LINK_KIND, ADDRESS_KIND].contains(&h.kind);
+        if is_part || self.hotspots.last().is_some_and(is_link) {
+            return;
+        }
+        let place = std::mem::take(&mut self.place);
+        self.name_element(EmbeddedKind::LinkIcon, &[], false);
+        self.place = place;
+        let mut look = EmbeddedLook::new(EmbeddedKind::LinkIcon);
+        if record.signature == LINK_ICON {
+            look.body = record.body.to_vec();
+        } else {
+            look.body = icon_with_ids(record.body, &self.links);
+        }
+        self.element = Some(look);
+    }
+
     /// Collect the records of an embedded view or outline.
     fn element_part(&mut self, record: &CdRecord<'d>) {
         let signature = record.signature;
@@ -2158,14 +2337,22 @@ impl<'a, 'd> Contents<'a, 'd> {
         } else if HOTSPOTS.contains(&signature) {
             self.element_link = link;
         }
+        let is_icon = |l: &EmbeddedLook| l.kind == EmbeddedKind::LinkIcon;
+        if self.element.as_ref().is_some_and(is_icon) && signature != embedded::TARGET {
+            self.end_element();
+            return;
+        }
         if [BEGIN, END].contains(&signature) || HOTSPOT_ENDS.contains(&signature) {
             return;
         }
         let Some(look) = &mut self.element else {
             return;
         };
+        let is_scheduler = look.kind == EmbeddedKind::Scheduler;
         match look.part_mut(signature).filter(|part| part.is_empty()) {
             Some(part) => *part = record.body.to_vec(),
+            // Its own properties can only be changed in Designer.
+            None if is_scheduler => {}
             // It has something that is not known.
             None => self.element = None,
         }
@@ -2347,7 +2534,7 @@ impl<'a, 'd> Contents<'a, 'd> {
             _ if self.place == ActionBar::PLACE => {
                 [ActionBar::image_event(signature), "kind of a resource"]
             }
-            _ => ["name of a resource", "kind of a resource"],
+            _ => [RESOURCE_NAME, "kind of a resource"],
         };
         if let Some(formula) = name {
             self.formula(name_event, formula);
@@ -2613,6 +2800,27 @@ mod tests {
         event.extend(b"Go\0\0");
         let out = read(&[word(EVENT, &event)]);
         assert_eq!(codes(&out), [("", "onClick", "Go")]);
+    }
+
+    #[test]
+    fn group_schedulers_have_a_place_and_a_script() {
+        let script = b"Sub A\nEnd Sub\0";
+        let mut element = with_words(8, &[(0, 31), (2, 0x108), (6, script.len())]);
+        element.extend(script);
+        let out = read(&[
+            word(TEXT, b"\0\0\0\0A "),
+            word(0xFFAD, &element),
+            word(0xFFEA, &[0; 58]),
+            vec![0xAE, 2],
+            word(0xFFAD, &element),
+            word(0xFFEA, &[0; 58]),
+            vec![0xAE, 2],
+        ]);
+        assert_eq!(out.text, "A [group scheduler: g1][group scheduler: g2]");
+        let places: Vec<String> = out.codes.iter().map(DesignCode::heading).collect();
+        let expected = ["g1", "g2"].map(|n| format!("group scheduler {n} (LotusScript)"));
+        assert_eq!(places, expected);
+        assert_eq!(out.embedded.len(), 2);
     }
 
     #[test]

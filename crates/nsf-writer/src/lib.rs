@@ -77,8 +77,8 @@ pub use form_lines::{
     change_forms, change_styles, change_tables, has_other_tables, ButtonChange, ButtonProperties,
     EmbeddedChange, EmbeddedProperties, FieldChange, FieldEditing, FieldFormula, FieldType,
     FormChanges, HeaderEnd, HotspotChange, HotspotProperties, ImageChange, ImageProperties,
-    LinePart, NewButton, NewCell, NewField, NewLine, NewPiece, NewTable, PieceKind, StyleChanges,
-    StyledLine, TableChange,
+    LinePart, NewButton, NewCell, NewField, NewLine, NewPiece, NewTable, PieceKind, SectionChange,
+    SectionProperties, StyleChanges, StyledLine, TableChange,
 };
 pub use form_options::{change_form_options, NewOptions};
 pub use frames::{change_framesets, FrameChanges};

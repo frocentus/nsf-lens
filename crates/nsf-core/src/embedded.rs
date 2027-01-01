@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::controls::{self, DATE_LOOK, EDITOR_LOOK, LINK_ICON};
 use crate::design_text::one_line;
 use crate::frames::link_formulas;
 use crate::pictures::ImageLook;
@@ -23,6 +24,7 @@ pub const TWISTIE: u16 = 0xFFF6;
 pub const SECOND_TARGET: u16 = 0xFF75;
 pub const ELEMENT_NAME: u16 = 0xFF64;
 pub const BORDER: u16 = 0xFFFC;
+pub const HTML: u16 = 0xFF7A;
 
 // In the record `ELEMENT_LINK`, whose name also ends with a zero.
 const LINK_KIND: usize = 6;
@@ -32,23 +34,23 @@ const LINK_HEAD: usize = 30;
 const USUAL_FLAGS: u32 = 8;
 const HAS_FORMULA: u32 = 0x10;
 // In the record `PLACEHOLDER`.
-const FLAGS: usize = 2;
-const WIDTH: usize = 6;
-const HEIGHT: usize = 8;
+pub(crate) const FLAGS: usize = 2;
+pub(crate) const WIDTH: usize = 6;
+pub(crate) const HEIGHT: usize = 8;
 const CHARACTERS: usize = 14;
-const PLACEHOLDER_SIZE: usize = 58;
-const FITS_WIDTH: u32 = 1;
-const OLD_FIT: u32 = 0x20;
+pub(crate) const PLACEHOLDER_SIZE: usize = 58;
+pub(crate) const FITS_WIDTH: u32 = 1;
+pub(crate) const OLD_FIT: u32 = 0x20;
 /// An outline has scrollbars with this bit, and a view has none.
-const SCROLLBARS: u32 = 8;
-const FITS_HEIGHT: u32 = 0x80;
+pub(crate) const SCROLLBARS: u32 = 8;
+pub(crate) const FITS_HEIGHT: u32 = 0x80;
 const IS_HORIZONTAL: u32 = 0x200;
 const CONTENTS_WIDE: u32 = 0x1000;
-const FIXED_WIDTH: u32 = 0x2000;
-const FIXED_HEIGHT: u32 = 0x4000;
+pub(crate) const FIXED_WIDTH: u32 = 0x2000;
+pub(crate) const FIXED_HEIGHT: u32 = 0x4000;
 const CONTENTS_HIGH: u32 = 0x8000;
 const IN_CHARACTERS: u32 = 0x1_0000;
-const THIN_SCROLLBARS: u32 = 0x4_0000;
+pub(crate) const THIN_SCROLLBARS: u32 = 0x4_0000;
 // In the record `VIEW_LOOK`, whose flags are at the beginning.
 const CATEGORY_SIZE: usize = 8;
 const LINES: usize = 10;
@@ -212,13 +214,13 @@ const LEVELS: [Level; 3] = [
 /// From the left, for the entries below others and for all labels but that of the title.
 const USUAL_INDENTS: [usize; 3] = [38, 78, 80];
 const USUAL_INDENT: u16 = 288;
-const USUAL_FONT: [u8; 4] = [1, 0, 0, 10];
-const BLACK: [u8; 6] = [1, 0, 0, 0, 0, 0];
-const NOTHING: [u8; 6] = [5, 0, 255, 255, 255, 0];
+pub(crate) const USUAL_FONT: [u8; 4] = [1, 0, 0, 10];
+pub(crate) const BLACK: [u8; 6] = [1, 0, 0, 0, 0, 0];
+pub(crate) const NOTHING: [u8; 6] = [5, 0, 255, 255, 255, 0];
 
-const ELEMENT_KEY: &str = "element";
-const NAME_KEY: &str = "name";
-const TARGET_KEY: &str = "target frame";
+pub(crate) const ELEMENT_KEY: &str = "element";
+pub(crate) const NAME_KEY: &str = "name";
+pub(crate) const TARGET_KEY: &str = "target frame";
 const SECOND_KEY: &str = "double click frame";
 const WEB_KEY: &str = "on the web";
 const LINES_KEY: &str = "lines on the web";
@@ -226,31 +228,31 @@ const OPENED_KEY: &str = "opened";
 const TITLE_KEY: &str = "title";
 const TWISTIE_KEY: &str = "twistie image";
 const COLUMN_KEY: &str = "column width";
-const BORDER_KEY: &str = "border";
-const HTML: &str = "HTML";
+pub(crate) const BORDER_KEY: &str = "border";
+const ON_WEB: &str = "HTML";
 const APPLET: &str = "applet";
 const LIKE_VIEW: &str = "as in the view";
 const BY_FORMULA: &str = "by a formula";
 const FITTED: &str = "as high as its contents";
 
-fn word(data: &[u8], at: usize) -> u16 {
+pub(crate) fn word(data: &[u8], at: usize) -> u16 {
     data.get(at..at + 2)
         .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
 }
 
-fn put(data: &mut [u8], at: usize, value: u16) {
+pub(crate) fn put(data: &mut [u8], at: usize, value: u16) {
     data[at..at + 2].copy_from_slice(&value.to_le_bytes());
 }
 
-fn flags(data: &[u8], at: usize) -> u32 {
+pub(crate) fn flags(data: &[u8], at: usize) -> u32 {
     u32::from(word(data, at)) | u32::from(word(data, at + 2)) << 16
 }
 
-fn put_flags(data: &mut [u8], at: usize, value: u32) {
+pub(crate) fn put_flags(data: &mut [u8], at: usize, value: u32) {
     data[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn size_of(data: &[u8]) -> Result<u16, String> {
+pub(crate) fn size_of(data: &[u8]) -> Result<u16, String> {
     let size = u16::try_from(data.len()).ok().filter(|n| *n < 0x4000);
     size.ok_or_else(|| "this text is too long".to_owned())
 }
@@ -259,12 +261,12 @@ fn quoted(name: &str) -> String {
     format!("\"{}\"", one_line(name))
 }
 
-fn cm(text: &str) -> Option<u16> {
+pub(crate) fn cm(text: &str) -> Option<u16> {
     text.trim().strip_suffix("cm").and_then(parse_twips)
 }
 
 /// A record with the size of a text at its beginning.
-fn text_record(text: &[u8], head: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn text_record(text: &[u8], head: usize) -> Result<Vec<u8>, String> {
     let size = size_of(text)?;
     let mut out = vec![0; head];
     out[..2].copy_from_slice(&size.to_le_bytes());
@@ -272,7 +274,7 @@ fn text_record(text: &[u8], head: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn read_text(record: &[u8], head: usize) -> String {
+pub(crate) fn read_text(record: &[u8], head: usize) -> String {
     let end = head + usize::from(word(record, 0));
     decode_lmbcs(record.get(head..end).unwrap_or_default())
 }
@@ -309,16 +311,33 @@ fn no_image(value: &str) -> String {
 pub enum EmbeddedKind {
     View,
     Outline,
+    Navigator,
+    Editor,
+    DatePicker,
+    Scheduler,
+    FolderPane,
+    Upload,
+    /// The icon of a link to a document, view or database.
+    LinkIcon,
 }
 
 impl EmbeddedKind {
+    pub const ALL: [Self; 9] = [
+        Self::View,
+        Self::Outline,
+        Self::Navigator,
+        Self::Editor,
+        Self::DatePicker,
+        Self::Scheduler,
+        Self::FolderPane,
+        Self::Upload,
+        Self::LinkIcon,
+    ];
+
     /// The kind of an element with this number in its record.
     pub fn of(number: u16) -> Option<Self> {
-        match number {
-            19 => Some(Self::View),
-            27 => Some(Self::Outline),
-            _ => None,
-        }
+        let mut all = Self::ALL.into_iter();
+        all.find(|k| k.numbers().0 == number && *k != Self::LinkIcon)
     }
 
     /// How the text begins it in brackets.
@@ -326,21 +345,44 @@ impl EmbeddedKind {
         match self {
             Self::View => "view",
             Self::Outline => "outline",
+            Self::Navigator => "navigator",
+            Self::Editor => "editor",
+            Self::DatePicker => "date picker",
+            Self::Scheduler => "group scheduler",
+            Self::FolderPane => "folder pane",
+            Self::Upload => "file upload",
+            Self::LinkIcon => "link icon",
         }
     }
 
-    /// The same if its name is computed.
+    /// Whether it shows another element, whose name it has. The others only have a number.
+    pub fn has_name(self) -> bool {
+        !self.computed().is_empty()
+    }
+
+    /// The same if its name is computed. Empty for those without a name.
     pub fn computed(self) -> &'static str {
         match self {
             Self::View => "computed view",
             Self::Outline => "computed outline",
+            Self::Navigator => "computed navigator",
+            Self::Editor => "computed editor",
+            _ => "",
         }
     }
 
-    fn numbers(self) -> (u16, u16) {
+    /// The number of the element in its record, and that of what it shows.
+    pub(crate) fn numbers(self) -> (u16, u16) {
         match self {
             Self::View => (19, 2),
             Self::Outline => (27, 0x16),
+            Self::Navigator => (21, 4),
+            Self::Editor => (34, 3),
+            Self::DatePicker => (30, 0),
+            Self::Scheduler => (31, 0),
+            Self::FolderPane => (20, 0),
+            Self::Upload => (24, 0),
+            Self::LinkIcon => (0, 0),
         }
     }
 }
@@ -366,7 +408,8 @@ impl DesignEmbedded {
         let mut out = Vec::new();
         let name = self.piece.split_once(": ").map_or("", |p| p.1);
         let element = one_line(&self.look.element());
-        if !self.look.is_computed() && element != crate::resource_name(name) {
+        let has_name = self.look.kind.has_name() && !self.look.is_computed();
+        if has_name && element != crate::resource_name(name) {
             out.push((ELEMENT_KEY, element));
         }
         let usual = EmbeddedLook::new(self.look.kind);
@@ -377,7 +420,10 @@ impl DesignEmbedded {
             .into_iter()
             .filter(|k| *k != ELEMENT_KEY)
         {
-            let font = LEVELS.iter().position(|l| l.font == key);
+            let font = match self.look.kind.is_control() {
+                true => (key == "font").then_some(0),
+                false => LEVELS.iter().position(|l| l.font == key),
+            };
             let value = match font {
                 Some(level) => {
                     let font = self.fonts[level].to_string();
@@ -397,6 +443,9 @@ impl DesignEmbedded {
 impl EmbeddedKind {
     /// The names of all lines below such an element.
     pub fn keys(self) -> Vec<&'static str> {
+        if self.is_control() {
+            return controls::keys(self);
+        }
         let mut out = vec![ELEMENT_KEY, NAME_KEY, TARGET_KEY];
         match self {
             Self::View => out.extend([SECOND_KEY, WEB_KEY, LINES_KEY]),
@@ -421,6 +470,7 @@ impl EmbeddedKind {
                 }
                 out.retain(|k| *k != NO_KEY);
             }
+            _ => {}
         }
         out.push(BORDER_KEY);
         out
@@ -447,6 +497,8 @@ pub struct EmbeddedLook {
     pub second_target: Vec<u8>,
     pub name: Vec<u8>,
     pub border: Vec<u8>,
+    /// The attributes for HTML.
+    pub html: Vec<u8>,
 }
 
 impl EmbeddedLook {
@@ -463,11 +515,15 @@ impl EmbeddedLook {
             second_target: Vec::new(),
             name: Vec::new(),
             border: Vec::new(),
+            html: Vec::new(),
         }
     }
 
     /// One as Designer creates it, but without its name, and a view is HTML on the web.
     pub fn new(kind: EmbeddedKind) -> Self {
+        if kind.is_control() {
+            return controls::new(kind);
+        }
         let mut out = Self::empty(kind);
         let mut placeholder = vec![0; PLACEHOLDER_SIZE];
         put(&mut placeholder, 0, kind.numbers().0);
@@ -478,7 +534,7 @@ impl EmbeddedLook {
         placeholder[38..44].copy_from_slice(&BLACK);
         let (bits, width, height) = match kind {
             EmbeddedKind::View => (0x4408, 5040, 2880),
-            EmbeddedKind::Outline => (0x4409, 100, 1440),
+            _ => (0x4409, 100, 1440),
         };
         put_flags(&mut placeholder, FLAGS, bits);
         put(&mut placeholder, WIDTH, width);
@@ -486,7 +542,7 @@ impl EmbeddedLook {
         out.placeholder = placeholder;
         out.details = match kind {
             EmbeddedKind::View => vec![0; VIEW_SIZE],
-            EmbeddedKind::Outline => {
+            _ => {
                 let mut data = vec![0; OUTLINE_SIZE];
                 put_flags(&mut data, 0, 0x2_0220);
                 for at in USUAL_INDENTS {
@@ -510,6 +566,13 @@ impl EmbeddedLook {
     /// The part that is in a record with this signature.
     pub fn part_mut(&mut self, signature: u16) -> Option<&mut Vec<u8>> {
         Some(match (signature, self.kind) {
+            (LINK_ICON, EmbeddedKind::LinkIcon) => &mut self.body,
+            (TARGET, EmbeddedKind::LinkIcon) => &mut self.target,
+            (_, EmbeddedKind::LinkIcon) => return None,
+            (DATE_LOOK, EmbeddedKind::DatePicker) | (EDITOR_LOOK, EmbeddedKind::Editor) => {
+                &mut self.details
+            }
+            (HTML, EmbeddedKind::Upload) => &mut self.html,
             (ELEMENT_LINK, _) => &mut self.link,
             (ELEMENT, _) => &mut self.body,
             (TARGET, _) => &mut self.target,
@@ -526,14 +589,20 @@ impl EmbeddedLook {
     }
 
     /// All records with their signatures in the order in which they are stored.
-    pub fn parts(&self) -> [(u16, &Vec<u8>); 9] {
+    pub fn parts(&self) -> [(u16, &Vec<u8>); 10] {
         let details = match self.kind {
             EmbeddedKind::View => VIEW_LOOK,
-            EmbeddedKind::Outline => OUTLINE_LOOK,
+            EmbeddedKind::DatePicker => DATE_LOOK,
+            EmbeddedKind::Editor => EDITOR_LOOK,
+            _ => OUTLINE_LOOK,
+        };
+        let body = match self.kind {
+            EmbeddedKind::LinkIcon => LINK_ICON,
+            _ => ELEMENT,
         };
         [
             (ELEMENT_LINK, &self.link),
-            (ELEMENT, &self.body),
+            (body, &self.body),
             (TARGET, &self.target),
             (PLACEHOLDER, &self.placeholder),
             (details, &self.details),
@@ -541,6 +610,7 @@ impl EmbeddedLook {
             (SECOND_TARGET, &self.second_target),
             (ELEMENT_NAME, &self.name),
             (BORDER, &self.border),
+            (HTML, &self.html),
         ]
     }
 
@@ -549,12 +619,13 @@ impl EmbeddedLook {
         let is_known = match self.kind {
             EmbeddedKind::View => self.details.len() >= VIEW_SIZE,
             EmbeddedKind::Outline => self.tail().is_some(),
+            _ => return controls::is_complete(self),
         };
         is_known && self.placeholder.len() == PLACEHOLDER_SIZE && self.body.len() >= 8
     }
 
     pub fn is_computed(&self) -> bool {
-        flags(&self.body, 2) & HAS_FORMULA != 0
+        self.kind.has_name() && flags(&self.body, 2) & HAS_FORMULA != 0
     }
 
     /// The name of the view or outline, if it is a fixed one.
@@ -578,6 +649,9 @@ impl EmbeddedLook {
     }
 
     pub fn set_element(&mut self, name: &str) -> Result<(), String> {
+        if !self.kind.has_name() {
+            return Ok(());
+        }
         if name.is_empty() || name.len() > 1000 || name.contains(char::is_control) {
             let kind = self.kind.text();
             return Err(format!("'{name}' cannot be the name of the {kind}"));
@@ -587,7 +661,16 @@ impl EmbeddedLook {
         let mut link = vec![0; LINK_HEAD];
         link[4] = 3;
         put(&mut link, LINK_KIND, self.kind.numbers().1);
-        put(&mut link, LINK_SIZE, size_of(&name)?);
+        // That of a navigator does not end with a zero.
+        let is_navigator = self.kind == EmbeddedKind::Navigator;
+        let name = &name[..name.len() - usize::from(is_navigator)];
+        put(&mut link, LINK_SIZE, size_of(name)?);
+        // It stays in the same database.
+        let has_database = is_navigator && self.link.len() > LINK_HEAD && self.link[0] & 1 == 0;
+        if has_database {
+            link[0] = self.link[0];
+            link[LINK_HEAD - 8..].copy_from_slice(&self.link[LINK_HEAD - 8..LINK_HEAD]);
+        }
         link.extend(name);
         self.link = link;
         Ok(())
@@ -596,6 +679,14 @@ impl EmbeddedLook {
     /// `formula` is compiled.
     pub fn set_formula(&mut self, formula: &[u8]) -> Result<(), String> {
         self.link.clear();
+        if self.kind.is_control() {
+            let mut link = vec![0; LINK_HEAD];
+            (link[0], link[4]) = (1, 3);
+            put(&mut link, LINK_KIND, self.kind.numbers().1);
+            put(&mut link, LINK_SIZE, size_of(formula)?);
+            link.extend(formula);
+            self.link = link;
+        }
         self.set_body(USUAL_FLAGS | HAS_FORMULA, formula)
     }
 
@@ -672,6 +763,9 @@ impl EmbeddedLook {
 
     /// The size and the options in one line.
     pub fn words(&self) -> String {
+        if self.kind.is_control() {
+            return controls::words(self);
+        }
         let (bits, own) = (self.placeholder_flags(), flags(&self.details, 0));
         let is_view = self.kind == EmbeddedKind::View;
         let has = |bit: u32| bits & bit != 0;
@@ -714,6 +808,9 @@ impl EmbeddedLook {
 
     /// The opposite of [`Self::words`]. What is missing is as in a new element.
     pub fn set_words(&mut self, text: &str) -> Result<(), String> {
+        if self.kind.is_control() {
+            return controls::set_words(self, text);
+        }
         if text == self.words() {
             return Ok(());
         }
@@ -843,6 +940,9 @@ impl EmbeddedLook {
 
     /// The font of a level with its color.
     pub fn font(&self, level: usize, faces: &HashMap<u8, String>) -> FontStyle {
+        if self.kind.is_control() {
+            return controls::font(self, faces);
+        }
         let level = &LEVELS[level];
         let font = self.placeholder.get(level.font_at..level.font_at + 4);
         let font = font.map_or(USUAL_FONT, |f| [f[0], f[1], f[2], f[3]]);
@@ -959,6 +1059,9 @@ impl EmbeddedLook {
 
     /// What the line `key` tells, except for the fonts. Nothing if the element has none.
     fn value(&self, key: &str) -> Option<String> {
+        if self.kind.is_control() {
+            return controls::value(self, key);
+        }
         let some = |text: String| Some(one_line(&text)).filter(|t| !t.is_empty());
         let own = flags(&self.details, 0);
         let frame = |record: &[u8]| match word(record, 2) & 1 {
@@ -980,7 +1083,7 @@ impl EmbeddedLook {
                 SECOND_KEY => frame(&self.second_target),
                 WEB_KEY => Some(
                     match own & (AS_APPLET | AS_VIEW) {
-                        0 => HTML,
+                        0 => ON_WEB,
                         AS_APPLET => APPLET,
                         _ => LIKE_VIEW,
                     }
@@ -1030,7 +1133,14 @@ impl EmbeddedLook {
             COLUMN_KEY => Some(word(&self.details, COLUMN_WIDTH))
                 .filter(|n| *n != 0)
                 .map(twips_text),
-            WEB_KEY => Some(if own & WITH_APPLET != 0 { APPLET } else { HTML }.to_owned()),
+            WEB_KEY => Some(
+                if own & WITH_APPLET != 0 {
+                    APPLET
+                } else {
+                    ON_WEB
+                }
+                .to_owned(),
+            ),
             _ => None,
         }
     }
@@ -1057,6 +1167,9 @@ impl EmbeddedLook {
             self.border = look.frame;
             return Ok(());
         }
+        if self.kind.is_control() {
+            return controls::set(self, key, value, face);
+        }
         let mut own = flags(&self.details, 0);
         let mut bit = |bit: u32, is_set: bool| {
             own = if is_set { own | bit } else { own & !bit };
@@ -1080,10 +1193,10 @@ impl EmbeddedLook {
                 SECOND_KEY => self.second_target = record(8)?,
                 WEB_KEY => {
                     let bits = match value {
-                        "" | HTML => 0,
+                        "" | ON_WEB => 0,
                         APPLET => AS_APPLET,
                         LIKE_VIEW => AS_VIEW,
-                        _ => return Err(one_of(&[HTML, APPLET, LIKE_VIEW])),
+                        _ => return Err(one_of(&[ON_WEB, APPLET, LIKE_VIEW])),
                     };
                     bit(AS_APPLET | AS_VIEW, false);
                     bit(bits, true);
@@ -1197,9 +1310,9 @@ impl EmbeddedLook {
                 put(&mut self.details, COLUMN_WIDTH, width);
             }
             WEB_KEY => match value {
-                "" | HTML => bit(WITH_APPLET, false),
+                "" | ON_WEB => bit(WITH_APPLET, false),
                 APPLET => bit(WITH_APPLET, true),
-                _ => return Err(one_of(&[HTML, APPLET])),
+                _ => return Err(one_of(&[ON_WEB, APPLET])),
             },
             _ => return Err(format!("'{key}' is not possible for an outline")),
         }

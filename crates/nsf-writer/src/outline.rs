@@ -1058,6 +1058,9 @@ entry 10 \"Any\", element from a formula
     fn everything_can_be_changed_and_changed_back() {
         let raw = create(TEXT).unwrap();
         let (_, old) = text_of(&raw);
+        // A link by an ID gets the own database if it has none.
+        let own = Database::open(&raw).unwrap().replica_id().unwrap();
+        let own = format!(" in database {own}");
         let edits: [(&str, &str); 12] = [
             (
                 "alias \"A\", popup \"The \"\"first\"\"\", view \"All\\Docs\"",
@@ -1091,6 +1094,12 @@ entry 10 \"Any\", element from a formula
             assert!(old.contains(from), "{from}");
             let new = old.replacen(from, to, 1);
             let changed = change(&raw, &new).unwrap().unwrap();
+            let is_link = from.starts_with(" in database");
+            let new = if is_link {
+                old.replacen(from, &own, 1)
+            } else {
+                new
+            };
             assert_eq!(text_of(&changed).1, new);
             let back = change(&changed, &old).unwrap().unwrap();
             assert_eq!(text_of(&back).1, old);
@@ -1170,6 +1179,34 @@ entry 10 \"Any\", element from a formula
     }
 
     #[test]
+    fn entries_open_documents_by_their_ids() {
+        let id = "FEDCBA9876543210FEDCBA9876543210";
+        let view = "0123456789ABCDEF0123456789ABCDEF";
+        let links = [
+            format!("document \"{id}\""),
+            format!("document \"{id}\" in view \"{view}\" in database 85255F6B:005A8AFA"),
+        ];
+        let text =
+            |link: &str| format!("title: Menu\n\n---- entries ----\nentry 1 \"A\", {link}\n");
+        let mut raw = create(&text("page \"Menu\"")).unwrap();
+        // Notes looks for the IDs in the wrong database if the link does not name one.
+        let own = Database::open(&raw).unwrap().replica_id().unwrap();
+        for link in &links {
+            let found = match link.contains("in database") {
+                true => text(link),
+                false => text(&format!("{link} in database {own}")),
+            };
+            raw = change(&raw, &text(link)).unwrap().unwrap();
+            assert_eq!(text_of(&raw).1, found);
+            let made = text_of(&create(&text(link)).unwrap()).1;
+            assert!(
+                made.contains(link) && made.contains("in database"),
+                "{made}"
+            );
+        }
+    }
+
+    #[test]
     fn mistakes_are_refused_with_their_lines() {
         let raw = create(TEXT).unwrap();
         let (_, old) = text_of(&raw);
@@ -1201,7 +1238,7 @@ entry 10 \"Any\", element from a formula
             (
                 "view \"All\\Docs\"",
                 "document \"A\"",
-                "can only be made in Designer",
+                "a document is given by its universal ID",
             ),
             (
                 "view \"All\\Docs\"",

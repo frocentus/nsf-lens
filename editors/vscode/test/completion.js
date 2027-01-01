@@ -72,6 +72,12 @@ const PIECES = [
   'outline',
   'computed view',
   'computed outline',
+  'navigator',
+  'editor',
+  'date picker',
+  'file upload',
+  'folder pane',
+  'link icon',
 ];
 const INVOKED = { invoked: true };
 
@@ -583,6 +589,57 @@ const tests = {
     assert.ok(below('background image: "logo.gif", ▮').includes('tiled'));
     assert.ok(below('title label: ▮').includes('bottom right'));
     assert.deepStrictEqual(below('target: ▮'), []);
+
+    // Those without a name of their own, and those of other kinds.
+    assert.strictEqual(choose('date picker', page('[date▮')), page('[date picker: d1]'));
+    assert.strictEqual(
+      choose('file upload', page('[file upload: f1] [fi▮')),
+      page('[file upload: f1] [file upload: f2]'),
+    );
+    assert.strictEqual(
+      choose('link icon', page('See [link▮')),
+      page('See [link icon: l1]\n\n---- embedded elements ----\nlink icon l1: '),
+    );
+    assert.deepStrictEqual(labels(page('[date picker: ▮')), []);
+    assert.ok(labels(page('[editor: ▮')).includes('Order'));
+    const others = (own) =>
+      page(`[date picker: d1] [link icon: l1] [navigator: N]\n\n---- embedded elements ----\n${own}`);
+    assert.deepStrictEqual(labels(others('v▮')), ['date picker d1', 'link icon l1', 'navigator N']);
+    assert.ok(labels(others('date picker d1: 8cm wide, ▮')).includes('proportional'));
+    assert.ok(labels(others('date picker d1: 8cm wide\n    ▮')).includes('header color'));
+    assert.ok(labels(others('date picker d1: 8cm wide\n    font: ▮')).includes('Arial'));
+    assert.ok(labels(others('link icon l1: ▮')).includes('document "'));
+    assert.deepStrictEqual(labels(others('link icon l1: database x\n    ▮')), [
+      'comment',
+      'server',
+      'anchor',
+      'target frame',
+    ]);
+    assert.ok(labels(others('navigator N: usual size\n    database: ▮')).includes('mail file'));
+  },
+
+  sections() {
+    const page = (text, list = '', rest = '') =>
+      `title: P\n\n---- text ----\n${text}\n${list && `\n---- sections ----\n${list}\n`}${rest}`;
+    const created = page('[section s1]\ntext\n[end of section s1]', 's1: collapsed\n    title: Title');
+    assert.strictEqual(choose('section', page('[sec▮')), created);
+    assert.ok(!labels(page('A [▮')).includes('section'));
+    const open = labels(page('[section s1]\nA\n[▮', 's1: collapsed'));
+    assert.ok(open.includes('end of section s1') && open.includes('section'));
+    const text = '[section s1]\nA\n[end of section s1]\n[section s2]\nB\n[end of section s2]';
+    assert.ok(labels(page(`${text}\n\n-▮`)).includes('sections'));
+    assert.ok(!labels(page('A\n\n-▮')).includes('sections'));
+    const list = (l) => labels(page(text, l));
+    assert.deepStrictEqual(list('s1: expanded\ns▮'), ['s2']);
+    assert.deepStrictEqual(list('s1: ▮'), ['collapsed', 'expanded', 'title from a formula']);
+    assert.deepStrictEqual(list('s1: expanded, ▮'), ['title from a formula']);
+    const below = list('s1: expanded\n    title: A\n    ▮');
+    assert.ok(below.includes('border') && below.includes('when reading') && !below.includes('title'));
+    assert.deepStrictEqual(list('s1: expanded\n    when reading: ▮'), ['expanded', 'collapsed']);
+    assert.ok(list('s1: expanded\n    border: ▮').includes('single line, teal'));
+    assert.ok(list('s1: expanded\n    title font: ▮').includes('Arial'));
+    const codes = labels(page(text, 's1: collapsed, title from a formula\ns2: collapsed', '\n-▮'));
+    assert.ok(codes.includes('section s1, title (formula)') && !codes.includes('section s2, title (formula)'));
   },
 
   images() {
@@ -850,6 +907,20 @@ const tests = {
     assert.ok(simple('run formula\n    @Al▮').includes('@All'));
     assert.ok(simple('send mail message\n    to formula:\n        @Us▮').includes('@UserName'));
     assert.deepStrictEqual(simple('send mail message\n    body:\n        @Us▮'), []);
+  },
+
+  tabs() {
+    // The editor can begin lines with a tab.
+    const page = (list) => `title: P\n\n---- text ----\nA\n\n---- sections ----\n${list}\n`;
+    assert.ok(labels(page('s1: expanded\n\tborder: ▮')).includes('single line, teal'));
+    assert.ok(labels(page('s1: expanded\n\ttitle: A\n\t▮'), 'forms', INVOKED).includes('border'));
+    assert.strictEqual(choose('border', page('s1: expanded\n\tbor▮')), page('s1: expanded\n    border: '));
+    assert.strictEqual(
+      choose('single line, teal', page('s1: expanded\n\tborder: sin▮')),
+      page('s1: expanded\n\tborder: single line, teal'),
+    );
+    const fields = (line) => labels(`---- text ----\n[A]\n\n---- fields ----\nA: text, editable\n\t${line}`);
+    assert.ok(fields('options: ▮').includes('several values'));
   },
 
   outlines() {

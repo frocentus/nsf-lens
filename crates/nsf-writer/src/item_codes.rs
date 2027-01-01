@@ -11,7 +11,7 @@ use crate::codes::compiled_items;
 use crate::design::{add_own_items, design_changed, OwnItem};
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Image};
 use crate::files::ITEM_SIGN;
-use crate::form_lines::compile_text;
+use crate::form_lines::{compile_text, has_field_line};
 use crate::links::Outcome;
 use crate::lotusscript::{designer_source_of, has_procedure};
 use crate::record::Record;
@@ -42,6 +42,11 @@ struct NewCode {
 }
 
 impl ItemCodes {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.added.extend(other.added);
+        self.removed.extend(other.removed);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty()
     }
@@ -192,9 +197,8 @@ fn new_code(source: &DesignSource, text: &str, heading: &str) -> Option<NewCode>
     };
     if let Some(field) = heading.strip_prefix(FIELD) {
         let field = field.strip_suffix(SCRIPT_OF)?;
-        let is_line = |l: &str| l.strip_prefix(field).is_some_and(|r| r.starts_with(": "));
         let is_possible = matches!(source.kind, Form | Subform | SharedField);
-        return (is_possible && text.lines().any(is_line))
+        return (is_possible && has_field_line(text, field))
             .then(|| new(&format!("$${field}"), CodeLanguage::LotusScript, FIELD));
     }
     let mut items = source.kind.code_items();
@@ -553,5 +557,71 @@ mod tests {
         assert!(!text_of(&gone, id).contains("LotusScript"));
         let error = edit(&raw, id, &all.replace("field C (L", "field X (L")).unwrap_err();
         assert!(error.contains("field X"), "{error}");
+    }
+
+    #[test]
+    fn scripts_get_the_new_name_of_their_field() {
+        let text = "title: A\n\n---- text ----\nB [C]\nD [E]\n\n---- fields ----\n\
+                    C: text, editable\nE: text, editable\n";
+        let script = |field: &str| {
+            format!(
+                "\n---- field {field} (LotusScript) ----\nSub Entering(Source As Field)\n\
+                 Print \"{field}\"\nEnd Sub\n"
+            )
+        };
+        let (raw, id) = made(NewKind::Form, &(text.to_owned() + &script("C")));
+        let all = text_of(&raw, id);
+        let renamed = all.replace("[C]", "[X]").replace("\nC: ", "\nX: ");
+        let new = renamed.replace("field C (", "field X (");
+        // The heading can have the old or the new name.
+        for edited in [&renamed, &new] {
+            assert_eq!(text_of(&edit(&raw, id, edited).unwrap(), id), new);
+        }
+        // The text of the form has the old name in front of the field.
+        let label = all.replace("B [C]", "C: [C]");
+        let (raw_label, id_label) = made(NewKind::Form, &label);
+        let other = label
+            .replace("[C]", "[X]")
+            .replace("\nC: text", "\nX: text");
+        let other = other.replace("field C (", "field X (");
+        let found = text_of(&edit(&raw_label, id_label, &other).unwrap(), id_label);
+        assert_eq!(found, other);
+        // Together with another code, and a new field with a script.
+        let other = new.replace("Print \"C\"", "Print 1");
+        let other = other.replace("B [X]", "B [X] [N]");
+        let other = other.replace("\nX: ", "\nN: text, editable\nX: ") + &script("N");
+        let found = text_of(&edit(&raw, id, &other).unwrap(), id);
+        assert!(
+            found.contains("field X (Lo") && found.contains("Print 1"),
+            "{found}"
+        );
+        assert!(
+            found.contains("field N (Lo") && found.contains("Print \"N\""),
+            "{found}"
+        );
+        // Two fields change their names.
+        let (raw, id) = made(
+            NewKind::Form,
+            &(text.to_owned() + &script("C") + &script("E")),
+        );
+        let all = text_of(&raw, id);
+        let swapped = all.replace("B [C]\nD [E]", "B [E]\nD [C]");
+        let lines = ["C: text, editable\n", "E: text, editable\n"];
+        let swapped = swapped.replace(&lines.concat(), &[lines[1], lines[0]].concat());
+        assert_eq!(text_of(&edit(&raw, id, &swapped).unwrap(), id), swapped);
+        let both = all.replace("[C]", "[Y]").replace("\nC: ", "\nY: ");
+        let both = both.replace("[E]", "[C]").replace("\nE: ", "\nC: ");
+        let both = both.replace("field C (", "field Y (");
+        let both = both.replace("field E (", "field C (");
+        let found = text_of(&edit(&raw, id, &both).unwrap(), id);
+        let sorted = |text: &str| {
+            let mut sections: Vec<String> = text.split("\n----").map(str::to_owned).collect();
+            sections.sort();
+            sections
+                .iter()
+                .map(|s| s.trim_end().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sorted(&found), sorted(&both));
     }
 }

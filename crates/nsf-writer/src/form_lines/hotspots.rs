@@ -64,6 +64,8 @@ pub struct HotspotProperties {
     pub click: Option<(CodeLanguage, String)>,
     /// JavaScript instead of them.
     pub events: Vec<NewEvent>,
+    /// Only other words are different, and the link stays as it is stored.
+    pub keeps_link: bool,
 }
 
 /// What is different in a hotspot that stays.
@@ -137,12 +139,13 @@ impl Words {
             _ => match rest.strip_prefix(LINK_TO) {
                 Some(link) => {
                     let link = parse_link(link)?;
-                    let link = link.filter(|l| !["document", "image", "icon"].contains(&l.kind));
+                    let link = link.filter(|l| !["image", "icon"].contains(&l.kind));
                     Kind::Link(link.ok_or_else(|| {
                         format!(
                             "'{rest}': after 'link to', one of these is expected: 'URL \
                              \"https://…\"', 'page \"Menu\"', the same for 'form', 'view', \
-                             'folder', 'frameset' or 'navigator', or 'URL from a formula'"
+                             'folder', 'frameset' or 'navigator', 'document' with its universal \
+                             ID, 'database' with its replica ID, or 'URL from a formula'"
                         )
                     })?)
                 }
@@ -244,6 +247,12 @@ pub(super) fn missing_formula(properties: &HotspotProperties) -> Option<&'static
     ];
     let mut missing = missing.into_iter().filter(|m| m.1 && words.needs(m.0));
     missing.next().map(|m| m.0)
+}
+
+/// Whether both lines are for the same link.
+pub(super) fn is_same_link(old: &str, new: &str) -> bool {
+    let kinds = Words::parse(old).ok().zip(Words::parse(new).ok());
+    kinds.is_some_and(|(old, new)| old.kind.is_link() && old.kind == new.kind)
 }
 
 /// Whether both lines are for the same kind of hotspot.
@@ -508,7 +517,8 @@ impl Records {
                         link: self.link.clone(),
                         ..HotspotLook::default()
                     };
-                    let is_same = Words::parse(&old.words()).is_ok_and(|o| o.kind == words.kind);
+                    let is_same = Words::parse(&old.words()).is_ok_and(|o| o.kind == words.kind)
+                        || new.keeps_link;
                     let has_new = new.value.is_some() || new.element_kind.is_some();
                     if !is_same || has_new {
                         self.link = encode_link(link, &formulas)?;

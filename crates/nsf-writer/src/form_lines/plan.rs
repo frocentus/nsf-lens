@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nsf_core::{decode_lmbcs, ButtonLook, DesignSource, HotspotRecords, TextPart, TextPartKind};
+use nsf_core::{
+    decode_lmbcs, ButtonLook, DesignSource, HotspotRecords, SectionRecords, TextPart, TextPartKind,
+};
 
 use super::*;
 use crate::events::event_records;
@@ -90,6 +92,7 @@ pub(super) struct Plan<'b, 'a> {
     pub(super) pieces: BTreeMap<String, usize>,
     /// Those that have marks in the text.
     pub(super) hotspots: Vec<HotspotRecords>,
+    pub(super) sections: Vec<SectionRecords>,
     /// New definitions of styles, and those whose paragraph is removed.
     pub(super) definitions: Vec<u8>,
 }
@@ -106,6 +109,7 @@ impl<'b, 'a> Plan<'b, 'a> {
             buttons: BTreeMap::new(),
             pieces: BTreeMap::new(),
             hotspots: hotspots::find(body),
+            sections: sections::find(body),
             definitions: Vec::new(),
         }
     }
@@ -160,8 +164,8 @@ impl<'b, 'a> Plan<'b, 'a> {
         if let Some(image) = self.picture(at) {
             return Ok(image);
         }
-        if let Some(mark) = self.mark(at) {
-            return Ok(mark);
+        if let Some(own) = self.mark(at).or_else(|| self.icon(at)) {
+            return Ok(own);
         }
         let is_begin = |i: &usize| is_hotspot(&parts[*i]);
         let is_end = |i: &usize| HOTSPOT_ENDS.contains(&parts[*i].signature);
@@ -189,10 +193,18 @@ impl<'b, 'a> Plan<'b, 'a> {
     /// The records for a mark in the text, in front of the contents of a hotspot or behind
     /// them.
     fn mark(&self, at: usize) -> Option<std::ops::Range<usize>> {
-        self.hotspots.iter().find_map(|h| match at {
+        let hotspot = self.hotspots.iter().find_map(|h| match at {
             at if at == h.first() => Some(h.begin.clone()),
             at if at == h.last => Some(h.end.clone()),
             _ => None,
+        });
+        let mut sections = self.sections.iter();
+        hotspot.or_else(|| {
+            sections.find_map(|s| match at {
+                at if at == s.first => Some(s.begin.clone()),
+                at if at == s.last => Some(s.end.clone()),
+                _ => None,
+            })
         })
     }
 
@@ -496,7 +508,9 @@ impl<'b, 'a> Plan<'b, 'a> {
         let parts = &self.body.parts;
         let is_marked = |i: usize| {
             let mut marked = self.hotspots.iter();
-            marked.any(|h| h.begin.contains(&i) || h.end.contains(&i))
+            let is_hotspot = marked.any(|h| h.begin.contains(&i) || h.end.contains(&i));
+            let mut sections = self.sections.iter();
+            is_hotspot || sections.any(|s| s.begin.contains(&i) || s.end.contains(&i))
         };
         let is_begin = |i: usize| HOTSPOTS.contains(&parts[i].signature) && !is_marked(i);
         let is_end = |i: usize| HOTSPOT_ENDS.contains(&parts[i].signature) && !is_marked(i);
@@ -1016,6 +1030,26 @@ impl<'b, 'a> Plan<'b, 'a> {
         }
     }
 
+    /// The signatures of the records in front of a place, from its last paragraph on, as they
+    /// will be.
+    pub(super) fn last_paragraph(&self, at: usize) -> Vec<u16> {
+        let parts = &self.body.parts;
+        let of_record = |i: usize| self.replaced[i].as_deref().unwrap_or(parts[i].raw);
+        let earlier = (0..at)
+            .rev()
+            .flat_map(|i| [of_record(i), &self.before[i][..]]);
+        let mut out = Vec::new();
+        for records in std::iter::once(&self.before[at][..]).chain(earlier) {
+            for record in walk_cd(records).records.iter().rev() {
+                out.insert(0, record.signature);
+                if record.signature == PARAGRAPH {
+                    return out;
+                }
+            }
+        }
+        out
+    }
+
     /// Put a record behind another one, which stays.
     pub(super) fn add_behind(&mut self, at: usize, record: &[u8]) {
         let own = self.replaced[at].take();
@@ -1031,8 +1065,18 @@ impl<'b, 'a> Plan<'b, 'a> {
         let is_paragraph = |p: &Part<'_>| p.signature == PARAGRAPH;
         let mut paragraphs = BTreeSet::new();
         for part in source.parts.iter().filter(|p| lines.contains(&p.line)) {
-            let at = self.number(part);
-            paragraphs.extend(at.and_then(|at| parts[..at].iter().rposition(is_paragraph)));
+            let Some(at) = self.number(part) else {
+                continue;
+            };
+            let Some(paragraph) = parts[..at].iter().rposition(is_paragraph) else {
+                continue;
+            };
+            // What ends a section belongs to the paragraph in front of it, and so does all
+            // that follows in the same one.
+            let is_end = |i: usize| self.sections.iter().any(|s| s.end.contains(&i));
+            if !(paragraph..=at).any(is_end) {
+                paragraphs.insert(paragraph);
+            }
         }
         let is_definition = |s: u16| DEFINITIONS.contains(&s);
         let is_limit = |p: &Part<'_>| CELLS.contains(&p.signature) || ENDS.contains(&p.signature);
@@ -1056,14 +1100,12 @@ impl<'b, 'a> Plan<'b, 'a> {
                 continue;
             }
             // Its neighbours in the same cell, or outside.
-            let is_edge =
-                |p: &Part<'_>| is_limit(p) || crate::form_lines::BEGINS.contains(&p.signature);
-            let first = parts[..start]
-                .iter()
-                .rposition(is_edge)
-                .map_or(0, |i| i + 1);
-            let last = parts[start..].iter().position(is_edge);
-            let last = last.map_or(parts.len(), |n| start + n);
+            let is_edge = |i: &usize| {
+                let begins = crate::form_lines::BEGINS.contains(&parts[*i].signature);
+                (is_limit(&parts[*i]) || begins) && !self.is_removed(*i)
+            };
+            let first = (0..start).rev().find(is_edge).map_or(0, |i| i + 1);
+            let last = (start..parts.len()).find(is_edge).unwrap_or(parts.len());
             let others = (first..last).filter(|i| *i != start && is_paragraph(&parts[*i]));
             if { others }.any(|i| !removed.contains(&i)) {
                 removed.insert(start);

@@ -7,6 +7,7 @@ use crate::decode_lmbcs;
 use crate::design_text::link_text;
 use crate::frames::ElementLink;
 use crate::reader::{u16_at, u32_at};
+use crate::sections::{self, SectionRecords};
 use crate::table_looks::html_lines;
 use crate::text_styles::is_style_name;
 
@@ -81,11 +82,41 @@ impl HotspotRecords {
 /// contents. Only those are found whose records are all known, and whose contents are in one
 /// cell.
 pub fn find_hotspots(records: &[(u16, &[u8])]) -> Vec<HotspotRecords> {
+    let found = find_containers(records).into_iter();
+    let found = found.filter_map(|f| match f {
+        Found::Hotspot(hotspot) => Some(hotspot),
+        Found::Section(_) => None,
+    });
+    found.collect()
+}
+
+/// What has marks at its beginning and its end.
+pub(crate) enum Found {
+    Hotspot(HotspotRecords),
+    Section(SectionRecords),
+}
+
+/// The same that has not ended. It is nothing if not all of its records are known.
+enum Open {
+    Unknown,
+    Hotspot(Range<usize>),
+    /// The first records, and the numbers of the one that begins it and that of the title.
+    Section(Range<usize>, usize, usize),
+}
+
+/// Whether this is the record with the address of a link once more, which has no end of its
+/// own.
+fn is_address(record: &(u16, &[u8])) -> bool {
+    record.0 == HOTSPOT && record.1.len() >= 8 && u16_at(record.1, 0) == ADDRESS_KIND
+}
+
+/// Find the hotspots and sections, in the order in which they begin.
+pub(crate) fn find_containers(records: &[(u16, &[u8])]) -> Vec<Found> {
     let mut found = Vec::new();
     // The places that are open now, and the hotspots with their places.
     let mut path = vec![0];
     let mut hidden = 0;
-    let mut open: Vec<(Option<Range<usize>>, Vec<usize>)> = Vec::new();
+    let mut open: Vec<(Open, Vec<usize>)> = Vec::new();
     let mut i = 0;
     while let Some(&(signature, body)) = records.get(i) {
         match signature {
@@ -105,24 +136,51 @@ pub fn find_hotspots(records: &[(u16, &[u8])]) -> Vec<HotspotRecords> {
             path.pop();
             path.push(i);
         } else if BEGINS.contains(&signature) {
-            let begin = begin_of(records, i).filter(|_| hidden == 0);
-            let next = begin.as_ref().map_or(i + 1, |b| b.end);
+            let section = sections::begins_section(signature, body);
+            let begin = match section {
+                true => sections::begin_of(records, i).map_or(Open::Unknown, |(begin, title)| {
+                    Open::Section(begin, i, title)
+                }),
+                false => begin_of(records, i).map_or(Open::Unknown, Open::Hotspot),
+            };
+            i = match &begin {
+                Open::Hotspot(begin) | Open::Section(begin, ..) => begin.end,
+                Open::Unknown if signature == LINK => {
+                    let own = records[i + 1..].iter();
+                    let next = i + 1 + own.take_while(|r| [TARGET, FRAME].contains(&r.0)).count();
+                    next + usize::from(records.get(next).is_some_and(is_address))
+                }
+                Open::Unknown => i + 1,
+            };
+            let begin = if hidden == 0 { begin } else { Open::Unknown };
             open.push((begin, path.clone()));
-            i = next;
             continue;
         } else if ENDS.contains(&signature) {
-            if let Some((Some(begin), place)) = open.pop() {
-                let end = end_of(records, i, begin.end).filter(|_| place == path);
-                found.extend(end.map(|end| HotspotRecords {
-                    begin,
-                    end,
-                    last: i,
-                }));
+            match open.pop().filter(|(_, place)| *place == path) {
+                Some((Open::Hotspot(begin), _)) => {
+                    found.extend(end_of(records, i, begin.end).map(|end| {
+                        let last = i;
+                        Found::Hotspot(HotspotRecords { begin, end, last })
+                    }));
+                }
+                Some((Open::Section(begin, first, title), _)) if signature == ENDS[1] => {
+                    found.push(Found::Section(SectionRecords {
+                        end: sections::end_of(records, i, begin.end),
+                        begin,
+                        first,
+                        title,
+                        last: i,
+                    }));
+                }
+                _ => {}
             }
         }
         i += 1;
     }
-    found.sort_by_key(|h| h.begin.start);
+    found.sort_by_key(|f| match f {
+        Found::Hotspot(hotspot) => hotspot.begin.start,
+        Found::Section(section) => section.begin.start,
+    });
     found
 }
 
@@ -144,9 +202,6 @@ fn begin_of(records: &[(u16, &[u8])], at: usize) -> Option<Range<usize>> {
         (POP_UP, CLICKED_POP_UP | HOVERED_POP_UP) if flags & IS_COMPUTED_TEXT == 0 => {}
         (LINK, LINK_KIND) if has(end, TARGET) => {
             end += 1;
-            let is_address = |r: &(u16, &[u8])| {
-                r.0 == HOTSPOT && r.1.len() >= 8 && u16_at(r.1, 0) == ADDRESS_KIND
-            };
             // Designer writes the address in front of the frame, other programs behind it.
             let has_frame = has(end, FRAME);
             end += usize::from(has_frame);
@@ -263,8 +318,8 @@ impl HotspotLook {
         let has_formula = self.flags() & HAS_FORMULA != 0;
         let mut words = match u16_at(&self.begin, 0) {
             _ if !self.link.is_empty() => match ElementLink::read(&self.link) {
-                Some(link) if link.kind != "document" => format!("{LINK_TO}{}", link_text(&link)),
-                _ => OTHER_LINK.to_owned(),
+                Some(link) => format!("{LINK_TO}{}", link_text(&link)),
+                None => OTHER_LINK.to_owned(),
             },
             ACTION_KIND => ACTION.to_owned(),
             kind => {

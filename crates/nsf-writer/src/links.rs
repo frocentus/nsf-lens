@@ -1,6 +1,6 @@
 //! The lines of framesets and outlines, and what a frame or an entry opens.
 
-use nsf_core::{encode_lmbcs, ElementLink};
+use nsf_core::{encode_lmbcs, ElementLink, LINK_IDS, USER_DATABASES};
 
 use crate::edit::u16_of;
 
@@ -18,11 +18,6 @@ const FORMULA: u32 = 1;
 const IDS: u32 = 2;
 /// The database is one that each user has.
 const USER_DATABASE: u32 = 0x80;
-const USER_DATABASES: [(&str, u32); 3] = [
-    ("mail file", 0x0E00),
-    ("address book", 0x0E01),
-    ("subscriptions", 0x0E02),
-];
 /// The class of each kind of link. An image is one from the resources.
 const CLASSES: [(&str, u16); 14] = [
     ("URL", 0),
@@ -118,6 +113,23 @@ pub(crate) fn parse_link(text: &str) -> Outcome<Option<ElementLink>> {
         name = unquote(&rest[..end])?;
         rest = rest[end..].trim();
     }
+    let is_document = kind == "document";
+    if is_document && (is_formula || universal_id(&name).is_none()) {
+        return fail(
+            "a document is given by its universal ID, as in 'document \
+             \"0123456789ABCDEF0123456789ABCDEF\"'",
+        );
+    }
+    let mut view = None;
+    if let Some(after) = rest.strip_prefix("in view ").filter(|_| is_document) {
+        let (id, after) = after.split_at(after.find(' ').unwrap_or(after.len()));
+        let id = unquote(id)?;
+        if universal_id(&id).is_none() {
+            return fail("the view of a document is given by its universal ID");
+        }
+        view = Some(id);
+        rest = after.trim();
+    }
     let database = match rest {
         "" => None,
         id if kind == "database" => Some(id),
@@ -151,6 +163,7 @@ pub(crate) fn parse_link(text: &str) -> Outcome<Option<ElementLink>> {
         name,
         is_formula,
         database: database.map(str::to_owned),
+        view,
     }))
 }
 
@@ -175,10 +188,85 @@ fn universal_id(text: &str) -> Option<[u8; 16]> {
     [first, second].concat().try_into().ok()
 }
 
+/// The sections that have links.
+const WITH_LINKS: [&str; 4] = ["frames", "entries", "hotspots", "embedded elements"];
+
+/// Where a link by IDs begins and ends in this line, if it does not say in which database.
+fn without_database(line: &str) -> Option<(usize, usize)> {
+    let id = |at: usize| {
+        let end = at + 32;
+        let has_id = line
+            .get(at..end)
+            .is_some_and(|id| universal_id(id).is_some());
+        (has_id && line[end..].starts_with('"')).then_some(end + 1)
+    };
+    ["document \"", "view \"", "folder \""]
+        .iter()
+        .find_map(|kind| {
+            let places = line.match_indices(kind).map(|(at, _)| at);
+            places
+                .filter(|at| {
+                    *at == 0 || line[..*at].ends_with(' ') && !line[..*at].ends_with(" in ")
+                })
+                .find_map(|at| {
+                    let mut end = id(at + kind.len())?;
+                    let view = " in view \"";
+                    if line[end..].starts_with(view) {
+                        end = id(end + view.len())?;
+                    }
+                    let has_database = [" in database ", " in the "]
+                        .iter()
+                        .any(|d| line[end..].starts_with(d));
+                    (!has_database).then_some((at, end))
+                })
+        })
+}
+
+/// The text with the own database in all new links by IDs that have none: Notes does not look
+/// for these IDs in the database of the link, but in the one that is open at the time.
+pub(crate) fn with_own_database(
+    text: &str,
+    old: impl FnOnce() -> String,
+    database: Option<&str>,
+) -> String {
+    let mut section = "";
+    let mut places = Vec::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let heading = line.trim_end().strip_prefix("---- ");
+        if let Some(heading) = heading.and_then(|h| h.strip_suffix(" ----")) {
+            section = heading;
+        }
+        // Below hotspots, there are texts of pop-ups and comments.
+        let can_be_deeper = ["frames", "entries"].contains(&section);
+        let is_line =
+            WITH_LINKS.contains(&section) && (can_be_deeper || !line.starts_with([' ', '\t']));
+        if let Some((at, end)) = without_database(line).filter(|_| is_line) {
+            places.push((start + at, start + end));
+        }
+        start += line.len();
+    }
+    let (Some(database), false) = (database, places.is_empty()) else {
+        return text.to_owned();
+    };
+    // Those that are there already stay as they are.
+    let old = old();
+    let old: Vec<&str> = { old.lines() }
+        .filter_map(|l| without_database(l).map(|(at, end)| &l[at..end]))
+        .collect();
+    let mut out = text.to_owned();
+    for (at, end) in places.into_iter().rev() {
+        if !old.contains(&&text[at..end]) {
+            out.insert_str(end, &format!(" in database {database}"));
+        }
+    }
+    out
+}
+
 /// Is a link stored by IDs and not by a name?
 fn has_ids(link: &ElementLink) -> bool {
     let is_id = !link.is_formula && universal_id(&link.name).is_some();
-    link.kind == "database" || ["view", "folder"].contains(&link.kind) && is_id
+    link.kind == "database" || ["view", "folder", "document"].contains(&link.kind) && is_id
 }
 
 /// The number that says how a link is stored.
@@ -198,9 +286,6 @@ pub(crate) fn class(link: &ElementLink) -> u16 {
 /// The body of the record with a link. `formulas` has the compiled ones for the name
 /// and the kind, one behind the other.
 pub(crate) fn encode_link(link: &ElementLink, formulas: &[u8]) -> Outcome<Vec<u8>> {
-    if link.kind == "document" {
-        return Err("a link to a document can only be made in Designer".into());
-    }
     let storage = storage(link);
     let mut flags = 0;
     let mut data = Vec::new();
@@ -220,14 +305,23 @@ pub(crate) fn encode_link(link: &ElementLink, formulas: &[u8]) -> Outcome<Vec<u8
     let name = match storage {
         KIND_IDS => {
             if flags & USER_DATABASE != 0 {
-                return Err(
-                    "a view in a database that each user has is given by its name, not by its ID"
-                        .into(),
-                );
+                return Err(match link.kind {
+                    "document" => "the database of a document is given by its replica ID",
+                    _ => {
+                        "a view in a database that each user has is given by its name, not by its \
+                         ID"
+                    }
+                }
+                .into());
             }
             flags |= IDS;
-            data.extend(universal_id(&link.name).unwrap_or_default());
-            data.extend([0; 16]);
+            let own = universal_id(&link.name).unwrap_or_default();
+            let view = link.view.as_deref().and_then(universal_id);
+            let (view, document) = match link.kind {
+                "document" => (view.unwrap_or_default(), own),
+                _ => (own, [0; 16]),
+            };
+            data.extend([view, document].concat());
             Vec::new()
         }
         _ if link.is_formula => {
@@ -238,6 +332,21 @@ pub(crate) fn encode_link(link: &ElementLink, formulas: &[u8]) -> Outcome<Vec<u8
         _ => encode_lmbcs(&link.name),
     };
     body(flags, storage, class(link), &name, &data)
+}
+
+/// The IDs of what an icon leads to, which cannot have a name.
+pub(crate) fn icon_ids(text: &str) -> Outcome<[u8; LINK_IDS]> {
+    let link = parse_link(text)?.filter(has_ids).ok_or_else(|| {
+        format!(
+            "'{text}': a link icon leads to a document or a view by its universal ID, such as \
+             'view \"0123456789ABCDEF0123456789ABCDEF\"', or to a database, such as 'database \
+             85255F6B:005A8AFA'"
+        )
+    })?;
+    let body = encode_link(&link, &[])?;
+    let ids = body.len().checked_sub(LINK_IDS).map(|at| &body[at..]);
+    let ids = ids.and_then(|ids| ids.try_into().ok());
+    Ok(ids.ok_or("the IDs are missing")?)
 }
 
 /// The body of the record with the formula of an entry that runs one.
@@ -430,5 +539,50 @@ pub(crate) fn code_text(section: &Section<'_>) -> Outcome<String> {
             section.at, section.heading
         )),
         text => Ok(text.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_by_ids_get_their_own_database() {
+        let (a, b) = ("0123456789ABCDEF".repeat(2), "FEDCBA9876543210".repeat(2));
+        let own = "85255F6B:005A8AFA";
+        let with = |text: &str, old: &str| with_own_database(text, || old.to_owned(), Some(own));
+        let links = [
+            format!("document \"{a}\""),
+            format!("document \"{a}\" in view \"{b}\""),
+            format!("view \"{a}\""),
+            format!("folder \"{a}\""),
+        ];
+        for link in &links {
+            let text = |link: &str| {
+                format!("---- hotspots ----\nh1: link to {link}, with a border\n    frame: A\n")
+            };
+            let found = with(&text(link), "");
+            assert_eq!(found, text(&format!("{link} in database {own}")));
+            // Once is enough, and what is there already stays.
+            assert_eq!(with(&found, ""), found);
+            assert_eq!(
+                with(&text(link), &text(link).replace("h1", "h2")),
+                text(link)
+            );
+            assert_eq!(
+                with_own_database(&text(link), String::new, None),
+                text(link)
+            );
+        }
+        let others = [
+            format!("---- text ----\nview \"{a}\"\n"),
+            format!("---- hotspots ----\nh1: pop-up on click\n    text: view \"{a}\"\n"),
+            format!("---- entries ----\nentry 1 \"A view \"\"{a}\"\"\", view \"Orders\"\n"),
+            format!("---- entries ----\nentry 1 \"A\", view \"{a}\" in the mail file\n"),
+            "---- frames ----\nframe A, view \"Orders\"\n".to_owned(),
+        ];
+        for text in others {
+            assert_eq!(with(&text, ""), text);
+        }
     }
 }

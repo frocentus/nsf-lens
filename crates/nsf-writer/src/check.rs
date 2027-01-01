@@ -602,7 +602,7 @@ fn named(lines: &[&str], detail: &str) -> Option<usize> {
     if let Some(line) = in_text_of_table(lines, detail) {
         return Some(line);
     }
-    let looks = ["embedded elements", "images", "hotspots"];
+    let looks = ["embedded elements", "images", "hotspots", "sections"];
     if let Some(line) = looks
         .iter()
         .find_map(|s| look_in(lines, section(s)?, detail))
@@ -661,9 +661,9 @@ fn look_in(lines: &[&str], heading_at: usize, detail: &str) -> Option<usize> {
         let is_name = |name: &str| match about {
             Some(rest) => rest.strip_prefix(name).is_some_and(|r| r.starts_with(' ')),
             None => {
-                let detail = detail
-                    .strip_prefix("hotspot ")
-                    .filter(|_| what == "hotspot");
+                let of_mark = ["hotspot", "section"].contains(&what);
+                let detail = detail.strip_prefix(what).filter(|_| of_mark);
+                let detail = detail.map(str::trim_start);
                 let detail = detail.unwrap_or(whole);
                 detail.starts_with(&format!("{name}: "))
             }

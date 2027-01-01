@@ -16,9 +16,9 @@ use crate::edit::{check_version, next_time, put_u32, refuse, store_in, u16_of, I
 use crate::element::own_script;
 use crate::events::{take_new_events, NewEvent};
 use crate::form_lines::{
-    check_header, compare, header_look, is_code_of_piece, is_same_end, take_header,
-    take_hide_formulas, take_new_sections, take_styles, take_tables, FormChanges, StyleChanges,
-    TableChange,
+    check_header, compare, has_field_line, header_look, is_code_of_piece, is_same_end, take_header,
+    take_hide_formulas, take_new_sections, take_scripts_of_new_fields, take_styles, take_tables,
+    FormChanges, NewSection, StyleChanges, TableChange,
 };
 use crate::form_options::{
     check_image_formula, take_image_formula, take_options, NewOptions, IMAGE_FORMULA,
@@ -28,6 +28,7 @@ use crate::head::Taken;
 use crate::item_codes::{
     check_events, check_headings, is_item, object_of, take_item_codes, ItemCodes,
 };
+use crate::links::{replace_formulas, stored_formulas, with_own_database};
 use crate::lotusscript::designer_source_of;
 use crate::outline::{replace_formula, take_entries, EntryChanges};
 use crate::properties::parse_properties;
@@ -41,6 +42,8 @@ const FIELD: u16 = 0xFF8A;
 const FIELD_EXTENSION: u16 = 0xFFFE;
 const HTML_ATTRIBUTES: u16 = 0xFFB0;
 const STYLE_FORMULA: u16 = 0xFFBB;
+/// The name of what an embedded element shows.
+const ELEMENT_LINK: u16 = 0xFF71;
 pub(crate) const HOTSPOTS: [u16; 2] = [0xFFA9, 0xFFAD];
 pub(crate) const COMPILED_SCRIPT: u16 = 0xFFB1;
 const LINK: u16 = 0xFF7E;
@@ -131,6 +134,44 @@ impl TextChanges {
     }
 }
 
+/// The text with the sections of the present formulas and scripts in their usual order. It is
+/// another one if the numbers of hotspots and sections change.
+fn in_order(source: &DesignSource, text: String) -> String {
+    let headings = source
+        .codes
+        .iter()
+        .map(|c| format!("---- {} ----", c.heading()));
+    let headings: Vec<String> = headings.collect();
+    let mut head = String::new();
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if let Some(i) = headings.iter().position(|h| h == line.trim_end()) {
+            found.push((i, String::new()));
+        }
+        found
+            .last_mut()
+            .map_or(&mut head, |f| &mut f.1)
+            .push_str(line);
+    }
+    let numbers: Vec<usize> = found.iter().map(|f| f.0).collect();
+    let is_unique = (1..headings.len()).all(|i| !headings[..i].contains(&headings[i]));
+    if !is_unique || numbers.windows(2).all(|n| n[0] < n[1]) {
+        return text;
+    }
+    let mut sorted = numbers.clone();
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|n| n[0] == n[1]) {
+        return text;
+    }
+    for (_, section) in &mut found {
+        if !section.ends_with('\n') {
+            section.push('\n');
+        }
+    }
+    found.sort_by_key(|f| f.0);
+    head + &found.into_iter().map(|f| f.1).collect::<String>()
+}
+
 /// Compares the text of a design element, as [`DesignSource::text`] returns it,
 /// with an edited one.
 ///
@@ -141,6 +182,8 @@ pub fn design_text_changes(
     view: Option<&ViewDesign>,
     edited: &str,
 ) -> Result<TextChanges> {
+    let old = || source.text(view);
+    let edited = &with_own_database(edited, old, source.replica_id.as_deref());
     let taken = Taken::read(source, edited)?;
     let changes = changes_below_head(source, view, &taken.text);
     Ok(TextChanges {
@@ -194,9 +237,12 @@ fn changes_below_head(
     let (edited, header_end) = take_header(source, &edited).map_err(error)?;
     let (edited, hidden) = take_hide_formulas(source, &edited).map_err(error)?;
     let (edited, image_formula) = take_image_formula(source, &edited).map_err(error)?;
+    let of_new_fields = take_scripts_of_new_fields(source, &edited).map_err(error)?;
+    let (edited, of_new_fields) = of_new_fields;
     let (edited, events) = take_new_events(source, &edited).map_err(error)?;
     let (edited, mut items) = take_item_codes(source, &edited).map_err(error)?;
-    let (edited, sections) = take_new_sections(source, &edited).map_err(error)?;
+    let (edited, mut sections) = take_new_sections(source, &edited).map_err(error)?;
+    sections.extend(of_new_fields);
     if let Some(name) = late_section(&edited) {
         if late_section(&source.text(view)).is_none() {
             return fail(format!(
@@ -214,6 +260,7 @@ fn changes_below_head(
         }
     }
     check_headings(source, &edited).map_err(error)?;
+    let edited = in_order(source, edited);
     let is_done = |i: usize| {
         own_script(source) == Some(i)
             || can_have_actions(source)
@@ -272,10 +319,7 @@ fn changes_below_head(
     let new_head = &new_head[..];
     // The script of a field that is gone is removed with it.
     let has_field = |code: &DesignCode| match code.place.strip_prefix("field ") {
-        Some(field) => {
-            let is_line = |l: &str| l.strip_prefix(field).is_some_and(|r| r.starts_with(": "));
-            new_head.lines().any(is_line)
-        }
+        Some(field) => has_field_line(new_head, field),
         None => true,
     };
     let mut is_removed = vec![false; source.codes.len()];
@@ -309,7 +353,16 @@ fn changes_below_head(
             .filter(|(_, (code, text))| text.is_some_and(|text| !same_text(&code.source, text)));
         let changed: Vec<usize> = changed.map(|(i, _)| i).collect();
         let changes = compare(source, &head, new_head, sections, &missing, &changed);
-        (out.form, out.codes) = changes.map_err(error)?;
+        let scripts;
+        (out.form, out.codes, scripts) = changes.map_err(error)?;
+        if !scripts.is_empty() {
+            let scripts: String = scripts.iter().map(NewSection::lines).collect();
+            let text = format!("{new_head}\n{scripts}");
+            let (text, events) = take_new_events(source, &text).map_err(error)?;
+            let (_, items) = take_item_codes(source, &text).map_err(error)?;
+            out.events.extend(events);
+            out.items.extend(items);
+        }
         if !out.form.is_empty() || !is_same_end(source, header) {
             out.form.header = header;
         }
@@ -343,6 +396,7 @@ fn late_section(text: &str) -> Option<&str> {
         "images",
         "embedded elements",
         "hotspots",
+        "sections",
         "tables",
     ];
     names.find(|n| lists.contains(n))
@@ -638,6 +692,7 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
     // Up to here, the old records are replaced.
     let mut done = 0;
     let mut has_new_script = false;
+    let mut before: Option<&CdRecord<'_>> = None;
     for record in &walk.records {
         let start = offset(data, record);
         let end = start + record.bytes.len();
@@ -669,11 +724,51 @@ pub(crate) fn rich_text(title: &str, data: &[u8], changes: &[Change<'_>]) -> Res
         let continues = [EVENT_DATA, CLIENT_EVENT_DATA].contains(&record.signature);
         match groups.last_mut().filter(|_| continues) {
             Some(group) => group.append(&mut records),
-            None => groups.push(records),
+            None => {
+                // Some embedded elements have the formula for their name twice.
+                let twin = before.and_then(|b| new_twin(b, record, start, &new));
+                if let (Some(twin), Some(group)) = (twin, groups.last_mut()) {
+                    *group = vec![record_of(title, before.map_or(0, |b| b.signature), &twin)?];
+                }
+                groups.push(records);
+            }
         }
+        before = Some(record);
     }
     // Whether the last record is filled up is left as it was.
     Ok(divide_records(groups, data.len() % 2 == 1))
+}
+
+/// The body of the record in front of an embedded element with the same new formula, if it has
+/// the old one.
+fn new_twin(
+    before: &CdRecord<'_>,
+    record: &CdRecord<'_>,
+    start: usize,
+    changes: &[&Change<'_>],
+) -> Option<Vec<u8>> {
+    let [change] = changes else {
+        return None;
+    };
+    let New::Formula(formula) = &change.data else {
+        return None;
+    };
+    let is_element = before.signature == ELEMENT_LINK && HOTSPOTS.contains(&record.signature);
+    let at = change.start.checked_sub(start)?;
+    let old = record.bytes.get(at..at + change.len)?;
+    let [stored, _] = stored_formulas(before.body);
+    (is_element && stored == old).then(|| replace_formulas(before.body, formula))?
+}
+
+/// A record with a length of 16 bits, filled up to an even one.
+fn record_of(title: &str, signature: u16, body: &[u8]) -> Result<Vec<u8>> {
+    let len = u16::try_from(4 + body.len());
+    let len = len.map_err(|_| refuse(title, "a formula is too long"))?;
+    let mut out = signature.to_le_bytes().to_vec();
+    out.extend(len.to_le_bytes());
+    out.extend(body);
+    out.resize(out.len().next_multiple_of(2), 0);
+    Ok(out)
 }
 
 /// Divides records into items, with those that belong together in one of them if
@@ -763,7 +858,7 @@ fn size_field(
     change: &Change<'_>,
 ) -> Option<Option<(usize, usize)>> {
     let size = match signature {
-        STYLE_FORMULA => return Some(None),
+        STYLE_FORMULA | nsf_core::SECTION_TITLE => return Some(None),
         FIELD => {
             // These sizes are in the order of the contents. The list of choices has
             // a word in front of its formula.

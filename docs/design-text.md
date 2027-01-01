@@ -74,7 +74,7 @@ End Sub
 
 - The file is UTF-8. It begins with [the names, the comment, the access and the protection](#the-first-lines) of the element.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
-  `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `images`, `embedded elements`, `hotspots`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
+  `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `images`, `embedded elements`, `hotspots`, `sections`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if an image in a hotspot has a script, too; the order tells them apart.
 - The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
@@ -210,6 +210,9 @@ Kind != "Company"
 | `[horizontal rule: 50% wide, 0.1cm high, red to blue, flat]` | a horizontal rule. All properties can be missing: `[horizontal rule]` is as wide as the window. One or two colors are possible, and widths such as `5cm wide` |
 | `[view: Orders]`, `[outline: Menu]` | an embedded view or outline, whose look is in the section [`embedded elements`](#the-section-embedded-elements). If it is there again, a number follows, such as `[view: Orders (2)]` |
 | `[computed view: v1]`, `[computed outline: o1]` | an embedded view or outline whose name comes from the formula in the section `computed view v1, value (formula)` or `computed outline o1, value (formula)` |
+| `[date picker: d1]`, `[file upload: f1]`, `[folder pane: f1]`, `[group scheduler: g1]`, `[link icon: l1]` | [other embedded elements](#other-embedded-elements), with their numbers in the text |
+| `[navigator: Main]`, `[editor: Customer]` | an embedded navigator; an editor with the form `Customer`. `[computed navigator: n1]` and `[computed editor: e1]` take the name from a formula |
+| `[section s1]` and `[end of section s1]` | each in a line of its own: people can collapse the lines between them to a title, which is in the section [`sections`](#the-section-sections) |
 | `[hotspot h1]our website[end of h1]` | a link, a pop-up or an action hotspot: people click on what is between the marks. What it does is in the section [`hotspots`](#the-section-hotspots) |
 | `[end of header area]` | the lines in front of it are the [header area](usage.md#header-area-of-forms) of the form, which stays when people scroll |
 | `[table t1]` and `[end of table]` | the lines between them are the cells of the table `t1`, whose look is in the section [`tables`](#the-section-tables) |
@@ -331,7 +334,7 @@ i1: right
 
 ### The section `embedded elements`
 
-Each embedded view and outline of the text has a line `<kind> <name>: <size and options>`, in the order of the text. Lines below it have the other
+Each embedded view, outline and [other element](#other-embedded-elements) of the text has a line `<kind> <name>: <size and options>`, in the order of the text. Lines below it have the other
 properties that are not the usual ones:
 
 ```text
@@ -417,6 +420,33 @@ The title and the entries have more lines. Their names begin with `title`, `top 
 | `title entry` | height and place, such as `0.8cm high, 0.5cm from the left, 0.1cm from the top` |
 | `title label`, `title image` | the place in the entry, such as `left, 0.3cm from the left`. Possible are `top left`, `top`, `top right`, `left`, `middle`, `right`, `bottom left`, `bottom` and `bottom right` |
 
+#### Other embedded elements
+
+```text
+date picker d1: 8cm wide, 5cm high, proportional
+    header color: teal
+editor Customer: 100% wide, 5cm high, scrollbars
+    name: Detail
+file upload f1: usual size
+    HTML class: files
+navigator Main: usual size
+    database: 85255F6B:005A8AFA
+link icon l1: document "FEDCBA9876543210FEDCBA9876543210" in database 85255F6B:005A8AFA
+    comment: The contract
+```
+
+| Element | Its line | Lines below |
+|---|---|---|
+| `date picker` | `usual size`, or a width and height as for views, or `as wide as the window`; `proportional`: the font fits the size | `target frame`, `font`, `header color`, `background`, `border` |
+| `editor` | a width and height as for views; `scrollbars` or `thin scrollbars`; `without action bar`, that of the form | `name`: the `target frame` of the embedded view whose documents it shows; `border`, `element` |
+| `file upload` | `usual size` | `HTML id`, `HTML class`, `HTML style`, `HTML title`, `HTML attributes` |
+| `folder pane` | `usual size` | `font` |
+| `navigator` | `usual size` | `database`: the replica ID of another one, or `mail file`, `address book` or `subscriptions`; `element` |
+| `group scheduler` | its size. Nothing of it can be changed here | |
+| `link icon` | what it leads to: `document "…"`, which can have `in view "…"`, or `view "…"`, both with the universal ID and perhaps `in database …`, or `database …`. With `link made in Designer`, the target is missing | `comment`: a hint that Notes shows; `server`, `anchor`, `target frame` |
+
+`font` is as in [`styles`](#the-section-styles), with the color; that of a folder pane can only have the 240 colors of Notes. Other elements, such as applets and objects of other programs, are not shown.
+
 ### The section `hotspots`
 
 Links, pop-ups and texts or images that do something after a click. Each has two marks in the text, and a line with its kind:
@@ -446,9 +476,11 @@ help: pop-up on click, highlighted
 | `link to URL "https://…"` | |
 | `link to page "Menu"` | in the same way `form`, `view`, `folder`, `frameset` and `navigator` |
 | `link to view "Orders" in database 852573AB:00112233` | the other contents are those of [frames and entries](#contents-of-frames-and-entries) |
+| `link to document "FEDC…3210" in view "0123…CDEF" in database 85255F6B:005A8AFA` | by the universal IDs of the document and the view, each with 32 digits; the view and the database can be missing |
+| `link to database 85255F6B:005A8AFA` | |
 | `link to URL from a formula`, `link to page from a formula`, … | the section `hotspot h1, value (formula)` calculates the address or the name |
 | `link to element from a formula` | the section `hotspot h1, kind of the element (formula)` calculates the kind as well |
-| `link made in Designer` | a link to a document, a view or a database by its number in a list of the element. It stays as it is |
+| `link made in Designer` | a link by its number in a list of the element, if the list does not have it. It stays as it is |
 
 `with a border` can follow after the kind, and `highlighted` after that of a pop-up.
 
@@ -458,6 +490,44 @@ help: pop-up on click, highlighted
 | `frame` | the frame that shows the target. If a formula calculates it, it is in the section `hotspot h1, target frame (formula)` |
 | `HTML id` | only of hotspots with a number instead of a name |
 | `HTML class`, `HTML style`, `HTML title`, `HTML attributes` | texts for browsers |
+
+If a new link by an ID does not say in which database it leads, it gets the one that it is written to: without one, Notes looks for the ID in another database. The same is true for entries of outlines
+and for frames. Links without a database that are there already stay as they are.
+
+The comment and the server that a link to a document, view or database can have are not shown. They stay if the link stays the same.
+
+### The section `sections`
+
+Each section of the text has a line with its name and state, in the order of the text:
+
+```text
+---- text ----
+[section s1]
+Street: [Street]
+[end of section s1]
+
+---- sections ----
+s1: collapsed
+    title: Address
+    title font: sans-serif 10, bold, dark blue
+    border: single line, teal
+    when editing: expanded
+```
+
+| In the line | Meaning |
+|---|---|
+| `collapsed`, `expanded` | the state at first |
+| `title from a formula` | the section `section s1, title (formula)` calculates the title |
+| `controlled access` | a field says who can change the contents. Such sections can only be made in Designer |
+
+| Line below | Values |
+|---|---|
+| `title` | the text that is always visible |
+| `title font` | as in [`styles`](#the-section-styles), with one of the 240 colors of Notes; usually `sans-serif 10`. Of other colors, the message names the nearest |
+| `border` | `none`, `shadow`, `single line`, `double line`, `triple line`, `two lines`, `window title`, `gradient`, `tab` or `diagonal tab`, and its color; usually `none, teal` |
+| `when reading`, `when editing`, `when printing`, `in the preview` | `expanded` or `collapsed`: what happens by itself |
+| `title when expanded` | `hidden`: the title is only shown if the section is collapsed |
+| `preview only` | `yes`: it is a section only in the preview; elsewhere, its lines are always shown |
 
 ### The section `tables`
 
@@ -786,9 +856,10 @@ Formulas are in sections such as `entry 3 Help, click (formula)`:
 | `element from a formula` | the section `kind of the element (formula)` calculates the kind as well |
 | `database 852573AB:00112233` | a database with its replica ID |
 | `view "Orders" in database 852573AB:00112233` | an element of another database |
+| `document "FEDCBA9876543210FEDCBA9876543210"` | a document by its universal ID; `in view "0123456789ABCDEF0123456789ABCDEF"` and `in database 852573AB:00112233` can follow |
 | `view "Calendar" in the mail file` | also `in the address book` and `in the subscriptions`: the database of the user |
 
-A name of 32 hexadecimal digits is the universal ID of a view or folder. Entries and frames that open a document stay as they are; new ones are refused.
+A name of 32 hexadecimal digits is the universal ID of a view or folder.
 The sections begin with the frame or the entry: `frame Main, name of the element (formula)`, `entry 3 Help, kind of the element (formula)`. In exports of
 version 0.3.0 and older, those of framesets were named `name of a resource` without the frame. Export such a design again before you edit it.
 
@@ -983,12 +1054,12 @@ names what Notes knows about an element and the text does not show.
 | Element | Not in the text |
 |---|---|
 | All | hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
-| Text of forms and pages | effects such as shadow, highlighted text; fonts of the titles of sections; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
+| Text of forms and pages | effects such as shadow, highlighted text; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
-| Sections and layers | the title and the state of a section; where these areas begin and end |
+| Layers | where they begin and end |
 | Images | the frame around them; areas that can be clicked on, except for their formulas and scripts; the database of an image from another one; images in layout regions |
-| Links and hotspots | where a link leads that was made in Designer to a document, a view or a database; hotspots that begin and end in different cells |
-| Embedded elements | all except subforms, views, outlines and their names: upload controls, date pickers, group schedules, applets; outlines without a name; formulas for target frames |
+| Links and hotspots | the comment and the server of links to documents, views and databases; hotspots that begin and end in different cells |
+| Embedded elements | the look of group schedulers; applets and other objects; outlines, navigators and editors without a fixed or computed name; formulas for target frames |
 | Fields | what a field of the type rich text lite can contain, and its help text |
 | Forms | when an object is launched, the data connection and encryption keys for new documents |
 | Actions | actions for swiping on mobile devices and for composite applications |

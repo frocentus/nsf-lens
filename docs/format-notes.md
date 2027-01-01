@@ -685,6 +685,8 @@ has a formula with HTML attributes at 20.
 | `EA FF` | place of an embedded element, 58 bytes: `u16` flags at 2 (1 = width in percent, 8 = without scrollbars, `0x80` = as high as the window, `0x200` = horizontal, `0x1000` and `0x8000` = as wide and as high as the contents, `0x2000` and `0x4000` = fixed width and height), `u16` more flags at 4 (1 = width in characters, 4 = thin scrollbars), `u16` width at 6 and height at 8 in 1/1440 inch, fonts at 10, 22 and 26, `u16` width in characters at 14 |
 | `ED FF` | look of an embedded view, 28 bytes: `u32` flags at 0 (1 = transparent, `0x20` = no header, `0x80` = action bar), `u16` lengths of the formula for a single category at 8 and of the name at 12, `u16` lines for browsers at 10; then the formula and the name |
 | `EC FF` | look of an embedded outline, 266 bytes: `u32` flags at 0, places and heights of the entries, 6 bytes for each color from 88 to 165 and from 206 to 241, lengths of the texts at 20, 42, 44 and 242; then the texts for all images, the name, the target frame and the root entry |
+| `92 FF` | icon of a link: 40 bytes with the replica ID of the database and the universal IDs of the view and the document, then comment, server and anchor, each with a zero byte. Around it are `DD` and `DE` with `00 00 92 FF`, or nothing; `F2 FF` with the frame can follow. `91 FF` has the number of an entry in `$FormLinks` instead of the IDs |
+| `5D FF` | date picker, 58 bytes: `u32` flags (1 = color of the header, 2 = target frame), color at 4, `u16` length of the frame at 16; then its name |
 | `F1 FF` | frame: `u32` flags at 2 (`0x20000000` = caption), `u16` lengths of name and target at 18 and 22, both texts from 32, `u16` length and formula of the caption |
 | `B0 FF` | HTML attributes of the field that follows: `u16` length at 16, formula at 20 |
 | `5F FF` | [language of an event](#languages-of-events) |
@@ -694,6 +696,19 @@ has a formula with HTML attributes at 20.
 The kinds of events are 1 `onClick`, 2 `onDblClick`, 3 to 7 the mouse, 8 to 10 the keyboard, 11 `onFocus`, 12 `onBlur`, 13
 `onLoad`, 14 `onUnload`, 15 "JS header", 16 `onSubmit`, 17 `onReset`, 18 `onChange`, 19 `onError`, 20 `onHelp`, 21
 `onSelect` and 22 a library.
+
+The type at the beginning of `AD FF` says what is embedded. All have `DD` and `DE` around them, as subforms:
+
+| Type | Element | Records |
+|---|---|---|
+| 20 | folder pane | `AD FF` with the FONTID as its data, or without any |
+| 21 | navigator | `71 FF` with kind 4 and the name without a zero byte, `AD FF` with the name. The replica ID of the database is at 22 in `71 FF`; with the flag `0x80` it is `0E00` for the mail file. A formula is in both records |
+| 24 | control for uploading files | `AD FF`, `7A FF` with the attributes for HTML |
+| 30 | date picker | `AD FF`, `EA FF`, `5D FF`, `FC FF` with the border |
+| 31 | group scheduler | `AD FF` with LotusScript, `B1 FF`, `EA FF`, `FD FF`, `69 FF`, `FC FF`, `5B FF` |
+| 34 | editor | `71 FF` with kind 3 and the name of the form, `AD FF`, `EA FF`, `FF FF` with 60 bytes and the name (`u32` flags, 1 = always set, 4 = without the action bar of the form; `u16` length of the name at 4; a zero byte fills it up to an even size, without which Designer loses the border), `FC FF` |
+
+In `EA FF` of a date picker, the background is at 32 and the color of the text at 38, and the flag 2 at 4 says that the text fits the size.
 
 #### Languages of events
 
@@ -2001,8 +2016,10 @@ did what the stored text says, without a message. So an agent that runs does not
 
 - Section: `AD FF` with type 12, title `AC FF` (`u32` flags, 2 = expanded; FONTID; with the flag `0x04000000` a `u16`
   color; title with a zero byte, or a compiled formula with the flag `0x2000`), the exact color of the line in `D2 08`,
-  the contents, `AE 02`. The upper 4 bits of the flags are the kind of the border, 1 = single line. The title and the
-  contents are paragraphs of their own. Sections can be nested. If the paragraph with the title is hidden, Notes shows the
+  the contents, `AE 02`. Bits 28 to 30 of the flags are the kind of the border: 0 shadow, 1 none, 2 single, 3 double, 4 triple, 5 two lines, 6 window title,
+  7 gradient, or a tab or diagonal tab with 1 or 2 in `62`, which follows `D2 08`. Other flags: 4 only in the preview; `0x10`, `0x20`, `0x40`, `0x80` expanded and `0x100` to
+  `0x800` collapsed when reading, in the preview, when editing and when printing; `0x4000` no title when expanded. The title and the
+  contents are paragraphs of their own; the end is in the last paragraph, with `DE` and `00 00 AE 00`. Type 13 has controlled access, and the field for it behind the title. Sections can be nested. If the paragraph with the title is hidden, Notes shows the
   contents without a section.
 - Pop-up: `A9 FF` with type 22 or 1 and the text to show, the visible text, `AA 02`. With the flag `0x0010` or
   `0x00040000` it is a formula.
@@ -2060,7 +2077,10 @@ so for all 4,000. In between, in this order:
 - Hotspots cannot be nested: when Designer saves, it ends the outer one in front of the inner one, and the text behind the inner one belongs to none.
 - Flag 8 stands for "no border", `0x100000` for a highlighted pop-up.
 - `7A FF` with the attributes for HTML is directly in front of the end.
-- A link by its number in `$Links` has `DD 06` `0000 91FF`, `91 FF`, `F2 FF`, `DE 06` `0000 91FF` in front of its contents.
+- Links to documents, views and databases have the IDs in `F6 FF`: `u32` flags 2, `u16` 2, `u16` class (1 document, 2 view, 5 database), `u16` 0, `u16` lengths of server and comment at 10 and 12, both texts from 22, then
+  the same 40 bytes as in `92 FF`. Designer writes them so, always with the database: without it, Notes looks for the document in another database.
+- Designer keeps the IDs of links in the field `$FormLinks` of the form or page, built like `$Links` of documents.
+- A link by its number in it has `DD 06` `0000 91FF`, `91 FF`, `F2 FF`, `DE 06` `0000 91FF` in front of its contents.
 - The import of DXL refuses a highlighted action hotspot, and leaves out the attributes for HTML of pop-ups and links.
 
 ### Links

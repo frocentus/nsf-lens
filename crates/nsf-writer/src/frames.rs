@@ -1586,6 +1586,38 @@ opens to 40px, caption font (Verdana 8, bold, #010203), caption background yello
     }
 
     #[test]
+    fn frames_open_documents_by_their_ids() {
+        let id = "FEDCBA9876543210FEDCBA9876543210";
+        let view = "0123456789ABCDEF0123456789ABCDEF";
+        let links = [
+            format!("document \"{id}\""),
+            format!("document \"{id}\" in view \"{view}\""),
+            format!("document \"{id}\" in view \"{view}\" in database 85255F6B:005A8AFA"),
+        ];
+        let text = |link: &str| {
+            format!(
+                "title: New\n\n---- frames ----\ncolumns * *\n    frame A, {link}\n    frame B\n"
+            )
+        };
+        let mut raw = create(&text("page \"Menu\"")).unwrap();
+        // Notes looks for the IDs in the wrong database if the link does not name one.
+        let own = Database::open(&raw).unwrap().replica_id().unwrap();
+        for link in &links {
+            let found = match link.contains("in database") {
+                true => text(link),
+                false => text(&format!("{link} in database {own}")),
+            };
+            raw = change(&raw, &text(link)).unwrap().unwrap();
+            assert_eq!(text_of(&raw).1, found);
+            let made = text_of(&create(&text(link)).unwrap()).1;
+            assert!(
+                made.contains(link) && made.contains("in database"),
+                "{made}"
+            );
+        }
+    }
+
+    #[test]
     fn mistakes_are_refused_with_their_lines() {
         let raw = create(TEXT).unwrap();
         let (_, old) = text_of(&raw);
@@ -1636,7 +1668,7 @@ opens to 40px, caption font (Verdana 8, bold, #010203), caption background yello
             (
                 "page \"Menu\"",
                 "document \"Menu\"",
-                "can only be made in Designer",
+                "a document is given by its universal ID",
             ),
             (
                 "page \"Menu\"",

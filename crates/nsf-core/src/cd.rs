@@ -8,6 +8,7 @@
 
 use crate::lmbcs::decode_lmbcs;
 use crate::reader::{u16_at, u32_at};
+use crate::sections::begins_section;
 use crate::Timedate;
 
 const SIG_PARAGRAPH: u8 = 0x81;
@@ -49,59 +50,110 @@ pub struct CdRecord<'a> {
     pub body: &'a [u8],
 }
 
-/// Records that begin and end something that can have several paragraphs:
-/// tables, nested tables, hotspots and sections, links and subforms, HTML, an
-/// unknown one, and layout regions. The header area of a form is none of them.
-const CONTAINERS: [(u16, u16); 7] = [
-    (0xA3, 0xA5),
-    (0xCF, 0xD1),
-    (0xFFA9, 0xAA),
-    (0xFFAD, 0xAE),
-    (0xFF7E, 0x7F),
-    (0xFFCC, 0xFFCD),
-    (0xB7, 0xB9),
-];
+/// Something that can have several paragraphs. The header area of a form is none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Container {
+    Table,
+    NestedTable,
+    /// A hotspot, a link, a subform and so on.
+    Hotspot,
+    Section,
+    Html,
+    Layout,
+}
+
+impl Container {
+    fn begun_by(record: &CdRecord<'_>) -> Option<Self> {
+        Some(match record.signature {
+            0xA3 => Self::Table,
+            0xCF => Self::NestedTable,
+            _ if begins_section(record.signature, record.body) => Self::Section,
+            0xFFA9 | 0xFFAD | 0xFF7E => Self::Hotspot,
+            0xFFCC => Self::Html,
+            0xB7 => Self::Layout,
+            _ => return None,
+        })
+    }
+
+    /// Whether a record with this signature ends it.
+    fn is_ended_by(self, signature: u16) -> bool {
+        match self {
+            Self::Table => signature == 0xA5,
+            Self::NestedTable => signature == 0xD1,
+            Self::Hotspot => [0xAA, 0xAE, 0x7F].contains(&signature),
+            Self::Section => signature == 0xAE,
+            Self::Html => signature == 0xFFCD,
+            Self::Layout => signature == 0xB9,
+        }
+    }
+}
 
 /// Tells whether a record of rich text is in a table, section or hotspot.
 #[derive(Debug, Clone, Default)]
 pub struct CdNesting {
-    open: [u32; CONTAINERS.len()],
-    /// The records that began them, the innermost one last.
-    begun: Vec<u16>,
+    /// Those that are open, the innermost one last.
+    begun: Vec<Container>,
     has_problem: bool,
     /// Whether one ended in another one that is still open.
     is_mixed: bool,
+    /// Whether only the first records of a link were there until now.
+    is_new_link: bool,
 }
 
 impl CdNesting {
     /// Goes on to the next record.
     pub fn read(&mut self, record: &CdRecord<'_>) {
-        for (open, (begin, end)) in self.open.iter_mut().zip(CONTAINERS) {
-            if record.signature == begin {
-                *open += 1;
-                self.begun.push(begin);
-            } else if record.signature == end {
-                match open.checked_sub(1) {
-                    Some(left) => {
-                        *open = left;
-                        self.is_mixed |= self.begun.pop() != Some(begin);
-                    }
-                    None => self.has_problem = true,
-                }
+        let signature = record.signature;
+        // A link can have its address in a record of its own, which has no end.
+        let is_address = self.is_new_link && signature == 0xFFAD;
+        self.is_new_link &= [0xFFF6, 0xFFF2].contains(&signature);
+        self.is_new_link |= signature == 0xFF7E;
+        if is_address && record.body.starts_with(&HOTSPOT_TYPE_LINK.to_le_bytes()) {
+            return;
+        }
+        if let Some(container) = Container::begun_by(record) {
+            self.begun.push(container);
+            return;
+        }
+        let is_end = [0xA5, 0xD1, 0xAA, 0xAE, 0x7F, 0xFFCD, 0xB9].contains(&signature);
+        if !is_end {
+            return;
+        }
+        match self.begun.iter().rposition(|b| b.is_ended_by(signature)) {
+            Some(at) => {
+                self.is_mixed |= at + 1 != self.begun.len();
+                self.begun.remove(at);
             }
+            None => self.has_problem = true,
         }
     }
 
     /// Whether the place after the last record is in none of them. This is never
     /// said if something ended that had not begun.
     pub fn is_outside(&self) -> bool {
-        !self.has_problem && self.open.iter().all(|open| *open == 0)
+        !self.has_problem && self.begun.is_empty()
     }
 
-    /// Whether this place is in a cell of a table, and in nothing else that is in the cell.
+    /// The same, but it can be in a section.
+    pub fn is_outside_or_in_section(&self) -> bool {
+        !self.has_problem && self.begun.iter().all(|b| *b == Container::Section)
+    }
+
+    /// Whether this place is in a section, and in nothing else that is in it.
+    pub fn is_in_section(&self) -> bool {
+        !self.has_problem && !self.is_mixed && self.begun.last() == Some(&Container::Section)
+    }
+
+    /// Whether this place is in a cell of a table, and in nothing else that is in the cell
+    /// except for sections.
     pub fn is_in_cell(&self) -> bool {
-        let is_table = |begin: &u16| *begin == 0xA3 || *begin == 0xCF;
-        !self.has_problem && !self.is_mixed && self.begun.last().is_some_and(is_table)
+        let mut around = self
+            .begun
+            .iter()
+            .rev()
+            .filter(|b| **b != Container::Section);
+        let is_table = |b: &Container| [Container::Table, Container::NestedTable].contains(b);
+        !self.has_problem && !self.is_mixed && around.next().is_some_and(is_table)
     }
 }
 
@@ -761,5 +813,43 @@ mod tests {
             }
             let _ = parse_rich_text("Body", &[&v]);
         }
+    }
+
+    fn after(records: &[(u16, &[u8])]) -> CdNesting {
+        let mut nesting = CdNesting::default();
+        for (signature, body) in records {
+            nesting.read(&CdRecord {
+                bytes: body,
+                signature: *signature,
+                body,
+            });
+        }
+        nesting
+    }
+
+    #[test]
+    fn links_with_an_address_end_like_others() {
+        // The address is in a record that looks like one that begins something.
+        let link = [
+            (0xFF7E, &[0x20, 0, 8, 0][..]),
+            (0xFFAD, &[11, 0, 8, 0x10, 0, 0, 1, 0, b'x', 0]),
+            (0xFF85, &[1, 0, 0, 10, b'x']),
+        ];
+        assert!(!after(&link).is_outside());
+        let whole = [&link[..], &[(0xAE, &[])]].concat();
+        assert!(after(&whole).is_outside());
+    }
+
+    #[test]
+    fn places_in_sections_are_known() {
+        let section = (0xFFAD, &[12, 0, 8, 0, 0, 0, 0, 0][..]);
+        let inside = after(&[section]);
+        assert!(!inside.is_outside() && inside.is_outside_or_in_section());
+        assert!(inside.is_in_section() && !inside.is_in_cell());
+        let in_table = after(&[(0xA3, &[0; 8]), (0xA4, &[0; 8]), section]);
+        assert!(in_table.is_in_section() && in_table.is_in_cell());
+        assert!(!in_table.is_outside_or_in_section());
+        let behind = after(&[section, (0xAE, &[])]);
+        assert!(behind.is_outside() && !behind.is_in_section());
     }
 }

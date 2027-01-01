@@ -108,9 +108,14 @@ impl FontStyle {
 
     /// The number of the color, as views have no exact ones for texts.
     pub(crate) fn number_in_view(&self) -> Result<u8, String> {
+        self.number_of_color("a text in a view")
+    }
+
+    /// The number of the color for something, as `what` calls it, that has no exact ones.
+    pub(crate) fn number_of_color(&self, what: &str) -> Result<u8, String> {
         let color = self
             .color
-            .ok_or("a text in a view cannot have the system color")?;
+            .ok_or_else(|| format!("{what} cannot have the system color"))?;
         let (number, is_exact) = color_number(color);
         if is_exact {
             return Ok(number);
@@ -120,7 +125,7 @@ impl FontStyle {
             ..self.clone()
         };
         Err(format!(
-            "texts in views can only have the 240 colors of Notes; the nearest is in '{near}'"
+            "{what} can only have the 240 colors of Notes; the nearest is in '{near}'"
         ))
     }
 

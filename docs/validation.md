@@ -696,6 +696,25 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   colors, fonts, borders, the color under the mouse, and the target frame. In a form, the list of an embedded view follows the choice in a field. Page and form were changed and
   saved in Designer; when read again, the embedded elements are the same.
 
+### Sections, links and other embedded elements
+
+65 files with templates of Notes were changed with a tool, one change at a time. Some templates are in several of these files. All results were read again, and most of the changes were then taken back.
+
+- **New sections:** 3,120, around one to three lines in the text or in a cell. 2,801 have the wanted text; in 39, a line got another style or lost a tab in front; 280 were refused with a reason, mostly because the
+  place is in a hotspot or a paragraph with HTML.
+- **Sections that were there:** 1,270 of 1,276 changes of titles, borders and states, and 654 of 660 new lines at their marks are as written. The others were refused, all in one form where a section ends within
+  a paragraph. All sections were removed from 91 elements, which kept their contents; in eight of them, a line has another place.
+- **Names of fields:** in 514 changes, one or all fields with LotusScript of a form got other names, and their scripts belong to the new names.
+- **Embedded elements:** none of 349 changes of elements and of links to documents, views and databases was refused. New elements were added at the end of 2,550 texts, and are as written.
+- **With Notes:** `nfixup` reports nothing in a form with all kinds, and the DXL export of Notes has the same targets, IDs, sizes and states. DXL does not have embedded editors: Notes exports them as
+  unnamed data.
+- **In the windows of Notes and Designer 14.5:** links and icons open the two documents, the view and the database. The sections have the wanted titles, borders and states, an embedded editor shows the
+  document that is selected in the view above it, and the script of a renamed field still runs. After the three forms and two pages were changed and saved in Designer, their texts are the same, except for
+  the change, the actions of the system that Designer adds, and a section that it stores as it was open. Links in a page that Designer saved can be changed again. A folder pane and a control for uploading
+  files are only gray boxes there.
+- These tests found four mistakes: links by an ID without a database led to another one, editors had no name for the view, Designer lost the border of an editor whose name has an odd length, and links in
+  forms and pages that Designer had saved were shown without their targets.
+
 ### Shared columns
 
 - In the 7 templates with shared columns or copies of them, the names of all 51 columns in views fit an element. The order of

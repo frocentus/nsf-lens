@@ -205,7 +205,8 @@ pub(super) fn place_header(title: &str, mut bodies: Bodies, end: HeaderEnd) -> R
 
     let source = source_of(&bodies);
     let texts = || source.text.lines().filter(is_filled);
-    let places = { source.places.iter() }.filter(|p| filled(&source.text, p.lines) == lines);
+    let places = source.places.iter().filter(|p| !p.is_in_section);
+    let places = { places }.filter(|p| filled(&source.text, p.lines) == lines);
     let mut places = places.map(|p| (p.item, p.start.next_multiple_of(2)));
     let Some(mut place) = places.next().filter(|_| lines > 0) else {
         let last = texts().nth(lines.saturating_sub(1)).unwrap_or_default();

@@ -9,7 +9,7 @@ use nsf_core::{
 use crate::codes::{divide_records, CLIENT_EVENT, CLIENT_EVENT_DATA, EVENT, EVENT_DATA};
 use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, u16_of, Encoded, Image};
-use crate::form_lines::field_name;
+use crate::form_lines::{field_name, has_field_line};
 use crate::record::Record;
 use crate::scripts::script_parts;
 
@@ -169,11 +169,7 @@ fn new_event(
     };
     let event = find_event(heading, place, name, (of, possible))?;
     if let Some(field) = place.strip_prefix("field ") {
-        let is_known = source.fields.iter().any(|f| f.name == field)
-            || text.lines().any(|l| {
-                l.strip_prefix(field)
-                    .is_some_and(|rest| rest.starts_with(": "))
-            });
+        let is_known = source.fields.iter().any(|f| f.name == field) || has_field_line(text, field);
         if !is_known {
             return Err(format!("{heading}: there is no field {field}"));
         }

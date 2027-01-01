@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use nsf_core::{
     decode_lmbcs, walk_cd, CdNesting, CodeLanguage, Database, DesignCode, DesignSource, FieldKind,
-    FieldLook, FontStyle, Formula, Locale, NoteItem, Result, Timedate, ITEM_PLACEHOLDER,
+    FieldLook, FontStyle, Formula, Locale, NoteItem, Result, TextPlace, Timedate, ITEM_PLACEHOLDER,
     ITEM_SUMMARY,
 };
 
@@ -27,12 +27,15 @@ mod images;
 mod pieces;
 mod plan;
 mod reshape;
+mod sections;
 mod shared_fields;
 mod styles;
 mod tables;
 
 pub use buttons::{ButtonChange, ButtonProperties, NewButton};
-pub(crate) use compare::{can_be_new, compare, take_new_sections};
+pub(crate) use compare::{
+    can_be_new, compare, has_field_line, take_new_sections, take_scripts_of_new_fields, NewSection,
+};
 pub use embedded::{EmbeddedChange, EmbeddedProperties};
 pub use grid::has_other_tables;
 pub use header::HeaderEnd;
@@ -46,6 +49,7 @@ use plan::Plan;
 pub(crate) use reshape::change_with_tables;
 use reshape::{flat, flat_mut, TablePlace};
 pub use reshape::{NewCell, NewTable};
+pub use sections::{SectionChange, SectionProperties};
 pub(crate) use shared_fields::{parse_shared_field, shared_field_items};
 pub(crate) use styles::{can_have_styles, font_family, take_hide_formulas, take_styles};
 pub use styles::{change_styles, StyleChanges, StyledLine};
@@ -77,6 +81,7 @@ pub struct FormChanges {
     pub embedded: Vec<EmbeddedChange>,
     /// Action hotspots, pop-ups and links.
     pub hotspots: Vec<HotspotChange>,
+    pub sections: Vec<SectionChange>,
     /// Formulas for fields that the form has, but that have no such formula.
     pub formulas: Vec<(String, FieldFormula, String)>,
     pub removed_formulas: Vec<(String, FieldFormula)>,
@@ -114,13 +119,18 @@ impl FormChanges {
         let new = self.parts().into_iter().filter_map(|p| match p {
             LinePart::Button(button) => Some(&button.properties.others),
             LinePart::Piece(piece) if piece.kind.is_image() => Some(&piece.image.others),
+            LinePart::Piece(piece) if piece.kind == PieceKind::SectionBegin => {
+                Some(&piece.section.others)
+            }
             LinePart::Piece(piece) => Some(&piece.embedded.others),
             _ => None,
         });
         let buttons = self.buttons.iter().map(|b| &b.properties.others);
         let images = self.images.iter().map(|i| &i.properties.others);
         let embedded = self.embedded.iter().map(|e| &e.properties.others);
-        let all = new.chain(buttons).chain(images).chain(embedded).flatten();
+        let sections = self.sections.iter().map(|s| &s.properties.others);
+        let changed = buttons.chain(images).chain(embedded).chain(sections);
+        let all = new.chain(changed).flatten();
         let fonts = all.filter(|p| p.0.ends_with("font"));
         fonts.filter_map(|p| FontStyle::parse(&p.1).ok()).collect()
     }
@@ -163,7 +173,7 @@ pub enum LinePart {
     Field(NewField),
     Button(NewButton),
     /// A computed text, a subform, an image or an embedded view or outline.
-    Piece(NewPiece),
+    Piece(Box<NewPiece>),
     /// A horizontal rule, as it is in the brackets.
     Rule(String),
     /// It is alone in its line.
@@ -271,6 +281,9 @@ const HEADER_FINISH: u16 = 0xFFE7;
 /// How many paragraphs belong to the header.
 const HEADER_SIZE: &str = "$HeaderArea";
 const TYPE_NUMBER: u16 = 0x0300;
+const TYPE_TEXT: u16 = 0x0500;
+/// In front of the name of a field, this is the item with its LotusScript.
+const FIELD_SCRIPT: &str = "$$";
 const STYLE: u16 = 0x83;
 const BEGIN: u16 = 0xDD;
 const END: u16 = 0xDE;
@@ -334,8 +347,8 @@ fn name_of<T: PartialEq>(list: &[(&'static str, T)], value: &T) -> &'static str 
 /// formulas and views. The signature is removed, and compiled LotusScript if a
 /// field with LotusScript is removed.
 ///
-/// Returns an error, and never a partial result, if a new line is in a table, section
-/// or hotspot or a formula cannot be compiled. Only ODS 55 can be written.
+/// Returns an error, and never a partial result, if a new line is in a hotspot
+/// or a formula cannot be compiled. Only ODS 55 can be written.
 pub fn change_forms(
     db: &Database,
     forms: &[(u32, FormChanges)],
@@ -389,6 +402,9 @@ pub fn change_forms(
         }
         for change in &changes.hotspots {
             plan.change_hotspot(change, &new_parts)?;
+        }
+        for change in &changes.sections {
+            plan.change_section(change, &new_parts)?;
         }
         for (old, new) in &changes.renamed_pieces {
             plan.rename_piece(old, new)?;
@@ -483,6 +499,9 @@ pub fn change_forms(
         }
         let mut without = vec!["$Signature".to_owned()];
         without.extend(marks(&items, &name_of, changes));
+        let scripts = renamed_scripts(&items, &name_of, changes);
+        let has_renamed = !scripts.is_empty();
+        rename_scripts(&mut image, &mut record, scripts)?;
         let scripts = changes.removed_fields.iter().map(|f| format!("field {f}"));
         let scripts: Vec<String> = scripts.collect();
         let codes = source.codes.iter().enumerate();
@@ -498,7 +517,7 @@ pub fn change_forms(
             without.extend(name.map(str::to_owned));
         }
         // Notes compiles all scripts of an element, or none.
-        without.extend(match changes.adds_script() {
+        without.extend(match changes.adds_script() || has_renamed {
             true => compiled_items(db, &note)?,
             false => compiled_scripts(db, &note, &source, &codes)?,
         });
@@ -536,6 +555,45 @@ fn marks<'n>(
         }
     }
     found
+}
+
+/// The items with LotusScript of fields that get another name, with their new names.
+fn renamed_scripts<'n>(
+    items: &[NoteItem<'_>],
+    name_of: &dyn Fn(&NoteItem<'_>) -> Option<&'n str>,
+    changes: &FormChanges,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for name in items.iter().filter_map(name_of) {
+        let Some(field) = name.strip_prefix(FIELD_SCRIPT) else {
+            continue;
+        };
+        // Their case can be another one.
+        let renamed = changes.renamed.iter();
+        let renamed = { renamed }.find(|(old, _)| same_field(old, field));
+        if let Some((_, new)) = renamed {
+            out.insert(name.to_owned(), format!("{FIELD_SCRIPT}{new}"));
+        }
+    }
+    out
+}
+
+fn rename_scripts(
+    image: &mut Image<'_>,
+    record: &mut Record,
+    scripts: BTreeMap<String, String>,
+) -> Result<()> {
+    // Scripts of fields that were deleted can still be there.
+    for new in scripts.values().filter(|n| !scripts.contains_key(*n)) {
+        record.take_items(&[new]);
+    }
+    let names: Vec<(&str, FieldKind)> = (scripts.values())
+        .map(|new| (&new[..], FieldKind::Text))
+        .collect();
+    let numbers = image.all_name_numbers(&names)?;
+    let renames = scripts.into_keys().zip(numbers).collect();
+    record.rename_items(&renames, TYPE_TEXT);
+    Ok(())
 }
 
 /// Give the fields that stay their new properties.
@@ -684,7 +742,7 @@ struct Part<'a> {
     body: &'a [u8],
     /// The record with the byte that fills it up.
     raw: &'a [u8],
-    /// Whether it is outside of tables, sections and hotspots.
+    /// Whether it is outside of tables and hotspots. It can be in a section.
     is_outside: bool,
 }
 
@@ -708,7 +766,27 @@ struct Body<'a> {
     parts: Vec<Part<'a>>,
 }
 
-const NO_PLACE: &str = "everything is in a table, a section or a hotspot";
+/// Whether a new line is that with the beginning or end of a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    None,
+    Begin,
+    End,
+}
+
+impl Mark {
+    fn of(line: &NewLine) -> Self {
+        match &line.parts[..] {
+            [LinePart::Piece(piece)] if piece.kind == PieceKind::SectionBegin => Self::Begin,
+            [LinePart::Piece(piece)] if piece.kind == PieceKind::SectionEnd => Self::End,
+            [LinePart::Present(name)] if sections::name_of(name).is_some() => Self::Begin,
+            [LinePart::Present(name)] if sections::ended(name).is_some() => Self::End,
+            _ => Self::None,
+        }
+    }
+}
+
+const NO_PLACE: &str = "everything is in a table or a hotspot";
 
 /// A record with a length of 8 bits.
 fn short(signature: u16, body: &[u8]) -> Vec<u8> {
@@ -750,7 +828,7 @@ impl<'a> Body<'a> {
                     signature: record.signature,
                     bytes: record.bytes,
                     body: record.body,
-                    is_outside: nesting.is_outside(),
+                    is_outside: nesting.is_outside_or_in_section(),
                 });
             }
         }
@@ -766,6 +844,7 @@ impl<'a> Body<'a> {
         mut new_parts: NewParts<'_>,
     ) -> Result<()> {
         for name in plan.moved(source, changes)? {
+            plan.check_access(&name)?;
             let records = plan.take(&name)?;
             new_parts.moved.insert(name, records);
         }
@@ -815,9 +894,16 @@ impl<'a> Body<'a> {
             };
             // Lines that only have spaces can follow the last one.
             let fits = |lines: usize| lines == after || after == total && lines > total;
-            let place = source.places.iter().find(|p| fits(p.lines));
-            let place =
-                place.ok_or_else(|| fail("the place is in a section, a hotspot or a paragraph"))?;
+            let mut places = source.places.iter().filter(|p| fits(p.lines));
+            // Behind the header area if it ends here: it is moved later if they belong to it.
+            let is_at_header = source.header_lines == Some(after);
+            let header_end = self.parts.iter().find(|p| p.signature == HEADER_FINISH);
+            let header_end = header_end.filter(|_| is_at_header);
+            let is_behind = |p: &&TextPlace| {
+                header_end.map_or(true, |end| (p.item, p.start) > (end.item, end.start))
+            };
+            let place = places.clone().find(is_behind).or_else(|| places.next());
+            let place = place.ok_or_else(|| fail("the place is in a hotspot or a paragraph"))?;
             let is_before = |p: &Part<'_>| (p.item, p.start) < (place.item, place.start);
             let at = self.parts.partition_point(is_before);
             let (before, behind) = self.parts.split_at(at);
@@ -861,7 +947,7 @@ impl<'a> Body<'a> {
                         (part, _) => records(part)?,
                     });
                 }
-                contents.push(content);
+                contents.push((content, Mark::of(line)));
             }
             let paragraph = short(PARAGRAPH, &[]);
             // Something has to follow a table.
@@ -869,12 +955,30 @@ impl<'a> Body<'a> {
             let mut own = lines.iter().filter(|l| l.after == after);
             let next = behind.first().map(|p| p.signature);
             if own.next_back().is_some_and(is_table) && next != Some(PARAGRAPH) {
-                contents.push(Vec::new());
+                contents.push((Vec::new(), Mark::None));
+            }
+            let empty = long(title, TEXT, &label.font)?;
+            for (content, mark) in &mut contents {
+                // As in Notes, it is between two empty texts.
+                if *mark == Mark::Begin {
+                    *content = [&empty[..], content, &empty].concat();
+                } else if *mark == Mark::End {
+                    content.extend(&empty);
+                }
             }
             match style {
                 Some(style) => {
-                    for content in &contents {
-                        plan.insert(at, &[&paragraph[..], style.bytes, content].concat());
+                    for (content, mark) in &contents {
+                        let is_same = *mark == Mark::End
+                            && !sections::needs_paragraph(&plan.last_paragraph(at));
+                        match is_same {
+                            true => plan.insert(at, content),
+                            false => {
+                                let more = if *mark == Mark::End { &empty[..] } else { &[] };
+                                let new = [&paragraph[..], style.bytes, more, content];
+                                plan.insert(at, &new.concat());
+                            }
+                        }
                     }
                 }
                 None => {
@@ -882,7 +986,26 @@ impl<'a> Body<'a> {
                     let number = behind.iter().position(|p| is_style(&p));
                     let number = number.ok_or_else(|| fail(NO_PLACE))?;
                     let style = behind[number].bytes;
-                    for content in &contents {
+                    // The end of a section belongs to the paragraph in front of it.
+                    let mut joined: Vec<Vec<u8>> = Vec::new();
+                    for (content, mark) in contents {
+                        let last = joined.last_mut().filter(|_| mark == Mark::End);
+                        let Some(last) = last else {
+                            if mark == Mark::End {
+                                let detail = "the end of a section needs something in front";
+                                return Err(fail(detail));
+                            }
+                            joined.push(content);
+                            continue;
+                        };
+                        let records = walk_cd(last).records;
+                        let own: Vec<u16> = records.iter().map(|r| r.signature).collect();
+                        match sections::needs_paragraph(&own) {
+                            true => joined.push([empty.clone(), content].concat()),
+                            false => last.extend(content),
+                        }
+                    }
+                    for content in &joined {
                         plan.insert(
                             at + number,
                             &match plan.is_removed(at + number) {
@@ -1332,6 +1455,63 @@ pub(crate) mod tests {
     const INFO: [u8; 24] = [
         0x86, 24, 1, 0, 0x80, 0, 0, 0, 0, 0x80, 0, 0, 1, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0,
     ];
+
+    #[test]
+    fn links_that_designer_has_saved_keep_their_ids_in_a_field() {
+        use super::tables::tests::{text_of, write};
+
+        let raw = create_database("Test", TIME).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut image = Image::new(&db, Some(TIME)).unwrap();
+        let text =
+            |text: &str| long("", TEXT, &[&[5, 1, 0, 10], text.as_bytes()].concat()).unwrap();
+        let numbered = |number: u8, comment: &[u8]| {
+            let body = [&[number, 0][..], comment, &[0; 3]].concat();
+            enclosed(0xFF91, &[&long("", 0xFF91, &body).unwrap()])
+        };
+        let mut link = vec![0; 24];
+        (link[4], link[6]) = (2, 1);
+        let hotspot = [
+            short(BEGIN, &[0, 0, 0xAD, 0xFF]),
+            long("", 0xFF7E, &[32, 0, 8, 0, 0, 0, 0, 0]).unwrap(),
+            long("", 0xFFF6, &link).unwrap(),
+            long("", 0xFFAD, &[11, 0, 8, 0, 0, 0, 0, 0]).unwrap(),
+            numbered(0, b""),
+            text("there"),
+            short(0xAE, &[]),
+            short(END, &[0, 0, 0xAE, 0]),
+        ];
+        let body = [
+            short(PARAGRAPH, &[]),
+            text("See "),
+            numbered(1, b"Note"),
+            text(" and "),
+            hotspot.concat(),
+        ];
+        let ids =
+            |view: u8, document: u8| [[1; 8].as_slice(), &[view; 16], &[document; 16]].concat();
+        let links = [&[2, 0][..], &ids(0, 2), &ids(3, 0)].concat();
+        let items = [
+            ("$TITLE", 0x500, ITEM_SUMMARY, b"Form".to_vec()),
+            ("$Flags", 0x500, ITEM_SUMMARY, b"C".to_vec()),
+            ("$Body", 1, 0, body.concat()),
+            ("$FormLinks", 4, 0, links),
+            ("$Info", 1, 0, INFO.to_vec()),
+        ];
+        let id = insert_own_note(&mut image, NoteClass::FORM, &items, TIME).unwrap();
+        let raw = image.finish().unwrap();
+        let old = text_of(&raw, id);
+        let (document, view) = ("02".repeat(16), "03".repeat(16));
+        let database = "in database 01010101:01010101";
+        let icon = format!("link icon l1: view \"{view}\" {database}\n");
+        let hotspot = format!("h1: link to document \"{document}\" {database}");
+        assert!(old.contains(&icon) && old.contains(&hotspot), "{old}");
+        // They can lead to other things.
+        let new = old.replace(&document, &"04".repeat(16));
+        let new = new.replace(&view, &"05".repeat(16));
+        let raw = write(&raw, id, &new).unwrap().unwrap();
+        assert_eq!(text_of(&raw, id), new);
+    }
 
     /// A form with a title, a field in a table and two fields after it.
     pub(crate) fn form(kind: &[u8], list: &[&str]) -> (Vec<u8>, u32) {

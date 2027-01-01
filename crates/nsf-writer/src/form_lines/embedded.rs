@@ -1,11 +1,14 @@
 //! The views and outlines in the text of a form or page.
 
-use nsf_core::embedded::{ELEMENT, PLACEHOLDER};
-use nsf_core::{EmbeddedLook, FontStyle, Locale, Result, Timedate};
+use nsf_core::embedded::{ELEMENT, PLACEHOLDER, TARGET};
+use nsf_core::{
+    EmbeddedKind, EmbeddedLook, FontStyle, Locale, Result, Timedate, LINK_ICON, NUMBERED_LINK,
+};
 
 use super::plan::Plan;
-use super::{buttons, compile_text, long, pieces, short, BEGIN, END};
+use super::{buttons, compile_text, long, pieces, short, Part, BEGIN, END};
 use crate::edit::refuse;
+use crate::links::icon_ids;
 
 const ELEMENT_END: u16 = 0xAE;
 
@@ -26,6 +29,8 @@ pub struct EmbeddedChange {
     /// With its kind, such as `view: Orders`.
     pub name: String,
     pub properties: EmbeddedProperties,
+    /// The icon of a link as it was, with its IDs. They are not always among its records.
+    pub icon: Option<EmbeddedLook>,
 }
 
 impl EmbeddedProperties {
@@ -39,8 +44,14 @@ impl EmbeddedProperties {
         look: &mut EmbeddedLook,
         face: &mut dyn FnMut(&FontStyle) -> std::result::Result<u8, String>,
     ) -> std::result::Result<(), String> {
-        if let Some(words) = &self.words {
-            look.set_words(words)?;
+        match &self.words {
+            Some(words) if look.kind == EmbeddedKind::LinkIcon => {
+                if look.words() != *words {
+                    look.set_link_ids(&icon_ids(words)?);
+                }
+            }
+            Some(words) => look.set_words(words)?,
+            None => {}
         }
         for (key, value) in &self.others {
             look.set(key, value, face)?;
@@ -68,6 +79,14 @@ impl EmbeddedProperties {
 
 /// All records of an embedded view or outline, in the order of Notes.
 pub(super) fn embedded(title: &str, look: &EmbeddedLook) -> Result<Vec<u8>> {
+    if look.kind == EmbeddedKind::LinkIcon {
+        let [low, high] = LINK_ICON.to_le_bytes();
+        let around = [0, 0, low, high];
+        let parts = look.parts().into_iter().filter(|p| !p.1.is_empty());
+        let parts = parts.map(|(signature, body)| long(title, signature, body));
+        let inside = parts.collect::<Result<Vec<_>>>()?.concat();
+        return Ok([short(BEGIN, &around), inside, short(END, &around)].concat());
+    }
     let mut out = short(BEGIN, buttons::AROUND.0);
     let [low, high] = PLACEHOLDER.to_le_bytes();
     let around = [0, 0, low, high];
@@ -88,7 +107,33 @@ pub(super) fn embedded(title: &str, look: &EmbeddedLook) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn is_link_icon(part: &Part<'_>) -> bool {
+    [LINK_ICON, NUMBERED_LINK].contains(&part.signature)
+}
+
 impl Plan<'_, '_> {
+    /// The records of the icon of a link. Those around it can be missing.
+    pub(super) fn icon(&self, at: usize) -> Option<std::ops::Range<usize>> {
+        let parts = &self.body.parts;
+        if !is_link_icon(&parts[at]) {
+            return None;
+        }
+        let end = match parts.get(at + 1) {
+            Some(next) if next.signature == TARGET => at + 2,
+            _ => at + 1,
+        };
+        let [low, high] = parts[at].signature.to_le_bytes();
+        let is_around = |i: usize, signature: u16| {
+            let part = parts.get(i);
+            part.is_some_and(|p| p.signature == signature && p.body == [0, 0, low, high])
+        };
+        let is_enclosed = at > 0 && is_around(at - 1, BEGIN) && is_around(end, END);
+        Some(match is_enclosed {
+            true => at - 1..end + 1,
+            false => at..end,
+        })
+    }
+
     /// Give an embedded view or outline other properties.
     pub(super) fn change_embedded(
         &mut self,
@@ -105,8 +150,13 @@ impl Plan<'_, '_> {
         let range = self.piece(name, at)?;
         let parts = &self.body.parts;
         let mut look = EmbeddedLook::empty(kind);
-        let mut is_known = parts[at].signature == ELEMENT;
+        let is_icon = kind == EmbeddedKind::LinkIcon;
+        let mut is_known = parts[at].signature == ELEMENT || is_icon;
         for part in &parts[range.clone()] {
+            if let Some(icon) = change.icon.as_ref().filter(|_| is_link_icon(part)) {
+                look.body.clone_from(&icon.body);
+                continue;
+            }
             if [BEGIN, END, ELEMENT_END].contains(&part.signature) {
                 continue;
             }
@@ -251,6 +301,159 @@ mod tests {
         let list = "\n---- embedded elements ----\nview Orders: 8.89cm wide, 5.08cm high\n\
                     outline Menu: 100% wide, 2.54cm high\n\n---- tables";
         assert!(text.contains(list), "{text}");
+    }
+
+    const CONTROLS: &str = "\n---- embedded elements ----\n\
+        file upload f1: usual size\n    HTML id: file\n\
+        date picker d1: 8cm wide, 5cm high, proportional\n    target frame: Main\n    \
+        font: Arial 12, bold, blue\n    header color: red\n    background: #102030\n    \
+        border: solid 1px\n\
+        folder pane f1: usual size\n    font: Arial 12, bold, teal\n\
+        navigator Nav: usual size\n    database: mail file\n\
+        computed navigator n1: usual size\n\
+        editor Customer: 100% wide, 5cm high, scrollbars\n    border: dotted 1px\n\
+        computed editor e1: 8cm wide, 5.08cm high\n\
+        link icon l1: document \"FEDCBA9876543210FEDCBA9876543210\" in view \
+        \"0123456789ABCDEF0123456789ABCDEF\" in database 85255F6B:005A8AFA\n    comment: Note\n    \
+        server: CN=S/O=X\n\
+        link icon l2: database 85255F6B:005A8AFA\n";
+    const CONTROL_CODES: &str = "\n---- computed navigator n1, value (formula) ----\n\"N\" + A\n\
+        \n---- computed editor e1, value (formula) ----\n\"e\"\n";
+
+    fn with_controls() -> (Vec<u8>, u32, String) {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let new = FORM.replace(
+            "Title\n",
+            "Title\nFile [file upload: f1] and [date picker: d1]\n[folder pane: f1]\n\
+             [navigator: Nav] or [computed navigator: n1]\n[editor: Customer]\n\
+             [computed editor: e1]\nSee [link icon: l1] and [link icon: l2]\nEnd\n",
+        );
+        let tables = new.find("\n---- tables").unwrap();
+        let new = [&new[..tables], CONTROLS, &new[tables..], CONTROL_CODES].concat();
+        let raw = write(&raw, id, &new).unwrap().unwrap();
+        let text = text_of(&raw, id);
+        for part in [CONTROLS, CONTROL_CODES] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(write(&raw, id, &text).unwrap().is_none());
+        (raw, id, text)
+    }
+
+    #[test]
+    fn other_elements_are_added_and_changed() {
+        let (raw, id, text) = with_controls();
+        for changes in [
+            &[("    HTML id: file\n", "")][..],
+            &[("8cm wide, 5cm high, proportional", "9cm wide, 6cm high")],
+            &[
+                ("8cm wide, 5cm high, proportional", "usual size"),
+                ("    header color: red\n", ""),
+            ],
+            &[("    font: Arial 12, bold, blue\n", "")],
+            &[("bold, teal", "italic, red")],
+            &[("    database: mail file", "    database: 85255F6B:005A8AFA")],
+            &[
+                ("[navigator: Nav]", "[navigator: Other]"),
+                ("navigator Nav:", "navigator Other:"),
+            ],
+            &[(
+                "100% wide, 5cm high, scrollbars",
+                "50% wide, as high as the window, thin scrollbars, without action bar",
+            )],
+            &[(
+                "    border: dotted 1px\n",
+                "    name: Detail\n    border: dotted 1px\n",
+            )],
+            &[("    border: dotted 1px\n", "")],
+            &[("\"N\" + A", "\"Navigator\" + B")],
+            &[(
+                "    comment: Note\n    server: CN=S/O=X\n",
+                "    anchor: there\n",
+            )],
+            &[(
+                "link icon l2: database 85255F6B:005A8AFA",
+                "link icon l2: view \"0123456789ABCDEF0123456789ABCDEF\" in database \
+                 85255F6B:005A8AFA",
+            )],
+            &[(
+                "See [link icon: l1] and [link icon: l2]",
+                "See [link icon: l1] and more [link icon: l2]",
+            )],
+            &[
+                (" and [link icon: l2]", ""),
+                ("link icon l2: database 85255F6B:005A8AFA\n", ""),
+            ],
+            &[
+                (" or [computed navigator: n1]", ""),
+                ("computed navigator n1: usual size\n", ""),
+                (
+                    "---- computed navigator n1, value (formula) ----\n\"N\" + A\n\n",
+                    "",
+                ),
+            ],
+        ] {
+            let new = with(&text, changes);
+            assert_ne!(new, text);
+            let raw = changed(&raw, id, &new);
+            changed(&raw, id, &text);
+        }
+    }
+
+    #[test]
+    fn mistakes_in_other_elements_are_refused() {
+        let (raw, id, text) = with_controls();
+        let id_of_link = "link icon l2: database 85255F6B:005A8AFA";
+        for (changes, expected) in [
+            (
+                &[("file upload f1: usual size", "file upload f1: 3cm wide")][..],
+                "only 'usual size'",
+            ),
+            (
+                &[("End\n", "[file upload: x]\n")],
+                "the name of such an element is 'f' with a number",
+            ),
+            (
+                &[("End\n", "[group scheduler: g1]\n")],
+                "can only be made in Designer",
+            ),
+            (
+                &[("End\n", "[link icon: l3]\n")],
+                "[link icon: l3] needs a line",
+            ),
+            (
+                &[("End\n", "[computed editor: e2]\n")],
+                "needs a section '---- computed editor e2, value (formula) ----'",
+            ),
+            (&[("bold, blue\n", "bold, blau\n")], "date picker d1"),
+            (
+                &[("header color: red", "header color: rot")],
+                "'rot' is no color",
+            ),
+            (
+                &[("database: mail file", "database: names.nsf")],
+                "'names.nsf' is no replica ID",
+            ),
+            (
+                &[(id_of_link, "link icon l2: view \"Orders\"")],
+                "leads to a document or a view by its universal ID",
+            ),
+            (
+                &[(id_of_link, "link icon l2: document \"12\"")],
+                "a document is given by its universal ID",
+            ),
+            (
+                &[(id_of_link, "link icon l2: somewhere")],
+                "'somewhere': a link icon leads to",
+            ),
+            (
+                &[("    comment: Note", "    font: Arial 12")],
+                "cannot be added to the embedded element link icon l1",
+            ),
+        ] {
+            let new = with(&text, changes);
+            let error = write(&raw, id, &new).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[test]

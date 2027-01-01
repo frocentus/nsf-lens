@@ -24,6 +24,7 @@ const BUTTONS_HEADING: &str = "---- buttons ----";
 const IMAGES_HEADING: &str = "---- images ----";
 const EMBEDDED_HEADING: &str = "---- embedded elements ----";
 const HOTSPOTS_HEADING: &str = "---- hotspots ----";
+const SECTIONS_HEADING: &str = "---- sections ----";
 pub(super) const FONTS: &str = "$Fonts";
 /// The names of styles that one field gets. Notes allows 32 KB.
 const MAX_NAME_LIST: usize = 30_000;
@@ -297,6 +298,15 @@ fn check_marks(source: &DesignSource, lines: &BTreeMap<usize, Cow<'_, StyledLine
                 line.paragraph
             ));
         }
+        let is_end = super::sections::mark_of_line(text).is_some_and(|m| m.1);
+        if is_end && parts.iter().all(|p| p.paragraph.is_none()) && line.paragraph != DEFAULT_STYLE
+        {
+            return Err(format!(
+                "the line '{text}': the end of a section belongs to the paragraph in front of it, \
+                 so it cannot have the paragraph style '{}'",
+                line.paragraph
+            ));
+        }
         for (i, (at, name)) in line.fonts.iter().enumerate() {
             let next = line.fonts.get(i + 1).map_or(text.len(), |f| f.0);
             let covered = text.get(*at..next).unwrap_or_default();
@@ -455,6 +465,7 @@ pub(crate) fn take_styles(
         IMAGES_HEADING,
         EMBEDDED_HEADING,
         HOTSPOTS_HEADING,
+        SECTIONS_HEADING,
     ];
     let last = last.into_iter();
     let last = { last }.find_map(find);
@@ -1416,7 +1427,9 @@ impl<'a> Plan<'_, 'a> {
             };
             let shown = shown.and_then(|n| source.styles.get(n));
             let is_kept = shown.map_or(true, |s| changes.paragraph(&s.name).is_some());
-            if line.is_blank_cell() && is_kept {
+            // The end of a section is in the paragraph of the line in front of it.
+            let is_end = super::sections::mark_of_line(&line.text).is_some_and(|m| m.1);
+            if is_end || line.is_blank_cell() && is_kept {
                 continue;
             }
             let Some((style, _)) = changes.paragraph(&line.paragraph) else {

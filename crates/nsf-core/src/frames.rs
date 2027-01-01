@@ -1,5 +1,6 @@
 //! The arrangement of framesets, and links to design elements in general.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::lmbcs::decode_lmbcs;
@@ -20,19 +21,74 @@ pub struct ElementLink {
     /// The replica ID of another database, or one that each user has, such as
     /// `mail file`.
     pub database: Option<String>,
+    /// The universal ID of the view that a link to a document also has.
+    pub view: Option<String>,
 }
 
 const LINK_HEADER: usize = 22;
 const LINK_FORMULA: u32 = 1;
 /// The database is one that each user has.
 const LINK_USER_DATABASE: u32 = 0x80;
+/// The IDs are in the record itself, and not in the field `$FormLinks`.
+const LINK_IDS: u32 = 2;
 /// The three flags below are there.
 const LINK_CHOICES: u32 = 0x100;
 const LINK_NO_ACTION_BAR: u32 = 0x8000_0000;
 const LINK_NO_HEADER: u32 = 0x4000_0000;
 const LINK_SIMPLE: u32 = 0x1000_0000;
 
+/// The body of the record with a link that has its IDs in itself. The record can also have
+/// their number in the field `$FormLinks`, whose contents are `links`.
+pub(crate) fn link_with_ids<'a>(body: &'a [u8], links: &[u8]) -> Cow<'a, [u8]> {
+    if body.len() < LINK_HEADER {
+        return body.into();
+    }
+    let has_number = u16_at(body, 4) == 2 && u32_at(body, 0) & LINK_IDS == 0;
+    let start = LINK_HEADER + usize::from(u16_at(body, 10)) + usize::from(u16_at(body, 12));
+    if !has_number || body.len() != start + 2 {
+        return body.into();
+    }
+    let Some(ids) = crate::controls::ids_of(u16_at(body, start), links) else {
+        return body.into();
+    };
+    let mut out = [&body[..start], ids].concat();
+    out[0] |= LINK_IDS as u8;
+    out.into()
+}
+
 impl ElementLink {
+    /// A link by the IDs of the database, the view and the document. `kind` is that of a link
+    /// without a document.
+    pub(crate) fn from_ids(kind: &'static str, data: &[u8], is_user_database: bool) -> Self {
+        let ids = [&data[8..24], &data[24..40]].map(|id| {
+            let part = |at| u32_at(id, at);
+            let is_set = id.iter().any(|b| *b != 0);
+            let text = || {
+                let (a, b) = (part(4), part(0));
+                format!("{a:08X}{b:08X}{:08X}{:08X}", part(12), part(8))
+            };
+            is_set.then(text)
+        });
+        let [view, document] = ids;
+        let kind = match (&document, &view) {
+            (Some(_), _) => "document",
+            (None, Some(_)) if kind != "folder" => "view",
+            (None, Some(_)) => "folder",
+            (None, None) => "database",
+        };
+        let (name, view) = match document {
+            Some(document) => (document, view),
+            None => (view.unwrap_or_default(), None),
+        };
+        Self {
+            kind,
+            name,
+            is_formula: false,
+            database: database(data, is_user_database),
+            view,
+        }
+    }
+
     /// From the body of the record with a link.
     pub(crate) fn read(body: &[u8]) -> Option<Self> {
         if body.len() < LINK_HEADER {
@@ -57,43 +113,18 @@ impl ElementLink {
             20 => "folder",
             _ => "element",
         };
-        let database = |data: &[u8]| match (flags & LINK_USER_DATABASE != 0, u32_at(data, 0)) {
-            (_, 0) if u32_at(data, 4) == 0 => None,
-            (true, 0x0E00) => Some("mail file".to_owned()),
-            (true, 0x0E01) => Some("address book".to_owned()),
-            (true, 0x0E02) => Some("subscriptions".to_owned()),
-            (_, first) => Some(format!("{:08X}:{first:08X}", u32_at(data, 4))),
-        };
+        let is_user_database = flags & LINK_USER_DATABASE != 0;
         let (kind, name, database) = match u16_at(body, 4) {
             1 => ("URL", data.get(..len)?, None),
-            2 if data.len() >= 40 => {
-                // The IDs of the database, the view and the document.
-                let ids = [&data[8..24], &data[24..40]].map(|id| {
-                    let part = |at| u32_at(id, at);
-                    let is_set = id.iter().any(|b| *b != 0);
-                    let text = || {
-                        let (a, b) = (part(4), part(0));
-                        format!("{a:08X}{b:08X}{:08X}{:08X}", part(12), part(8))
-                    };
-                    is_set.then(text)
-                });
-                let [view, document] = ids;
-                let kind = match (&document, &view) {
-                    (Some(_), _) => "document",
-                    (None, Some(_)) if kind != "folder" => "view",
-                    (None, Some(_)) => "folder",
-                    (None, None) => "database",
-                };
-                return Some(Self {
-                    kind,
-                    name: document.or(view).unwrap_or_default(),
-                    is_formula: false,
-                    database: database(data),
-                });
-            }
-            // Notes makes such a link from DXL, and it leads nowhere.
-            2 if len == 0 && data.is_empty() => (kind, &[][..], None),
-            3 if data.len() >= 8 => (kind, data[8..].get(..len)?, database(data)),
+            2 if data.len() >= 40 => return Some(Self::from_ids(kind, data, is_user_database)),
+            // Notes makes such a link from DXL, and it leads nowhere. It can have a number without
+            // IDs for it.
+            2 if len == 0 && data.len() <= 2 => (kind, &[][..], None),
+            3 if data.len() >= 8 => (
+                kind,
+                data[8..].get(..len)?,
+                database(data, is_user_database),
+            ),
             _ => return None,
         };
         let is_formula = flags & LINK_FORMULA != 0;
@@ -106,7 +137,27 @@ impl ElementLink {
             name,
             is_formula,
             database,
+            view: None,
         })
+    }
+}
+
+/// Databases that each user has, with the numbers instead of their IDs.
+pub const USER_DATABASES: [(&str, u32); 3] = [
+    ("mail file", 0x0E00),
+    ("address book", 0x0E01),
+    ("subscriptions", 0x0E02),
+];
+
+/// The database of a link, or none if it is the same one.
+fn database(data: &[u8], is_user_database: bool) -> Option<String> {
+    let (high, low) = (u32_at(data, 4), u32_at(data, 0));
+    let mut users = USER_DATABASES.iter();
+    let user = users.find(|d| is_user_database && d.1 == low);
+    match user {
+        Some((name, _)) => Some((*name).to_owned()),
+        None if (high, low) == (0, 0) => None,
+        None => Some(format!("{high:08X}:{low:08X}")),
     }
 }
 
@@ -332,12 +383,13 @@ pub(crate) enum FrameRecord<'a> {
 pub(crate) fn read_frames(
     records: &[FrameRecord<'_>],
     faces: &HashMap<u8, String>,
+    links: &[u8],
 ) -> Option<FrameSet> {
     let mut records = records.iter();
     let FrameRecord::Set(body) = records.next()? else {
         return None;
     };
-    let set = read_set(body, &mut records, 0, faces)?;
+    let set = read_set(body, &mut records, 0, faces, links)?;
     records.next().is_none().then_some(set)
 }
 
@@ -346,6 +398,7 @@ fn read_set<'a, 'b: 'a>(
     records: &mut impl Iterator<Item = &'a FrameRecord<'b>>,
     depth: usize,
     faces: &HashMap<u8, String>,
+    links: &[u8],
 ) -> Option<FrameSet> {
     if body.len() < FRAMESET_HEADER || depth > MAX_DEPTH {
         return None;
@@ -372,11 +425,13 @@ fn read_set<'a, 'b: 'a>(
     let mut areas = Vec::new();
     for _ in 0..sizes.len() * columns.len() {
         areas.push(match records.next()? {
-            FrameRecord::Set(body) => FrameArea::Set(read_set(body, records, depth + 1, faces)?),
+            FrameRecord::Set(body) => {
+                FrameArea::Set(read_set(body, records, depth + 1, faces, links)?)
+            }
             FrameRecord::Frame(body, contents) => {
                 let mut frame = Frame::read(body, faces)?;
                 if let Some(contents) = contents {
-                    frame.contents = Some(ElementLink::read(contents)?);
+                    frame.contents = Some(ElementLink::read(&link_with_ids(contents, links))?);
                     let flags = u32_at(contents, 0);
                     let is_set = |flag| flags & LINK_CHOICES != 0 && flags & flag != 0;
                     frame.hides_action_bar = is_set(LINK_NO_ACTION_BAR);
@@ -404,7 +459,35 @@ mod tests {
     use super::*;
 
     fn read(records: &[FrameRecord<'_>]) -> Option<FrameSet> {
-        read_frames(records, &HashMap::new())
+        read_frames(records, &HashMap::new(), &[])
+    }
+
+    #[test]
+    fn links_with_a_number_have_their_ids_in_a_list() {
+        let mut body = vec![0; LINK_HEADER];
+        (body[4], body[6], body[10], body[12]) = (2, 1, 3, 2);
+        body.extend(b"CN=hi\x01\0");
+        let mut list = vec![0; 2 + 80];
+        list[0] = 2;
+        (list[42], list[42 + 24]) = (1, 2);
+        let link = link_with_ids(&body, &list);
+        assert_eq!((link[0], link.len()), (2, LINK_HEADER + 5 + 40));
+        let link = ElementLink::read(&link).unwrap();
+        assert_eq!(link.kind, "document");
+        assert_eq!(link.name, "00000000000000020000000000000000");
+        assert_eq!(
+            (&link.database.unwrap()[..], link.view),
+            ("00000000:00000001", None)
+        );
+        // Without the list, it leads nowhere.
+        for list in [&[][..], &list[..50], &[1, 0]] {
+            assert_eq!(link_with_ids(&body, list), body);
+        }
+        let link = ElementLink::read(&body).unwrap();
+        assert_eq!((link.kind, &link.name[..]), ("document", ""));
+        for len in 0..body.len() {
+            link_with_ids(&body[..len], &list);
+        }
     }
 
     fn set(rows: &[(u16, u16)], columns: &[(u16, u16)]) -> Vec<u8> {

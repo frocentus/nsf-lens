@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 
 use nsf_core::{
     cell_mark, ButtonLook, DesignKind, DesignSource, EmbeddedKind, EmbeddedLook, HotspotLook,
-    ImageLook, RuleLook, TextPartKind, RULE_TEXT, TABLE_END,
+    ImageLook, RuleLook, SectionLook, TextPartKind, RULE_TEXT, TABLE_END,
 };
 
 use super::grid::{grids, is_structure, Grid};
 use super::hotspots;
 use super::pieces;
+use super::sections as marks;
 use super::tables::begun;
 use super::*;
 use crate::codes::same_text;
@@ -22,13 +23,16 @@ const BUTTONS_HEADING: &str = "---- buttons ----";
 const IMAGES_HEADING: &str = "---- images ----";
 const EMBEDDED_HEADING: &str = "---- embedded elements ----";
 const HOTSPOTS_HEADING: &str = "---- hotspots ----";
+const SECTIONS_HEADING: &str = "---- sections ----";
 /// What errors call the pieces with properties.
 const IMAGE: &str = "image";
 const EMBEDDED: &str = "embedded element";
 const HOTSPOT: &str = "hotspot";
 const HOTSPOT_END: &str = "end of a hotspot";
+const SECTION: &str = "section";
+const SECTION_END: &str = "end of a section";
 /// Those whose changes are found by comparing their lines.
-const WITH_LINES: [&str; 4] = [IMAGE, EMBEDDED, HOTSPOT, HOTSPOT_END];
+const WITH_LINES: [&str; 6] = [IMAGE, EMBEDDED, HOTSPOT, HOTSPOT_END, SECTION, SECTION_END];
 const HTML_ID: &str = "HTML id";
 /// Designer does not allow longer names.
 const MAX_NAME: usize = 32;
@@ -74,16 +78,60 @@ pub(crate) struct NewSection {
     text: String,
 }
 
+impl NewSection {
+    /// The section as it was in the text.
+    pub(crate) fn lines(&self) -> String {
+        format!("\n---- {} ----\n{}\n", self.heading, self.text)
+    }
+}
+
 /// The sections of a text with codes of fields and buttons that are new, and the text without
 /// them.
 pub(crate) fn take_new_sections(
     source: &DesignSource,
     text: &str,
 ) -> Outcome<(String, Vec<NewSection>)> {
-    let mut found: Vec<NewSection> = Vec::new();
-    if !has_parts(source) {
-        return Ok((text.to_owned(), found));
+    match has_parts(source) {
+        true => take_sections(source, text, &|_| true),
+        false => Ok((text.to_owned(), Vec::new())),
     }
+}
+
+/// Whether the list of fields has a line for this one. The same words can be in the text of the
+/// form, as in `Name: [Name]`.
+pub(crate) fn has_field_line(text: &str, name: &str) -> bool {
+    let lines = text.lines().skip_while(|l| l.trim_end() != FIELDS_HEADING);
+    let mut lines = lines.skip(1).take_while(|l| !l.starts_with("---- "));
+    lines.any(|l| l.strip_prefix(name).is_some_and(|r| r.starts_with(": ")))
+}
+
+/// The scripts of fields that the form does not have, if one with scripts is gone: it can have
+/// got another name.
+pub(crate) fn take_scripts_of_new_fields(
+    source: &DesignSource,
+    text: &str,
+) -> Outcome<(String, Vec<NewSection>)> {
+    let has_fields = matches!(source.kind, DesignKind::Form | DesignKind::Subform);
+    let has_line = |name: &str| has_field_line(text, name);
+    let scripts = source.codes.iter();
+    let mut scripts = scripts.filter(|c| c.language != CodeLanguage::Formula);
+    if !has_fields || !scripts.any(|c| field_of(c).is_some_and(|name| !has_line(name))) {
+        return Ok((text.to_owned(), Vec::new()));
+    }
+    take_sections(source, text, &|section| {
+        section.of == Owner::Field
+            && section.language != CodeLanguage::Formula
+            && !source.fields.iter().any(|f| f.name == section.name)
+            && has_line(&section.name)
+    })
+}
+
+fn take_sections(
+    source: &DesignSource,
+    text: &str,
+    is_wanted: &dyn Fn(&NewSection) -> bool,
+) -> Outcome<(String, Vec<NewSection>)> {
+    let mut found: Vec<NewSection> = Vec::new();
     let present: Vec<String> = source.codes.iter().map(|c| c.heading()).collect();
     let mut rest = String::new();
     let mut is_new = false;
@@ -93,6 +141,7 @@ pub(crate) fn take_new_sections(
         if let Some(heading) = heading {
             let section = new_section(source, heading);
             let section = section.filter(|_| !present.iter().any(|p| p == heading));
+            let section = section.filter(is_wanted);
             is_new = section.is_some();
             if let Some(section) = section {
                 if found.iter().any(|f| f.heading == section.heading) {
@@ -127,6 +176,7 @@ pub(crate) fn can_be_new(source: &DesignSource, heading: &str) -> bool {
                     IMAGES_HEADING,
                     EMBEDDED_HEADING,
                     HOTSPOTS_HEADING,
+                    SECTIONS_HEADING,
                 ]
                 .contains(&&format!("---- {heading} ----")[..]))
 }
@@ -217,6 +267,7 @@ struct Sections<'a> {
     images: Vec<&'a str>,
     embedded: Vec<&'a str>,
     hotspots: Vec<&'a str>,
+    sections: Vec<&'a str>,
 }
 
 fn sections(text: &str) -> Sections<'_> {
@@ -234,7 +285,11 @@ fn sections(text: &str) -> Sections<'_> {
     let before = before.max(embedded);
     let hotspots = lines.iter().rposition(|l| *l == HOTSPOTS_HEADING);
     let hotspots = hotspots.filter(|h| before.map_or(true, |t| t < *h));
-    let after_embedded = hotspots.unwrap_or(lines.len());
+    let before = before.max(hotspots);
+    let sections = lines.iter().rposition(|l| *l == SECTIONS_HEADING);
+    let sections = sections.filter(|s| before.map_or(true, |t| t < *s));
+    let after_hotspots = sections.unwrap_or(lines.len());
+    let after_embedded = hotspots.unwrap_or(after_hotspots);
     let after_images = embedded.unwrap_or(after_embedded);
     let last = images.unwrap_or(after_images);
     let end = buttons.unwrap_or(last);
@@ -246,7 +301,8 @@ fn sections(text: &str) -> Sections<'_> {
         buttons: buttons.map_or(Vec::new(), |b| lines[b + 1..last].to_vec()),
         images: images.map_or(Vec::new(), |i| lines[i + 1..after_images].to_vec()),
         embedded: embedded.map_or(Vec::new(), |e| lines[e + 1..after_embedded].to_vec()),
-        hotspots: hotspots.map_or(Vec::new(), |h| lines[h + 1..].to_vec()),
+        hotspots: hotspots.map_or(Vec::new(), |h| lines[h + 1..after_hotspots].to_vec()),
+        sections: sections.map_or(Vec::new(), |s| lines[s + 1..].to_vec()),
     }
 }
 
@@ -267,6 +323,8 @@ impl Entry<'_> {
             Owner::Piece if pieces::embedded_kind(self.name).is_some() => EMBEDDED,
             Owner::Piece if hotspots::name_of(self.name).is_some() => HOTSPOT,
             Owner::Piece if pieces::ended(self.name).is_some() => HOTSPOT_END,
+            Owner::Piece if marks::name_of(self.name).is_some() => SECTION,
+            Owner::Piece if marks::ended(self.name).is_some() => SECTION_END,
             of => of.what(),
         }
     }
@@ -278,6 +336,7 @@ impl Entry<'_> {
             // Such as `view Orders`.
             EMBEDDED => self.name.replacen(": ", " ", 1).into(),
             HOTSPOT => hotspots::name_of(self.name).unwrap_or(self.name).into(),
+            SECTION => marks::name_of(self.name).unwrap_or(self.name).into(),
             _ => self.name.into(),
         }
     }
@@ -318,6 +377,7 @@ impl Entry<'_> {
             let known: Vec<&str> = match self.of {
                 Owner::Button => ButtonLook::keys().collect(),
                 Owner::Piece if self.what() == HOTSPOT => HotspotLook::keys().to_vec(),
+                Owner::Piece if self.what() == SECTION => SectionLook::keys(),
                 Owner::Piece => match pieces::embedded_kind(self.name) {
                     Some(kind) => kind.keys(),
                     None => ImageLook::keys().collect(),
@@ -363,13 +423,14 @@ fn entries<'a>(lines: &[&'a str], of: Owner, what: &str) -> Outcome<Vec<Entry<'a
             last.details.push(line.trim());
             continue;
         }
-        if what == HOTSPOT {
+        if [HOTSPOT, SECTION].contains(&what) {
             let parts = line.split_once(':').filter(|p| !p.1.trim().is_empty());
             let (name, kind) = parts.ok_or_else(|| {
-                format!(
-                    "'{line}' is no hotspot; a line such as 'h1: link to URL \"https://…\"' is \
-                     expected"
-                )
+                let example = match what {
+                    HOTSPOT => "h1: link to URL \"https://…\"",
+                    _ => "s1: collapsed",
+                };
+                format!("'{line}' is no {what}; a line such as '{example}' is expected")
             })?;
             out.push(Entry {
                 of,
@@ -454,6 +515,13 @@ fn add_looks<'a>(
                 piece.details.clone_from(&image.details);
             }
             None if known.contains(image) => {}
+            None if what == SECTION => {
+                return Err(format!(
+                    "the section {name} has no place: put lines with [section {name}] and [end of \
+                     section {name}] around some lines in the section 'text', or remove it from \
+                     the section 'sections'"
+                ));
+            }
             None if what == HOTSPOT => {
                 return Err(format!(
                     "the hotspot {name} has no place: put [hotspot {name}] and [end of {name}] \
@@ -551,7 +619,12 @@ fn align(
         return Err("too many lines were changed at once".into());
     }
     const NEVER: u64 = 5_000_000;
-    let one_side = |line: &str| if line.is_empty() { 1 } else { 1000 };
+    // It is better to move the mark of a section than the lines around it.
+    let one_side = |line: &str| match marks::mark_of_line(line) {
+        Some(_) => 10,
+        None if line.is_empty() => 1,
+        None => 1000,
+    };
     let remove = |i: usize| match is_fixed[first + i] {
         true => 1_000_000,
         false => one_side(old[first + i]),
@@ -567,6 +640,9 @@ fn align(
             (true, _) => 0,
             (_, true) => 3_000_000,
             _ if kind(a) != kind(b) => NEVER,
+            _ if marks::mark_of_line(a).map(|m| m.1) != marks::mark_of_line(b).map(|m| m.1) => {
+                NEVER
+            }
             _ => 1900 - (900.0 * similarity(a, b)) as u64,
         }
     };
@@ -811,7 +887,9 @@ fn owner(source: &DesignSource, code: &DesignCode) -> Option<(Owner, String)> {
 /// was changed. `missing` are the numbers of the codes without a section, and
 /// `changed` those with another text.
 ///
-/// Also returns new texts for the codes of fields with a new name.
+/// Also returns new texts for the codes of fields with a new name, and the scripts of fields
+/// that are really new.
+#[allow(clippy::type_complexity)]
 pub(crate) fn compare(
     source: &DesignSource,
     old: &str,
@@ -819,7 +897,7 @@ pub(crate) fn compare(
     mut added_codes: Vec<NewSection>,
     missing: &[usize],
     changed: &[usize],
-) -> Outcome<(FormChanges, Vec<(usize, String)>)> {
+) -> Outcome<(FormChanges, Vec<(usize, String)>, Vec<NewSection>)> {
     let not_there = |code: &DesignCode| {
         Err(format!(
             "the line '---- {} ----' is missing",
@@ -875,10 +953,18 @@ pub(crate) fn compare(
     }
     if source.kind == SharedField {
         check_single(&old.text, &new.text, &old_fields, &new_fields)?;
-        let lists = [&new.buttons, &new.images, &new.embedded, &new.hotspots];
+        let lists = [
+            &new.buttons,
+            &new.images,
+            &new.embedded,
+            &new.hotspots,
+            &new.sections,
+        ];
         if lists.iter().any(|l| !l.is_empty()) {
             return Err(
-                "a shared field cannot have buttons, images, embedded elements or hotspots".into(),
+                "a shared field cannot have buttons, images, embedded elements, hotspots or \
+                 sections"
+                    .into(),
             );
         }
     }
@@ -892,6 +978,7 @@ pub(crate) fn compare(
         (IMAGE, &old.images, &new.images),
         (EMBEDDED, &old.embedded, &new.embedded),
         (HOTSPOT, &old.hotspots, &new.hotspots),
+        (SECTION, &old.sections, &new.sections),
     ] {
         let old = entries(old, Owner::Piece, what)?;
         let new = entries(new, Owner::Piece, what)?;
@@ -1123,6 +1210,7 @@ pub(crate) fn compare(
         Owner::Piece if old.what() == HOTSPOT => {
             new.what() == HOTSPOT && hotspots::is_same_kind(old.kind, new.kind)
         }
+        Owner::Piece if old.what() == SECTION => new.what() == SECTION,
         Owner::Piece => pieces::can_be_renamed(old.name, new.name),
     };
     // It is another button if its code is another one.
@@ -1160,15 +1248,23 @@ pub(crate) fn compare(
         let names = names.filter_map(|r| Some((name(&r.1)?.to_owned(), name(&r.2)?.to_owned())));
         names.collect()
     };
-    let (begun, ended) = (of_marks(hotspots::name_of), of_marks(pieces::ended));
+    let mark_names = [
+        [hotspots::name_of as fn(&str) -> Option<&str>, pieces::ended],
+        [marks::name_of, marks::ended],
+    ];
+    let both_renamed = mark_names.map(|names| names.map(of_marks));
     new_names.retain(|(of, old, new)| {
-        let name = |piece: &str| {
-            let name = hotspots::name_of(piece).or(pieces::ended(piece));
-            name.map(str::to_owned)
-        };
-        let names = name(old).zip(name(new)).filter(|_| *of == Owner::Piece);
-        names.map_or(true, |names| {
-            begun.contains(&names) && ended.contains(&names)
+        let of_kind = mark_names.iter().zip(&both_renamed);
+        let mut of_kind = of_kind.filter(|_| *of == Owner::Piece);
+        of_kind.all(|(names, [begun, ended])| {
+            let name = |piece: &str| {
+                let name = names[0](piece).or(names[1](piece));
+                name.map(str::to_owned)
+            };
+            let names = name(old).zip(name(new));
+            names.map_or(true, |names| {
+                begun.contains(&names) && ended.contains(&names)
+            })
         })
     });
     if let Some((name, _)) = out.renamed.iter().find(|r| is_shared(&r.0)) {
@@ -1179,15 +1275,6 @@ pub(crate) fn compare(
         renamed.map(|r| r.2.clone())
     };
     let is_new_name = |f: &Entry| new_names.iter().any(|r| (r.0, &r.2[..]) == (f.of, f.name));
-    let scripts = source.codes.iter();
-    let mut scripts = scripts.filter(|c| c.language == CodeLanguage::LotusScript);
-    if let Some(name) =
-        scripts.find_map(|c| field_of(c).filter(|n| new_name(Owner::Field, n).is_some()))
-    {
-        return Err(format!(
-            "the field {name} cannot get another name, as it has LotusScript"
-        ));
-    }
     for field in &removed {
         if new_name(field.of, field.name).is_none() {
             let list = match field.of {
@@ -1238,15 +1325,21 @@ pub(crate) fn compare(
             Some(added_codes.remove(at))
         });
         // The kind of a hotspot tells whether it has formulas.
-        let is_needless = hotspots::name_of(name).is_some()
-            && [pieces::VALUE, hotspots::ELEMENT_KIND].contains(&&code.event[..])
+        let of_section = marks::name_of(name).is_some();
+        let of_hotspot = hotspots::name_of(name).is_some()
+            && [pieces::VALUE, hotspots::ELEMENT_KIND].contains(&&code.event[..]);
+        let is_needless = (of_hotspot || of_section)
             && new_fields.iter().any(|f| {
-                f.name == renamed.as_deref().unwrap_or(name)
-                    && !hotspots::needs_formula(f.kind, &code.event)
+                let needs_formula = match of_section {
+                    true => marks::needs_formula(f.kind),
+                    false => hotspots::needs_formula(f.kind, &code.event),
+                };
+                f.name == renamed.as_deref().unwrap_or(name) && !needs_formula
             });
         if is_needless && !is_missing {
+            let what = if of_section { SECTION } else { HOTSPOT };
             return Err(format!(
-                "remove the section '{}' as well: the line of this hotspot says nothing about a \
+                "remove the section '{}' as well: the line of this {what} says nothing about a \
                  formula",
                 code.heading()
             ));
@@ -1300,6 +1393,7 @@ pub(crate) fn compare(
                     IMAGE => piece.image = new_image(field)?,
                     EMBEDDED => piece.embedded = new_embedded(field)?,
                     HOTSPOT => piece.hotspot = new_hotspot(field)?,
+                    SECTION => piece.section = new_section_look(field)?,
                     _ => {}
                 }
                 let is_subform = [PieceKind::Subform, PieceKind::ComputedSubform];
@@ -1329,6 +1423,9 @@ pub(crate) fn compare(
                 out.embedded.extend(embedded_change(source, old, new)?);
             }
             Owner::Piece if old.what() == HOTSPOT => out.hotspots.extend(hotspot_change(old, new)?),
+            Owner::Piece if old.what() == SECTION => {
+                out.sections.extend(section_change(source, old, new)?);
+            }
             _ => {}
         }
     }
@@ -1345,6 +1442,15 @@ pub(crate) fn compare(
             let kind = new_fields.iter().find(|f| f.name == section.name);
             let kind = kind.map(|f| f.kind);
             add_hotspot_code(source, &mut out, &mut pieces, (&old, kind), section)?;
+            continue;
+        }
+        if marks::name_of(&section.name).is_some() {
+            let old = new_names.iter();
+            let mut old = old.filter(|r| r.0 == Owner::Piece && r.2 == section.name);
+            let old = old.next().map_or(section.name.clone(), |r| r.1.clone());
+            let entry = new_fields.iter().find(|f| f.name == section.name);
+            let kind = entry.map(|f| f.kind);
+            add_title(&mut out, &mut pieces, (&old, kind), section)?;
             continue;
         }
         let piece = pieces.iter_mut().find(|p| p.0 == section.name);
@@ -1376,6 +1482,7 @@ pub(crate) fn compare(
                     category: Some(formula),
                     ..EmbeddedProperties::default()
                 },
+                icon: None,
             }),
         }
     }
@@ -1387,6 +1494,7 @@ pub(crate) fn compare(
             ));
         }
     }
+    check_titles(source, &out, &pieces)?;
     // The mark at the end of a hotspot also has some of its records.
     let ends: Vec<Option<usize>> = (pieces.iter())
         .map(|(name, _)| {
@@ -1417,8 +1525,17 @@ pub(crate) fn compare(
         let old = old.map_or(&section.name, |r| &r.1).clone();
         add_click(source, &mut out, &mut buttons, &old, section)?;
     }
+    let mut scripts = Vec::new();
     for section in of_fields {
         let NewSection { name, heading, .. } = &section;
+        let mut names = new_fields.iter().filter(|f| f.of == Owner::Field);
+        let is_script = section.language != CodeLanguage::Formula
+            && matches!(source.kind, Form | Subform)
+            && names.any(|f| f.name == *name);
+        if is_script {
+            scripts.push(section);
+            continue;
+        }
         let event = known(&FORMULAS, &section.event);
         let event = event.filter(|_| section.language == CodeLanguage::Formula);
         let event = event.ok_or_else(|| only_formulas(heading))?;
@@ -1463,12 +1580,12 @@ pub(crate) fn compare(
         } else if let Some(at) = buttons.iter().position(|b| b.name == *name) {
             *part = LinePart::Button(buttons.remove(at));
         } else if let Some(at) = pieces.iter().position(|p| p.0 == *name) {
-            *part = LinePart::Piece(pieces.remove(at).1);
+            *part = LinePart::Piece(Box::new(pieces.remove(at).1));
         } else if let Some((_, old, _)) = new_names.iter().find(|r| r.2 == *name) {
             name.clone_from(old);
         }
     }
-    Ok((out, new_codes))
+    Ok((out, new_codes, scripts))
 }
 
 /// The names of the hotspots whose marks do not belong together, with what is wrong.
@@ -1476,6 +1593,7 @@ fn wrong_marks<'a>(lines: &[&str], known: &[Entry<'a>]) -> Vec<(&'a str, String)
     struct Open<'a> {
         name: &'a str,
         path: Vec<usize>,
+        is_section: bool,
     }
     let mut out: Vec<(&str, String)> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -1498,6 +1616,53 @@ fn wrong_marks<'a>(lines: &[&str], known: &[Entry<'a>]) -> Vec<(&'a str, String)
             path.push(number);
         }
         let mut rest = &line[mark.unwrap_or(0)..];
+        let mark = marks::mark_of_line(rest);
+        let mark = mark.filter(|_| known.iter().any(|k| rest.trim() == format!("[{}]", k.name)));
+        if let Some((name, is_end)) = mark {
+            // That of the entry lives longer than the line.
+            let piece = rest.trim().trim_matches(['[', ']']);
+            let own = known
+                .iter()
+                .find(|k| k.name == piece)
+                .map_or("", |k| k.name);
+            let error = match is_end {
+                false => {
+                    let hotspot = open.last().filter(|o| !o.is_section);
+                    let error = hotspot.map(|hotspot| {
+                        format!(
+                            "[section {name}] cannot be in a hotspot: [end of {}] has to be in \
+                             front of it",
+                            hotspot.name
+                        )
+                    });
+                    open.push(Open {
+                        name: marks::name_of(own).unwrap_or_default(),
+                        path: path.clone(),
+                        is_section: true,
+                    });
+                    error
+                }
+                true => match open.pop() {
+                    Some(last) if last.is_section && last.name == name => {
+                        (last.path != path).then(|| {
+                            format!(
+                                "[section {name}] and [end of section {name}] have to be in the \
+                                 same cell, or both outside of it"
+                            )
+                        })
+                    }
+                    last => {
+                        open.extend(last);
+                        Some(format!(
+                            "[end of section {name}] needs a [section {name}] in front of it, and \
+                             whatever begins between them also has to end there"
+                        ))
+                    }
+                },
+            };
+            out.extend(error.map(|error| (own, error)));
+            continue;
+        }
         while !rest.is_empty() {
             let name = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
             let name = name.map(|n| n.0);
@@ -1507,14 +1672,16 @@ fn wrong_marks<'a>(lines: &[&str], known: &[Entry<'a>]) -> Vec<(&'a str, String)
                 None => (None, rest.chars().next().map_or(1, char::len_utf8)),
             };
             if let Some(name) = mark.and_then(hotspots::name_of) {
-                inside.extend(open.last().map(|o| (name, o.name)));
+                let outer = open.last().filter(|o| !o.is_section);
+                inside.extend(outer.map(|o| (name, o.name)));
                 open.push(Open {
                     name,
                     path: path.clone(),
+                    is_section: false,
                 });
             } else if let Some(name) = mark.and_then(pieces::ended) {
                 match open.pop() {
-                    Some(last) if last.name == name => {
+                    Some(last) if last.name == name && !last.is_section => {
                         if last.path != path {
                             let error = format!(
                                 "[hotspot {name}] and [end of {name}] have to be in the same cell"
@@ -1542,7 +1709,10 @@ fn wrong_marks<'a>(lines: &[&str], known: &[Entry<'a>]) -> Vec<(&'a str, String)
     let left: Vec<_> = left
         .map(|o| {
             let name = o.name;
-            let error = format!("[hotspot {name}] needs an [end of {name}] behind its text");
+            let error = match o.is_section {
+                true => format!("[section {name}] needs a line with [end of section {name}]"),
+                false => format!("[hotspot {name}] needs an [end of {name}] behind its text"),
+            };
             (name, error)
         })
         .collect();
@@ -1566,6 +1736,32 @@ fn check_marks(old_text: &[&str], old: &[Entry], new_text: &[&str], new: &[Entry
     let mut wrong = wrong.filter(|w| !known.iter().any(|k| k.0 == w.0));
     if let Some((_, error)) = wrong.next() {
         return Err(error);
+    }
+    let mut sections = new.iter().filter(|e| e.what() == SECTION);
+    if let Some(entry) = sections.clone().find(|e| e.kind.is_empty()) {
+        return Err(format!(
+            "[{}] needs a line in the section 'sections', such as '{}: collapsed'",
+            entry.name,
+            entry.listed_name()
+        ));
+    }
+    let is_alone = |line: &str| {
+        let name = line.strip_prefix('[').and_then(|l| l.strip_suffix(']'));
+        name.is_some_and(|n| !n.contains(['[', ']']) && marks::mark_of_line(line).is_none())
+    };
+    let without = sections.find(|e| {
+        let mark = format!("[{}]", e.name);
+        let mut lines = new_text.iter().skip_while(|l| !l.ends_with(&mark));
+        marks::is_controlled(e.kind) && !lines.nth(1).is_some_and(|l| is_alone(l))
+    });
+    // If none had it before, this is refused as well, for that reason.
+    let had_one = old.iter().any(|e| marks::is_controlled(e.kind));
+    if let Some(entry) = without.filter(|_| had_one) {
+        return Err(format!(
+            "[{}] has '{}', so the next line has to be the one with the field for it, as before",
+            entry.name,
+            nsf_core::CONTROLLED
+        ));
     }
     let mut without = new.iter().filter(|e| e.what() == HOTSPOT);
     match without.find(|e| e.kind.is_empty()) {
@@ -1803,7 +1999,12 @@ fn check_embedded(entry: &Entry, mut look: EmbeddedLook, new: &EmbeddedPropertie
 
 fn usual_embedded(entry: &Entry) -> EmbeddedLook {
     let kind = pieces::embedded_kind(entry.name);
-    EmbeddedLook::new(kind.unwrap_or(EmbeddedKind::View))
+    let mut look = EmbeddedLook::new(kind.unwrap_or(EmbeddedKind::View));
+    if let Some(name) = pieces::element_of(entry.name) {
+        // Only for the properties that belong to the name, and it is checked later.
+        let _ = look.set_element(name);
+    }
+    look
 }
 
 /// The properties of an embedded element, except its name.
@@ -1827,7 +2028,16 @@ fn new_embedded(entry: &Entry) -> Outcome<EmbeddedProperties> {
             .collect(),
         category: None,
     };
-    check_embedded(entry, usual_embedded(entry), &properties)?;
+    let look = usual_embedded(entry);
+    if look.kind == EmbeddedKind::LinkIcon && entry.kind.is_empty() {
+        let name = entry.listed_name();
+        return Err(format!(
+            "[{}] needs a line in the section 'embedded elements', such as '{name}: view \
+             \"0123456789ABCDEF0123456789ABCDEF\"'",
+            entry.name
+        ));
+    }
+    check_embedded(entry, look, &properties)?;
     Ok(properties)
 }
 
@@ -1853,9 +2063,12 @@ fn embedded_change(
     let look = source.embedded.iter().find(|e| e.piece == old.name);
     let look = look.map_or_else(|| usual_embedded(old), |e| e.look.clone());
     check_embedded(new, look, &properties)?;
+    let stored = source.embedded.iter().find(|e| e.piece == old.name);
+    let stored = stored.filter(|e| e.look.kind == EmbeddedKind::LinkIcon);
     Ok((!properties.is_empty()).then(|| EmbeddedChange {
         name: old.name.to_owned(),
         properties,
+        icon: stored.map(|e| e.look.clone()),
     }))
 }
 
@@ -1919,8 +2132,10 @@ fn hotspot_change(old: &Entry, new: &Entry) -> Outcome<Option<HotspotChange>> {
         others.retain(|o| o.0 != HTML_ID);
         others.push((HTML_ID.to_owned(), id));
     }
+    let words = (old.kind != new.kind).then(|| new.kind.to_owned());
     let properties = HotspotProperties {
-        words: (old.kind != new.kind).then(|| new.kind.to_owned()),
+        keeps_link: words.is_some() && hotspots::is_same_link(old.kind, new.kind),
+        words,
         others,
         ..HotspotProperties::default()
     };
@@ -1929,6 +2144,114 @@ fn hotspot_change(old: &Entry, new: &Entry) -> Outcome<Option<HotspotChange>> {
         name: old.name.to_owned(),
         properties,
     }))
+}
+
+/// The properties of a section, except the line with its state.
+fn section_properties(entry: &Entry) -> Vec<(&'static str, String)> {
+    let keys = SectionLook::keys().into_iter();
+    keys.map(|key| (key, entry.property(key).to_owned()))
+        .collect()
+}
+
+fn check_section(entry: &Entry, mut look: SectionLook, new: &SectionProperties) -> Outcome<()> {
+    let applied = new.apply(&mut look, &mut |_| Ok(5));
+    applied.map_err(|e| format!("{}: {e}", entry.name))
+}
+
+fn new_section_look(entry: &Entry) -> Outcome<SectionProperties> {
+    entry.check_details()?;
+    let others = section_properties(entry).into_iter();
+    let others = others.filter(|o| !o.1.is_empty());
+    let properties = SectionProperties {
+        words: Some(entry.kind.to_owned()),
+        others: others.map(|(k, v)| (k.to_owned(), v)).collect(),
+        title: None,
+    };
+    check_section(entry, SectionLook::default(), &properties)?;
+    Ok(properties)
+}
+
+/// What is different in the lines of a section that stays.
+fn section_change(
+    source: &DesignSource,
+    old: &Entry,
+    new: &Entry,
+) -> Outcome<Option<SectionChange>> {
+    new.check_details()?;
+    let others = section_properties(new)
+        .into_iter()
+        .zip(section_properties(old));
+    let others = others.filter(|(new, old)| new != old).map(|(new, _)| new);
+    let properties = SectionProperties {
+        words: (old.kind != new.kind).then(|| new.kind.to_owned()),
+        others: others.map(|(k, v)| (k.to_owned(), v)).collect(),
+        title: None,
+    };
+    let look = source.sections.iter().find(|s| s.name == old.listed_name());
+    let look = look.map_or_else(SectionLook::default, |s| s.look.clone());
+    check_section(new, look, &properties)?;
+    Ok((!properties.is_empty()).then(|| SectionChange {
+        name: old.name.to_owned(),
+        properties,
+    }))
+}
+
+/// The formula for the title of a section that is new, or had none. `old` is its mark before,
+/// and `kind` its line now.
+fn add_title(
+    out: &mut FormChanges,
+    new: &mut [(String, NewPiece)],
+    (old, kind): (&str, Option<&str>),
+    section: NewSection,
+) -> Outcome<()> {
+    let NewSection { name, heading, .. } = &section;
+    let kind = kind.ok_or_else(|| format!("{heading}: the section 'text' has no [{name}]"))?;
+    if !marks::needs_formula(kind) {
+        return Err(format!(
+            "'{heading}' cannot be added: the line of this section does not have 'title from a \
+             formula'"
+        ));
+    }
+    if let Some((_, piece)) = new.iter_mut().find(|p| p.0 == *name) {
+        piece.section.title = Some(section.text);
+        return Ok(());
+    }
+    let place = match out.sections.iter().position(|s| s.name == old) {
+        Some(place) => place,
+        None => {
+            out.sections.push(SectionChange {
+                name: old.to_owned(),
+                ..SectionChange::default()
+            });
+            out.sections.len() - 1
+        }
+    };
+    out.sections[place].properties.title = Some(section.text);
+    Ok(())
+}
+
+/// Each section whose line says so needs a formula for its title.
+fn check_titles(
+    source: &DesignSource,
+    out: &FormChanges,
+    new: &[(String, NewPiece)],
+) -> Outcome<()> {
+    let new = new.iter().map(|(name, piece)| (name, &piece.section));
+    let changed = out.sections.iter().map(|s| (&s.name, &s.properties));
+    for (name, properties) in new.chain(changed) {
+        let needs_formula = properties
+            .words
+            .as_deref()
+            .is_some_and(marks::needs_formula);
+        let has_one = source.codes.iter().any(|c| c.place == *name);
+        if needs_formula && properties.title.is_none() && !has_one {
+            return Err(format!(
+                "[{name}] needs a section '---- {name}, {} (formula) ----' with its formula",
+                marks::TITLE
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The code of a hotspot that is new, or has none yet. `old` is its mark before, and `kind` its

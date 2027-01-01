@@ -17,12 +17,13 @@ use super::*;
 pub(super) const HEADING: &str = "---- tables ----";
 pub(super) const TEXT_HEADING: &str = "---- text ----";
 /// Those that can also come after it.
-pub(super) const OTHERS: [&str; 5] = [
+pub(super) const OTHERS: [&str; 6] = [
     "---- fields ----",
     "---- buttons ----",
     "---- images ----",
     "---- embedded elements ----",
     "---- hotspots ----",
+    "---- sections ----",
 ];
 pub(super) const BEGUN: &str = "[table ";
 pub(super) const END_LINE: &str = "[end of table]";

@@ -8,6 +8,7 @@ use crate::frames::{ElementLink, Frame, FrameArea, FrameSet, FrameSize};
 use crate::hotspots::DesignHotspot;
 use crate::outline::{OutlineContents, OutlineEntry};
 use crate::pictures::DesignImage;
+use crate::sections::DesignSection;
 use crate::text_styles::{color_text, hide_formulas};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
 use crate::view_options::with_formula;
@@ -355,6 +356,9 @@ pub(crate) fn link_text(link: &ElementLink) -> String {
         (false, "") => link.kind.to_owned(),
         (false, name) => format!("{} {}", link.kind, quoted(name)),
     };
+    if let Some(view) = &link.view {
+        text += &format!(" in view {}", quoted(view));
+    }
     if let Some(database) = &link.database {
         let is_id = database.contains(':');
         let the = if is_id { "database" } else { "the" };
@@ -437,6 +441,18 @@ pub(crate) fn one_line(text: &str) -> String {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The sections in the text that the user can expand and collapse.
+fn section_lines(sections: &[DesignSection]) -> String {
+    let mut out = String::new();
+    for section in sections {
+        out += &format!("{}: {}\n", section.name, section.look.words());
+        for (key, value) in section.lines() {
+            out += &format!("    {key}: {value}\n");
+        }
+    }
+    out
 }
 
 /// Everything that is text in an element, in sections.
@@ -551,6 +567,9 @@ fn text(
     }
     if !element.hotspots.is_empty() {
         section("hotspots", &hotspot_lines(&element.hotspots));
+    }
+    if !element.sections.is_empty() {
+        section("sections", &section_lines(&element.sections));
     }
     if !element.tables.is_empty() {
         let mut tables = String::new();
