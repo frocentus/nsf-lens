@@ -12,10 +12,10 @@
 //!
 //! - `by=<user>`: who changed or created the elements.
 //! - `classes=keep`: write XPages, custom controls and Java files with the classes
-//!   that they have, to build them in Designer.
+//!   that they have, to build them later on.
 //! - `build=<Notes folder>`: compile them with this installed Notes client.
 //! - `new=add`: create elements for new files: images, style sheets, themes, other
-//!   files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
+//!   files, XPages, custom controls, Java files, script libraries (`.lss`, `.js`, `.jss`) and agents (`.lss`,
 //!   `.formula`, or `.txt` with simple actions), forms, subforms, pages, views, folders,
 //!   shared columns and fields, framesets, outlines, the help documents and the database
 //!   script. The user starts new agents in the menu if a file `.txt` with the
@@ -23,8 +23,8 @@
 //! - `includes=<folder>`: files for `%INCLUDE` in LotusScript, such as the program
 //!   folder of Notes; can be given several times.
 //! - `missing=delete`: delete the elements whose files are missing.
-//! - `plugins=<folder>`: more plugins with XPages libraries for the build; can be
-//!   given several times.
+//! - `plugins=<folder>`: a folder with more plugins for the build, or a single plugin; can
+//!   be given several times.
 //!
 //! Without files, all that were edited since the export are written. Nothing is
 //! written if one of them cannot be, or if the element was changed in the
@@ -48,10 +48,10 @@ use nsf_writer::{
     add_events, change_actions, change_agents, change_form_options, change_forms, change_framesets,
     change_heads, change_item_codes, change_outlines, change_properties, change_styles,
     change_tables, check_file_javascript, compile_scripts, create_design, delete_design,
-    design_text_changes, has_other_tables, record_author, replace_code, replace_compiled_source,
-    replace_design_codes, replace_design_files, replace_element_file, replace_view_formulas,
-    views_with_shared_column, ColumnPlace, CompiledSource, IncludeFolders, NewDesign, NewKind,
-    RefusedScript, TextChanges,
+    design_text_changes, has_other_tables, record_author, reencode_nibble_layer, replace_code,
+    replace_compiled_source, replace_design_codes, replace_design_files, replace_element_file,
+    replace_view_formulas, views_with_shared_column, ColumnPlace, CompiledSource, IncludeFolders,
+    NewDesign, NewKind, RefusedScript, TextChanges,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -126,6 +126,17 @@ struct Added {
     kind: NewKind,
     title: String,
     contents: Vec<u8>,
+    /// The properties of a custom control, if there is a file with them.
+    config: Option<Vec<u8>>,
+}
+
+impl Added {
+    fn is_compiled(&self) -> bool {
+        matches!(
+            self.kind,
+            NewKind::XPage | NewKind::CustomControl | NewKind::Java
+        )
+    }
 }
 
 /// An element with its new contents.
@@ -161,9 +172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 options.includes.push(folder.into());
             }
             Some(("includes", folder)) => return Err(format!("there is no folder {folder}").into()),
-            Some(("plugins", folder)) => {
-                options.plugins.push(std::env::current_dir()?.join(folder))
-            }
+            Some(("plugins", folder)) => options.plugins.push(folder.into()),
             _ => args.push(arg),
         }
     }
@@ -239,14 +248,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !options.add {
             println!("is new, new=add would create it: {file}");
         } else if names.is_empty() || names.contains(file) {
+            let page = file.strip_suffix("-config").map(str::to_owned);
+            if page.is_some_and(|page| files.contains(&page)) {
+                // It is added with its custom control.
+                continue;
+            }
             match NewKind::of_file(file) {
                 Some((kind, title)) => {
                     show_mistakes(folder, file);
-                    added.push(Added {
+                    let config = folder.join(format!("{file}-config"));
+                    let has_config = kind == NewKind::CustomControl && config.exists();
+                    let new = Added {
                         kind,
                         title,
                         contents: std::fs::read(folder.join(file))?,
-                    });
+                        config: has_config.then(|| std::fs::read(config)).transpose()?,
+                    };
+                    if new.is_compiled() && matches!(options.mode, Mode::Refuse) {
+                        eprintln!("{file}: {NEEDS_MODE}");
+                        refused += 1;
+                    }
+                    added.push(new);
                 }
                 None => {
                     eprintln!("such an element cannot be created: {file}");
@@ -293,6 +315,21 @@ fn write(
     options: &Options,
     output: &str,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    // The build needs new sources and settings, so these are created first. All others keep
+    // their note IDs.
+    let is_source = |a: &&Added| a.is_compiled() || a.kind == NewKind::File;
+    let (new_sources, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_source);
+    let (mut base, mut new_ids) = (None, Vec::new());
+    if !new_sources.is_empty() {
+        let (image, ids) = create(reencode_nibble_layer(db, None)?, &new_sources, options)?;
+        base = Some(Database::open(&image)?);
+        new_ids = ids;
+    }
+    let base = base.as_ref().unwrap_or(db);
+    let base_notes = match new_ids.is_empty() {
+        true => notes.to_vec(),
+        false => base.enumerate_notes()?.notes,
+    };
     let is_compiled = |c: &Change| COMPILED.contains(&folder_of(c.source.kind));
     let mut classes: HashMap<u32, build::Classes> = HashMap::new();
     let mut files: HashMap<u32, Vec<Vec<u8>>> = HashMap::new();
@@ -320,10 +357,23 @@ fn write(
         }
     }
     if let Mode::Build(client) = &options.mode {
-        let elements = build::elements(db, notes, &files);
+        let mut elements = build::elements(base, &base_notes, &files);
+        for element in &mut elements {
+            if new_ids.contains(&element.id) {
+                let files = element.source.files.iter().map(|f| f.1.clone());
+                element.edited = Some(files.collect());
+                element.before = Some(Vec::new());
+            } else if deleted.contains(&element.id) {
+                element.edited = Some(Vec::new());
+            }
+        }
         let work = PathBuf::from(format!("{output}.build"));
-        let client = std::env::current_dir()?.join(client);
-        let built = build::build(&elements, &client, &options.plugins, &work)?;
+        let built = build::build(&elements, client, &options.plugins, &work)?;
+        if let Some((same, all)) = built.same {
+            println!(
+                "without the edits, {same} of {all} classes are built as they are in the database"
+            );
+        }
         for note in built.notes {
             println!("{note}");
         }
@@ -331,7 +381,9 @@ fn write(
             if classes.insert(id, new).is_none() {
                 let element = elements.iter().find(|e| e.id == id);
                 let source = element.ok_or("unknown element")?.source.clone();
-                println!("{id:X} {} (only its classes change)", source.title);
+                if !new_ids.contains(&id) {
+                    println!("{id:X} {} (only its classes change)", source.title);
+                }
                 let files = source.files.iter().map(|f| f.1.clone()).collect();
                 sources.push(Change {
                     id,
@@ -355,7 +407,7 @@ fn write(
             (c.id, new)
         })
         .collect();
-    let mut image = replace_compiled_source(db, &compiled, now()?)?;
+    let mut image = replace_compiled_source(base, &compiled, now()?)?;
     let new: Vec<(u32, &[u8])> = simple.iter().map(|c| (c.id, &c.files[0][..])).collect();
     if !new.is_empty() {
         image = replace_design_files(&Database::open(&image)?, &new, now()?)?;
@@ -381,9 +433,9 @@ fn write(
         use NewKind::*;
         matches!(a.kind, SharedColumn | SharedField | SharedActions) || is_opened && is_view(a)
     };
-    let (first, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_first);
+    let (first, added): (Vec<&Added>, Vec<&Added>) = added.iter().copied().partition(is_first);
     if !first.is_empty() {
-        image = create(image, &first, options)?;
+        image = create(image, &first, options)?.0;
     }
     if texts.iter().any(|c| !c.changes.view.is_empty()) {
         let new: Vec<_> = (texts.iter().map(|c| (c.id, c.changes.view.clone()))).collect();
@@ -501,9 +553,10 @@ fn write(
             image = record_author(&Database::open(&image)?, id, user, Some(db))?;
         }
     }
-    println!("{} element(s) changed", all.len());
+    let changed = all.iter().filter(|id| !new_ids.contains(id)).count();
+    println!("{changed} element(s) changed");
     if !added.is_empty() {
-        image = create(image, &added, options)?;
+        image = create(image, &added, options)?.0;
     }
     let includes = IncludeFolders::new(options.includes.clone());
     let include = |name: &str| includes.read(name);
@@ -522,8 +575,15 @@ fn write(
         println!("Notes has to compile this LotusScript, for instance by sign_design compile=new");
     }
     image = scripts.bytes.unwrap_or(image);
-    if matches!(options.mode, Mode::Keep) && !sources.is_empty() {
-        println!("the classes are still the old ones: build the project in Designer");
+    if matches!(options.mode, Mode::Keep) {
+        if !sources.is_empty() {
+            println!("the classes are still the old ones: build the project in Designer");
+        }
+        if new_sources.iter().any(|a| a.is_compiled()) {
+            println!(
+                "new XPages and Java files have no classes yet: build the project in Designer"
+            );
+        }
     }
     Ok(image)
 }
@@ -541,7 +601,7 @@ fn create(
     image: Vec<u8>,
     added: &[&Added],
     options: &Options,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+) -> Result<(Vec<u8>, Vec<u32>), Box<dyn std::error::Error>> {
     // The options of an agent whose code is new, too, and the same for the database script.
     let is_code = |a: &Added| {
         matches!(
@@ -563,7 +623,15 @@ fn create(
         })
         .collect();
     let (mut image, ids) = create_design(&Database::open(&image)?, &new, &Locale::us(), now()?)?;
-    for (id, element) in ids.into_iter().zip(added) {
+    for (&id, element) in ids.iter().zip(added) {
+        if let Some(config) = &element.config {
+            let new = CompiledSource {
+                source: &element.contents,
+                config: Some(config),
+                classes: &[],
+            };
+            image = replace_compiled_source(&Database::open(&image)?, &[(id, new)], now()?)?;
+        }
         let same = |t: &&&Added| is_code(element) && t.title.eq_ignore_ascii_case(&element.title);
         if let Some(text) = texts.iter().find(same) {
             // The code is the first file.
@@ -577,7 +645,7 @@ fn create(
         }
         println!("{id:X} {} is new", element.title);
     }
-    Ok(image)
+    Ok((image, ids))
 }
 
 /// Name the columns that are new or gone, and those that got another name with
@@ -730,6 +798,8 @@ fn to_delete(db: &Database, notes: &[ResolvedNote], entry: &Entry) -> Result<u32
 }
 
 const CHANGED: &str = "the element was changed in the database after the export";
+const NEEDS_MODE: &str = "has compiled classes; give classes=keep to build them later on, or \
+     build=<Notes folder> to build them here";
 const OTHER_FORMAT: &str = "another version of nsf-lens wrote this text, and it is no longer the same \
      as that of the database; export the design again and edit the new text, as all that the old one \
      does not show would be removed";
@@ -1065,10 +1135,7 @@ fn edited(
         return Ok(None);
     }
     if compiled && matches!(mode, Mode::Refuse) {
-        return fail(
-            "has compiled classes; give classes=keep to build them in Designer, or \
-             build=<Notes folder> to build them here",
-        );
+        return fail(NEEDS_MODE);
     }
     let id = note.rrv_identifier;
     Ok(Some(Change {
@@ -1202,6 +1269,7 @@ mod tests {
             kind,
             title: title.to_owned(),
             contents: contents.as_bytes().to_vec(),
+            config: None,
         };
         let added = [
             add(NewKind::Form, "Contact", "title: Contact\n"),

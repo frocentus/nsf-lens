@@ -34,7 +34,8 @@ pub struct ReplacedFile {
 }
 
 const SIGN: &str = "an agent has to be signed again before it runs";
-const BUILD: &str = "the compiled classes are still the old ones: build the project in Designer";
+const BUILD: &str = "the compiled classes are still the old ones until the next build";
+const NO_CLASSES: &str = "it has no compiled classes yet; the next build makes them";
 
 /// Give an element new contents for one of its files. `number` is the place of the
 /// file among the files of the element: those in [`DesignSource::files`] come
@@ -399,6 +400,9 @@ impl NewKind {
             "style-sheets" => NewKind::StyleSheet,
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
+            "xpages" if name.ends_with(".xsp") => NewKind::XPage,
+            "custom-controls" if name.ends_with(".xsp") => NewKind::CustomControl,
+            "java" if name.ends_with(".java") => NewKind::Java,
             "forms" | "subforms" | "pages" | "views" | "folders" | "shared-columns"
             | "shared-fields" | "shared-actions" | "framesets" | "outlines"
                 if !name.contains('/') =>
@@ -441,6 +445,7 @@ impl NewKind {
     pub fn next_steps(self) -> &'static [&'static str] {
         match self {
             NewKind::LotusScriptAgent | NewKind::FormulaAgent | NewKind::SimpleAgent => &[SIGN],
+            NewKind::XPage | NewKind::CustomControl | NewKind::Java => &[NO_CLASSES],
             _ => &[],
         }
     }
@@ -534,7 +539,14 @@ mod tests {
         assert_eq!(kind("help/Using.txt"), using);
         let file = Some((NewKind::File, "a/b.txt".to_owned()));
         assert_eq!(kind("files/a/b.txt"), file);
+        let java = Some((NewKind::Java, "a/B.java".to_owned()));
+        assert_eq!(kind("java/a/B.java"), java);
+        let page = Some((NewKind::XPage, "a.xsp".to_owned()));
+        assert_eq!(kind("xpages/a.xsp"), page);
         for wrong in [
+            "xpages/a_en.properties",
+            "custom-controls/a.xsp-config",
+            "java/a.class",
             "a.lss",
             "agents/a.js",
             "agents/a/b.lss",

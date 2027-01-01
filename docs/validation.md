@@ -940,6 +940,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   the build made all 35 classes of the application with the same bytes as in the database.
 - A file that was changed in the database in the meantime was only replaced after the question, and an error in the code prevented the build.
 
+### Build XPages and Java
+
+- **New elements:** a database was made only from text files, with an XPage, a custom control, a Java class and the theme and a navigator of the Extension Library. `nfixup` reported nothing. Notes 14.5.1 shows the page, its
+  button runs the Java class, and Designer opens all elements without a mistake. The same was done in Visual Studio Code: new files, a click on the button for the build, and the page runs in Notes.
+- **Without a signature,** Notes showed a security alert for each class. The page worked after "Execute the action this one time".
+- **Lines of mistakes:** in 24 cases, a mistake was put into a page at a random line. The build named that line each time.
+- **Whole applications:** the team room with 87 elements, the discussion template and the four applications of XPages Jakarta EE were compiled completely. Before, some pages of the team room failed, as signed and unsigned archives with the same
+  package did not fit together.
+- **Places of plugins:** a library of its own, with its classes in an archive inside of the plugin, was found in a directory, a ZIP archive and an update site database. Without it, the build names what is missing.
+- With XPages Jakarta EE 3.8.0 installed in the Notes client of the test computer, this client crashes as soon as any XPage is opened in it, also of applications that do not use it. The pages were therefore tested while it was disabled. Applications that need it
+  were only built, not run.
+
 ### XPages: tags and properties
 
 - **Existing pages:** 158 XPages and custom controls of six databases went through `nsf-lens lsp`, among them those of App-A, App-B, the team room and an application with Jakarta EE. Nothing was reported.

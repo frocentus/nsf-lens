@@ -179,11 +179,10 @@ These functions are missing. What the existing ones refuse is listed under
   - in classes: members and types that are used before their declaration, where Notes refuses the script. In rare cases the compiler of Notes itself stops there, and nothing warns of this
   - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
-- Create new XPages, custom controls and Java files.
+- Create new files with the texts of a language for an XPage, and rename XPages, custom controls and Java files.
 - Check expressions of XPages without `javascript:`, and the names in them. Suggestions behind `viewScope.` and the other scopes only exist in JavaScript. For a list, such as in a repeat control, it
   is not known what its rows are.
-- Build Java files outside of `java/`, as their classes are design elements of their own. The build also does not find a library for XPages whose classes are in an archive
-  inside of a plugin, if the plugin comes from a ZIP archive or a database.
+- Build Java files outside of `java/`, as their classes are design elements of their own.
 - Read the plugins of an update site on a server that is only known by its address. Plugins that were installed on a Domino server were not there for a test; those of a client were.
 - In columns of views: own images for icons, the profile document with the colors of users, and colors of texts outside of the 240 of Notes. Whether Designer keeps the names of the fonts was not
   tested.
@@ -191,8 +190,7 @@ These functions are missing. What the existing ones refuse is listed under
   functions about the place of a row such as `@DocNumber` are refused.
 - When a formula is compiled, empty statements (`a;;b`) are left out, and some unusual texts that Notes accepts are refused:
   `SELECT` within an expression, `(x) := 1` and `\` in a keyword.
-- Build XPages with localized texts, with libraries in archives inside of other archives, or with a Notes client before 14.5.1:
-  this has not been tested. Neither has an archive that Designer stored; the one of the test was imported by Notes.
+- Build XPages with localized texts, or with a Notes client before 14.5.1: this has not been tested. Neither has an archive that Designer stored; the one of the test was imported by Notes.
 - Sign without an installed Notes client. The format of the ID file and the calculation of the signature are not documented.
 - Sign the hotspots of a form one by one. How Notes asks for the password of an ID while `sign_design` runs was not seen: in
   the tests, it did not have to. `sign_design` was not tested with a Notes client with 32 bits.

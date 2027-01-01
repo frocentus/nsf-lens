@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.43.0",
+  "version": "0.44.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {
@@ -16,7 +16,7 @@
   "extensionKind": ["workspace"],
   "capabilities": {
     "virtualWorkspaces": { "supported": "limited", "description": "The databases themselves have to be local files." },
-    "untrustedWorkspaces": { "supported": "limited", "description": "Java files are neither written into databases nor built." }
+    "untrustedWorkspaces": { "supported": "limited", "description": "Java files of projects are not written into databases, and nothing is built." }
   },
   "activationEvents": ["onFileSystem:nsf", "onLanguage:lotusscript", "onLanguage:nsf-server-javascript", "workspaceContains:.nsf-lens/project.json"],
   "contributes": {
@@ -25,13 +25,14 @@
       { "command": "nsfLens.copy", "title": "Create Working Copy of a Notes Database", "category": "NSF-Lens" },
       { "command": "nsfLens.search", "title": "Search the Design of a Notes Database", "category": "NSF-Lens" },
       { "command": "nsfLens.openJava", "title": "Open Java Project of a Notes Database", "category": "NSF-Lens" },
-      { "command": "nsfLens.buildJava", "title": "Build Java into the Notes Database", "category": "NSF-Lens" }
+      { "command": "nsfLens.build", "title": "Build XPages and Java of a Notes Database", "category": "NSF-Lens" }
     ],
     "menus": {
       "explorer/context": [
         { "command": "nsfLens.open", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
         { "command": "nsfLens.copy", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
         { "command": "nsfLens.openJava", "when": "resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.work\\.nsf(\\/|$)/i", "group": "navigation" },
+        { "command": "nsfLens.build", "when": "resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.work\\.nsf(\\/|$)/i", "group": "navigation" },
         { "command": "nsfLens.search", "when": "resourceScheme == nsf", "group": "4_search" }
       ]
     },

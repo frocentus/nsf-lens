@@ -287,6 +287,35 @@ impl Plugin {
         constant_result(&class, "getLibraryId")
     }
 
+    /// Its directory or file, if it is not inside of something else.
+    pub fn path(&self) -> Option<&Path> {
+        match &self.contents {
+            Contents::Folder(path) | Contents::Jar(path) => Some(path),
+            Contents::Data(..) => None,
+        }
+    }
+
+    /// A plugin from an archive or a database as a file, with its name.
+    pub fn archive(&self) -> Option<(String, &[u8])> {
+        match &self.contents {
+            Contents::Data(data, _) => Some((format!("{}_{}.jar", self.name, self.version), data)),
+            _ => None,
+        }
+    }
+
+    /// Like `classes`, and always with the plugin itself, as `plugin.xml` is in there.
+    pub fn contents_and_classes(&self) -> Vec<Classes> {
+        let itself = self.archive();
+        let itself = itself.map(|(name, data)| Classes::Data(name, data.to_vec()));
+        let others = self.classes(&mut Vec::new()).into_iter();
+        let is_other = |classes: &Classes| match (classes, &itself) {
+            (Classes::Data(name, _), Some(Classes::Data(own, _))) => name != own,
+            _ => true,
+        };
+        let others: Vec<_> = others.filter(is_other).collect();
+        itself.into_iter().chain(others).collect()
+    }
+
     /// Where its classes are. What cannot be used from outside is named in `missed`.
     pub fn classes(&self, missed: &mut Vec<String>) -> Vec<Classes> {
         let full = format!("{}_{}", self.name, self.version);
@@ -615,6 +644,11 @@ impl Plugins {
             }
         }
         Ok(())
+    }
+
+    /// Each plugin in its newest version.
+    pub fn newest(&self) -> impl Iterator<Item = &Plugin> {
+        self.by_name.values().map(|same| &self.list[same[0]])
     }
 
     /// The newest one that fits.

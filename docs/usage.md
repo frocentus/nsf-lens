@@ -30,9 +30,10 @@ the [README](../README.md).
 | `plugins [<file>] --from <place>` | show the Eclipse plugins that the Java code of a database can use |
 | `java-project <file> <folder>` | write the Java files as a project for Visual Studio Code or Eclipse |
 | `java-build <folder>` | compile the changed Java files of such a project into the working copy |
+| `build <file> --from <place>` | compile the changed XPages, custom controls and Java files of a working copy |
 
 `nsf-lens <command> --help` shows all options. All commands except `fields`, `export`, `html`,
-`mails`, `design`, `java-project` and `java-build` accept `--json`; `export` always writes JSON.
+`mails`, `design`, `java-project`, `java-build` and `build` accept `--json`; `export` always writes JSON.
 
 **Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
 `0x8FA`; without `0x` the number is decimal.
@@ -360,6 +361,7 @@ and ends with an error, unless the database marks it as optional. Designer marks
 - **What is needed** comes from the files `plugin.xml` and `WEB-INF/xsp.properties` (`xsp.library.depends`) of the database. As in Designer, a
   plugin brings along those that it passes on (`visibility:=reexport`), and its fragments.
 - If a plugin is there in several versions, the newest one that fits is used. If the same version is at several places, the first place counts.
+- `--unpack <folder>` writes the plugins from archives and databases to an empty directory, for programs that only read files.
 - Nothing of the plugins is run. The name of a library is read from its class; if the class calculates the name, it is shown as unknown.
 
 ### Edit Java in Visual Studio Code
@@ -378,12 +380,29 @@ the Java files and archives (`WEB-INF/lib/*.jar`) of a database to a directory, 
 - If the directory is already the project of this database, it is brought up to date. Files that were edited there stay, and the command names them.
   `.classpath` is always written again, the other settings only if they are missing.
 
-`java-build` compiles the files that the extension has written into the working copy since the last build, and stores their classes there. What is said about the
-[build with a Notes client](#xpages-custom-controls-and-java) also applies here: an error prevents that anything is written, code of the
-application can run, and the new elements are not signed.
+The extension writes the files into the working copy when they are saved. `java-build` then does the same as [`build`](#build-xpages-and-java) there, with the plugins of the project.
 
+- A new `.java` file in the project becomes a new element when it is saved with contents. To delete or rename one, do it in the folder of the database.
 - Only files in `java/` (`Code/Java` in Designer) are built. Those in other source folders, such as `files/WEB-INF/src`, can be edited, but their classes are built by Designer.
-- New Java files have to be created in Designer.
+
+### Build XPages and Java
+
+```powershell
+nsf-lens build orders.work.nsf --from "C:\Program Files\HCL\Notes"
+nsf-lens build orders.work.nsf --from "C:\Program Files\HCL\Notes" --from updatesite.nsf
+```
+
+Notes runs the compiled classes of XPages, custom controls and Java files. This command compiles those that were edited or created in a [working copy](#let-ai-programs-write), and
+writes the classes into it. Designer is not necessary, but a Notes client is, which is only read. The extension has a button for it.
+
+- **What is compiled:** the working copy is compared with the database that it was made from, which is next to it, or named with `--original`. Elements that use something changed
+  are compiled as well, such as the XPages with an edited custom control. Without that database, everything is compiled.
+- **Plugins** come from the same places as for [`plugins`](#show-the-plugins-for-xpages-and-java). One of them has to be a Notes client, whose Java compiles.
+- **A mistake** is reported with its file and line, such as `xpages/home.xsp:12: Unknown property …`. Then nothing is written.
+- **Signatures:** the written elements have none. Until you [sign the database](#sign-design-elements), Notes shows a security alert for each class.
+- If the working copy is changed while the build runs, nothing is written. Start it again.
+- As in Designer, code of the application can run during the build. Only build applications that you trust.
+- The Notes client keeps classes in memory: restart it to see the new ones.
 
 ### Check LotusScript and JavaScript while typing
 
@@ -493,7 +512,7 @@ These mistakes are reported, as Notes would not build such a page:
 What Notes accepts without a word is only a hint, such as `rendered="maybe"`, which counts as false, or a tag whose prefix belongs to a library that the database does not name. Not checked are
 the names in expressions without `javascript:`, and values such as the names of views. For files on the disk and without the plugins, only the rules of XML are checked. If a place of `--from` cannot be read, a hint says why.
 
-Changed pages can be [built with a Notes client](#xpages-custom-controls-and-java).
+Changed pages can be [built with a Notes client](#build-xpages-and-java).
 
 #### Suggest Java in LotusScript
 
@@ -599,7 +618,7 @@ Without `--write`, the server only reads. With it, there are five more tools:
 - For design files, the same rules apply as for [`write_design`](#write-edited-design-files). Formulas are compiled, and a mistake is reported without a change.
 - LotusScript is [compiled](#compile-lotusscript). The answer names what Notes has to compile instead. Agents have to be
   [signed](#sign-design-elements) before they run. XPages, custom controls and Java files keep their old compiled classes until
-  Designer builds the project.
+  Designer or [`nsf-lens build`](#build-xpages-and-java) builds them.
 - With `--user`, the changed and new elements and documents record this name.
 - Only databases in the format ODS 55 can be written.
 
@@ -738,7 +757,7 @@ The result is `source.nsf` with all files that were edited since the export.
   [compiles it](#compile-lotusscript) and names what it cannot compile. An agent can have about 65,000 bytes of code.
 - With `new=add`, files that are not from the export become new elements: images, style sheets, themes, other files, script
   libraries, agents, [forms, subforms, pages](#new-forms-subforms-and-pages), [help documents and the database script](#help-documents-and-the-database-script), [views and folders](#new-views-and-folders), [shared columns](#shared-columns), [shared fields](#shared-fields), [shared actions](#shared-actions), [framesets and outlines](#framesets-and-outlines), in the folders with these names. The name of the file is the name of the element; the ending tells the
-  language of a script. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
+  language of a script. [XPages, custom controls and Java files](#xpages-custom-controls-and-java) can be new, too. A new agent is started in the menu "Actions": one with a formula runs on the selected documents, one
   with LotusScript without documents. A `.txt` file with the same name can [say something else](design-text.md#the-section-agent); without a code file, it
   has [simple actions](design-text.md#the-section-simple-actions). Without the option, new files are only listed.
 - XPages, custom controls and Java files need [an option](#xpages-custom-controls-and-java) that says what happens to
@@ -2066,12 +2085,13 @@ cargo run --release -p nsf-writer --example write_design -- source.nsf new.nsf d
   `Project > Clean...` and start a build. Designer signs the elements that it builds.
 - With `build=`, Designer is not necessary, but a Notes client with its Java compiler and the XPages libraries is. It is only
   read, and Notes does not have to run. This was tested with Notes 14.5.1 on Windows.
-- An error in the build is shown with file and line, and nothing is written. For XPages, the line is only known if the file
-  is no correct XML.
+- An error in the build is shown with file and line, and nothing is written.
+- With `new=add`, new files become new elements: `xpages/home.xsp`, `custom-controls/box.xsp` and `java/org/example/Demo.java`. A custom control without a file `.xsp-config` gets the one that Designer makes for
+  new ones. The names have to be possible as names of classes, and the package in a Java file has to be the one of its folders. Without `build=`, they have no classes until the next build.
 - Elements whose classes change with an edited one are written too, for example XPages after a change of the properties of a
   custom control. The archives (`WEB-INF/lib/*.jar`) and the compiler settings of the database are used.
 - The build looks for the libraries of `xsp.library.depends` among the plugins of the client. With `plugins=<folder>`, which
-  can be given several times, it also looks in another folder.
+  can be given several times, it also looks in another folder. For plugins in archives and databases, use [`nsf-lens build`](#build-xpages-and-java), or unpack them with `nsf-lens plugins --unpack`.
 - An element that could not be compiled before the edits either does not prevent the others from being written.
 - If a file is named after the folder, such as `java/org/example/Demo.java`, its classes are built even if it was not edited.
 - As in Designer, code of the application can run during the build. Only build applications that you trust.

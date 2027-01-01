@@ -19,7 +19,10 @@ use crate::design::{
 };
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, tick, Image};
 use crate::element::replace_element_file;
-use crate::files::{encode_file, size, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA, IMAGE_TYPE};
+use crate::files::{
+    encode_file, size, CONFIG_DATA, CONFIG_SIZE, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA,
+    IMAGE_TYPE,
+};
 use crate::form_lines::{compile_text, parse_shared_field, shared_field_items};
 use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
 use crate::head::{add_head, check_first_lines, check_lines, new_head, only_names, shift_line};
@@ -54,6 +57,8 @@ const DESIGN_DATA: u16 = 0x0009;
 
 /// The name of the element with the shared actions.
 const SHARED_ACTIONS: &str = "$ACTIONS";
+/// The ending of XPages and custom controls.
+const XSP: &str = ".xsp";
 
 /// The rich text of a form without any text: a paragraph, how it looks, and its beginning.
 const EMPTY_BODY: [u8; 96] = [
@@ -131,6 +136,13 @@ pub enum NewKind {
     /// The properties of a database that has no note for them. Its contents are a text with
     /// the section `properties`.
     Properties,
+    /// It has no classes yet, as they are built afterwards: see
+    /// [`build`](crate::build).
+    XPage,
+    /// The same, with the properties that a new one has in Designer.
+    CustomControl,
+    /// A Java file, also without its classes.
+    Java,
 }
 
 impl NewKind {
@@ -159,6 +171,9 @@ impl NewKind {
             NewKind::AboutDocument | NewKind::UsingDocument => DesignKind::Help,
             NewKind::DatabaseScript | NewKind::DatabaseFormulas => DesignKind::DatabaseScript,
             NewKind::Properties => DesignKind::Properties,
+            NewKind::XPage => DesignKind::XPage,
+            NewKind::CustomControl => DesignKind::CustomControl,
+            NewKind::Java => DesignKind::Java,
         }
     }
 
@@ -191,6 +206,9 @@ impl NewKind {
                 | NewKind::FormulaAgent
                 | NewKind::DatabaseScript
                 | NewKind::Properties
+                | NewKind::XPage
+                | NewKind::CustomControl
+                | NewKind::Java
         )
     }
 
@@ -220,6 +238,9 @@ impl NewKind {
             NewKind::DatabaseScript | NewKind::DatabaseFormulas => "t34Q",
             NewKind::Frameset => "#34CQ",
             NewKind::Outline => "m34",
+            NewKind::XPage => "gC~4K",
+            NewKind::CustomControl => "gC~4;",
+            NewKind::Java => "34567Cg~[",
         }
     }
 }
@@ -323,6 +344,7 @@ pub fn create_design(
             if name.trim().is_empty() || name.contains(['|', '\n', '\r', '\0']) {
                 return Err(refuse(name, "is no name for a design element"));
             }
+            check_source_name(element.kind, name).map_err(|e| refuse(name, e))?;
             // Views and folders share their names.
             let kinds = match kind {
                 DesignKind::View | DesignKind::Folder => [DesignKind::View, DesignKind::Folder],
@@ -586,6 +608,67 @@ fn text<'a>(name: &'a str, value: &str) -> OwnItem<'a> {
     (name, TYPE_TEXT, ITEM_SUMMARY | ITEM_SIGN, value)
 }
 
+/// The properties of a custom control that Designer gives to a new one.
+fn usual_config(name: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<faces-config>
+  <faces-config-extension>
+    <namespace-uri>http://www.ibm.com/xsp/custom</namespace-uri>
+    <default-prefix>xc</default-prefix>
+  </faces-config-extension>
+  <composite-component>
+    <component-type>{name}</component-type>
+    <composite-name>{name}</composite-name>
+    <composite-file>/{name}.xsp</composite-file>
+    <composite-extension>
+      <designer-extension>
+        <in-palette>true</in-palette>
+      </designer-extension>
+    </composite-extension>
+  </composite-component>
+</faces-config>
+"
+    )
+}
+
+/// Files of the project behind an application, and not of the application itself.
+fn is_hidden(title: &str) -> bool {
+    let folders = ["WEB-INF/", "AppProperties/", ".settings/"];
+    let files = [".classpath", ".project", "build.properties", "plugin.xml"];
+    folders.iter().any(|f| title.starts_with(f)) || files.contains(&title)
+}
+
+/// The names of sources are those of Java classes, too.
+fn check_source_name(kind: NewKind, name: &str) -> std::result::Result<(), &'static str> {
+    let is_plain = |name: &str| {
+        let is_letter = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(is_letter)
+    };
+    match kind {
+        NewKind::XPage | NewKind::CustomControl => {
+            let is_right = name.strip_suffix(XSP).is_some_and(is_plain);
+            is_right.then_some(()).ok_or(
+                "the name has to end with .xsp, begin with a letter, and have only letters, \
+                 digits and '_' without accents",
+            )
+        }
+        NewKind::Java => {
+            let parts = name.strip_suffix(".java").map(|n| n.split('/'));
+            let is_part = |part: &str| {
+                let is_letter = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+                let is_first = |c: char| is_letter(c) && !c.is_numeric();
+                part.starts_with(is_first) && part.chars().all(is_letter)
+            };
+            let is_right = parts.is_some_and(|mut parts| parts.all(is_part));
+            is_right
+                .then_some(())
+                .ok_or("the name has to be the one of a class with its package, such as org/example/Demo.java")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The contents as text.
 fn source(element: &NewDesign<'_>) -> Result<String> {
     let title = element.title;
@@ -683,6 +766,32 @@ fn items<'a>(
                 out.push(text(IMAGE_TYPE, "text/css"));
                 out.push(text("$MimeCharSet", "UTF-8"));
             }
+            if kind == NewKind::File && is_hidden(title) {
+                // Designer does not list them among the files.
+                out.retain(|i| i.0 != "$Flags");
+                out.push(text("$Flags", "~C4g"));
+                if title.starts_with("WEB-INF/") {
+                    out.push(text("$FlagsExt", "w"));
+                }
+            }
+        }
+        NewKind::XPage | NewKind::CustomControl | NewKind::Java => {
+            let data = encode_file(title, contents, &[])?;
+            add(FILE_DATA, TYPE_RICH_TEXT, data);
+            out.push(text("$FileNames", title));
+            out.push(size(FILE_SIZE, contents));
+            let is_java = kind == NewKind::Java;
+            // As the present Designer has them.
+            out.push(text(
+                "$DesignerVersion",
+                if is_java { "8.5.3" } else { "9.0.1" },
+            ));
+            if kind == NewKind::CustomControl {
+                let config = usual_config(title.trim_end_matches(XSP));
+                let data = encode_file(title, config.as_bytes(), &[])?.into_iter();
+                out.extend(data.map(|d| (CONFIG_DATA, TYPE_RICH_TEXT, ITEM_SIGN, d)));
+                out.push(size(CONFIG_SIZE, config.as_bytes()));
+            }
         }
         NewKind::LotusScriptLibrary => {
             add(SCRIPT_LIBRARY, TYPE_TEXT, encode_lotusscript(&script()?));
@@ -751,7 +860,7 @@ fn items<'a>(
         | NewKind::Properties => {}
     }
     match kind.design_kind() {
-        DesignKind::Agent => {}
+        DesignKind::Agent | DesignKind::XPage | DesignKind::CustomControl | DesignKind::Java => {}
         // Users with little access can use it, too.
         DesignKind::ScriptLibrary => out.push(text("$PublicAccess", "1")),
         _ => {
@@ -1004,6 +1113,9 @@ End Sub
             new(NewKind::LotusScriptLibrary, "a", script),
             new(NewKind::JavaScriptLibrary, "b", b"go();\r\n"),
             new(NewKind::ServerJavaScriptLibrary, "c", b"go();"),
+            new(NewKind::XPage, "home.xsp", b"<xp:view/>"),
+            new(NewKind::CustomControl, "home.xsp", b"<xp:view/>"),
+            new(NewKind::Java, "org/example/A.java", b"class A {}"),
             // Agents have names of their own.
             new(NewKind::LotusScriptAgent, "a", script),
             new(NewKind::FormulaAgent, "b", b"SELECT 1.5 = 1.5"),
@@ -1018,7 +1130,11 @@ End Sub
             assert_eq!(source.title, element.title);
             assert_eq!(source.problems, [""; 0]);
             match &source.codes[..] {
-                [] => assert_eq!(source.files[0].1, element.contents),
+                [] => {
+                    assert_eq!(source.files[0].1, element.contents);
+                    let is_control = source.kind == DesignKind::CustomControl;
+                    assert_eq!(source.files.len(), if is_control { 2 } else { 1 });
+                }
                 [code] => {
                     let old = std::str::from_utf8(element.contents).unwrap().trim_end();
                     assert!(code.source.contains(old), "{}", code.source);
@@ -1030,6 +1146,38 @@ End Sub
                 assert_eq!(agent.trigger(), Some("action menu selection"));
             }
         }
+    }
+
+    #[test]
+    fn sources_have_names_of_classes() {
+        for (kind, name, is_right) in [
+            (NewKind::XPage, "home2_A.xsp", true),
+            (NewKind::XPage, "2home.xsp", false),
+            (NewKind::XPage, "a/home.xsp", false),
+            (NewKind::CustomControl, "my-control.xsp", false),
+            (NewKind::CustomControl, "home", false),
+            (NewKind::Java, "A.java", true),
+            (NewKind::Java, "org/\u{e4}rger/A$B.java", true),
+            (NewKind::Java, "org//A.java", false),
+            (NewKind::Java, "../A.java", false),
+            (NewKind::Java, "org/2/A.java", false),
+        ] {
+            let found = create(&[new(kind, name, b"x")]);
+            assert_eq!(found.is_ok(), is_right, "{name}");
+        }
+    }
+
+    #[test]
+    fn files_of_the_project_are_hidden() {
+        let names = ["WEB-INF/xsp.properties", "plugin.xml", "a.xml"];
+        let elements = names.map(|name| new(NewKind::File, name, b"a=b"));
+        let (image, ids) = create(&elements).unwrap();
+        let db = Database::open(&image).unwrap();
+        let flags = ids.iter().map(|id| {
+            let note = find_note(&db, *id, "").unwrap();
+            db.design_source(&note).unwrap().flags
+        });
+        assert_eq!(flags.collect::<Vec<_>>(), ["~C4g", "~C4g", "345CgQ"]);
     }
 
     #[test]

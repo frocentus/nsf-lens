@@ -1525,7 +1525,9 @@ mod tests {
         ] {
             let ask = json!({ "id": 7, "method": "textDocument/completion", "params": params });
             let (answers, _) = talk(&[open(&uri, "lotusscript", "s.\n"), ask]);
-            assert_eq!(answers[0]["result"], json!([]));
+            // The mistakes in the document can come first.
+            let answer = answers.iter().find(|a| a["id"] == 7).unwrap();
+            assert_eq!(answer["result"], json!([]));
         }
     }
 

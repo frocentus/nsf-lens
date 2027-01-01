@@ -22,8 +22,9 @@ function isText(data) {
 class JavaFiles {
   /**
    * @param {string} folder the directory of the project
-   * @param {(path: string) => Promise<Buffer>} read reads a file of the database
-   * @param {(path: string, data: Buffer) => Promise<void>} write writes one
+   * @param {(path: string) => Promise<Buffer | undefined>} read reads a file of the
+   *   database, if it is there
+   * @param {(path: string, data: Buffer, create: boolean) => Promise<void>} write writes one
    * @param {(path: string) => Promise<boolean>} ask whether to replace what was
    *   changed in the database in the meantime
    */
@@ -75,9 +76,25 @@ class JavaFiles {
 
   /** The files that the database does not have like this yet. */
   changed() {
-    return Object.entries(this.state().files).flatMap(([file, known]) => {
+    const { files } = this.state();
+    const changed = Object.entries(files).flatMap(([file, known]) => {
       const full = path.join(this.folder, file);
       return fs.existsSync(full) && sum(fs.readFileSync(full)) !== known ? [file] : [];
+    });
+    const all = ['java', 'files'].flatMap((folder) => this.sourcesIn(folder));
+    return [...changed, ...all.filter((file) => files[file] === undefined)];
+  }
+
+  /** The Java files below a folder that are not empty. */
+  sourcesIn(folder) {
+    const full = path.join(this.folder, folder);
+    const entries = fs.existsSync(full) ? fs.readdirSync(full, { withFileTypes: true }) : [];
+    return entries.flatMap((entry) => {
+      const file = `${folder}/${entry.name}`;
+      if (entry.isDirectory()) {
+        return this.sourcesIn(file);
+      }
+      return file.endsWith('.java') && fs.statSync(path.join(this.folder, file)).size > 0 ? [file] : [];
     });
   }
 
@@ -92,14 +109,29 @@ class JavaFiles {
     return this.inTurn(() => this.saveNow(file));
   }
 
-  /** Returns `written`, `same`, `kept` if the user does not want it, or `unknown`. */
+  /**
+   * Returns `written`, `same`, `kept` if the user does not want it, or `unknown` for files
+   * that the database does not get.
+   */
   async saveNow(file) {
     const known = this.state().files[file];
-    if (known === undefined) {
+    const data = fs.readFileSync(path.join(this.folder, file));
+    if (known === undefined && (!file.endsWith('.java') || data.length === 0)) {
       return 'unknown';
     }
-    const data = fs.readFileSync(path.join(this.folder, file));
     const old = await this.read(file);
+    if (!old && known !== undefined) {
+      throw new Error('it is not in the database any more');
+    }
+    if (!old) {
+      if (!isText(data)) {
+        throw new Error(`${file} is not in UTF-8`);
+      }
+      await this.write(file, data, true);
+      // Nothing was there before.
+      this.store(file, data, Buffer.alloc(0));
+      return 'written';
+    }
     if (old.equals(data)) {
       if (sum(old) !== known) {
         this.store(file, old, old);
@@ -114,7 +146,7 @@ class JavaFiles {
     }
     // First, so that a build never misses it.
     this.store(file, old, old);
-    await this.write(file, data);
+    await this.write(file, data, false);
     this.store(file, data, old);
     return 'written';
   }

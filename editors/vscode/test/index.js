@@ -195,6 +195,22 @@ async function testWriting(files) {
   const css = vscode.Uri.joinPath(root, 'style-sheets', 'made', 'editor.css');
   await vscode.workspace.fs.writeFile(css, Buffer.from('body {}'));
   assert.strictEqual(await read(css), 'body {}');
+
+  // These start with the text that they need.
+  for (const [file, text] of [
+    ['xpages/madeInEditor.xsp', '<xp:view '],
+    ['custom-controls/madeInEditor.xsp', '<xp:view '],
+    ['java/made/in/Editor.java', 'package made.in;'],
+  ]) {
+    const source = vscode.Uri.joinPath(root, file);
+    await vscode.workspace.fs.writeFile(source, new Uint8Array());
+    assert.ok((await read(source)).includes(text), file);
+    await vscode.workspace.fs.writeFile(source, Buffer.from(`${await read(source)}\n`));
+    assert.ok((await read(source)).endsWith('\n\n'), file);
+    await vscode.workspace.fs.delete(source);
+    await assert.rejects(async () => vscode.workspace.fs.stat(source));
+  }
+
   const other = vscode.Uri.joinPath(root, 'something else');
   await assert.rejects(async () => vscode.workspace.fs.createDirectory(other));
 

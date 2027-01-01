@@ -13,6 +13,7 @@ import com.ibm.xsp.registry.SharableRegistryImpl;
 import com.ibm.xsp.registry.config.SimpleRegistryProvider;
 import com.ibm.xsp.registry.parse.ConfigParser;
 import com.ibm.xsp.registry.parse.ConfigParserFactory;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,6 +22,8 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.security.CodeSigner;
+import java.security.CodeSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,18 +43,22 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.SAXParserFactory;
 import org.eclipse.jdt.core.compiler.batch.BatchCompiler;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
+import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
+import org.xml.sax.Locator;
 import org.xml.sax.SAXParseException;
+import org.xml.sax.helpers.DefaultHandler;
 
 /**
  * Compiles the Java files, XPages and custom controls of a database with the
  * compiler and the XPages libraries of an installed Notes client.
  *
- * <p>{@code XPagesBuild <plugin folders> <class path file> <version> <folder>...}
+ * <p>{@code XPagesBuild <plugins or folders with them> <class path file> <version> <folder>...}
  *
  * <p>The version is the one of Java for a database without settings for the compiler,
  * such as {@code 1.8}, or {@code own} for the one that runs this program.
@@ -105,6 +112,11 @@ public class XPagesBuild {
         for (Path file : files(root.resolve("files"), ".jar")) {
             own.add(file.toString());
         }
+        // Of sources that are not in "Code/Java", the database has the classes as files.
+        Path others = root.resolve("files/WEB-INF/classes");
+        if (Files.isDirectory(others)) {
+            own.add(0, others.toString());
+        }
         classPath.addAll(0, own);
 
         // Custom controls can use classes of the project, so these are needed first.
@@ -119,7 +131,7 @@ public class XPagesBuild {
         }
         List<Path> sources = new ArrayList<>(List.of(java));
         ClassLoader parent = XPagesBuild.class.getClassLoader();
-        try (URLClassLoader loader = new URLClassLoader(urls.toArray(new URL[0]), parent)) {
+        try (URLClassLoader loader = new Unsigned(urls, parent)) {
             Thread.currentThread().setContextClassLoader(loader);
             translate(loader);
         } finally {
@@ -171,23 +183,45 @@ public class XPagesBuild {
         for (Path page : Stream.concat(pages.stream(), controls.stream()).collect(Collectors.toList())) {
             String name = relative(page);
             String file = page.getFileName().toString();
-            try (InputStream in = Files.newInputStream(page)) {
+            boolean isControl = controls.contains(page);
+            byte[] data = Files.readAllBytes(page);
+            try {
                 String type = PageToClassNameUtil.getClassNameForPage(file);
-                Map<String, Object> options = new HashMap<>();
-                options.put(FacesDeserializer.OPTION_ALLOW_NAMESPACED_MARKUP_TAGS, true);
-                ComponentElement element =
-                        new FacesDeserializer(registry, options).readRoot(new FacesReader(in));
-                LogicalPage logical = new LogicalPage(type, file, controls.contains(page));
-                logical.addMainPage(new PhysicalPage("", element, "", 0));
-                String source = new Translator(registry, new HashMap<>()).translate(logical);
+                String source = translate(registry, data, file, isControl);
                 Path target = root.resolve("generated").resolve(type.replace('.', '/') + ".java");
                 Files.createDirectories(target.getParent());
                 Files.write(target, source.getBytes(StandardCharsets.UTF_8));
                 generated.put(relative(target), name);
             } catch (Exception | LinkageError e) {
-                error(name, line(e), message(e));
+                int line = line(e);
+                if (line == 0) {
+                    line = Mistake.line(text(data), message(e), shorter -> {
+                        try {
+                            byte[] part = shorter.getBytes(StandardCharsets.UTF_8);
+                            translate(registry, part, file, isControl);
+                            return "";
+                        } catch (Exception | LinkageError other) {
+                            return message(other);
+                        }
+                    });
+                }
+                error(name, line, message(e));
             }
         }
+    }
+
+    /** The Java code of a page. */
+    private static String translate(
+            SharableRegistryImpl registry, byte[] page, String file, boolean isControl)
+            throws Exception {
+        Map<String, Object> options = new HashMap<>();
+        options.put(FacesDeserializer.OPTION_ALLOW_NAMESPACED_MARKUP_TAGS, true);
+        FacesReader reader = new FacesReader(new ByteArrayInputStream(page));
+        ComponentElement element = new FacesDeserializer(registry, options).readRoot(reader);
+        String type = PageToClassNameUtil.getClassNameForPage(file);
+        LogicalPage logical = new LogicalPage(type, file, isControl);
+        logical.addMainPage(new PhysicalPage("", element, "", 0));
+        return new Translator(registry, new HashMap<>()).translate(logical);
     }
 
     /** Those that every application uses, and those that this one names. */
@@ -339,16 +373,19 @@ public class XPagesBuild {
         // Do not load anything that the document refers to.
         builder.setEntityResolver((id, uri) -> new InputSource(new StringReader("")));
         builder.setErrorHandler(null);
-        return builder.parse(new java.io.ByteArrayInputStream(xml));
+        return builder.parse(new ByteArrayInputStream(xml));
     }
 
     /** The XPages libraries that the installed plugins offer. */
     private static List<XspLibrary> findLibraries(String folders) throws IOException {
         List<XspLibrary> found = new ArrayList<>();
         for (String folder : folders.split(File.pathSeparator)) {
-            List<Path> plugins;
-            try (Stream<Path> all = Files.list(Paths.get(folder))) {
-                plugins = all.sorted().collect(Collectors.toList());
+            Path place = Paths.get(folder);
+            List<Path> plugins = List.of(place);
+            if (Files.isDirectory(place) && !Files.exists(place.resolve("META-INF/MANIFEST.MF"))) {
+                try (Stream<Path> all = Files.list(place)) {
+                    plugins = all.sorted().collect(Collectors.toList());
+                }
             }
             for (Path plugin : plugins) {
                 addLibraries(pluginFile(plugin), found);
@@ -389,5 +426,177 @@ public class XPagesBuild {
 
     private static String text(byte[] data) {
         return new String(data, StandardCharsets.UTF_8);
+    }
+}
+
+/** Starts {@link XPagesBuild} with the same arguments. Its classes come from the class path file. */
+class Start {
+    public static void main(String[] args) throws Exception {
+        List<URL> urls = new ArrayList<>();
+        urls.add(Start.class.getProtectionDomain().getCodeSource().getLocation());
+        for (String path : Files.readString(Paths.get(args[1])).split("\n")) {
+            urls.add(new File(path).toURI().toURL());
+        }
+        ClassLoader loader = new Unsigned(urls, ClassLoader.getPlatformClassLoader());
+        Thread.currentThread().setContextClassLoader(loader);
+        loader.loadClass("XPagesBuild").getMethod("main", String[].class).invoke(null, (Object) args);
+    }
+}
+
+/** Finds the line of a mistake in a page, as the translator does not tell it. */
+class Mistake extends DefaultHandler {
+    /** Returns the message about a page, or nothing if it is right. */
+    interface Translation {
+        String message(String page);
+    }
+
+    private static class Tag {
+        String name;
+        Tag parent;
+        int start;
+        int inner;
+        int end;
+        boolean isFirst = true;
+        boolean hasTags;
+    }
+
+    private final String page;
+    private final List<Integer> lines = new ArrayList<>(List.of(0));
+    private final List<Tag> ended = new ArrayList<>();
+    private Locator place;
+    private Tag open;
+
+    private Mistake(String page) {
+        this.page = page;
+        for (int i = 0; i < page.length(); i++) {
+            if (page.charAt(i) == '\n') {
+                lines.add(i + 1);
+            }
+        }
+    }
+
+    /**
+     * The translator stops at the first mistake. So the page is cut off behind the first tag
+     * with which there is the same message. Returns 0 if this does not work.
+     */
+    static int line(String page, String message, Translation translation) {
+        Mistake mistake = new Mistake(page);
+        try {
+            SAXParserFactory.newInstance().newSAXParser()
+                    .parse(new InputSource(new StringReader(page)), mistake);
+        } catch (Exception e) {
+            return 0;
+        }
+        List<Tag> tags = mistake.ended;
+        int from = 0;
+        int to = tags.size() - 1;
+        while (from < to) {
+            int middle = (from + to) / 2;
+            Tag tag = tags.get(middle);
+            if (message.equals(translation.message(mistake.until(tag.end, tag.parent)))) {
+                to = middle;
+            } else {
+                from = middle + 1;
+            }
+        }
+        Tag tag = tags.get(from);
+        // It can also be in the tag around it, if this one is the first inside.
+        while (tag.isFirst && tag.parent != null
+                && message.equals(translation.message(mistake.until(tag.parent.inner, tag.parent)))) {
+            tag = tag.parent;
+        }
+        return mistake.lineIn(tag, message);
+    }
+
+    private String until(int end, Tag around) {
+        StringBuilder text = new StringBuilder(page.substring(0, end));
+        for (Tag tag = around; tag != null; tag = tag.parent) {
+            text.append("</").append(tag.name).append('>');
+        }
+        return text.toString();
+    }
+
+    /** The line of the attribute that the message names, or of the tag. */
+    private int lineIn(Tag tag, String message) {
+        int at = tag.start;
+        Matcher names = Pattern.compile("\\s([\\w:.-]+)\\s*=\\s*(\"[^\"]*\"|'[^']*')")
+                .matcher(page.substring(tag.start, tag.inner));
+        while (names.find()) {
+            if (message.contains(" property " + names.group(1) + " ")
+                    || message.contains(" property " + names.group(1) + ".")) {
+                at = tag.start + names.start(1);
+                break;
+            }
+        }
+        int line = Collections.binarySearch(lines, at);
+        return line < 0 ? -line - 1 : line + 1;
+    }
+
+    private int offset() {
+        return lines.get(place.getLineNumber() - 1) + place.getColumnNumber() - 1;
+    }
+
+    @Override
+    public void setDocumentLocator(Locator locator) {
+        place = locator;
+    }
+
+    @Override
+    public void startElement(String uri, String local, String name, Attributes attributes) {
+        Tag tag = new Tag();
+        tag.name = name;
+        tag.parent = open;
+        tag.inner = offset();
+        tag.start = page.lastIndexOf("<" + name, tag.inner);
+        if (open != null) {
+            tag.isFirst = !open.hasTags;
+            open.hasTags = true;
+        }
+        open = tag;
+    }
+
+    @Override
+    public void endElement(String uri, String local, String name) {
+        open.end = offset();
+        ended.add(open);
+        open = open.parent;
+    }
+
+    @Override
+    public InputSource resolveEntity(String id, String uri) {
+        // Do not load anything that the page refers to.
+        return new InputSource(new StringReader(""));
+    }
+}
+
+/**
+ * Loads classes without their signatures. In OSGi, each plugin has a class loader. Here
+ * they share one, where the classes of a package could not come from a signed and from an
+ * unsigned archive.
+ */
+class Unsigned extends URLClassLoader {
+    Unsigned(List<URL> urls, ClassLoader parent) {
+        super(urls.toArray(new URL[0]), parent);
+    }
+
+    @Override
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+        String path = name.replace('.', '/') + ".class";
+        URL place = findResource(path);
+        if (place == null) {
+            throw new ClassNotFoundException(name);
+        }
+        try (InputStream in = place.openStream()) {
+            byte[] data = in.readAllBytes();
+            String from = place.toString();
+            from = from.substring(0, from.length() - path.length());
+            if (from.startsWith("jar:")) {
+                from = from.substring(4, from.length() - 2);
+            }
+            CodeSource source = new CodeSource(new URL(from), (CodeSigner[]) null);
+            return defineClass(name, data, 0, data.length, source);
+        } catch (IOException e) {
+            throw new ClassNotFoundException(name, e);
+        }
     }
 }

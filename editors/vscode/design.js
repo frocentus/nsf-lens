@@ -95,10 +95,11 @@ function scriptsIn(files, functions, imports) {
 const WORKING_COPY = '.work.nsf';
 
 /** New elements can be created in these; the first ones can have folders. */
-const WITH_FOLDERS = ['files', 'images', 'style-sheets', 'themes'];
+const WITH_FOLDERS = ['files', 'images', 'java', 'style-sheets', 'themes'];
 const NEW = [
   ...WITH_FOLDERS,
   'agents',
+  'custom-controls',
   'database',
   'database-script',
   'folders',
@@ -112,6 +113,7 @@ const NEW = [
   'shared-fields',
   'subforms',
   'views',
+  'xpages',
 ];
 
 class Design {

@@ -15,6 +15,7 @@ use attachments::{printable, printable_text, Selection};
 mod access;
 mod application;
 mod attachments;
+mod building;
 mod compare;
 mod csv;
 mod design;
@@ -300,6 +301,26 @@ enum Command {
         from: Vec<PathBuf>,
         #[arg(long)]
         json: bool,
+        /// Write the plugins of archives and databases as files into this directory. It
+        /// must be new or empty.
+        #[arg(long, value_name = "DIRECTORY", conflicts_with_all = ["json", "path"])]
+        unpack: Option<PathBuf>,
+    },
+    /// Compile the XPages, custom controls and Java files that were edited in a working
+    /// copy, and write the classes into it. This needs a Notes client.
+    ///
+    /// Code of the application can run, as in Designer. If something is wrong, its file
+    /// and line are shown, and nothing is written.
+    Build {
+        /// The working copy, with the ending `.work.nsf`.
+        path: PathBuf,
+        /// A Notes client, and other places with plugins as for `plugins`.
+        #[arg(long = "from", value_name = "PATH", required = true)]
+        from: Vec<PathBuf>,
+        /// The database before the changes. Without it, this is the one next to the working
+        /// copy, and if there is none, everything is compiled.
+        #[arg(long, value_name = "PATH")]
+        original: Option<PathBuf>,
     },
     /// Write the Java files of a database as a project for Visual Studio Code or
     /// Eclipse, with the plugins as its class path.
@@ -313,8 +334,8 @@ enum Command {
         #[arg(long = "from", value_name = "PATH")]
         from: Vec<PathBuf>,
     },
-    /// Compile the Java files that were written into a working copy, and write the
-    /// classes into it. This needs the Notes client of the project.
+    /// Like `build`, for the working copy of a project and with its plugins. This needs a
+    /// Notes client among them.
     ///
     /// Code of the application can run, as in Designer.
     JavaBuild {
@@ -1048,8 +1069,29 @@ fn run(cli: Cli) -> Result<u8, String> {
             print!("{}", printable_text(&tools::build_java(&project)?));
             Ok(())
         }
-        Command::Plugins { path, from, json } => {
+        Command::Build {
+            path,
+            from,
+            original,
+        } => {
+            let original = original.or_else(|| tools::original_of(&path));
+            let result = tools::build(&path, &from, original.as_deref(), Default::default())?;
+            print!("{}", printable_text(&result));
+            Ok(())
+        }
+        Command::Plugins {
+            path,
+            from,
+            json,
+            unpack,
+        } => {
             let plugins = plugins::Plugins::read(&from)?;
+            if let Some(folder) = unpack {
+                attachments::prepare_target(&folder)?;
+                let count = building::unpack(&plugins, &folder)?;
+                println!("{count} plugin(s) were written to {}", folder.display());
+                return Ok(0);
+            }
             let Some(path) = path else {
                 match json {
                     true => print_json(&plugins.as_json())?,

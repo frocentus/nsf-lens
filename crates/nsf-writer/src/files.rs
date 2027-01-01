@@ -23,8 +23,8 @@ const CLASSES: &str = "$ClassIndexItem";
 const CLASS_DATA: &str = "$ClassData";
 const CLASS_SIZE: &str = "$ClassSize";
 /// The properties of a custom control.
-const CONFIG_DATA: &str = "$ConfigData";
-const CONFIG_SIZE: &str = "$ConfigSize";
+pub(crate) const CONFIG_DATA: &str = "$ConfigData";
+pub(crate) const CONFIG_SIZE: &str = "$ConfigSize";
 /// What describes the contents, and the signature that covers it.
 const REPLACED: [&str; 4] = [FILE_DATA, FILE_SIZE, FILE_TIME, "$Signature"];
 

@@ -2,6 +2,7 @@
 //! change working copies of them.
 
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
@@ -17,6 +18,7 @@ use nsf_writer::{
 use serde_json::{json, Map, Value};
 
 use crate::attachments::{message_text, printable};
+use crate::building::Request;
 use crate::design::{directory, element_files, elements, FilePaths};
 use crate::java_project::Project;
 use crate::{export, parse_id, search, status_name, views, Reader, Region};
@@ -966,41 +968,94 @@ fn refused(database: &str, result: &str, error: &Error) -> String {
     }
 }
 
-/// Compiles the Java files of a project that were written into its working copy.
+/// Compiles the Java files of a project, and what else was edited in its working copy.
 pub fn build_java(project: &Project) -> Result<String, String> {
-    if !project.is_open() {
-        return Ok("the classes are up to date\n".into());
-    }
+    let original = original_of(&project.database);
+    let before = project.before.clone();
+    let result = build(
+        &project.database,
+        &project.from,
+        original.as_deref(),
+        before,
+    )?;
+    project.built()?;
+    Ok(result)
+}
+
+/// The database of which this is the working copy, if it is still there.
+pub fn original_of(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_string_lossy();
+    let stem = name.get(..name.len().checked_sub(WORKING_COPY.len())?)?;
+    let endings = ["nsf", "ntf"].into_iter();
+    let mut paths = endings.map(|end| path.with_file_name(format!("{stem}.{end}")));
+    paths.find(|path| path.is_file())
+}
+
+/// Compiles what was edited in a working copy since it was made from `original`, and writes
+/// the classes into it.
+pub fn build(
+    path: &Path,
+    from: &[PathBuf],
+    original: Option<&Path>,
+    before: BTreeMap<String, Vec<u8>>,
+) -> Result<String, String> {
     let reader = Reader {
         region: Region::Us,
         user: String::new(),
     };
     let now = reader.settings()?.now;
-    let mut tools = Tools::new(std::slice::from_ref(&project.database), reader, true)?;
+    let mut tools = Tools::new(&[path.to_owned()], reader, true)?;
     let name = tools.name(&tools.roots[0]);
     let place = tools.working_copy(&name)?;
     let db = &tools.open[place].db;
-    let (built, elements) = project.build(db)?;
+    let original_db = original.map(|path| {
+        let error = |e: String| format!("cannot read {}: {e}", path.display());
+        let bytes = std::fs::read(path).map_err(|e| error(e.to_string()))?;
+        Database::open(&bytes).map_err(|e| error(e.to_string()))
+    });
+    let original_db = original_db.transpose()?;
+    let request = Request {
+        from,
+        original: original_db.as_ref(),
+        before,
+    };
+    let Some((built, elements)) = crate::building::build(db, &request)? else {
+        return Ok("the classes are up to date\n".into());
+    };
     let mut compiled = Vec::new();
     for (id, classes) in &built.classes {
         let element = elements.iter().find(|e| e.id == *id);
-        let files = &element.ok_or("unknown element")?.source.files;
+        let source = &element.ok_or("unknown element")?.source;
+        if source.classes == *classes {
+            continue;
+        }
         let new = CompiledSource {
-            source: files.first().map_or(&[], |f| &f.1),
-            config: files.get(1).map(|f| &f.1[..]),
+            source: source.files.first().map_or(&[], |f| &f.1),
+            config: source.files.get(1).map(|f| &f.1[..]),
             classes,
         };
         compiled.push((*id, new));
     }
-    let bytes = replace_compiled_source(db, &compiled, now).map_err(|e| e.to_string())?;
-    tools.store(place, &bytes)?;
-    project.built()?;
     let count = compiled.len();
-    let notes = built.notes.iter().map(|n| format!("Note: {n}\n"));
-    Ok(format!(
-        "the classes of {count} element(s) were written\n{}",
-        notes.collect::<String>()
-    ))
+    let mut notes = built.notes;
+    if original.is_none() {
+        let note = "the database before the changes is not there, so everything was compiled";
+        notes.insert(0, note.into());
+    }
+    if count > 0 {
+        let bytes = replace_compiled_source(db, &compiled, now);
+        let bytes = bytes.map_err(|e| refused(&name, "nothing was written", &e))?;
+        tools.store(place, &bytes)?;
+        let note = "what was written has no signature; until you sign the database, Notes asks \
+                    before it runs the code";
+        notes.push(note.into());
+    }
+    let notes = notes.iter().map(|n| format!("Note: {n}\n"));
+    let result = match count {
+        0 => "the classes are up to date".to_owned(),
+        _ => format!("the classes of {count} element(s) were written"),
+    };
+    Ok(format!("{result}\n{}", notes.collect::<String>()))
 }
 
 fn is_working_copy(path: &Path) -> bool {
@@ -1128,8 +1183,9 @@ impl Open {
              forms/….txt, subforms/….txt, pages/….txt, views/….txt, folders/….txt, \
              shared-columns/….txt, shared-fields/….txt, shared-actions/$ACTIONS.txt, \
              framesets/….txt, outlines/….txt, database/Properties.txt, help/About.txt, help/Using.txt, \
-             database-script/Database Script.lss or .txt, agents/….lss, .formula or .txt, and \
-             script-libraries/….lss, .js or .jss",
+             database-script/Database Script.lss or .txt, agents/….lss, .formula or .txt, \
+             script-libraries/….lss, .js or .jss, xpages/….xsp, custom-controls/….xsp, and \
+             java/….java",
         )?;
         Ok(new)
     }
@@ -1360,6 +1416,21 @@ fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_database_of_a_working_copy() {
+        let folder = std::env::temp_dir().join(format!("nsf-lens-original-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let put = |name: &str| std::fs::write(folder.join(name), "").unwrap();
+        let find = |name: &str| original_of(&folder.join(name));
+        assert_eq!(find("a.work.nsf"), None);
+        put("a.ntf");
+        assert_eq!(find("a.work.nsf"), Some(folder.join("a.ntf")));
+        put("a.nsf");
+        assert_eq!(find("a.work.nsf"), Some(folder.join("a.nsf")));
+        assert_eq!(find("nsf"), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn long_files_are_cut_off() {

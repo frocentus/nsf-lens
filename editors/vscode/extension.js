@@ -5,10 +5,12 @@
 const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
+const { Builds, sources } = require('./building');
 const { Design } = require('./design');
 const { JavaProjects } = require('./java');
 const problems = require('./problems');
 const scripts = require('./scripts');
+const { isCompiled, template } = require('./sources');
 const suggestions = require('./suggestions');
 
 const SCHEME = 'nsf';
@@ -40,7 +42,9 @@ function serverProgram() {
 }
 
 class DesignFiles {
-  constructor() {
+  /** `compiled` is called when the classes of a database are old ones after a change. */
+  constructor(compiled) {
+    this.compiled = compiled;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeFile = this.changed.event;
     this.designs = new Map();
@@ -229,12 +233,14 @@ class DesignFiles {
     if (!isNew && options.create && !options.overwrite) {
       throw vscode.FileSystemError.FileExists(uri);
     }
-    if (isNew && data.length === 0) {
+    const start = isNew && data.length === 0 ? template(inside) : undefined;
+    if (isNew && data.length === 0 && !start) {
       known.empty.add(inside);
       this.changed.fire([{ type: vscode.FileChangeType.Created, uri }]);
       return;
     }
-    const { notes, moved } = await this.read(() => known.design.write(inside, Buffer.from(data), isNew));
+    const contents = Buffer.from(start || data);
+    const { notes, moved } = await this.read(() => known.design.write(inside, contents, isNew));
     known.empty.delete(inside);
     if (moved) {
       // The editor still asks for the old name until it has the new file.
@@ -243,6 +249,9 @@ class DesignFiles {
     }
     await this.written(uri, isNew ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed);
     await this.showStored(uri, data);
+    if (isCompiled(inside)) {
+      this.compiled(split(uri).database);
+    }
     if (notes.length > 0) {
       vscode.window.setStatusBarMessage(`NSF-Lens: ${notes.join('; ')}`, 15000);
     }
@@ -260,6 +269,9 @@ class DesignFiles {
     }
     await this.read(() => known.design.delete(inside));
     await this.written(uri, vscode.FileChangeType.Deleted);
+    if (isCompiled(inside)) {
+      this.compiled(split(uri).database);
+    }
   }
 
   async createDirectory(uri) {
@@ -387,16 +399,101 @@ async function openJava(java, uri) {
   }
 }
 
+/** Builds open databases and Java projects, and has the button for it. */
+class Building {
+  constructor() {
+    this.builds = new Builds(program);
+    /** The databases with changes since their last build. */
+    this.waiting = new Set();
+    this.files = new DesignFiles((database) => {
+      this.waiting.add(database);
+      this.show();
+    });
+    this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
+    this.item.text = '$(tools) Build XPages and Java';
+    this.item.tooltip = 'The database has new XPages, custom controls or Java files, but still the old classes.';
+    this.item.command = 'nsfLens.build';
+    this.java = new JavaProjects(
+      program,
+      async (database) => (await this.files.design(database, vscode.Uri.file(database))).design,
+      (database, inside) => vscode.Uri.joinPath(folder(database), inside),
+      this.builds,
+      () => this.show(),
+    );
+    this.show();
+  }
+
+  /** The button is only there when there is something to build. */
+  show() {
+    return this.waiting.size > 0 || this.java.isWaiting() ? this.item.show() : this.item.hide();
+  }
+
+  /** Builds one database, or what was changed since the last build. */
+  async build(uri) {
+    if (!vscode.workspace.isTrusted) {
+      vscode.window.showErrorMessage('NSF-Lens: a build can run code of the database, so it needs a window that you trust.');
+      return false;
+    }
+    const active = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri;
+    const near = uri || (active && active.scheme === SCHEME ? active : undefined);
+    if (near) {
+      return this.database(near.scheme === 'file' ? near.fsPath : split(near).database);
+    }
+    const waiting = [...this.waiting];
+    if (this.java.open().length > 0 && !(await this.java.build())) {
+      return false;
+    }
+    for (const database of waiting) {
+      if (!(await this.database(database))) {
+        return false;
+      }
+    }
+    if (waiting.length === 0 && this.java.open().length === 0) {
+      const database = await chooseDatabase();
+      return database !== undefined && this.database(database);
+    }
+    return true;
+  }
+
+  async database(database) {
+    if (!database.toLowerCase().endsWith('.work.nsf')) {
+      vscode.window.showErrorMessage('NSF-Lens: create a working copy of the database first. Only that one is changed.');
+      return false;
+    }
+    const from = await sources();
+    if (!from) {
+      return false;
+    }
+    const isOwn = ({ uri, isDirty }) => isDirty && uri.scheme === SCHEME && split(uri).database === database;
+    for (const document of vscode.workspace.textDocuments.filter(isOwn)) {
+      if (!(await document.save())) {
+        return false;
+      }
+    }
+    // What is saved during the build needs another one.
+    this.waiting.delete(database);
+    const args = ['build', database, ...from.flatMap((source) => ['--from', source])];
+    const root = folder(database);
+    const isBuilt = await this.builds.build(database, args, (file) => vscode.Uri.joinPath(root, file));
+    if (!isBuilt) {
+      this.waiting.add(database);
+    }
+    this.show();
+    return isBuilt;
+  }
+
+  dispose() {
+    this.item.dispose();
+    this.files.dispose();
+    this.builds.dispose();
+  }
+}
+
 function activate(context) {
-  const files = new DesignFiles();
-  const java = new JavaProjects(
-    program,
-    async (database) => (await files.design(database, vscode.Uri.file(database))).design,
-    (database, inside) => vscode.Uri.joinPath(folder(database), inside),
-  );
+  const building = new Building();
+  const { files, java } = building;
   context.subscriptions.push(
-    files,
-    java,
+    building,
     vscode.workspace.onDidSaveTextDocument((document) => java.saved(document)),
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
@@ -406,7 +503,7 @@ function activate(context) {
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),
     vscode.commands.registerCommand('nsfLens.openJava', (uri) => openJava(java, uri)),
-    vscode.commands.registerCommand('nsfLens.buildJava', () => java.build()),
+    vscode.commands.registerCommand('nsfLens.build', (uri) => building.build(uri)),
   );
 }
 

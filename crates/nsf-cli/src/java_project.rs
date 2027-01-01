@@ -9,13 +9,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use nsf_core::{Database, DesignKind, DesignSource, ResolvedNote};
-use nsf_writer::build::{self, Built};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::attachments::{self, printable};
+use crate::attachments;
 use crate::design::{directory, element_files, FilePaths};
-use crate::plugins::{places, tags, Classes, Needs, Plugin, Plugins};
+use crate::plugins::{tags, Classes, Needs, Plugin, Plugins};
 
 /// The files of this program in a project.
 const OWN: &str = ".nsf-lens";
@@ -170,6 +169,8 @@ pub fn create(database: &Path, folder: &Path, from: &[PathBuf]) -> Result<Summar
     let elements: Vec<_> = elements.into_iter().map(|e| e.1).collect();
     let entries = tags_of(&elements);
     let sources = source_folders(&entries, &files);
+    let java = folder.join("java");
+    std::fs::create_dir_all(&java).map_err(|e| format!("cannot write {}: {e}", java.display()))?;
     summary.sources = files.iter().filter(|f| f.0.ends_with(".java")).count();
     let machine = plugins.machine.as_deref().and_then(version_of);
     let mut class_path = String::new();
@@ -311,7 +312,7 @@ fn tags_of(elements: &[DesignSource]) -> Tags {
 }
 
 /// The directories with packages: the one of Designer for Java files, and those that
-/// the class path of the database names.
+/// the class path of the database names. The first one is always there, for new files.
 fn source_folders(entries: &Tags, files: &Files) -> Vec<String> {
     let mut folders = vec!["java".to_owned()];
     for (name, values) in entries {
@@ -328,7 +329,7 @@ fn source_folders(entries: &Tags, files: &Files) -> Vec<String> {
                 .is_some_and(|f| f.starts_with('/'))
         })
     };
-    folders.retain(has_source);
+    folders.retain(|folder| folder == "java" || has_source(folder));
     folders.dedup();
     folders
 }
@@ -444,8 +445,9 @@ fn write_settings(
 pub struct Project {
     folder: PathBuf,
     pub database: PathBuf,
-    from: Vec<PathBuf>,
-    before: BTreeMap<String, Vec<u8>>,
+    pub from: Vec<PathBuf>,
+    /// The sources that are newer than the classes in the database, as they were.
+    pub before: BTreeMap<String, Vec<u8>>,
 }
 
 impl Project {
@@ -463,55 +465,6 @@ impl Project {
             from: state.from,
             before,
         })
-    }
-
-    /// Whether the database has newer sources than classes.
-    pub fn is_open(&self) -> bool {
-        !self.before.is_empty()
-    }
-
-    /// Compiles the sources in the database that were written since the last build.
-    pub fn build(&self, db: &Database) -> Result<(Built, Vec<build::Element>), String> {
-        let client = self.from.iter().find(|f| f.join("jvm/bin").is_dir());
-        let client = client.ok_or("the project has no Notes client, which the build needs")?;
-        let notes = db.enumerate_notes().map_err(|e| e.to_string())?.notes;
-        let mut elements = build::elements(db, &notes, &HashMap::new());
-        let mut left: BTreeSet<&String> = self.before.keys().collect();
-        for element in &mut elements {
-            let Some((name, before)) = self.before.get_key_value(&element.name()) else {
-                continue;
-            };
-            if element.source.kind != DesignKind::Java {
-                continue;
-            }
-            left.remove(name);
-            let files = element.source.files.iter().map(|f| f.1.clone());
-            element.edited = Some(files.collect());
-            element.before = Some(vec![before.clone()]);
-        }
-        if let Some(name) = left.first() {
-            let name = printable(name);
-            return Err(format!(
-                "{name} cannot be built here, as only files in java/ have their classes with \
-                 them; build the database in Designer"
-            ));
-        }
-        let mut folders = vec![self.folder.join(OWN).join(LIBRARIES)];
-        // The build finds those that came with the client itself.
-        let own = client.join("framework");
-        let sites = self.from.iter().filter(|f| f.is_dir());
-        folders.extend(
-            sites
-                .flat_map(|f| places(f))
-                .filter(|f| !f.starts_with(&own)),
-        );
-        folders.retain(|f| f.is_dir());
-        let work = self
-            .folder
-            .join(OWN)
-            .join(format!("build-{}", std::process::id()));
-        let built = build::build(&elements, client, &folders, &work);
-        Ok((built.map_err(|e| e.to_string())?, elements))
     }
 
     /// The classes in the database are those of the sources now.
@@ -635,10 +588,8 @@ mod tests {
             source_folders(&entries, &files),
             ["java", "files/WEB-INF/src"]
         );
-        assert_eq!(
-            source_folders(&entries, &files[1..].to_vec()),
-            ["files/WEB-INF/src"]
-        );
+        assert_eq!(source_folders(&entries, &files[..1].to_vec()), ["java"]);
+        assert_eq!(source_folders(&entries, &Vec::new()), ["java"]);
     }
 
     #[test]

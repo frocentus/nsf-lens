@@ -1,6 +1,6 @@
 //! Compiles Java files, XPages and custom controls with an installed Notes client.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -31,9 +31,10 @@ pub type Classes = Vec<(String, Vec<u8>)>;
 pub struct Element {
     pub id: u32,
     pub source: DesignSource,
-    /// New contents of the files, if it was edited.
+    /// New contents of the files, if it was edited. None at all if it was deleted.
     pub edited: Option<Vec<Vec<u8>>>,
-    /// What the files had when the classes were built, if `source` is newer already.
+    /// What the files had when the classes were built, if `source` is newer already. None
+    /// at all if the element is new.
     pub before: Option<Vec<Vec<u8>>>,
 }
 
@@ -42,6 +43,9 @@ pub struct Element {
 pub struct Built {
     /// The classes of all elements that have to be written.
     pub classes: Vec<(u32, Classes)>,
+    /// How many of the classes in the database are the same when they are built without the
+    /// edits, and how many there are. Nothing if all sources were edited.
+    pub same: Option<(usize, usize)>,
     /// What the user should know.
     pub notes: Vec<String>,
 }
@@ -61,9 +65,39 @@ impl Element {
         format!("{}/{}", self.folder(), self.source.title)
     }
 
-    fn is_compiled(&self) -> bool {
-        self.folder() != "files"
+    /// Whether it has classes. Files with the texts of a language are next to the pages.
+    pub fn is_compiled(&self) -> bool {
+        let title = self.source.title.to_lowercase();
+        self.folder() != "files" && [".xsp", ".java"].iter().any(|end| title.ends_with(end))
     }
+
+    fn is_deleted(&self) -> bool {
+        self.edited.as_ref().is_some_and(Vec::is_empty)
+    }
+
+    fn present(&self) -> Vec<Vec<u8>> {
+        self.source.files.iter().map(|f| f.1.clone()).collect()
+    }
+}
+
+/// Mark what was edited, added and deleted since the database was as in `before`.
+pub fn mark_changes(elements: &mut Vec<Element>, before: Vec<Element>) {
+    let mut before: BTreeMap<String, Element> = before.into_iter().map(|e| (e.name(), e)).collect();
+    for element in &mut *elements {
+        let (old, new) = (before.remove(&element.name()), element.present());
+        // With other classes, it was built in between, perhaps from another source.
+        let is_same = |old: &Element| {
+            old.present() == new && is_same(&old.source.classes, &element.source.classes)
+        };
+        if !old.as_ref().is_some_and(is_same) {
+            element.before = Some(old.map(|o| o.present()).unwrap_or_default());
+            element.edited = Some(new);
+        }
+    }
+    elements.extend(before.into_values().map(|element| Element {
+        edited: Some(Vec::new()),
+        ..element
+    }));
 }
 
 /// All elements that are necessary to compile the design.
@@ -74,6 +108,8 @@ pub fn elements(
 ) -> Vec<Element> {
     let live = |n: &&ResolvedNote| !n.header.is_likely_deletion_stub() && !n.in_trash;
     let mut elements = Vec::new();
+    // A file can be there twice, such as after a replaced design. The newer one counts.
+    let mut files: HashMap<String, (usize, (u32, u32))> = HashMap::new();
     for note in notes.iter().filter(live) {
         let Some(source) = db.design_source(note) else {
             continue;
@@ -89,12 +125,27 @@ pub fn elements(
         if kinds.contains(&source.kind) || is_setting {
             let id = note.rrv_identifier;
             let edited = edits.get(&id).cloned();
-            elements.push(Element {
+            let element = Element {
                 id,
                 source,
                 edited,
                 before: None,
-            });
+            };
+            if is_setting {
+                let time = note.header.sequence_time;
+                let time = (time.inner_1 & 0xFF_FFFF, time.inner_0);
+                let name = element.source.title.to_lowercase();
+                match files.get(&name) {
+                    Some((_, other)) if *other >= time => continue,
+                    Some(&(at, _)) => {
+                        elements[at] = element;
+                        files.insert(name, (at, time));
+                        continue;
+                    }
+                    None => files.insert(name, (elements.len(), time)),
+                };
+            }
+            elements.push(element);
         }
     }
     elements
@@ -112,13 +163,18 @@ struct Outcome {
 /// directory `work`. Has the classes of all elements that have to be written: those
 /// that were edited and those whose classes change with them.
 ///
-/// An installed Notes client is necessary. Code of the application can run.
+/// An installed Notes client is necessary. Each of `plugins` is a plugin, or a folder with
+/// plugins. Code of the application can run.
 pub fn build(
     elements: &[Element],
     notes: &Path,
     plugins: &[PathBuf],
     work: &Path,
 ) -> Result<Built, Box<dyn Error>> {
+    // The compiler runs in another directory.
+    let here = std::env::current_dir()?;
+    let notes = &here.join(notes);
+    let plugins: &Vec<_> = &plugins.iter().map(|p| here.join(p)).collect();
     // A server can have an older version of Java than the Notes client.
     let has_settings = elements
         .iter()
@@ -127,12 +183,20 @@ pub fn build(
     let version = stored.filter_map(|(_, class)| version_of(class)).max();
     let version = version.filter(|_| !has_settings);
     let work = Work::new(work)?;
-    let before = stage(elements, &work.0.join("before"), false)?;
+    // What the edits change in other elements is only known with the state before.
+    let has_others = elements
+        .iter()
+        .any(|e| e.is_compiled() && e.edited.is_none());
+    let before = match has_others {
+        true => Some(stage(elements, &work.0.join("before"), false)?),
+        false => None,
+    };
     let after = stage(elements, &work.0.join("after"), true)?;
-    run(notes, plugins, &work.0, version)?;
-    let before = read(&work.0.join("before"), before)?;
+    let folders = if has_others { "before\nafter" } else { "after" };
+    run(notes, plugins, &work.0, version, folders)?;
+    let before = before.map(|names| read(&work.0.join("before"), names));
     let after = read(&work.0.join("after"), after)?;
-    decide(elements, &before, &after)
+    decide(elements, before.transpose()?.as_ref(), &after)
 }
 
 /// The version of Java for which a class was compiled, such as 8.
@@ -145,9 +209,12 @@ fn version_of(class: &[u8]) -> Option<u16> {
 
 fn decide(
     elements: &[Element],
-    before: &Outcome,
+    before: Option<&Outcome>,
     after: &Outcome,
 ) -> Result<Built, Box<dyn Error>> {
+    let with_before = before.is_some();
+    let nothing = Outcome::default();
+    let before = before.unwrap_or(&nothing);
     let edited: HashSet<String> = elements
         .iter()
         .filter(|e| e.edited.is_some())
@@ -183,7 +250,8 @@ fn decide(
 
     let (mut same, mut all) = (0, 0);
     let mut stale = Vec::new();
-    for element in elements.iter().filter(|e| e.is_compiled()) {
+    let present = elements.iter().filter(|e| e.is_compiled());
+    for element in present.filter(|e| !e.is_deleted()) {
         let name = element.name();
         let stored = &element.source.classes;
         let old = before.classes.get(&name);
@@ -212,9 +280,7 @@ fn decide(
             stale.push(name);
         }
     }
-    let note =
-        format!("without the edits, {same} of {all} classes are built as they are in the database");
-    built.notes.push(note);
+    built.same = with_before.then_some((same, all));
     // With another compiler, all differ, and that says nothing about an element.
     if stale.len() <= 10 && same > 0 {
         for name in stale {
@@ -296,6 +362,7 @@ fn run(
     plugins: &[PathBuf],
     work: &Path,
     version: Option<u16>,
+    folders: &str,
 ) -> Result<(), Box<dyn Error>> {
     let java = notes.join("jvm/bin/java.exe");
     let shared = notes.join("framework/shared/eclipse/plugins");
@@ -318,17 +385,19 @@ fn run(
         return Err(format!("{folder} has no Notes client with Java and its compiler").into());
     }
     jars.extend(client);
-    for folder in plugins {
-        find_unpacked(folder, &mut jars)?;
-        find_jars(folder, true, &mut jars)?;
+    for plugin in plugins {
+        match is_plugin(plugin) {
+            true => jars.push(plugin.clone()),
+            false => find_unpacked(plugin, &mut jars)?,
+        }
+        find_jars(plugin, true, &mut jars)?;
     }
     let paths: Vec<String> = jars.iter().map(|j| text(j)).collect();
 
     std::fs::create_dir(work.join("program"))?;
     std::fs::write(work.join("program/XPagesBuild.java"), PROGRAM)?;
     std::fs::write(work.join("jars.txt"), paths.join("\n"))?;
-    let class_path = |more: &str| format!("-cp\n\"{more};{}\"\n", paths.join(";"));
-    let jars = class_path("program");
+    let jars = format!("-cp\n\"{}\"\n", paths.join(";"));
     let compiler = "org.eclipse.jdt.internal.compiler.batch.Main";
     let options = "-source 11 -target 11 -proc:none -nowarn -encoding UTF-8 -d program";
     let compile = format!(
@@ -336,7 +405,7 @@ fn run(
         paths.join(";")
     );
     start(&java, work, "compile.txt", &compile)?;
-    let folders: Vec<String> = std::iter::once(&shared)
+    let places: Vec<String> = std::iter::once(&shared)
         .chain(plugins)
         .map(|p| text(p))
         .collect();
@@ -349,8 +418,8 @@ fn run(
     // Without the library path, nothing starts Notes itself.
     let options = "-Djava.library.path=program\n-Duser.language=en\n-Djava.awt.headless=true";
     let build = format!(
-        "{options}\n{jars}XPagesBuild\n\"{}\"\njars.txt\n{version}\nbefore\nafter\n",
-        folders.join(";")
+        "{options}\n-cp\nprogram\nStart\n\"{}\"\njars.txt\n{version}\n{folders}\n",
+        places.join(";")
     );
     start(&java, work, "build.txt", &build)
 }
@@ -377,14 +446,17 @@ fn text(path: &Path) -> String {
     path.trim_start_matches("//?/").to_owned()
 }
 
+/// Whether it is a plugin itself, and not a folder with some.
+fn is_plugin(path: &Path) -> bool {
+    path.is_file() || path.join("META-INF/MANIFEST.MF").is_file()
+}
+
 /// Notes unpacks most plugins that are installed later on, so their classes are files.
 fn find_unpacked(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if folder.is_dir() {
         let entries = std::fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
         let paths = entries.into_iter().map(|e| e.path());
-        let mut plugins: Vec<_> = paths
-            .filter(|p| p.join("META-INF/MANIFEST.MF").is_file())
-            .collect();
+        let mut plugins: Vec<_> = paths.filter(|p| p.is_dir() && is_plugin(p)).collect();
         plugins.sort();
         found.append(&mut plugins);
     }
@@ -453,6 +525,70 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         let expected = ["a_1", "b_1", "a_1/inner.jar"].map(|p| folder.join(p));
         assert_eq!(found, expected);
+    }
+
+    fn element(title: &str, text: &str, class: &str) -> Element {
+        let kind = match title.ends_with(".java") {
+            true => DesignKind::Java,
+            false => DesignKind::CustomControl,
+        };
+        let classes = match class {
+            "" => Vec::new(),
+            _ => vec![("WEB-INF/classes/A.class".to_owned(), class.into())],
+        };
+        let source = DesignSource {
+            files: vec![(title.into(), text.into())],
+            classes,
+            ..DesignSource::empty(kind, title.into())
+        };
+        Element {
+            id: 1,
+            source,
+            edited: None,
+            before: None,
+        }
+    }
+
+    #[test]
+    fn marks_what_was_changed() {
+        let before = vec![
+            element("same.xsp", "a", "1"),
+            element("edited.xsp", "a", "1"),
+            element("built.xsp", "a", "1"),
+            element("deleted.xsp", "a", "1"),
+        ];
+        let mut now = vec![
+            element("same.xsp", "a", "1"),
+            element("edited.xsp", "b", "1"),
+            element("built.xsp", "a", "2"),
+            element("New.java", "b", ""),
+        ];
+        mark_changes(&mut now, before);
+        let text = |files: &Option<Vec<Vec<u8>>>| files.as_ref().map(|f| f.concat());
+        let found = now
+            .iter()
+            .map(|e| (&e.source.title[..], text(&e.before), text(&e.edited)));
+        let some = |text: &str| Some(text.as_bytes().to_vec());
+        let expected = [
+            ("same.xsp", None, None),
+            ("edited.xsp", some("a"), some("b")),
+            ("built.xsp", some("a"), some("a")),
+            ("New.java", some(""), some("b")),
+            ("deleted.xsp", None, some("")),
+        ];
+        assert_eq!(found.collect::<Vec<_>>(), expected);
+        let deleted = now.iter().map(Element::is_deleted);
+        assert_eq!(
+            deleted.collect::<Vec<_>>(),
+            [false, false, false, false, true]
+        );
+    }
+
+    #[test]
+    fn only_pages_and_java_have_classes() {
+        let has = |title: &str| element(title, "", "").is_compiled();
+        assert!(has("a.xsp") && has("org/A.java"));
+        assert!(!has("a_de.properties"));
     }
 
     #[test]

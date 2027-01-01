@@ -24,6 +24,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
 - Show the Eclipse plugins that XPages and Java code need, and edit Java files in Visual Studio Code with the classes of Notes and XPages
+- Build changed and new XPages, custom controls and Java files with the files of a Notes client, without Designer
 - Write XPages and custom controls in Visual Studio Code with suggestions, descriptions and checks for all tags, also those of other plugins
 - Browse the design as a folder in Visual Studio Code, and edit it in working copies, with suggestions and
   underlined mistakes, also in LotusScript and JavaScript, with an [extension](editors/vscode/README.md)
@@ -39,7 +40,7 @@ written in Rust and consists of a command line program and two libraries. One of
   computed texts, hotspots, links, sections, subforms, images, horizontal rules, embedded elements, framesets and outlines, schedules and conditions of agents
 - Compile changed LotusScript without Notes, as far as the program knows what it uses; the rest is named, for Notes to compile
 - Change the properties of a database: title, template names, what is opened first, all switches, replication and archiving
-- Create forms, subforms, pages, views, folders, agents, script libraries, files, framesets, outlines, shared actions, columns and fields, and help documents from new text files, and delete elements
+- Create forms, subforms, pages, views, folders, agents, script libraries, files, framesets, outlines, shared actions, columns and fields, XPages, custom controls, Java files and help documents from new text files, and delete elements
 - Create documents and response documents
 - Change and add fields: text, lists, numbers, dates, rich text with links, pictures and tables, MIME messages
 - Change many documents with a formula, as an agent of Notes does

@@ -29,7 +29,10 @@ async function main() {
   const files = new JavaFiles(
     folder,
     async (file) => database.get(file),
-    async (file, data) => void database.set(file, data),
+    async (file, data, create) => {
+      assert.strictEqual(create, !database.has(file));
+      database.set(file, data);
+    },
     async (file) => (asked.push(file), answer),
   );
   const before = () => fs.readFileSync(path.join(folder, '.nsf-lens/before', A), 'utf8');
@@ -66,8 +69,29 @@ async function main() {
   assert.strictEqual(await files.save(B), 'written');
   assert.deepStrictEqual([String(database.get(B)), files.isOpen()], ['b2', false]);
 
-  put('java/org/New.java', 'n');
-  assert.strictEqual(await files.save('java/org/New.java'), 'unknown');
+  // New ones, when they have contents.
+  const C = 'java/org/New.java';
+  put(C, '');
+  put('java/org/notes.txt', 'x');
+  assert.deepStrictEqual(files.changed(), []);
+  assert.strictEqual(await files.save(C), 'unknown');
+  assert.strictEqual(await files.save('java/org/notes.txt'), 'unknown');
+  put(C, 'n');
+  assert.deepStrictEqual(files.changed(), [C]);
+  assert.strictEqual(await files.save(C), 'written');
+  assert.deepStrictEqual([String(database.get(C)), files.changed(), files.isOpen()], ['n', [], true]);
+  assert.strictEqual(fs.readFileSync(path.join(folder, '.nsf-lens/before', C), 'utf8'), '');
+  database.delete(C);
+  put(C, 'n2');
+  await assert.rejects(files.save(C), /not in the database any more/);
+
+  // Somebody else has created the same one.
+  const D = 'java/org/Both.java';
+  database.set(D, Buffer.from('other'));
+  put(D, 'd');
+  answer = false;
+  assert.strictEqual(await files.save(D), 'kept');
+  assert.strictEqual(String(database.get(D)), 'other');
   database.set(A, Buffer.from([0xe4, 0x31]));
   await assert.rejects(files.save(A), /UTF-8/);
   // An error does not stop the next one.

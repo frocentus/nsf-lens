@@ -89,7 +89,17 @@ the database names, and the custom controls of the database.
 - **Expressions:** in `#{` and `${`, beans, data sources and scopes; after a point, the properties of a bean or the fields of a form.
 - This needs the plugins, so set `nsfLens.pluginSources` to the program folder of Notes. If it is empty, a Notes folder in `nsfLens.includeFolders` is used. Without both, only the
   rules of XML are checked.
-- A page with mistakes can be saved. To run a changed page, it has to be built, in Designer or with [a Notes client](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#xpages-custom-controls-and-java).
+- A page with mistakes can be saved. To run a changed page, it has to be built.
+- **New ones:** create `home.xsp` in the folder `xpages` or `custom-controls` of a working copy. It starts with an empty page, and a custom control also gets its `.xsp-config`.
+
+### Build
+
+**Build XPages and Java of a Notes Database** compiles what was changed in a working copy and stores the classes there. Until then, Notes runs the old ones. It is in the menu of the explorer, and a button
+in the status bar appears when there is something to build. [What it does in detail](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#build-xpages-and-java)
+
+- It needs an installed Notes client, but not Designer. `nsfLens.pluginSources` says where it is, with the program folder of Notes. If it is empty, a Notes folder in `nsfLens.includeFolders` is used, or you are asked.
+- Mistakes are underlined at their lines and listed in **Problems**. Then nothing is stored.
+- The new classes have no signature. Until you sign the database, Notes asks before it runs them.
 
 ## Java
 
@@ -99,11 +109,11 @@ classes of Notes, XPages and [other plugins](https://github.com/frocentus/nsf-le
 
 - The project is a directory next to the working copy, `orders.work-java` for `orders.work.nsf`. The command also brings it up to date later on; what you edited there stays.
 - **Saving** a file also writes it into the working copy. If it was changed there in the meantime, you are asked first.
-- **Build Java into the Notes Database**, also a button in the status bar, compiles the changed files and stores their classes. Until then, the
-  application runs with the old ones. If there is an error, nothing is stored.
+- [**Build**](#build) compiles the files in the working copy, also from this window.
+- **New files** become new elements when they are saved. Java files can also be created in the folder `java` of the database itself.
 - The setting `nsfLens.pluginSources` says where the plugins are: the program folder of Notes, and update sites as folders, ZIP files or
   databases. If it is empty, a Notes folder in `nsfLens.includeFolders` is used, or you are asked.
-- New Java files have to be created in Designer. Files in `files/WEB-INF/src` can be edited, but are built by Designer.
+- To delete or rename a file, do it in the folder of the database. Files in `files/WEB-INF/src` can be edited, but are built by Designer.
 - In a window that you do not trust, nothing is written or built, as a build can run code of the application.
 
 ## Mistakes
@@ -159,7 +169,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
   or its documents are no longer opened with it.
 - Sections for events, such as `---- query save (formula) ----` or `---- LotusScript ----`, can be added and removed in forms, pages, views and the database script.
 - New files become new agents (`.lss`, `.formula`, or `.txt` with simple actions), script libraries (`.lss`, `.js`, `.jss`), forms, subforms, pages, views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
-  images, style sheets, themes and files. The name of the file is the name of the element.
+  images, style sheets, themes, files, [XPages, custom controls](#xpages) and [Java files](#java). The name of the file is the name of the element.
   `help/About.txt`, `help/Using.txt` and `database-script/Database Script.lss` can be created once.
 - LotusScript is compiled when you save. If the program cannot do this, the status bar says why, and Notes has to compile it. Agents have to be signed before they run.
 - Close the copy in Notes before you save.
@@ -191,6 +201,7 @@ This tests the suggestions, without VS Code:
 node test/completion.js
 node test/javascript.js
 node test/java-files.js
+node test/sources.js
 ```
 
 This starts a second VS Code with its own settings, which compares all files with those that `nsf-lens design`
