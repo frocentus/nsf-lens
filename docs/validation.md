@@ -504,6 +504,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   added. Read again, all 63,800 properties were as written. The DXL exports of these files with 22,200 fields in all have the same 127,300
   properties, except for the peculiarities above. `nfixup` reports nothing.
 - All 435 properties and words that the extension suggests for fields were written into a form and read again.
+- **Fields with a control in cells:** version 0.6.0 wrote combo boxes that were alone in a cell without the empty text that Notes puts in front of them, and their
+  control with 30 instead of 32 bytes. Notes 14.5.1 did not open such a form and told of "a feature from another version of Notes"; `nfixup` and the DXL export reported
+  nothing. Combo boxes, list boxes, color and time zone fields and texts with a control now have the same records there as after a DXL import, in new forms, in new
+  lines of present ones, and if a present field gets a control or loses the text in front of it. The next change of a form also adds the text in front of fields that an older version wrote.
+  In the window of Notes, the forms of version 0.6.0 with any of these fields alone in a cell did not open. With the text they open, with 32 bytes alone they do not.
 
 ### Buttons
 
@@ -1102,6 +1107,7 @@ The client checks more than the programming interface. A person looked at these 
 | a view with columns added, removed and moved in its text file | columns, categories, totals, fonts and the sorting by a click are correct; Designer opens the view |
 | a form with new lines and fields from its text file, with default values, a computed field and a validation | look and values are correct, a document without the needed value is not saved; Designer opens and saves the form |
 | a form with changed texts, also in a table, and with fields moved, renamed and removed, another type, one more choice and a validation | texts keep their font and color, new documents get the new default value, a missing value is refused, Designer opens and saves the form |
+| new and changed forms with a combo box, list box, color or time zone field or a text with a control alone in a cell, and a form of version 0.6.0 after one change | all open without a warning; a value chosen in a combo box is saved and shown again |
 | a working copy edited in Visual Studio Code: a selection formula, columns, a field with a default value, a new agent | everything is there, and a wrong formula was refused with its place |
 
 ## Robustness
