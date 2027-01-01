@@ -78,6 +78,19 @@ For [Java](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest
 
 In large databases, the names appear after some seconds.
 
+## XPages
+
+In **XPages and custom controls**, the extension suggests tags, properties and values, explains them when the mouse is over them, and underlines
+[mistakes](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#write-xpages-with-suggestions-and-checks). It knows the tags of Notes, of the plugins whose libraries
+the database names, and the custom controls of the database.
+
+- **Tags:** after `<`, those that fit at this place, with the properties that they need, and `xp:this.…` for the properties of the tag around it.
+- **Values:** `true` and `false`, pages, views, forms, images, ids, and the places of a custom control for `xp:key`.
+- **Expressions:** in `#{` and `${`, beans, data sources and scopes; after a point, the properties of a bean or the fields of a form.
+- This needs the plugins, so set `nsfLens.pluginSources` to the program folder of Notes. If it is empty, a Notes folder in `nsfLens.includeFolders` is used. Without both, only the
+  rules of XML are checked.
+- A page with mistakes can be saved. To run a changed page, it has to be built, in Designer or with [a Notes client](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#xpages-custom-controls-and-java).
+
 ## Java
 
 **Open Java Project of a Notes Database** opens the Java files of a working copy in a window of its own. With the extension

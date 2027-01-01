@@ -135,6 +135,28 @@ fn below(folder: &Path, path: &str) -> Option<PathBuf> {
     (is_safe && !path.starts_with(['/', '\\'])).then(|| folder.join(path))
 }
 
+fn files_in(
+    folder: &Path,
+    before: &str,
+    is_wanted: &impl Fn(&str) -> bool,
+    found: &mut Vec<(String, Vec<u8>)>,
+) {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    for entry in entries {
+        let name = format!("{before}{}", entry.file_name().to_string_lossy());
+        // A link could lead to a folder around this one.
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                files_in(&entry.path(), &format!("{name}/"), is_wanted, found);
+            }
+            Ok(kind) if kind.is_file() && is_wanted(&name) => {
+                found.extend(std::fs::read(entry.path()).ok().map(|data| (name, data)));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Where the classes of a plugin are.
 pub enum Classes {
     /// A file `.jar`, or a directory.
@@ -223,6 +245,30 @@ impl Plugin {
             }
         }
         Some(plugin)
+    }
+
+    /// Files of the plugin, also of the archives in it that are on its class path.
+    pub fn files(&self, is_wanted: impl Fn(&str) -> bool) -> Vec<(String, Vec<u8>)> {
+        let of_archive = |archive: &Archive| {
+            let names = archive.names().filter(|n| is_wanted(n));
+            let read = |name: &str| Some((name.to_owned(), archive.read(name, MAX_SIZE)?));
+            names.filter_map(read).collect::<Vec<_>>()
+        };
+        let mut found = match &self.contents {
+            Contents::Folder(folder) => {
+                let mut found = Vec::new();
+                files_in(folder, "", &is_wanted, &mut found);
+                found
+            }
+            Contents::Jar(path) => Archive::of_file(path).map_or_else(Vec::new, |a| of_archive(&a)),
+            Contents::Data(_, archive) => of_archive(archive),
+        };
+        let archives = self.class_path.iter().filter(|p| p.ends_with(".jar"));
+        let archives = archives.filter_map(|p| Archive::of_bytes(self.contents.read(p)?));
+        for archive in archives {
+            found.extend(of_archive(&archive));
+        }
+        found
     }
 
     /// The name of a library is the result of a method of its class.
@@ -388,11 +434,12 @@ fn unescaped(text: &str) -> String {
     marks.iter().fold(text.to_owned(), replace)
 }
 
-/// The value of a name in a file such as `xsp.properties`.
-fn property(text: &str, name: &str) -> Option<String> {
+/// The names and values in a file such as `xsp.properties`. The last value of a name
+/// counts, as in Java.
+pub fn properties(text: &str) -> HashMap<String, String> {
     let text = text.replace("\r\n", "\n");
     let mut lines = text.split('\n');
-    let mut found = None;
+    let mut found = HashMap::new();
     while let Some(line) = lines.next() {
         let mut line = line.trim_start().to_owned();
         if line.starts_with(['#', '!']) {
@@ -402,15 +449,38 @@ fn property(text: &str, name: &str) -> Option<String> {
             line.pop();
             line += lines.next().unwrap_or_default().trim_start();
         }
-        let Some((key, value)) = line.split_once(['=', ':']) else {
-            continue;
-        };
-        if key.trim() == name {
-            // The last one counts, as in Java.
-            found = Some(value.trim().replace("\\:", ":"));
+        if let Some((name, value)) = line.split_once(['=', ':']) {
+            found.insert(name.trim().to_owned(), without_codes(value.trim()));
         }
     }
     found
+}
+
+/// The value of a property without codes such as `\n` and `\u00E4`.
+fn without_codes(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut letters = value.chars();
+    while let Some(c) = letters.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match letters.next() {
+            Some('u') => {
+                let code = letters.as_str().get(..4);
+                let code = code.and_then(|c| u32::from_str_radix(c, 16).ok());
+                out.extend(code.and_then(char::from_u32));
+                if code.is_some() {
+                    letters = letters.as_str()[4..].chars();
+                }
+            }
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => {}
+            other => out.extend(other),
+        }
+    }
+    out
 }
 
 /// Plugins from one or more places.
@@ -561,6 +631,14 @@ impl Plugins {
         let has_it = |p: &&Plugin| p.libraries.iter().any(|l| l.id.as_deref() == Some(id));
         let found = self.list.iter().filter(has_it);
         found.max_by(|a, b| a.order.cmp(&b.order))
+    }
+
+    /// The plugins with the tags that XPages can have, if these libraries are named.
+    pub fn with_tags(&self, libraries: &[String]) -> Seen<'_> {
+        self.needed_by(&Needs {
+            plugins: USUAL.map(|name| (name.to_owned(), true)).to_vec(),
+            libraries: libraries.to_vec(),
+        })
     }
 
     /// The plugins that an application sees, with those that they pass on.
@@ -816,7 +894,7 @@ impl Needs {
         let plugins = plugins.filter(|p| !p.is_empty());
         let plugins = plugins.unwrap_or_else(|| USUAL.map(|name| (name.to_owned(), true)).to_vec());
         let settings = file(elements, "WEB-INF/xsp.properties");
-        let libraries = settings.and_then(|s| property(&s, "xsp.library.depends"));
+        let libraries = settings.and_then(|s| properties(&s).remove("xsp.library.depends"));
         let libraries = libraries.unwrap_or_default();
         let libraries = libraries.split(',').map(str::trim);
         Self {
@@ -850,6 +928,8 @@ pub struct Seen<'a> {
 
 #[cfg(test)]
 pub mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     /// An archive with files that are not packed.
@@ -882,10 +962,11 @@ pub mod tests {
         zip(&[(MANIFEST, manifest.as_bytes()), ("A.class", b"x")])
     }
 
-    fn of_archive(files: &[(&str, &[u8])]) -> Plugins {
+    pub fn of_archive(files: &[(&str, &[u8])]) -> Plugins {
+        static NUMBER: AtomicUsize = AtomicUsize::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let exe = std::env::current_exe().unwrap();
-        let names: String = files.iter().map(|f| f.0.len().to_string()).collect();
-        let path = exe.with_file_name(format!("plugins-{}-{names}.zip", std::process::id()));
+        let path = exe.with_file_name(format!("plugins-{}-{number}.zip", std::process::id()));
         std::fs::write(&path, zip(files)).unwrap();
         let plugins = Plugins::read(std::slice::from_ref(&path));
         std::fs::remove_file(path).unwrap();
@@ -970,9 +1051,15 @@ pub mod tests {
     #[test]
     fn reads_settings() {
         let text = "# xsp.library.depends=no\r\nxsp.library.depends = a.b,\\\r\n   c.d\r\nx=1";
-        let value = property(text, "xsp.library.depends");
-        assert_eq!(value.as_deref(), Some("a.b,c.d"));
-        assert_eq!(property(text, "y"), None);
+        let values = properties(text);
+        assert_eq!(values["xsp.library.depends"], "a.b,c.d");
+        assert_eq!(values.get("y"), None);
+        let text = "a=\\u00e4\\u20AC\\n\\:x\\uD800y\\u12\nb = 1\nb=2";
+        let values = properties(text);
+        assert_eq!(
+            (&values["a"][..], &values["b"][..]),
+            ("\u{e4}\u{20ac}\n:xy12", "2")
+        );
         let xml = "<?xml version='1.0'?><a><!-- <b c='1'/> --><b c = '1&amp;2' d=\"/>\"/></a><e";
         let tags = tags(xml);
         let names: Vec<_> = tags.iter().map(|t| t.0).collect();

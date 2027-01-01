@@ -1,7 +1,7 @@
 //! `nsf-lens lsp`: a language server, with which editors show mistakes in
-//! LotusScript and JavaScript while they are written, and suggest names, members
-//! and arguments in LotusScript. The messages are those of the Language Server
-//! Protocol 3.17, on the standard input and output.
+//! LotusScript, JavaScript and XPages while they are written, and suggest names, members
+//! and arguments in LotusScript, and tags and properties in XPages. The messages are
+//! those of the Language Server Protocol 3.17, on the standard input and output.
 //!
 //! Script libraries are looked for in the database of an address such as
 //! `nsf:/C:/Databases/orders.nsf/agents/Clean.lss`, or next to a file.
@@ -23,12 +23,17 @@ use nsf_writer::{
 };
 use serde_json::{json, Value};
 
+use crate::application::{Application, Eclipse};
 use crate::attachments::safe_path;
 use crate::design::{directory, element_files, elements_of, FilePaths};
-use crate::form_fields::{merge, Form, KINDS};
+use crate::form_fields::{merge, names_of, Form, KINDS};
 use crate::java_classes::{ClassFiles, JavaClasses};
 use crate::java_suggestions::{property, result, suggest, Suggestion};
+use crate::plugins::Plugins;
 use crate::script_suggestions;
+use crate::xml;
+use crate::xpages::{self, Item, Site};
+use crate::xsp_tags::Tags;
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -47,6 +52,7 @@ pub fn serve(
     input: impl BufRead + Send + 'static,
     output: impl Write + Send,
     includes: IncludeFolders,
+    plugins: Vec<PathBuf>,
 ) -> Result<(), String> {
     let (sender, messages) = channel();
     std::thread::spawn(move || {
@@ -59,8 +65,9 @@ pub fn serve(
     });
     std::thread::scope(|scope| {
         let server = std::thread::Builder::new().stack_size(STACK);
-        let server =
-            server.spawn_scoped(scope, move || Server::new(output, includes).run(&messages));
+        let server = server.spawn_scoped(scope, move || {
+            Server::new(output, includes, plugins).run(&messages)
+        });
         let server = server.map_err(|e| e.to_string())?;
         server.join().map_err(|_| "the server has an error")?
     })
@@ -108,8 +115,9 @@ enum Contents {
     LotusScript,
     /// The text of a form, view or similar element with scripts.
     Design,
-    /// A script, or an XPage with scripts.
     JavaScript,
+    /// An XPage or custom control, which can have scripts.
+    XPage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +148,8 @@ struct Libraries {
     list: Rc<Vec<Library>>,
     /// The elements with fields, if they were looked for.
     forms: Rc<OnceCell<Vec<Form>>>,
+    /// What its XPages can use, if it was looked for.
+    application: Rc<OnceCell<Option<Application>>>,
 }
 
 /// The texts of forms on the disk.
@@ -167,10 +177,22 @@ struct Server<W> {
     databases: RefCell<HashMap<PathBuf, Libraries>>,
     forms: FormTexts,
     java: Java,
+    /// Where the plugins are.
+    plugins: Vec<PathBuf>,
+    /// The plugins, if they were looked for.
+    eclipse: OnceCell<Option<Eclipse>>,
+    /// Why one of the places could not be read.
+    fault: OnceCell<String>,
 }
 
 impl<W: Write> Server<W> {
-    fn new(output: W, includes: IncludeFolders) -> Self {
+    fn new(output: W, includes: IncludeFolders, mut plugins: Vec<PathBuf>) -> Self {
+        if plugins.is_empty() {
+            let folders = includes.folders().iter();
+            let has = |f: &&PathBuf| ["framework", "osgi"].iter().any(|n| f.join(n).is_dir());
+            let mut notes = folders.filter(has);
+            plugins.extend(notes.next().cloned());
+        }
         Self {
             output,
             includes,
@@ -182,6 +204,9 @@ impl<W: Write> Server<W> {
             databases: RefCell::default(),
             forms: RefCell::default(),
             java: Java::default(),
+            plugins,
+            eclipse: OnceCell::new(),
+            fault: OnceCell::new(),
         }
     }
 
@@ -237,7 +262,10 @@ impl<W: Write> Server<W> {
                         "capabilities": {
                             "positionEncoding": "utf-16",
                             "textDocumentSync": { "openClose": true, "change": 1, "save": true },
-                            "completionProvider": { "triggerCharacters": [".", "\"", "/"] },
+                            "completionProvider": {
+                                "triggerCharacters": [".", "\"", "/", "<", ":", " ", "{"]
+                            },
+                            "hoverProvider": true,
                             "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
                         },
                         "serverInfo": { "name": "nsf-lens", "version": env!("CARGO_PKG_VERSION") },
@@ -260,6 +288,10 @@ impl<W: Write> Server<W> {
                 }
                 "textDocument/completion" => {
                     let result = self.complete(params).unwrap_or_default();
+                    self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+                }
+                "textDocument/hover" => {
+                    let result = self.describe(params);
                     self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
                 }
                 "textDocument/signatureHelp" => {
@@ -327,6 +359,7 @@ impl<W: Write> Server<W> {
             Some("lotusscript") => Contents::LotusScript,
             Some("nsf-design") => Contents::Design,
             _ if uri.to_ascii_lowercase().ends_with(".lss") => Contents::LotusScript,
+            _ if place.path().to_ascii_lowercase().ends_with(".xsp") => Contents::XPage,
             _ if has_javascript(&place) => Contents::JavaScript,
             _ => return,
         };
@@ -389,16 +422,110 @@ impl<W: Write> Server<W> {
         }
     }
 
+    /// The plugins with tags for XPages, if it is known where they are.
+    fn eclipse(&self) -> Option<&Eclipse> {
+        let read = || {
+            let has_any = !self.plugins.is_empty();
+            let plugins = has_any.then(|| Plugins::read(&self.plugins))?;
+            let plugins = plugins.or_else(|message| {
+                self.fault.get_or_init(|| message.clone());
+                // Perhaps only one of the places is wrong.
+                let can_read = |p: &&PathBuf| Plugins::read(std::slice::from_ref(*p)).is_ok();
+                let good: Vec<_> = self.plugins.iter().filter(can_read).cloned().collect();
+                match good.is_empty() {
+                    true => Err(message),
+                    false => Plugins::read(&good),
+                }
+            });
+            plugins.ok().map(Eclipse::new)
+        };
+        self.eclipse.get_or_init(read).as_ref()
+    }
+
+    /// Does something with all that an XPage can use.
+    fn with_site<T>(&self, document: &Document, act: impl FnOnce(&Site) -> T) -> T {
+        let sources = self.neighbours(document);
+        let application = match &document.place {
+            Place::Database(database, _) => sources.application(database),
+            _ => None,
+        };
+        let application = application.as_deref().and_then(OnceCell::get);
+        let application = application.and_then(Option::as_ref);
+        let none = Tags::default();
+        let empty = Site {
+            tags: &none,
+            controls: &none,
+            missing: &[],
+            elsewhere: &|_, _| None,
+            own: None,
+            names: &xpages::Names::default(),
+            beans: &[],
+            classes: &JavaClasses::default,
+            fields: &|_| Vec::new(),
+        };
+        let (Some(application), Some(eclipse)) = (application, self.eclipse()) else {
+            return act(&empty);
+        };
+        let offer = eclipse.offer(&application.libraries);
+        let controls = application.controls(&offer.tags);
+        let title = document.place.path().strip_prefix("custom-controls/");
+        let own = title.and_then(|title| controls.by_title.get(title));
+        let own = own.and_then(|(namespace, name)| controls.tags.find(namespace, name));
+        let beans = [&application.beans[..], &offer.beans].concat();
+        act(&Site {
+            tags: &offer.tags,
+            controls: &controls.tags,
+            missing: &offer.missing,
+            elsewhere: &|namespace, name| eclipse.library_with(namespace, name),
+            own: own.map(|tag| &**tag),
+            names: &application.names,
+            beans: &beans,
+            classes: &|| eclipse.classes(application, &offer),
+            fields: &|form| {
+                let forms = sources.forms();
+                names_of(&forms.iter().collect::<Vec<_>>(), form)
+            },
+        })
+    }
+
+    /// What a tag or property of an XPage means.
+    fn describe(&self, params: &Value) -> Option<Value> {
+        self.find(params, |document, position, _| {
+            let text = &document.text;
+            let at = xpages::offset(text, position)?;
+            if document.contents != Contents::XPage {
+                return None;
+            }
+            let (part, about) =
+                self.with_site(document, |site| xpages::describe(text, at, site))?;
+            Some(json!({
+                "contents": { "kind": "plaintext", "value": about },
+                "range": range(text, &part),
+            }))
+        })
+    }
+
     /// What could be written at a place of a document.
     fn complete(&self, params: &Value) -> Option<Vec<Value>> {
         self.find(params, |document, position, sources| {
+            if document.contents == Contents::XPage {
+                let text = &document.text;
+                let at = xpages::offset(text, position)?;
+                let items = self.with_site(document, |site| xpages::suggest(text, at, site));
+                return Some(items.iter().map(|item| for_editor(text, item)).collect());
+            }
+            // Editors also ask after these in the other languages.
+            let typed = params["context"]["triggerCharacter"].as_str();
+            if matches!(typed, Some("<" | ":" | " " | "{")) {
+                return None;
+            }
             let (checker, text) = (&self.checker, &document.text);
             let spot = match document.contents {
                 Contents::LotusScript => {
                     checker.suggest_in_script(text, position, sources, sources)
                 }
                 Contents::Design => checker.suggest_in_design(text, position, sources, sources),
-                Contents::JavaScript => None,
+                Contents::JavaScript | Contents::XPage => None,
             }?;
             let line = text.split('\n').nth(position.0)?;
             Some(suggestions(spot, line, position, &sources.java_classes()))
@@ -412,7 +539,7 @@ impl<W: Write> Server<W> {
             let call = match document.contents {
                 Contents::LotusScript => checker.call_in_script(text, position, sources, sources),
                 Contents::Design => checker.call_in_design(text, position, sources, sources),
-                Contents::JavaScript => None,
+                Contents::JavaScript | Contents::XPage => None,
             };
             call.as_ref().map(signature_help)
         })
@@ -446,6 +573,19 @@ impl<W: Write> Server<W> {
         let found = catch_unwind(AssertUnwindSafe(|| match document.contents {
             Contents::LotusScript => self.checker.check_script(text, &sources),
             Contents::JavaScript => check_file_javascript(document.place.path(), text),
+            Contents::XPage => {
+                let mut found = check_file_javascript(document.place.path(), text);
+                found.extend(self.with_site(document, |site| xpages::check(text, site)));
+                found.extend(self.fault.get().map(|fault| ScriptProblem {
+                    line: 0,
+                    start: 0,
+                    end: text.lines().next().map_or(0, |l| l.encode_utf16().count()),
+                    message: format!("plugins for XPages were not read: {fault}"),
+                    severity: Severity::Information,
+                }));
+                found.sort_by_key(|p| (p.line, p.start));
+                found
+            }
             Contents::Design => {
                 let mut found = self.checker.check_design(text, &sources);
                 found.extend(check_design_javascript(text));
@@ -517,7 +657,7 @@ impl Place {
 fn has_javascript(place: &Place) -> bool {
     let path = place.path().replace('\\', "/").to_ascii_lowercase();
     let is_library = path.split('/').any(|p| p == "script-libraries");
-    path.ends_with(".jss") || path.ends_with(".xsp") || path.ends_with(".js") && is_library
+    path.ends_with(".jss") || path.ends_with(".js") && is_library
 }
 
 /// Finds the scripts that another one uses.
@@ -572,10 +712,20 @@ impl Neighbours<'_> {
             state,
             list: list.clone(),
             forms: Rc::default(),
+            application: Rc::default(),
         };
         let mut databases = self.databases.borrow_mut();
         databases.insert(database.to_owned(), libraries);
         Some(list)
+    }
+
+    /// What XPages of a database can use, read again if the file was changed.
+    fn application(&self, database: &Path) -> Option<Rc<OnceCell<Option<Application>>>> {
+        // This also looks whether the file was changed.
+        self.libraries(database)?;
+        let known = self.databases.borrow().get(database)?.application.clone();
+        known.get_or_init(|| read_application(database));
+        Some(known)
     }
 
     /// The elements with fields in the same database or next to the file, as they
@@ -877,6 +1027,40 @@ fn suggestions(
     list.into_iter().map(item).collect()
 }
 
+/// A place in a text as the protocol wants it.
+fn range(text: &str, part: &xml::Part) -> Value {
+    let place = |at: usize| {
+        let (line, character) = xpages::position(text, at);
+        json!({ "line": line, "character": character })
+    };
+    json!({ "start": place(part.start), "end": place(part.end) })
+}
+
+fn for_editor(text: &str, item: &Item) -> Value {
+    let mut out = json!({
+        "label": item.label,
+        "kind": item.look as u8,
+        "sortText": format!("{:03}{}", item.rank, item.label.to_lowercase()),
+        "textEdit": { "range": range(text, &item.part), "newText": item.text },
+    });
+    if !item.detail.is_empty() {
+        out["detail"] = item.detail.as_str().into();
+    }
+    if !item.documentation.is_empty() {
+        out["documentation"] = item.documentation.as_str().into();
+    }
+    if item.is_snippet {
+        out["insertTextFormat"] = 2.into();
+    }
+    if item.again {
+        out["command"] = json!({ "title": "Next", "command": "editor.action.triggerSuggest" });
+    }
+    if let Some((at, new)) = &item.also {
+        out["additionalTextEdits"] = json!([{ "range": range(text, &(*at..*at)), "newText": new }]);
+    }
+    out
+}
+
 fn signature_help(call: &ScriptCall) -> Value {
     let forms = call.forms.iter().map(|form| {
         let parameters = form.parameters.iter();
@@ -934,6 +1118,17 @@ fn read_libraries(database: &Path) -> Option<Vec<Library>> {
             });
         }
         Some(list)
+    }));
+    read.ok()?
+}
+
+fn read_application(database: &Path) -> Option<Application> {
+    let bytes = std::fs::read(database).ok()?;
+    let read = catch_unwind(AssertUnwindSafe(|| {
+        let db = Database::open(&bytes).ok()?;
+        let elements = elements_of(&db, |class| !NoteClass(class).is_document()).ok()?;
+        let elements: Vec<_> = elements.into_iter().map(|(_, element)| element).collect();
+        Some(Application::of(&elements))
     }));
     read.ok()?
 }
@@ -1055,7 +1250,8 @@ mod tests {
             .map(|m| format!("Content-Length: {}\r\nContent-Type: x\r\n\r\n{m}", m.len()))
             .collect();
         let output = Output::default();
-        let ended = serve(std::io::Cursor::new(input), output.clone(), includes);
+        let input = std::io::Cursor::new(input);
+        let ended = serve(input, output.clone(), includes, Vec::new());
         let bytes = output.0.lock().unwrap().clone();
         let mut answers = &bytes[..];
         let answers = std::iter::from_fn(|| read_message(&mut answers));
@@ -1140,7 +1336,7 @@ mod tests {
     fn answers_as_the_protocol_demands() {
         let (answers, ended) = talk(&[
             json!({ "method": "initialized", "params": {} }),
-            json!({ "id": "a", "method": "textDocument/hover", "params": {} }),
+            json!({ "id": "a", "method": "textDocument/rename", "params": {} }),
             json!({ "method": "$/setTrace", "params": { "value": "off" } }),
             json!({ "id": 2, "method": "shutdown" }),
             json!({ "id": 3, "method": "shutdown" }),
@@ -1196,8 +1392,11 @@ mod tests {
         let typed = "var doc:NotesDocument = null;\n@UserName(";
         assert_eq!(shown(server, "x", typed), Some(vec![(1, 9, 10, 1)]));
         let page = "file:///c%3A/design/xpages/Home.xsp";
-        let text = "<xp:text\n  value=\"#{javascript:a b}\"/>";
+        let text = "<xp:text xmlns:xp=\"a\"\n  value=\"#{javascript:a b}\"/>";
         assert_eq!(shown(page, "xml", text), Some(vec![(1, 24, 25, 1)]));
+        // It is no XML, and there can be no other mistakes of this kind.
+        let text = "<xp:text>\n</xp:panel>";
+        assert_eq!(shown(page, "xml", text), Some(vec![(0, 1, 8, 1)]));
         // Files that have nothing to do with Notes.
         assert_eq!(shown("file:///c%3A/web/App.js", "javascript", wrong), None);
 

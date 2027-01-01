@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {
@@ -63,7 +63,7 @@
           "items": { "type": "string" },
           "default": [],
           "scope": "machine",
-          "description": "Where the Eclipse plugins for Java are: the program folder of Notes, and update sites as folders, ZIP files or databases. Full paths. If it is empty, a Notes folder of nsfLens.includeFolders is used."
+          "description": "Where the Eclipse plugins for Java and XPages are: the program folder of Notes, and update sites as folders, ZIP files or databases. Full paths. If it is empty, a Notes folder of nsfLens.includeFolders is used."
         }
       }
     },

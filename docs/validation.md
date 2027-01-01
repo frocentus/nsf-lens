@@ -940,6 +940,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   the build made all 35 classes of the application with the same bytes as in the database.
 - A file that was changed in the database in the meantime was only replaced after the question, and an error in the code prevented the build.
 
+### XPages: tags and properties
+
+- **Existing pages:** 158 XPages and custom controls of six databases went through `nsf-lens lsp`, among them those of App-A, App-B, the team room and an application with Jakarta EE. Nothing was reported.
+- **Mistakes:** 129 small pages were built with the compiler of Notes 14.5.1, in which one thing each was wrong or unusual. The check reports an error for the same ones, except for one with wrong JavaScript, which
+  this compiler does not look at.
+- **Suggestions:** in 140 pages, 3,356 names of tags and properties were taken away at random. The missing name was among the suggestions, except for 17: most are in comments, the others are an `xp:key` outside of
+  `xp:this.facets`, which has no effect.
+- **Time:** the first answer takes up to 0.7 seconds, as the plugins are read. After that, it is 1 ms on average, and 5 ms for 99 of 100 answers.
+- **Beans:** those with `@Named` in two applications with Jakarta EE are suggested.
+- **In Visual Studio Code:** `<xp:inputTex` was typed and the suggestion accepted, then a property. A wrong property was underlined, and the description appeared.
+- Not tested: whether Designer suggests the same tags at each place, pages with the prefixes of other plugins than the Extension Library, and other editors.
+
 ### Check of JavaScript
 
 The check was compared with two engines: V8 (Node.js 22) for the browser, and the one for the server in Notes 14.5.

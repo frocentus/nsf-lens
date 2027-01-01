@@ -227,6 +227,16 @@ impl Container for Jar {
     }
 }
 
+impl Container for HashMap<String, Vec<u8>> {
+    fn names(&self) -> Vec<String> {
+        self.keys().cloned().collect()
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        self.get(name).cloned()
+    }
+}
+
 /// Classes from one file.
 pub struct ClassFiles {
     container: Box<dyn Container>,
@@ -238,6 +248,16 @@ impl ClassFiles {
     /// The classes in a file `.jar`.
     pub fn of_archive(data: Vec<u8>) -> Option<Self> {
         Some(Self::new(Box::new(Jar::new(Archive::of_bytes(data)?))))
+    }
+
+    /// The same for a file on the disk, which is not read at once.
+    pub fn of_file(path: &Path) -> Option<Self> {
+        Some(Self::new(Box::new(Jar::new(Archive::of_file(path)?))))
+    }
+
+    /// Compiled classes with their names, such as `org/example/Demo`.
+    pub fn of_list(classes: HashMap<String, Vec<u8>>) -> Self {
+        Self::new(Box::new(classes))
     }
 
     /// The classes of the Java virtual machine in a directory, such as `jvm` in

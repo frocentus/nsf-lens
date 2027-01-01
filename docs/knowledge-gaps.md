@@ -180,6 +180,8 @@ These functions are missing. What the existing ones refuse is listed under
   - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
 - Create new XPages, custom controls and Java files.
+- Check expressions of XPages without `javascript:`, and the names in them. Suggestions behind `viewScope.` and the other scopes only exist in JavaScript. For a list, such as in a repeat control, it
+  is not known what its rows are.
 - Build Java files outside of `java/`, as their classes are design elements of their own. The build also does not find a library for XPages whose classes are in an archive
   inside of a plugin, if the plugin comes from a ZIP archive or a database.
 - Read the plugins of an update site on a server that is only known by its address. Plugins that were installed on a Domino server were not there for a test; those of a client were.

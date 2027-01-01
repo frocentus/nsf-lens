@@ -51,7 +51,10 @@ import org.xml.sax.SAXParseException;
  * Compiles the Java files, XPages and custom controls of a database with the
  * compiler and the XPages libraries of an installed Notes client.
  *
- * <p>{@code XPagesBuild <plugin folders> <class path file> <folder>...}
+ * <p>{@code XPagesBuild <plugin folders> <class path file> <version> <folder>...}
+ *
+ * <p>The version is the one of Java for a database without settings for the compiler,
+ * such as {@code 1.8}, or {@code own} for the one that runs this program.
  *
  * <p>Each folder has the sources in {@code java}, {@code xpages} and
  * {@code custom-controls}, the other files of the database in {@code files}. The
@@ -69,22 +72,28 @@ public class XPagesBuild {
     private final Path root;
     private final List<String> classPath;
     private final List<XspLibrary> libraries;
+    private final String version;
     private final StringBuilder result = new StringBuilder();
     /** Generated Java files with the page from which they are. */
     private final Map<String, String> generated = new HashMap<>();
 
-    private XPagesBuild(Path root, List<String> classPath, List<XspLibrary> libraries) {
+    private XPagesBuild(
+            Path root, List<String> classPath, List<XspLibrary> libraries, String version) {
         this.root = root;
         this.classPath = classPath;
         this.libraries = libraries;
+        this.version = version;
     }
 
     public static void main(String[] args) throws Exception {
         List<XspLibrary> libraries = findLibraries(args[0]);
         String jars = new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8);
-        for (int i = 2; i < args.length; i++) {
+        String own = System.getProperty("java.specification.version");
+        String version = args[2].equals("own") ? own : args[2];
+        for (int i = 3; i < args.length; i++) {
             List<String> classPath = new ArrayList<>(List.of(jars.split("\n")));
-            new XPagesBuild(Paths.get(args[i]).toAbsolutePath(), classPath, libraries).run();
+            Path root = Paths.get(args[i]).toAbsolutePath();
+            new XPagesBuild(root, classPath, libraries, version).run();
         }
     }
 
@@ -238,8 +247,6 @@ public class XPagesBuild {
         if (Files.exists(settings)) {
             Collections.addAll(args, "-properties", settings.toString());
         } else {
-            // The version of this Java, as in templates of Notes 14.5 without settings.
-            String version = System.getProperty("java.specification.version");
             Collections.addAll(args, "-source", version, "-target", version, "-g", "-preserveAllLocals");
         }
         Collections.addAll(args, "-proc:none", "-encoding", "UTF-8", "-nowarn", "-proceedOnError");

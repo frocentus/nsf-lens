@@ -13,6 +13,7 @@ use serde_json::json;
 use attachments::{printable, printable_text, Selection};
 
 mod access;
+mod application;
 mod attachments;
 mod compare;
 mod csv;
@@ -33,6 +34,9 @@ mod script_suggestions;
 mod search;
 mod tools;
 mod views;
+mod xml;
+mod xpages;
+mod xsp_tags;
 mod zip;
 
 #[derive(Debug, Parser)]
@@ -344,6 +348,10 @@ enum Command {
         stdio: bool,
         #[command(flatten)]
         includes: Includes,
+        /// Where the plugins for XPages are: a Notes client, a Domino server or an update
+        /// site. Without it, a folder of `--include` counts if Notes is there.
+        #[arg(long, value_name = "PATH")]
+        from: Vec<PathBuf>,
     },
     /// List the files attached to notes, or extract them.
     ///
@@ -983,12 +991,17 @@ fn run(cli: Cli) -> Result<u8, String> {
             let served = mcp::Server::new(tools).run(input, output);
             served.map_err(|e| e.to_string())
         }
-        Command::Lsp { stdio: _, includes } => {
+        Command::Lsp {
+            stdio: _,
+            includes,
+            from,
+        } => {
             let input = std::io::BufReader::new(std::io::stdin());
             lsp::serve(
                 input,
                 std::io::stdout(),
                 IncludeFolders::new(includes.folders),
+                from,
             )
         }
         Command::Design {

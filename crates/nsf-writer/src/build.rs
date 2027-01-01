@@ -22,6 +22,9 @@ const PLUGINS: [&str; 8] = [
     "com.ibm.pvc.servlet",
 ];
 
+/// The settings of the compiler.
+const SETTINGS: &str = ".settings/org.eclipse.jdt.core.prefs";
+
 pub type Classes = Vec<(String, Vec<u8>)>;
 
 /// An element of the design with its present contents and the new ones.
@@ -116,13 +119,28 @@ pub fn build(
     plugins: &[PathBuf],
     work: &Path,
 ) -> Result<Built, Box<dyn Error>> {
+    // A server can have an older version of Java than the Notes client.
+    let has_settings = elements
+        .iter()
+        .any(|e| e.source.title.eq_ignore_ascii_case(SETTINGS));
+    let stored = elements.iter().flat_map(|e| &e.source.classes);
+    let version = stored.filter_map(|(_, class)| version_of(class)).max();
+    let version = version.filter(|_| !has_settings);
     let work = Work::new(work)?;
     let before = stage(elements, &work.0.join("before"), false)?;
     let after = stage(elements, &work.0.join("after"), true)?;
-    run(notes, plugins, &work.0)?;
+    run(notes, plugins, &work.0, version)?;
     let before = read(&work.0.join("before"), before)?;
     let after = read(&work.0.join("after"), after)?;
     decide(elements, &before, &after)
+}
+
+/// The version of Java for which a class was compiled, such as 8.
+fn version_of(class: &[u8]) -> Option<u16> {
+    let head = class
+        .get(..8)
+        .filter(|h| h.starts_with(b"\xCA\xFE\xBA\xBE"))?;
+    u16::from_be_bytes([head[6], head[7]]).checked_sub(44)
 }
 
 fn decide(
@@ -273,7 +291,12 @@ fn stage(
     Ok(names)
 }
 
-fn run(notes: &Path, plugins: &[PathBuf], work: &Path) -> Result<(), Box<dyn Error>> {
+fn run(
+    notes: &Path,
+    plugins: &[PathBuf],
+    work: &Path,
+    version: Option<u16>,
+) -> Result<(), Box<dyn Error>> {
     let java = notes.join("jvm/bin/java.exe");
     let shared = notes.join("framework/shared/eclipse/plugins");
     let mut jars = Vec::new();
@@ -317,10 +340,16 @@ fn run(notes: &Path, plugins: &[PathBuf], work: &Path) -> Result<(), Box<dyn Err
         .chain(plugins)
         .map(|p| text(p))
         .collect();
+    let version = match version {
+        // The compiler does not know older ones any more.
+        Some(version @ 0..=8) => format!("1.{}", version.max(8)),
+        Some(version) => version.to_string(),
+        None => "own".to_owned(),
+    };
     // Without the library path, nothing starts Notes itself.
     let options = "-Djava.library.path=program\n-Duser.language=en\n-Djava.awt.headless=true";
     let build = format!(
-        "{options}\n{jars}XPagesBuild\n\"{}\"\njars.txt\nbefore\nafter\n",
+        "{options}\n{jars}XPagesBuild\n\"{}\"\njars.txt\n{version}\nbefore\nafter\n",
         folders.join(";")
     );
     start(&java, work, "build.txt", &build)
@@ -424,5 +453,15 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         let expected = ["a_1", "b_1", "a_1/inner.jar"].map(|p| folder.join(p));
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn tells_the_version_of_a_class() {
+        let class = |major| [b"\xCA\xFE\xBA\xBE\0\0\0".as_slice(), &[major]].concat();
+        assert_eq!(version_of(&class(52)), Some(8));
+        assert_eq!(version_of(&class(65)), Some(21));
+        assert_eq!(version_of(&class(3)), None);
+        assert_eq!(version_of(b"PK\x03\x04\0\0\0\x34"), None);
+        assert_eq!(version_of(b"\xCA\xFE"), None);
     }
 }

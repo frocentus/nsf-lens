@@ -31,6 +31,14 @@ function program() {
   return { path: settings.get('program'), options: folders.flatMap((folder) => ['--include', folder]) };
 }
 
+/** The same for the server for scripts and XPages, which reads the plugins, too. */
+function serverProgram() {
+  const { path, options } = program();
+  const sources = vscode.workspace.getConfiguration('nsfLens').get('pluginSources');
+  const plugins = sources.filter((source) => source !== '').flatMap((source) => ['--from', source]);
+  return { path, options: [...options, ...plugins] };
+}
+
 class DesignFiles {
   constructor() {
     this.changed = new vscode.EventEmitter();
@@ -393,7 +401,7 @@ function activate(context) {
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
     ...problems.register((uri, text) => files.check(uri, text)),
-    ...scripts.register(program),
+    ...scripts.register(serverProgram),
     vscode.commands.registerCommand('nsfLens.open', open),
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),

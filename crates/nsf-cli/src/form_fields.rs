@@ -135,6 +135,18 @@ pub fn merge(forms: &[&Form], own: Option<(&str, &str)>) -> Vec<FormField> {
     list
 }
 
+/// The names of the fields that documents with this form have, or of all.
+pub fn names_of(forms: &[&Form], form: Option<&str>) -> Vec<String> {
+    let kind = directory(DesignKind::Form);
+    let form = form.and_then(|name| {
+        let mut all = forms.iter();
+        all.find(|f| f.directory == kind && f.has_name(name))
+    });
+    let fields = merge(forms, form.map(|f| (f.directory, f.title.as_str())));
+    let fields = fields.into_iter().filter(|f| form.is_none() || f.is_own);
+    fields.map(|f| f.name).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +195,7 @@ mod tests {
             ]
         );
         assert_eq!(list(Some(("subforms", "Order"))), list(None));
+        assert_eq!(names_of(&all, Some("order")), ["Name", "City", "Total"]);
+        assert_eq!(names_of(&all, Some("?")).len(), 4);
     }
 }

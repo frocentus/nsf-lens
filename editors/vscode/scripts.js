@@ -1,7 +1,8 @@
 'use strict';
-// Underlines mistakes in LotusScript and JavaScript while the user types: in files,
-// in scripts of a database and in the texts of forms and views. For LotusScript, also
-// suggests names and members, and shows the arguments of calls. `nsf-lens lsp` finds
+// Underlines mistakes in LotusScript, JavaScript and XPages while the user types: in
+// files, in scripts of a database and in the texts of forms and views. For LotusScript,
+// also suggests names and members, and shows the arguments of calls. For XPages,
+// suggests and explains tags and properties. `nsf-lens lsp` finds
 // all this, with the messages of the Language Server Protocol.
 
 const { spawn } = require('child_process');
@@ -20,15 +21,24 @@ const isScript = ({ languageId, uri }) =>
 /** Where LotusScript can be. */
 const WITH_SCRIPTS = [{ language: 'lotusscript' }, { language: 'nsf-design' }];
 
+/** XPages and custom controls. */
+const XPAGES = [{ language: 'xml', scheme: 'nsf', pattern: '**/*.xsp' }];
+
+const toRange = ({ start, end }) => new vscode.Range(start.line, start.character, end.line, end.character);
+
 /** The numbers in the protocol are higher by one than those in the editor. */
-function toItem({ label, kind, detail, documentation, sortText, textEdit }) {
+function toItem({ label, kind, detail, documentation, sortText, textEdit, ...more }) {
   const item = new vscode.CompletionItem(label, kind - 1);
-  const { start, end } = textEdit.range;
   item.detail = detail;
   item.documentation = documentation;
   item.sortText = sortText;
-  item.insertText = textEdit.newText;
-  item.range = new vscode.Range(start.line, start.character, end.line, end.character);
+  const isSnippet = more.insertTextFormat === 2;
+  item.insertText = isSnippet ? new vscode.SnippetString(textEdit.newText) : textEdit.newText;
+  item.range = toRange(textEdit.range);
+  item.command = more.command;
+  item.additionalTextEdits = more.additionalTextEdits?.map(
+    ({ range, newText }) => new vscode.TextEdit(toRange(range), newText),
+  );
   return item;
 }
 
@@ -130,6 +140,15 @@ class Scripts {
     return items?.map(toItem);
   }
 
+  async provideHover(document, position, token) {
+    const found = await this.askAt('textDocument/hover', document, position, token);
+    if (!found) {
+      return undefined;
+    }
+    const text = new vscode.MarkdownString().appendText(found.contents.value);
+    return new vscode.Hover(text, toRange(found.range));
+  }
+
   async provideSignatureHelp(document, position, token) {
     const help = await this.askAt('textDocument/signatureHelp', document, position, token);
     return help ? toHelp(help) : undefined;
@@ -166,10 +185,9 @@ class Scripts {
       return;
     }
     const { Error, Information } = vscode.DiagnosticSeverity;
-    const found = diagnostics.map(({ range: { start, end }, severity, message, source }) => {
-      const range = new vscode.Range(start.line, start.character, end.line, end.character);
+    const found = diagnostics.map(({ range, severity, message, source }) => {
       const kind = severity === 1 ? Error : Information;
-      const diagnostic = new vscode.Diagnostic(range, message, kind);
+      const diagnostic = new vscode.Diagnostic(toRange(range), message, kind);
       diagnostic.source = source;
       return diagnostic;
     });
@@ -251,11 +269,13 @@ class Scripts {
 function register(program) {
   const scripts = new Scripts(program);
   vscode.workspace.textDocuments.forEach((document) => scripts.opened(document));
-  const { registerCompletionItemProvider, registerSignatureHelpProvider } = vscode.languages;
+  const { registerCompletionItemProvider, registerHoverProvider, registerSignatureHelpProvider } = vscode.languages;
   return [
     scripts,
     registerCompletionItemProvider(WITH_SCRIPTS, scripts, '.', '"', '/'),
     registerSignatureHelpProvider(WITH_SCRIPTS, scripts, '(', ','),
+    registerCompletionItemProvider(XPAGES, scripts, '<', ':', ' ', '"', '.', '{', '/'),
+    registerHoverProvider(XPAGES, scripts),
     vscode.workspace.onDidOpenTextDocument((document) => scripts.opened(document)),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
       if (contentChanges.length > 0) {

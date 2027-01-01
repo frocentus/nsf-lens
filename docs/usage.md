@@ -373,7 +373,7 @@ The [extension](../editors/vscode/README.md#java) does both with its commands. T
 the Java files and archives (`WEB-INF/lib/*.jar`) of a database to a directory, together with the settings for Visual Studio Code and Eclipse:
 
 - **The class path** has the [plugins](#show-the-plugins-for-xpages-and-java) that the database can use. Packages that a plugin does not export are refused, as in Designer.
-- **The version of Java** is the one of the Notes client. The settings of the compiler are those of the database. If it has none, the classes are for the Java of this client, so a server with an older version of Java cannot run them.
+- **The version of Java** is the one of the Notes client. The settings of the compiler are those of the database. If it has none, new classes are for the same version as those that are in the database. Without any classes, they are for the Java of this client, and a server with an older version cannot run them.
 - **Plugins from archives and databases**, and archives inside of plugins, are unpacked to `.nsf-lens/plugins`. Those of an installed client are used where they are.
 - If the directory is already the project of this database, it is brought up to date. Files that were edited there stay, and the command names them.
   `.classpath` is always written again, the other settings only if they are missing.
@@ -394,6 +394,7 @@ nsf-lens lsp
 This server also [suggests names](#suggest-names-in-lotusscript) and shows the arguments of calls. It is for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
 input and output; it uses no network and changes nothing. The extension for Visual Studio Code does this itself. In other editors, enter this
 command as the server for `.lss` files, with the language `lotusscript`, and for `.js`, `.jss` and `.xsp` files. Only the extension was tested.
+[XPages](#write-xpages-with-suggestions-and-checks) need to know where the plugins are: `nsf-lens lsp --from "C:\Program Files\HCL\Notes"`.
 
 In LotusScript, it reports what Notes would refuse to compile, with the place: wrong syntax, missing `End If`, unknown names with `Option Declare`, unknown properties and methods of
 the classes of Notes, a wrong number of arguments, types that do not fit, and much more.
@@ -462,6 +463,37 @@ A document can have any fields. The server suggests these, in this order:
 - **Scripts in files:** the forms come from the directories `forms`, `subforms` and `shared-fields` next to the one with the script, as `nsf-lens design` writes them.
 - Changes of a form in the editor count before they are saved.
 - It is not known which form a document has. A suggested field can be missing in it, and the check does not report unknown fields.
+
+#### Write XPages with suggestions and checks
+
+In XPages and custom controls (`.xsp`) of a database, the server knows the tags with their properties: those of Notes, those of the
+[plugins](#show-the-plugins-for-xpages-and-java) whose libraries the database names in `xsp.library.depends`, and its own custom controls. They are read from the plugins that `--from` names, with
+the same places as for `nsf-lens plugins`, or from a program folder of Notes in `--include`. Neither Designer nor a program for Java has to run.
+
+| Place | Suggestions |
+|---|---|
+| behind `<` | the tags that can be there: controls, the properties of the tag around it such as `xp:this.data`, or in a property only its values, such as data sources or actions; behind `</`, the tag that is open |
+| in a tag | the properties that it does not have yet, those that it needs first; for controls in `xp:this.facets` also `xp:key` |
+| in the value of a property | `true` and `false`, the values that the plugin names, pages, views, forms, images and other files of the database, the ids in the page, and for `xp:key` the places in the custom control |
+| in `#{` and `${` | managed beans of the database and the plugins, classes of its Java files with `@Named`, data sources and other names in the page, `viewScope` and the like |
+| there behind a point | the properties of the class of a bean, of `database` and `session`, the fields of the form of a data source, and behind `compositeData` the properties of the custom control |
+
+- **Prefixes:** if a prefix such as `xe` is not declared yet, it is added to the first tag of the page.
+- **Descriptions** of tags and properties come from the plugins. The editor shows them with the suggestions, and when the mouse is over a name.
+
+These mistakes are reported, as Notes would not build such a page:
+
+- wrong XML: missing ends, unknown prefixes, names such as `&nbsp;`; only the first one is shown
+- unknown tags and properties; if the tag is in a library that the database does not name, the message names the library
+- missing properties that a tag needs, and properties that are set twice
+- ids that are not valid or that another control of the page has
+- values that do not fit: a text where a tag is needed, a wrong tag, or `#{…}` where only `${…}` is possible
+- in `xp:this.facets`: controls without `xp:key`, two with the same one, and anything else than controls
+
+What Notes accepts without a word is only a hint, such as `rendered="maybe"`, which counts as false, or a tag whose prefix belongs to a library that the database does not name. Not checked are
+the names in expressions without `javascript:`, and values such as the names of views. For files on the disk and without the plugins, only the rules of XML are checked. If a place of `--from` cannot be read, a hint says why.
+
+Changed pages can be [built with a Notes client](#xpages-custom-controls-and-java).
 
 #### Suggest Java in LotusScript
 
