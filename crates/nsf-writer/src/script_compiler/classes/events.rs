@@ -126,6 +126,10 @@ impl Parameter {
     }
 }
 
+pub fn all() -> impl Iterator<Item = &'static Event> {
+    EVENTS.iter()
+}
+
 pub fn event(index: usize) -> &'static Event {
     &EVENTS[index]
 }

@@ -13,10 +13,18 @@ const LONGEST_NAME: usize = 40;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Method = 2,
+    Function = 3,
     Constructor = 4,
     Field = 5,
+    Variable = 6,
     Class = 7,
+    Module = 9,
     Property = 10,
+    Keyword = 14,
+    Reference = 18,
+    Constant = 21,
+    Struct = 22,
+    Event = 23,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +39,12 @@ pub struct Suggestion {
 }
 
 impl Suggestion {
-    fn new(text: impl Into<String>, kind: Kind, detail: impl Into<String>, rank: usize) -> Self {
+    pub fn new(
+        text: impl Into<String>,
+        kind: Kind,
+        detail: impl Into<String>,
+        rank: usize,
+    ) -> Self {
         Self {
             text: text.into(),
             kind,

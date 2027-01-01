@@ -9,6 +9,7 @@ use super::scope::{
     Body, Checker, Class, ClassOf, Constant, Meaning, Named, Parameter, Procedure, Property,
     Reported, Result, Role, Shape, Type, Variable,
 };
+use super::suggest::Need;
 use super::words;
 use crate::script_compiler::class_constants;
 use crate::script_compiler::classes::{self, events};
@@ -99,6 +100,9 @@ impl Checker<'_> {
 
     /// Nothing may follow a statement.
     fn finish(&mut self, in_line: bool) {
+        if in_line {
+            self.could_be(&["Else"]);
+        }
         if !self.is_end() && !self.begins_line() && !(in_line && self.word() == "ELSE") {
             self.note(self.at, "the statement should end here");
             while !self.is_end() {
@@ -161,6 +165,12 @@ impl Checker<'_> {
             self.at += 1;
         }
         let has_prefix = self.at != from;
+        if self.is_here(self.at) {
+            match is_foreign {
+                true => self.could_be(&["Function", "Sub"]),
+                false => self.find_declaration(has_prefix),
+            }
+        }
         // Designer writes `Declare Static Sub name` itself.
         let is_declared = self.word_at(from) == "DECLARE" && self.word_at(self.at + 2) != "LIB";
         let right = from + usize::from(is_declared);
@@ -181,6 +191,7 @@ impl Checker<'_> {
             }
             "USELSX" if !has_prefix => {
                 self.at += 1;
+                self.find_extension();
                 match self.kind() {
                     Kind::Text(name) => {
                         match name.to_uppercase() == classes::JAVA {
@@ -204,8 +215,8 @@ impl Checker<'_> {
                 self.constants(is_public, Place::Module, names)
             }
             "SUB" | "FUNCTION" | "PROPERTY" => self.procedure(is_public, None, names),
-            "CLASS" => self.class(names),
-            "TYPE" => self.record(names),
+            "CLASS" => self.class(is_public, names),
+            "TYPE" => self.record(is_public, names),
             "DIM" if !has_prefix => {
                 self.at += 1;
                 self.variables(None, Place::Module, names)
@@ -260,6 +271,7 @@ impl Checker<'_> {
 
     fn use_library(&mut self) -> Result<()> {
         let at = self.at;
+        self.find_library();
         match self.kind() {
             Kind::Text(name) => {
                 if self.is_quiet {
@@ -449,6 +461,7 @@ impl Checker<'_> {
             return Ok(parameters);
         }
         loop {
+            self.could_be(&["ByVal"]);
             let is_by_value = self.take_word("BYVAL");
             let at = self.at;
             let (name, suffix) = self.new_name()?;
@@ -461,6 +474,8 @@ impl Checker<'_> {
                     self.note(at, "a list is not possible here");
                 }
                 variable.shape = Shape::List;
+            } else {
+                self.could_be(&["List"]);
             }
             variable.type_ = self.type_of_name(suffix, true)?.0;
             let is_special = matches!(self.word_at(self.at - 2), "LMBCS" | "UNICODE");
@@ -511,6 +526,7 @@ impl Checker<'_> {
     fn type_of_name(&mut self, suffix: Option<char>, can_be_any: bool) -> Result<(Type, bool)> {
         let from_name = suffix.map(Type::from_suffix);
         let at = self.at;
+        self.could_be(&["As"]);
         if !self.take_word("AS") {
             let other = match self.own.has_letters {
                 true => Type::Unknown,
@@ -528,6 +544,7 @@ impl Checker<'_> {
             self.at += 1;
             return Ok((Type::Unknown, false));
         }
+        self.find_type(self.body.is_some() && !can_be_any);
         if self.word() == "NEW" {
             self.at += 1;
             let value = self.new_object()?;
@@ -600,6 +617,8 @@ impl Checker<'_> {
                 variable.shape = Shape::List;
             } else if self.is("(") {
                 variable = self.bounds(true)?;
+            } else if !words::is_reserved(&name) {
+                self.could_be(&["List"]);
             }
             let has_type = self.word() == "AS" || was_list || variable.shape != Shape::One;
             if matches!(place, Place::Record | Place::Class) && !has_type {
@@ -768,12 +787,12 @@ impl Checker<'_> {
     }
 
     /// `Type name ... End Type`
-    fn record(&mut self, names: &mut HashMap<String, Role>) -> Result<()> {
+    fn record(&mut self, is_public: Option<bool>, names: &mut HashMap<String, Role>) -> Result<()> {
         let from = self.at;
         self.at += 1;
         let at = self.at;
         let (name, _) = self.new_name()?;
-        self.begin_class(&name, None, true);
+        self.begin_class(&name, None, is_public, true);
         // Classes have names of their own, so a variable can be called the same.
         self.is_in_library(&name, at);
         if names.insert(format!("Class {name}"), Role::Sub).is_some() {
@@ -791,6 +810,8 @@ impl Checker<'_> {
                 self.note(from, "this Type has no End Type");
                 break;
             }
+            self.could_be(&["End Type"]);
+            self.find_behind("END", &["Type"]);
             if self.word() == "END" && self.word_at(self.at + 1) == "TYPE" {
                 self.at += 2;
                 break;
@@ -814,13 +835,30 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn begin_class(&mut self, name: &str, base: Option<String>, is_record: bool) {
+    /// What can follow a word, such as `End`.
+    fn find_behind(&mut self, word: &str, words: &[&str]) {
+        if self.word() == word && self.is_here(self.at + 1) {
+            self.at += 1;
+            self.could_be(words);
+            self.at -= 1;
+        }
+    }
+
+    fn begin_class(
+        &mut self,
+        name: &str,
+        base: Option<String>,
+        is_public: Option<bool>,
+        is_record: bool,
+    ) {
         self.declared.insert(name.to_string());
         if self.is_quiet {
             let class = Class {
                 base,
                 is_record,
                 members: HashMap::new(),
+                is_public,
+                at: self.at,
             };
             self.own.classes.insert(name.to_string(), Rc::new(class));
         }
@@ -853,13 +891,15 @@ impl Checker<'_> {
     }
 
     /// `Class name As other ... End Class`
-    fn class(&mut self, names: &mut HashMap<String, Role>) -> Result<()> {
+    fn class(&mut self, is_public: Option<bool>, names: &mut HashMap<String, Role>) -> Result<()> {
         let from = self.at;
         self.at += 1;
         let at = self.at;
         let (name, _) = self.new_name()?;
         let mut base = None;
+        self.could_be(&["As"]);
         if self.take_word("AS") {
+            self.find_base();
             let at = self.at;
             let word = self.word().to_string();
             if word.is_empty() {
@@ -872,7 +912,7 @@ impl Checker<'_> {
             self.is_declared_before(at, &word, true);
             base = Some(word);
         }
-        self.begin_class(&name, base, false);
+        self.begin_class(&name, base, is_public, false);
         // Classes have names of their own, so a variable can be called the same.
         self.is_in_library(&name, at);
         if names.insert(format!("Class {name}"), Role::Sub).is_some() {
@@ -919,6 +959,23 @@ impl Checker<'_> {
             }
             self.at += 1;
         }
+        let has_prefix = self.at != from;
+        match has_prefix {
+            true => self.could_be(&["Function", "Property", "Sub"]),
+            false => self.could_be(&[
+                "End Class",
+                "Function",
+                "Private",
+                "Property",
+                "Public",
+                "Sub",
+            ]),
+        }
+        self.find_behind("END", &["Class"]);
+        if self.word() == "PROPERTY" && self.is_here(self.at + 1) {
+            self.at += 1;
+            return self.missing("Get or Set");
+        }
         if self.begins_procedure() {
             return self.procedure(is_public, Some(()), members);
         }
@@ -953,6 +1010,7 @@ impl Checker<'_> {
         }
         let keyword = self.at;
         let role = self.role()?;
+        self.find_new_procedure(role, in_class.is_some());
         let at = self.at;
         let word = self.word();
         let header = self.header(role, in_class.is_some());
@@ -996,6 +1054,7 @@ impl Checker<'_> {
         }
         let mut body = Body {
             procedure: Some(procedure.clone()),
+            begin: keyword,
             ..Body::default()
         };
         for parameter in &procedure.parameters {
@@ -1061,7 +1120,7 @@ impl Checker<'_> {
             return;
         }
         self.find_labels(&mut body);
-        self.forget_java();
+        self.forget_objects();
         self.body = Some(body);
         let mut blocks: Vec<Block> = Vec::new();
         loop {
@@ -1084,6 +1143,7 @@ impl Checker<'_> {
                 self.at += 2;
                 break;
             }
+            self.find_part_of_block(&blocks, name);
             if self.statement(&mut blocks, false).is_ok() {
                 self.finish(false);
             }
@@ -1091,6 +1151,38 @@ impl Checker<'_> {
         }
         self.with.clear();
         self.body = None;
+    }
+
+    /// What can stand at the beginning of a line, and behind `End` and `Exit`.
+    fn find_part_of_block(&mut self, blocks: &[Block], procedure: &str) {
+        if self.search.is_none() {
+            return;
+        }
+        let end = blocks.last().map_or("End", |b| b.kind.names().1);
+        let end_of_procedure = format!("End {procedure}");
+        let words: &[&str] = match blocks.last() {
+            None => &[&end_of_procedure],
+            Some(block) => match block.kind {
+                BlockKind::If if !block.is_last => &["Else", "ElseIf", end],
+                BlockKind::Select if !block.is_last => &["Case", "Case Else", end],
+                _ => &[end],
+            },
+        };
+        let is_in_select = blocks
+            .last()
+            .is_some_and(|b| b.kind == BlockKind::Select && b.name.is_none());
+        self.find_statement(words, is_in_select);
+        let end = end.strip_prefix("End ").unwrap_or(procedure);
+        self.find_behind("END", &[end]);
+        let kinds = [
+            (BlockKind::Do, "Do"),
+            (BlockKind::For, "For"),
+            (BlockKind::ForAll, "ForAll"),
+        ];
+        let has = |kind: BlockKind| blocks.iter().any(|b| b.kind == kind);
+        let words = kinds.iter().filter(|(kind, _)| has(*kind));
+        let words: Vec<_> = words.map(|k| k.1).chain([procedure]).collect();
+        self.find_behind("EXIT", &words);
     }
 
     /// Whether another procedure begins, as the end of this one is missing.
@@ -1151,6 +1243,7 @@ impl Checker<'_> {
         if word.is_empty() || words::is_reserved(word) {
             return self.missing("the name of a label");
         }
+        self.find_label();
         self.at += 1;
         if !self.body.as_ref().is_some_and(|b| b.labels.contains(word)) {
             self.note(at, "there is no such label in this procedure");
@@ -1187,6 +1280,9 @@ impl Checker<'_> {
 
     fn statement(&mut self, blocks: &mut Vec<Block>, in_line: bool) -> Result<()> {
         let from = self.at;
+        if in_line {
+            self.find_statement(&[], false);
+        }
         if self.label(from).is_some() {
             self.at += 2;
             return Ok(());
@@ -1210,7 +1306,9 @@ impl Checker<'_> {
             "ELSEIF" => {
                 self.at += 1;
                 self.part_of_if(blocks, from, false)?;
-                self.condition()?;
+                let condition = self.condition();
+                self.could_be(&["Then"]);
+                condition?;
                 self.expect_word("THEN")
             }
             "ELSE" => {
@@ -1287,8 +1385,8 @@ impl Checker<'_> {
                         s.note(value.name, "this is no object");
                     }
                     s.with.pop();
-                    let java = s.java_of(&value);
-                    s.with.push((value.variable.type_, java));
+                    let object = s.object_of(&value);
+                    s.with.push((value.variable.type_, object));
                     Ok(None)
                 })
             }
@@ -1370,6 +1468,7 @@ impl Checker<'_> {
 
     /// `While` or `Until` and a condition, if they are there.
     fn until(&mut self) -> Result<bool> {
+        self.could_be(&["Until", "While"]);
         if self.take_word("WHILE") || self.take_word("UNTIL") {
             self.condition()?;
             return Ok(true);
@@ -1380,7 +1479,9 @@ impl Checker<'_> {
     fn if_(&mut self, blocks: &mut Vec<Block>, in_line: bool) -> Result<()> {
         let from = self.at;
         self.at += 1;
-        let result = self.condition().and_then(|()| match self.word() {
+        let condition = self.condition();
+        self.could_be(&["Then"]);
+        let result = condition.and_then(|()| match self.word() {
             "GOTO" => Ok(()),
             "THEN" => {
                 self.at += 1;
@@ -1460,6 +1561,10 @@ impl Checker<'_> {
                 self.leave(&block);
             }
         }
+        if self.is_here(self.at) {
+            self.find_name(Need::Value);
+            self.could_be(&["Else", "Is"]);
+        }
         let is_else = self.word() == "ELSE";
         if let Some(block) = blocks.last_mut() {
             block.name = Some(String::new());
@@ -1485,6 +1590,7 @@ impl Checker<'_> {
                 self.expression()?;
             } else {
                 self.expression()?;
+                self.could_be(&["To"]);
                 if self.take_word("TO") {
                     self.expression()?;
                 }
@@ -1512,6 +1618,7 @@ impl Checker<'_> {
         self.condition()?;
         self.expect_word("TO")?;
         self.condition()?;
+        self.could_be(&["Step"]);
         if self.take_word("STEP") {
             self.condition()?;
         }
@@ -1541,7 +1648,7 @@ impl Checker<'_> {
         let object = collection.and_then(|class| classes::class(class).element());
         let element = match (value.variable.shape, object) {
             (Shape::One, Some(object)) => Type::Named(classes::class(object).name.to_string()),
-            (Shape::One, None) => Type::Unknown,
+            (Shape::One, None) => self.elements_of(&value),
             _ => value.variable.type_,
         };
         let is_known = self
@@ -1644,6 +1751,8 @@ impl Checker<'_> {
             }
             "RESUME" => {
                 self.at += 1;
+                self.find_label();
+                self.could_be(&["Next"]);
                 match self.kind() {
                     Kind::Number(Some(number)) if *number == 0.0 => self.at += 1,
                     Kind::Number(_) => return self.fail(self.at, "only 0 is possible here"),
@@ -1708,6 +1817,8 @@ impl Checker<'_> {
         let mut count = 0;
         // Notes takes everything in the parentheses behind it.
         let is_message = matches!(self.word_at(at), "MSGBOX" | "MESSAGEBOX");
+        let begin = self.at + usize::from(is_message && self.is("("));
+        self.find_call_of_function(begin, self.word_at(at));
         if !self.is_end() && self.word() != "ELSE" {
             let values = self.values("")?;
             count = values.len();
@@ -1780,9 +1891,17 @@ impl Checker<'_> {
     }
 
     fn on(&mut self) -> Result<()> {
+        if self.is_here(self.at) {
+            self.find_name(Need::Value);
+            self.could_be(&["Error", "Event"]);
+        }
         match self.word() {
             "ERROR" => {
                 self.at += 1;
+                if self.is_here(self.at) {
+                    self.find_name(Need::Value);
+                    self.could_be(&["GoTo", "Resume Next"]);
+                }
                 if !matches!(self.word(), "GOTO" | "GOSUB" | "RESUME") {
                     let value = self.expression()?;
                     let is_variable = value.source != Source::Other;
@@ -1793,6 +1912,7 @@ impl Checker<'_> {
                 if self.take_word("RESUME") {
                     return self.expect_word("NEXT");
                 }
+                self.could_be(&["GoTo", "Resume Next"]);
                 if !self.take_word("GOTO") && !self.take_word("GOSUB") {
                     return self.missing("GoTo or Resume");
                 }
@@ -1804,6 +1924,7 @@ impl Checker<'_> {
             }
             "EVENT" => {
                 self.at += 1;
+                self.find_event();
                 let event = self.word();
                 if event.is_empty() {
                     return self.missing("the name of an event");
@@ -1822,6 +1943,7 @@ impl Checker<'_> {
                 if is_remove && self.is_end() {
                     return Ok(());
                 }
+                self.find_name(Need::Call);
                 let at = self.at;
                 let name = self.word();
                 if name.is_empty() {
@@ -2007,11 +2129,12 @@ impl Checker<'_> {
     }
 
     fn set(&mut self) -> Result<()> {
+        self.find_name(Need::Target);
         let target = self.target()?;
         self.at += 1;
         let value = self.expression()?;
         self.has_result(&value);
-        self.keep_java(&target, &value);
+        self.keep_object(&target, &value);
         let is_scalar = |v: &Value| v.is_one() && v.variable.type_.is_scalar();
         // What is calculated with variants is possible here, also with constants
         // that are variants.
@@ -2098,6 +2221,7 @@ impl Checker<'_> {
         if word.is_empty() && !self.is(".") || is_command && self.meaning(word).is_none() {
             return self.missing("the name of a Sub, Function or method");
         }
+        self.find_name(Need::Call);
         let count = self.problems.len();
         // The class of a method of the base class is found below.
         let is_known = self.is_known_name(word)
@@ -2200,6 +2324,9 @@ impl Checker<'_> {
         let is_variable = value.source == Source::Variable && !self.is_own_name(&value);
         if is_variable && value.variable.type_ != Type::Unknown {
             return self.fail(self.at, "'=' is expected here");
+        }
+        if let Some(callee) = &value.callee {
+            self.find_call_of_callee(self.at, value.name, callee);
         }
         let arguments = self.values("")?;
         if self.is_own_name(&value) {

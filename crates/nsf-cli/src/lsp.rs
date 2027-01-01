@@ -1,6 +1,6 @@
 //! `nsf-lens lsp`: a language server, with which editors show mistakes in
-//! LotusScript and JavaScript while they are written, and suggest Java classes and
-//! their members in LotusScript. The messages are those of the Language Server
+//! LotusScript and JavaScript while they are written, and suggest names, members
+//! and arguments in LotusScript. The messages are those of the Language Server
 //! Protocol 3.17, on the standard input and output.
 //!
 //! Script libraries are looked for in the database of an address such as
@@ -17,15 +17,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass};
 use nsf_writer::{
-    check_design_javascript, check_file_javascript, include_path, Found, IncludeFolders, JavaSpot,
-    JavaTypes, ScriptChecker, ScriptProblem, Severity, Sources,
+    check_design_javascript, check_file_javascript, include_path, Found, IncludeFolders, JavaTypes,
+    ScriptCall, ScriptChecker, ScriptProblem, ScriptSpot, Severity, Sources, Suggestions,
 };
 use serde_json::{json, Value};
 
 use crate::attachments::safe_path;
 use crate::design::{directory, element_files, elements_of, FilePaths};
 use crate::java_classes::{ClassFiles, JavaClasses};
-use crate::java_suggestions::{property, result, suggest};
+use crate::java_suggestions::{property, result, suggest, Suggestion};
+use crate::script_suggestions;
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -228,6 +229,7 @@ impl<W: Write> Server<W> {
                             "positionEncoding": "utf-16",
                             "textDocumentSync": { "openClose": true, "change": 1, "save": true },
                             "completionProvider": { "triggerCharacters": [".", "\"", "/"] },
+                            "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
                         },
                         "serverInfo": { "name": "nsf-lens", "version": env!("CARGO_PKG_VERSION") },
                     });
@@ -249,6 +251,10 @@ impl<W: Write> Server<W> {
                 }
                 "textDocument/completion" => {
                     let result = self.complete(params).unwrap_or_default();
+                    self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
+                }
+                "textDocument/signatureHelp" => {
+                    let result = self.arguments(params);
                     self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
                 }
                 _ => self.refuse(id, UNKNOWN_METHOD, "there is no such method")?,
@@ -375,6 +381,39 @@ impl<W: Write> Server<W> {
 
     /// What could be written at a place of a document.
     fn complete(&self, params: &Value) -> Option<Vec<Value>> {
+        self.find(params, |document, position, sources| {
+            let (checker, text) = (&self.checker, &document.text);
+            let spot = match document.contents {
+                Contents::LotusScript => {
+                    checker.suggest_in_script(text, position, sources, sources)
+                }
+                Contents::Design => checker.suggest_in_design(text, position, sources, sources),
+                Contents::JavaScript => None,
+            }?;
+            let line = text.split('\n').nth(position.0)?;
+            Some(suggestions(spot, line, position, &sources.java_classes()))
+        })
+    }
+
+    /// The arguments of the procedure or method that is called at a place.
+    fn arguments(&self, params: &Value) -> Option<Value> {
+        self.find(params, |document, position, sources| {
+            let (checker, text) = (&self.checker, &document.text);
+            let call = match document.contents {
+                Contents::LotusScript => checker.call_in_script(text, position, sources, sources),
+                Contents::Design => checker.call_in_design(text, position, sources, sources),
+                Contents::JavaScript => None,
+            };
+            call.as_ref().map(signature_help)
+        })
+    }
+
+    /// Looks for something at the place in a request.
+    fn find<T>(
+        &self,
+        params: &Value,
+        find: impl FnOnce(&Document, (usize, usize), &Neighbours) -> Option<T>,
+    ) -> Option<T> {
         let uri = params["textDocument"]["uri"].as_str()?;
         let document = self.documents.iter().find(|d| d.uri == uri)?;
         let number = |name: &str| usize::try_from(params["position"][name].as_u64()?).ok();
@@ -383,22 +422,7 @@ impl<W: Write> Server<W> {
             classes: Some(RefCell::default()),
             ..self.neighbours(document)
         };
-        let text = &document.text;
-        let find = || {
-            let spot = match document.contents {
-                Contents::LotusScript => {
-                    let checker = &self.checker;
-                    checker.java_in_script(text, position, &sources, &sources)
-                }
-                Contents::Design => {
-                    let checker = &self.checker;
-                    checker.java_in_design(text, position, &sources, &sources)
-                }
-                Contents::JavaScript => None,
-            }?;
-            let line = text.split('\n').nth(position.0)?;
-            Some(suggestions(&spot, line, position, &sources.java_classes()))
-        };
+        let find = || find(document, position, &sources);
         catch_unwind(AssertUnwindSafe(find)).ok()?
     }
 
@@ -618,11 +642,7 @@ impl Sources for Neighbours<'_> {
             Place::File(file) => {
                 let java = safe_path(&[name.to_owned()]).concat();
                 let name = safe_path(&[format!("{name}.lss")]).concat();
-                let directory = file.parent();
-                // `nsf-lens design` writes them to a directory of their own.
-                let other = directory.and_then(Path::parent);
-                let other = other.map(|d| d.join("script-libraries"));
-                let mut directories = directory.map(Path::to_owned).into_iter().chain(other);
+                let mut directories = directories_of_libraries(file).into_iter();
                 let find = |directory: PathBuf| match self.read(directory.join(&name)) {
                     Some(source) => Some(Found::Source(source)),
                     None => {
@@ -653,6 +673,52 @@ impl Sources for Neighbours<'_> {
         });
         source.map_or(Found::Unknown, Found::Source)
     }
+
+    fn libraries(&self) -> Vec<String> {
+        match self.place {
+            Place::Database(database, inside) => {
+                let libraries = self.libraries(database);
+                let libraries = libraries.iter().flat_map(|list| list.iter());
+                let can_be_used = libraries.filter(|l| l.is_java || l.source.is_some());
+                let others = can_be_used.filter(|l| l.path != *inside);
+                let title = |l: &Library| l.names.last().cloned();
+                others.filter_map(title).collect()
+            }
+            Place::File(file) => {
+                let found = directories_of_libraries(file);
+                let found = found.iter().flat_map(|d| std::fs::read_dir(d).ok());
+                let name = |path: PathBuf| {
+                    let is_script = path.extension().is_some_and(|e| e == "lss");
+                    let is_library = path.parent()?.file_name()? == "script-libraries";
+                    let name = match is_script {
+                        true => path.file_stem()?,
+                        false => path.file_name()?,
+                    };
+                    let is_it = is_script && is_library || has_java(&path);
+                    (is_it && path != *file).then(|| name.to_str().map(str::to_owned))?
+                };
+                let names = found.flatten().flatten().filter_map(|f| name(f.path()));
+                let mut names: Vec<_> = names.collect();
+                names.sort();
+                names.dedup();
+                names
+            }
+            Place::Unknown => Vec::new(),
+        }
+    }
+}
+
+/// Where the script libraries for a script in a file are.
+fn directories_of_libraries(file: &Path) -> Vec<PathBuf> {
+    let directory = file.parent();
+    // `nsf-lens design` writes them to a directory of their own.
+    let other = directory.and_then(Path::parent);
+    let other = other.map(|d| d.join("script-libraries"));
+    directory
+        .map(Path::to_owned)
+        .into_iter()
+        .chain(other)
+        .collect()
 }
 
 impl JavaTypes for Neighbours<'_> {
@@ -667,7 +733,7 @@ impl JavaTypes for Neighbours<'_> {
 
 /// The suggestions for a place as the protocol wants them.
 fn suggestions(
-    spot: &JavaSpot,
+    spot: ScriptSpot,
     line: &str,
     (at, character): (usize, usize),
     classes: &JavaClasses,
@@ -675,8 +741,14 @@ fn suggestions(
     let units = line.encode_utf16().skip(spot.start);
     let before: Vec<u16> = units.take(character.saturating_sub(spot.start)).collect();
     let before = String::from_utf16_lossy(&before);
-    let list = suggest(&spot.place, classes, &before).into_iter();
-    let item = |s: crate::java_suggestions::Suggestion| {
+    let list = match spot.place {
+        Suggestions::Java(place) => suggest(&place, classes, &before),
+        Suggestions::Names(names) => {
+            let names = names.into_iter();
+            names.map(script_suggestions::suggestion).collect()
+        }
+    };
+    let item = |s: Suggestion| {
         let mut item = json!({
             "label": s.text,
             "kind": s.kind as u8,
@@ -697,7 +769,20 @@ fn suggestions(
         }
         item
     };
-    list.map(item).collect()
+    list.into_iter().map(item).collect()
+}
+
+fn signature_help(call: &ScriptCall) -> Value {
+    let forms = call.forms.iter().map(|form| {
+        let parameters = form.parameters.iter();
+        let parameters = parameters.map(|(start, end)| json!({ "label": [start, end] }));
+        json!({ "label": form.text, "parameters": parameters.collect::<Vec<_>>() })
+    });
+    json!({
+        "signatures": forms.collect::<Vec<_>>(),
+        "activeSignature": call.form,
+        "activeParameter": call.argument,
+    })
 }
 
 /// Whether this is a directory with the files of a library with Java code.
@@ -1109,7 +1194,7 @@ mod tests {
             ["()V"]
         );
         assert_eq!(ask("Print x.^"), [] as [Value; 0]);
-        assert_eq!(ask("Print ^"), [] as [Value; 0]);
+        assert!(!labels(&ask("Print ^")).contains(&"area"));
         // An unknown document, or a place that does not exist.
         for params in [
             json!({ "textDocument": { "uri": "x" }, "position": { "line": 0, "character": 0 } }),
@@ -1120,6 +1205,53 @@ mod tests {
             let (answers, _) = talk(&[open(&uri, "lotusscript", "s.\n"), ask]);
             assert_eq!(answers[0]["result"], json!([]));
         }
+    }
+
+    #[test]
+    fn suggests_names_and_arguments() {
+        let folder = Folder::new("lsp-names");
+        let tools = "Option Public\nFunction Twice(Number As Integer) As Long\nEnd Function\n";
+        std::fs::write(folder.0.join("script-libraries/Tools.lss"), tools).unwrap();
+        std::fs::write(folder.0.join("agents/b.lss"), "").unwrap();
+        let uri = folder.uri("file", "agents/a.lss");
+        let ask = |line: &str| {
+            let script = format!(
+                "Use \"Tools\"\nSub Initialize\nDim s As New NotesSession\n{line}\nEnd Sub\n"
+            );
+            suggested(&uri, &script, IncludeFolders::default())
+        };
+        let names = ask("Print Tw^");
+        let twice = names.iter().find(|n| n["label"] == "Twice").unwrap();
+        assert_eq!(twice["kind"], 3);
+        assert_eq!(twice["detail"], "Function Twice(Number As Integer) As Long");
+        assert_eq!(twice["documentation"], "From Tools");
+        assert_eq!(names[0]["label"], "s");
+        assert!(labels(&ask("s.^")).contains(&"CurrentDatabase"));
+        let library = suggested(&uri, "Use \"^\"", IncludeFolders::default());
+        assert_eq!(labels(&library), ["Tools"]);
+
+        let script = "Use \"Tools\"\nSub Initialize\nPrint Twice(\nEnd Sub\n";
+        let ask = |character: usize| {
+            let params = json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 2, "character": character },
+            });
+            let ask = json!({ "id": 7, "method": "textDocument/signatureHelp", "params": params });
+            let (answers, _) = talk(&[open(&uri, "lotusscript", script), ask]);
+            answers.iter().find(|a| a["id"] == 7).unwrap()["result"].clone()
+        };
+        assert_eq!(
+            ask(12),
+            json!({
+                "signatures": [{
+                    "label": "Function Twice(Number As Integer) As Long",
+                    "parameters": [{ "label": [15, 32] }],
+                }],
+                "activeSignature": 0,
+                "activeParameter": 0,
+            })
+        );
+        assert_eq!(ask(5), Value::Null);
     }
 
     #[test]
@@ -1137,6 +1269,8 @@ mod tests {
         std::fs::write(folder.0.join("a.nsf"), raw).unwrap();
 
         let agent = folder.uri("nsf", "a.nsf/agents/Clean up.lss");
+        let libraries = suggested(&agent, "Use \"^", IncludeFolders::default());
+        assert_eq!(labels(&libraries), ["Tools"]);
         let (answers, _) = talk(&[open(&agent, "lotusscript", SCRIPT)]);
         assert_eq!(mistakes(&answers, &agent), [(4, 9, 14, 1)]);
         let library = folder.uri("nsf", "a.nsf/script-libraries/Tools.lss");

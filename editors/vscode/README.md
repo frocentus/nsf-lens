@@ -61,10 +61,18 @@ In **JavaScript** for browsers and for the server, in scripts of forms and pages
 - **Names in quotation marks:** fields, forms, views and agents, for example in `getItemValueString("`, `getView("` and `@DbLookup(`.
 - **Functions:** of the same script and of the script libraries, with their arguments. Those of libraries that a script on the server does not import are at the end.
 
-In **LotusScript**, there are suggestions for [Java](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest-java-in-lotusscript) (LS2J), but not for anything else yet:
+In **LotusScript**, [what can follow](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest-names-in-lotusscript):
+
+- **Members:** after the point of an object, the properties and methods of its class, for the classes of Notes and your own ones. This also works for a `Variant`, if the script says which object it is.
+- **Names:** variables, constants, procedures, classes and types of the script and its script libraries, the functions and statements of LotusScript, and the constants of Notes.
+- **Script libraries:** in `Use "`, those of the database.
+- **Arguments:** behind `(` and `,`, those of functions, procedures and methods.
+- `Enter` only accepts a suggestion that changes the text, so it begins a new line after `Else`. The setting `editor.acceptSuggestionOnEnter` for the language changes this.
+
+For [Java](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest-java-in-lotusscript) (LS2J):
 
 - **Texts:** in `GetClass("`, the classes of the script libraries that the script uses, and of the Java of Notes; in `CreateObject("`, `GetMethod("` and `GetProperty("`, the names and signatures of the class.
-- **Members:** after the point of a `JavaObject` or `JavaClass`, the methods and fields with their types, if the script says which class it is.
+- **Members of Java:** after the point of a `JavaObject` or `JavaClass`, the methods and fields with their types, if the script says which class it is.
 - For the classes of Java itself, such as `java/util/ArrayList`, the program folder of Notes has to be in the setting `nsfLens.includeFolders`.
 
 In large databases, the names appear after some seconds.

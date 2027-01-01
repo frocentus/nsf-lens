@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
-use super::java::JavaOrigin;
 use super::lexer::Kind;
+use super::objects::{Object, Origin};
 use super::scope::{
     Checker, ClassOf, Constant, Meaning, Named, Parameter, Procedure, Reported, Result, Role,
     Shape, Type, Variable,
 };
+use super::suggest::Need;
 use super::words;
 use crate::script_compiler::{class_constants, classes};
 
@@ -44,8 +45,8 @@ pub struct Value {
     /// The first token, and the one with the name.
     pub from: usize,
     pub name: usize,
-    /// What is known of an object for Java, only for suggestions.
-    pub java: Option<Box<JavaOrigin>>,
+    /// What else is known of an object, only for suggestions.
+    pub origin: Option<Box<Origin>>,
 }
 
 impl Value {
@@ -57,7 +58,7 @@ impl Value {
             callee: None,
             from: at,
             name: at,
-            java: None,
+            origin: None,
         }
     }
 
@@ -102,7 +103,9 @@ const DEEPEST: usize = 500;
 
 impl Checker<'_> {
     pub fn expression(&mut self) -> Result<Value> {
-        self.level(0)
+        let value = self.level(0);
+        self.find_operator();
+        value
     }
 
     fn operator(&self, level: usize) -> Option<&'static str> {
@@ -290,7 +293,11 @@ impl Checker<'_> {
         if name.is_empty() {
             return self.missing("the name of a class");
         }
+        self.find_new();
         self.at += 1;
+        if self.is("(") {
+            self.find_call_of_new(self.at + 1, name);
+        }
         let arguments = match self.is("(") {
             true => self.arguments()?,
             false => Vec::new(),
@@ -335,9 +342,9 @@ impl Checker<'_> {
         let mut value;
         if self.is(".") {
             // Notes does not mind if there is no `With`.
-            let (type_, java) = self.with.last().cloned().unwrap_or((Type::Unknown, None));
+            let (type_, object) = self.with.last().cloned().unwrap_or((Type::Unknown, None));
             value = Value::new(type_, from);
-            value.set_java(java, None);
+            value.set_origin(object, None);
         } else {
             value = self.name()?;
             self.follow_name(&mut value);
@@ -345,8 +352,8 @@ impl Checker<'_> {
         value.from = from;
         while self.is(".") && !self.is_stopped() {
             self.at += 1;
-            value = match self.java.is_some() {
-                true => self.member_with_java(value)?,
+            value = match self.search.is_some() {
+                true => self.followed_member(value)?,
                 false => self.member_of(value)?,
             };
         }
@@ -367,6 +374,7 @@ impl Checker<'_> {
         let Kind::Word(name, suffix) = self.kind() else {
             return self.missing("a value");
         };
+        self.find_name(Need::Value);
         self.at += 1;
         let value = Value::new(Type::Unknown, at);
         if name == "ME" {
@@ -384,6 +392,7 @@ impl Checker<'_> {
             }
             self.at += 1;
             let object = Value::new(Type::Named(name.clone()), member);
+            self.find_member(&object, member, true);
             return self.member_named(object, member);
         }
         if let Some(body) = &self.body {
@@ -497,6 +506,7 @@ impl Checker<'_> {
             Meaning::Procedure(procedure) => {
                 let mut value = value;
                 if self.has_arguments() {
+                    self.find_call_of_procedure(self.at + 1, procedure);
                     let arguments = self.arguments()?;
                     self.check_arguments(at, procedure, &arguments);
                     value = value.with(procedure.result.clone(), Source::Call);
@@ -554,13 +564,13 @@ impl Checker<'_> {
         Ok(value.with(element, source))
     }
 
-    fn member_with_java(&mut self, object: Value) -> Result<Value> {
+    fn followed_member(&mut self, object: Value) -> Result<Value> {
         let at = self.at;
-        self.find_java_member(&object, at);
+        self.find_member(&object, at, false);
         let value = self.member_of(object.clone());
         let java = self.follow_member(&object, at);
         let mut value = value?;
-        value.set_java(java, None);
+        value.set_origin(java.map(Object::Java), None);
         self.follow_own_member(&object, &mut value, at);
         Ok(value)
     }
@@ -667,6 +677,7 @@ impl Checker<'_> {
                     value.callee = Some(Callee::Notes(slots));
                     return Ok(value);
                 }
+                self.find_call_of_method(self.at + 1, member);
                 let arguments = self.arguments()?;
                 self.check_slots(at, slots, &arguments);
                 let mut value = value.with(variable, Source::Call);
@@ -758,6 +769,7 @@ impl Checker<'_> {
             self.at += 1;
         }
         if self.has_arguments() {
+            self.find_call_of_function(self.at + 1, name);
             // An alias or element has to be there as it is.
             let arguments = self.arguments()?;
             count = arguments.len();
@@ -981,7 +993,7 @@ impl Checker<'_> {
     }
 }
 
-fn type_of(type_: crate::script_compiler::types::Type) -> Type {
+pub fn type_of(type_: crate::script_compiler::types::Type) -> Type {
     use crate::script_compiler::types::Type as Compiled;
     match type_ {
         Compiled::Integer => Type::Integer,

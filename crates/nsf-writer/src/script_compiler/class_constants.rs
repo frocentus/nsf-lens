@@ -371,6 +371,10 @@ const CONSTANTS: [(&str, Value); 363] = [
     ("VW_SPACING_SINGLE", Integer(0)),
 ];
 
+pub fn all() -> impl Iterator<Item = &'static (&'static str, Value)> {
+    CONSTANTS.iter()
+}
+
 /// The value of a constant, whose name must be in upper case.
 pub fn find(name: &str) -> Option<Value> {
     let index = CONSTANTS

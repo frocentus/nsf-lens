@@ -1,8 +1,8 @@
 'use strict';
 // Underlines mistakes in LotusScript and JavaScript while the user types: in files,
 // in scripts of a database and in the texts of forms and views. For LotusScript, also
-// suggests Java classes and their members. `nsf-lens lsp` finds all this, with the
-// messages of the Language Server Protocol.
+// suggests names and members, and shows the arguments of calls. `nsf-lens lsp` finds
+// all this, with the messages of the Language Server Protocol.
 
 const { spawn } = require('child_process');
 const os = require('os');
@@ -17,8 +17,8 @@ const isScript = ({ languageId, uri }) =>
   ANYWHERE.includes(languageId) ||
   (uri.scheme === 'nsf' && (['nsf-design', 'javascript'].includes(languageId) || uri.path.endsWith('.xsp')));
 
-/** Where scripts with Java can be. */
-const WITH_JAVA = [{ language: 'lotusscript' }, { language: 'nsf-design' }];
+/** Where LotusScript can be. */
+const WITH_SCRIPTS = [{ language: 'lotusscript' }, { language: 'nsf-design' }];
 
 /** The numbers in the protocol are higher by one than those in the editor. */
 function toItem({ label, kind, detail, documentation, sortText, textEdit }) {
@@ -30,6 +30,18 @@ function toItem({ label, kind, detail, documentation, sortText, textEdit }) {
   item.insertText = textEdit.newText;
   item.range = new vscode.Range(start.line, start.character, end.line, end.character);
   return item;
+}
+
+function toHelp({ signatures, activeSignature, activeParameter }) {
+  const help = new vscode.SignatureHelp();
+  help.signatures = signatures.map(({ label, parameters }) => {
+    const information = new vscode.SignatureInformation(label);
+    information.parameters = parameters.map((p) => new vscode.ParameterInformation(p.label));
+    return information;
+  });
+  help.activeSignature = activeSignature;
+  help.activeParameter = activeParameter;
+  return help;
 }
 
 class Scripts {
@@ -103,15 +115,24 @@ class Scripts {
     }
   }
 
-  async provideCompletionItems(document, position, token) {
+  /** The answer of the server about a place in a document. */
+  async askAt(method, document, { line, character }, token) {
     const uri = document.uri.toString();
     if (!this.child || !this.open.has(uri)) {
       return undefined;
     }
-    const { line, character } = position;
-    const params = { textDocument: { uri }, position: { line, character } };
-    const items = await this.ask('textDocument/completion', params);
-    return token.isCancellationRequested ? undefined : items?.map(toItem);
+    const answer = await this.ask(method, { textDocument: { uri }, position: { line, character } });
+    return token.isCancellationRequested ? undefined : answer;
+  }
+
+  async provideCompletionItems(document, position, token) {
+    const items = await this.askAt('textDocument/completion', document, position, token);
+    return items?.map(toItem);
+  }
+
+  async provideSignatureHelp(document, position, token) {
+    const help = await this.askAt('textDocument/signatureHelp', document, position, token);
+    return help ? toHelp(help) : undefined;
   }
 
   send(message) {
@@ -230,10 +251,11 @@ class Scripts {
 function register(program) {
   const scripts = new Scripts(program);
   vscode.workspace.textDocuments.forEach((document) => scripts.opened(document));
-  const { registerCompletionItemProvider } = vscode.languages;
+  const { registerCompletionItemProvider, registerSignatureHelpProvider } = vscode.languages;
   return [
     scripts,
-    registerCompletionItemProvider(WITH_JAVA, scripts, '.', '"', '/'),
+    registerCompletionItemProvider(WITH_SCRIPTS, scripts, '.', '"', '/'),
+    registerSignatureHelpProvider(WITH_SCRIPTS, scripts, '(', ','),
     vscode.workspace.onDidOpenTextDocument((document) => scripts.opened(document)),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
       if (contentChanges.length > 0) {

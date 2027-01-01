@@ -39,6 +39,14 @@ TAN:1 TIME$:0 TIMENUMBER:3 TIMER:0 TIMESERIAL:3 TIMEVALUE:1 TODAY:0 TRIM$:1 TYPE
 UCASE$:1 UCHR$:1 USTRING$:2 UNI:1 VAL:1 VARTYPE:1 WEEKDAY:1 YEAR:1 YIELD:0 CREATEOBJECT:1 LSI_INFO:1 \
 CREATELOCK:1 DESTROYLOCK:1 BIND:9 ";
 
+/// All functions with the numbers of their arguments.
+#[cfg(test)]
+pub fn functions() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let entries = FUNCTIONS.split_ascii_whitespace();
+    let entries = entries.filter_map(|entry| entry.split_once(':'));
+    entries.map(|(name, counts)| (name.trim_end_matches('$'), counts))
+}
+
 /// The numbers of arguments, or none if there is no such function.
 pub fn function(word: &str) -> Option<&'static str> {
     let has_name = |entry: &&str| {

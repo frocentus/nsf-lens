@@ -48,7 +48,7 @@ async function test() {
   }
   assert.strictEqual(document.languageId, 'nsf-design');
   await testColors(files);
-  await testJava();
+  await testScriptSuggestions();
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('nsfLens.open') && commands.includes('nsfLens.search'));
   await assert.rejects(async () => vscode.workspace.fs.writeFile(first, Buffer.from('x')));
@@ -56,8 +56,9 @@ async function test() {
 }
 
 /** What the server suggests in a script. */
-async function testJava() {
-  const content = 'Sub Initialize\nDim s As New JavaSession\ns.\nEnd Sub\n';
+async function testScriptSuggestions() {
+  const content =
+    'Sub Initialize\nDim s As New JavaSession\ns.\nDim db As NotesDatabase\ndb.\nPrint Left(db.Title, 1)\nEnd Sub\n';
   const { uri } = await vscode.workspace.openTextDocument({
     language: 'lotusscript',
     content: `UseLSX "*javacon"\n${content}`,
@@ -66,6 +67,16 @@ async function testJava() {
   const { items } = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, place);
   const found = items.find((item) => item.label === 'GetClass');
   assert.strictEqual(found?.kind, vscode.CompletionItemKind.Method);
+  const ask = (command, line, character) =>
+    vscode.commands.executeCommand(command, uri, new vscode.Position(line, character));
+  const members = (await ask('vscode.executeCompletionItemProvider', 5, 3)).items;
+  const view = members.find((item) => item.label === 'GetView');
+  assert.strictEqual(view?.detail, 'GetView(String) As NotesView');
+  const names = (await ask('vscode.executeCompletionItemProvider', 6, 6)).items;
+  assert.strictEqual(names.find((item) => item.label === 'db')?.kind, vscode.CompletionItemKind.Variable);
+  const help = await ask('vscode.executeSignatureHelpProvider', 6, 22);
+  assert.strictEqual(help?.signatures[0].label, 'Left(text, count)');
+  assert.strictEqual(help.activeParameter, 1);
 }
 
 /** Formulas in the text of a view have the colors of formulas. */

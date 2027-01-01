@@ -897,6 +897,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **In Visual Studio Code:** the test of the extension opens scripts, types a mistake, and gets it underlined; it disappears after the correction.
 - Not tested: other editors, and scripts for older versions of Notes.
 
+### Suggestions for LotusScript
+
+- **Existing scripts:** at 41,243 words in 2,006 design files of 50 databases, the server was asked what can be there. At 10,956 of 11,231 words that begin a line, and at 9,987 of 10,025 types, the word itself was among
+  the suggestions. Most of the others are words that the script declares there.
+- **Members:** the same is true for 7,548 of 8,753 words behind a point. Of the others, 851 are fields of documents, such as `document.Subject`, and for 351 the script does not say which object it is. Only 3 have another reason.
+- **Suggestions that fit:** 6,200 suggested names were put into these scripts at random. The check knew all of them; it only reported names that do not fit there by their kind or type, such as a number where an object is needed.
+- **Unfinished scripts:** in 1,400 files, 4,200 lines were cut off or got other characters at random. The server answered each time.
+- **Time:** 4 ms on average, 95 % of the answers in 16 ms, and 0.25 seconds at most, in a form with 480,000 characters.
+- **In Visual Studio Code:** members, names, types and arguments in an agent and in the script of a form were typed and accepted step by step, and the agent was saved.
+- Not tested: other editors.
+
 ### Suggestions for Java
 
 - **Members of classes:** Notes 14.5 listed the methods and properties of 80 classes with `GetClassMethods` and `GetClassProperties`: 78 of its Java, 70 of these at random, and two own ones. All 1,706 methods are suggested with the same signatures, and nothing else,

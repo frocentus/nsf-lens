@@ -4,8 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::java::{Followed, JavaValue};
 use super::lexer::{self, Kind, Token};
+use super::objects::Object;
+use super::suggest::Search;
 use super::{Found, Problem, Severity, Sources};
 use crate::script_compiler::classes;
 
@@ -163,6 +164,10 @@ pub struct Class {
     /// A type of the user has only variables.
     pub is_record: bool,
     pub members: HashMap<String, Named>,
+    /// Written with `Public` or `Private`.
+    pub is_public: Option<bool>,
+    /// The place of the declaration.
+    pub at: usize,
 }
 
 /// What a script declares outside of its procedures.
@@ -182,6 +187,8 @@ pub struct Module {
     pub has_java: bool,
     /// Private names can be used, too, as the script is another part of the same.
     pub is_open: bool,
+    /// How names are written, only for suggestions.
+    pub spelling: HashMap<String, String>,
 }
 
 impl Module {
@@ -216,6 +223,8 @@ pub struct Body {
     pub aliases: HashSet<String>,
     pub labels: HashSet<String>,
     pub procedure: Option<Rc<Procedure>>,
+    /// Its first token.
+    pub begin: usize,
 }
 
 /// The declarations of a script that another one uses.
@@ -229,6 +238,12 @@ pub struct OtherScript {
 
 /// The text of a script, and whether all its names can be used.
 type Key = (String, bool);
+
+impl OtherScript {
+    pub fn module(&self) -> &Module {
+        &self.module
+    }
+}
 
 /// Scripts that were read before, as script libraries can be long.
 #[derive(Debug, Default)]
@@ -246,6 +261,7 @@ impl Known {
             let read = lexer::read(&key.0);
             let mut module = Module::read(&read.tokens);
             module.is_open = is_open;
+            module.spell(&key.0, &read.tokens);
             let script = OtherScript {
                 is_whole: !module.has_extensions,
                 includes: read.includes,
@@ -284,19 +300,21 @@ pub struct Checker<'a> {
     /// The own classes and types whose declaration has been read.
     pub declared: HashSet<String>,
     pub others: Vec<Rc<OtherScript>>,
+    /// The name of each of them.
+    pub origins: Vec<String>,
     /// The public names of the libraries, with the one that has each.
     pub in_libraries: HashMap<String, String>,
     pub body: Option<Body>,
     /// The class whose lines are read.
     pub class: Option<String>,
     /// The objects of `With`.
-    pub with: Vec<(Type, Option<JavaValue>)>,
+    pub with: Vec<(Type, Option<Object>)>,
     /// In a statement, the names in front end here, as values follow.
     pub stop: Option<usize>,
     /// How deep the expression or statement is that is read.
     pub depth: usize,
     /// Only for suggestions.
-    pub java: Option<Box<Followed<'a>>>,
+    pub search: Option<Box<Search<'a>>>,
 }
 
 /// The mistake has been reported.
@@ -317,13 +335,14 @@ impl<'a> Checker<'a> {
             own: Module::default(),
             declared: HashSet::new(),
             others: Vec::new(),
+            origins: Vec::new(),
             in_libraries: HashMap::new(),
             body: None,
             class: None,
             with: Vec::new(),
             stop: None,
             depth: 0,
-            java: None,
+            search: None,
         }
     }
 
@@ -343,6 +362,7 @@ impl<'a> Checker<'a> {
             let uses = script.module.uses.iter();
             waiting.splice(0..0, uses.map(|(name, place)| (name.clone(), far(place))));
             self.others.push(script);
+            self.origins.push("Globals".to_owned());
         }
         self.include(includes, sources, known, Some(()));
         let mut used = None;
@@ -364,6 +384,7 @@ impl<'a> Checker<'a> {
                     waiting.extend(uses.map(|(name, place)| (name.clone(), far(place))));
                     self.add_library(&name, &script.module, used.as_ref());
                     self.others.push(script);
+                    self.origins.push(name);
                 }
                 Found::Java => self.has_java = true,
                 Found::Missing => {
@@ -419,6 +440,7 @@ impl<'a> Checker<'a> {
                     self.is_complete &= script.includes.is_empty() && has_names;
                     self.has_java |= script.module.has_java;
                     self.others.push(script);
+                    self.origins.push(name.clone());
                 }
                 Found::Missing if is_here.is_some() => {
                     let message = format!("there is no file \"{name}\"");
@@ -521,6 +543,7 @@ impl<'a> Checker<'a> {
             true => Ok(()),
             false => {
                 let word = word[..1].to_string() + &word[1..].to_lowercase();
+                self.could_be(&[&word]);
                 self.missing(&word)
             }
         }
@@ -528,6 +551,7 @@ impl<'a> Checker<'a> {
 
     /// Something else is expected at this place.
     pub fn missing<T>(&mut self, what: &str) -> Result<T> {
+        self.could_be_missing(what);
         // At the end of a line there is nothing to mark but the last token.
         let at = match self.is_end() && self.at > 0 && !self.tokens[self.at - 1].is_end() {
             true => self.at - 1,
@@ -632,7 +656,7 @@ impl<'a> Checker<'a> {
         one == other || self.extends(one, other) || self.extends(other, one)
     }
 
-    fn extends(&self, class: &str, base: &str) -> bool {
+    pub fn extends(&self, class: &str, base: &str) -> bool {
         let mut class = class.to_string();
         for _ in 0..50 {
             if class == base {

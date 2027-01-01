@@ -344,7 +344,7 @@ to the disk. Files of working copies can be edited and saved. It starts the serv
 nsf-lens lsp
 ```
 
-This server also [suggests Java classes](#suggest-java-in-lotusscript). It is for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
+This server also [suggests names](#suggest-names-in-lotusscript) and shows the arguments of calls. It is for the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). An editor starts it and talks to it on the standard
 input and output; it uses no network and changes nothing. The extension for Visual Studio Code does this itself. In other editors, enter this
 command as the server for `.lss` files, with the language `lotusscript`, and for `.js`, `.jss` and `.xsp` files. Only the extension was tested.
 
@@ -375,6 +375,28 @@ reported. Unknown names are not, as pages and libraries can add them.
   a script is not known. If that can be the reason for a mistake, none is reported.
 
 In the library, the type for LotusScript is `ScriptChecker` of `nsf-writer`; `check_file_javascript` checks the JavaScript of a file.
+
+#### Suggest names in LotusScript
+
+The server suggests what can follow at a place in LotusScript, also in the scripts of forms, views and other elements:
+
+| Place | Suggestions |
+|---|---|
+| behind the point of an object | the properties and methods of its class with their types, also those that it inherits |
+| in a calculation | variables, constants, functions and properties of the script and its libraries, the functions of LotusScript, and the constants of Notes |
+| at the beginning of a line | the same, statements, and what ends the block, such as `End If` |
+| behind `As` and `New` | the classes of Notes, own classes and types, and the types of LotusScript; behind `New` only classes that can be created |
+| in `Use "` | the script libraries of the database, or of the directories where the server [looks for them](#check-lotusscript-and-javascript-while-typing) |
+| behind `GoTo` and `On Error GoTo` | the labels of the procedure |
+| behind `On Event` | the events of the object |
+| behind a value, `End`, `Exit`, `Option` and so on | the words that fit, such as `Then` and `And` |
+
+- **Order:** first come the names of the procedure, then those of the class, the script, its libraries, the language, and the constants of Notes.
+- **Arguments:** behind `(` or `,` of a call, the server shows the parameters. For the classes of Notes, it only knows their types, and that those in `[ ]` can be left out.
+- **Variables without a type:** if a `Variant` is set to an object, its members are suggested, such as after `Set view = database.GetView("Orders")`. The same rules as for
+  [Java](#suggest-java-in-lotusscript) say when the class is known.
+- **Private members** are only suggested in their own class and those derived from it, and private names of a library are left out.
+- **Not suggested** are the fields of a document, as in `document.Subject`, the members of OLE objects, names from files for `%INCLUDE` that the server does not find, and anything in texts and remarks.
 
 #### Suggest Java in LotusScript
 

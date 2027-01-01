@@ -9,12 +9,16 @@
 mod expressions;
 pub mod java;
 mod lexer;
+mod names;
+mod objects;
 mod scope;
 mod statements;
+pub mod suggest;
 pub mod words;
 
-use java::{JavaSpot, JavaTypes};
+use java::JavaTypes;
 use scope::{Checker, Known, Module};
+use suggest::{Around, Cursor, ScriptCall, ScriptSpot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -59,6 +63,10 @@ pub trait Sources {
     fn globals(&self) -> Option<String> {
         None
     }
+    /// The names of all script libraries, for suggestions.
+    fn libraries(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// More mistakes than these are not worth showing.
@@ -98,27 +106,73 @@ impl ScriptChecker {
         problems
     }
 
-    /// What could be written at a place of a script to use Java. Lines count
-    /// from 0, and characters in units of UTF-16.
-    pub fn java_in_script(
+    /// What could be written at a place of a script. Lines count from 0, and
+    /// characters in units of UTF-16.
+    pub fn suggest_in_script(
         &self,
         source: &str,
-        (line, character): (usize, usize),
+        place: (usize, usize),
         sources: &dyn Sources,
         types: &dyn JavaTypes,
-    ) -> Option<JavaSpot> {
-        java::spot(source, line, character, sources, &self.known, types)
+    ) -> Option<ScriptSpot> {
+        let (cursor, around) = self.search(source, place, sources, types);
+        suggest::spot(cursor, around)
     }
 
     /// The same for a design file, such as `forms/Order.txt`.
-    pub fn java_in_design(
+    pub fn suggest_in_design(
         &self,
         text: &str,
-        (line, character): (usize, usize),
+        place: (usize, usize),
         sources: &dyn Sources,
         types: &dyn JavaTypes,
-    ) -> Option<JavaSpot> {
-        java::spot_in_design(text, line, character, sources, &self.known, types)
+    ) -> Option<ScriptSpot> {
+        let (cursor, around) = self.search(text, place, sources, types);
+        suggest::in_design(cursor, around, suggest::spot)
+    }
+
+    /// The procedure or method in whose arguments a place is.
+    pub fn call_in_script(
+        &self,
+        source: &str,
+        place: (usize, usize),
+        sources: &dyn Sources,
+        types: &dyn JavaTypes,
+    ) -> Option<ScriptCall> {
+        let (cursor, around) = self.search(source, place, sources, types);
+        suggest::call(cursor, around)
+    }
+
+    /// The same for a design file.
+    pub fn call_in_design(
+        &self,
+        text: &str,
+        place: (usize, usize),
+        sources: &dyn Sources,
+        types: &dyn JavaTypes,
+    ) -> Option<ScriptCall> {
+        let (cursor, around) = self.search(text, place, sources, types);
+        suggest::in_design(cursor, around, suggest::call)
+    }
+
+    fn search<'a>(
+        &'a self,
+        source: &'a str,
+        (line, character): (usize, usize),
+        sources: &'a dyn Sources,
+        types: &'a dyn JavaTypes,
+    ) -> (Cursor<'a>, Around<'a>) {
+        let cursor = Cursor {
+            source,
+            line,
+            character,
+        };
+        let around = Around {
+            sources,
+            known: &self.known,
+            types,
+        };
+        (cursor, around)
     }
 
     fn check(&self, source: &str, sources: &dyn Sources) -> Vec<Problem> {
@@ -198,6 +252,10 @@ impl Sources for PartOfDesign<'_> {
 
     fn globals(&self) -> Option<String> {
         Some(self.globals.clone())
+    }
+
+    fn libraries(&self) -> Vec<String> {
+        self.sources.libraries()
     }
 }
 

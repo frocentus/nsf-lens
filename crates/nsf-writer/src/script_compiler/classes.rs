@@ -152,6 +152,10 @@ pub fn find(name: &str) -> Option<u8> {
     u8::try_from(index).ok()
 }
 
+pub fn all() -> impl Iterator<Item = &'static Class> {
+    CLASSES.iter()
+}
+
 pub fn class(index: u8) -> &'static Class {
     &CLASSES[usize::from(index)]
 }
@@ -165,7 +169,7 @@ pub fn base(index: u8) -> Option<u8> {
 }
 
 /// A class and all those that it extends.
-fn bases(index: u8) -> impl Iterator<Item = u8> {
+pub fn bases(index: u8) -> impl Iterator<Item = u8> {
     std::iter::successors(Some(index), |index| base(*index))
 }
 

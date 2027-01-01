@@ -26,6 +26,7 @@ mod lsp;
 mod mail;
 mod mcp;
 mod overview;
+mod script_suggestions;
 mod search;
 mod tools;
 mod views;
