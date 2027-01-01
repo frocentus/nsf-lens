@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::expressions::{name_of, type_of, Callee, Value};
+use super::items::Items;
 use super::java::{JavaPlace, JavaTypes};
 use super::lexer::{self, Kind, Token, Tokens};
 use super::names;
@@ -92,15 +93,19 @@ const MOST_ROUNDS: usize = 5;
 /// What is looked for, and what is known of the variables so far.
 pub struct Search<'a> {
     pub types: &'a dyn JavaTypes,
-    sources: &'a dyn Sources,
-    lines: Vec<&'a str>,
+    pub sources: &'a dyn Sources,
+    pub lines: Vec<&'a str>,
     /// By their names, only those that were set in the procedure that is read.
     pub now: Variables,
     /// Those outside of procedures, as the last time that the script was read.
     pub everywhere: Variables,
     /// The same for this time. If two differ, it is not known.
     pub found: Variables,
-    place: Option<Suggestions>,
+    pub place: Option<Suggestions>,
+    /// Whether the place can also have the name of an item.
+    pub items: Option<Items>,
+    /// The items whose names follow a point in the script.
+    pub used_items: Vec<String>,
     /// Nothing that is set further below can change the place.
     is_certain: bool,
     call: Option<ScriptCall>,
@@ -172,10 +177,14 @@ fn follow<'a>(
         everywhere,
         found: Variables::new(),
         place: None,
+        items: None,
+        used_items: Vec::new(),
         is_certain: false,
         call: None,
     }));
+    checker.find_item();
     checker.check_module();
+    checker.add_items();
     *checker.search.expect("it was set above")
 }
 
@@ -377,7 +386,12 @@ const ELSEWHERE: usize = 4;
 const OF_LANGUAGE: usize = 5;
 const OF_NOTES: usize = 6;
 
-fn entry(text: impl Into<String>, kind: ScriptNameKind, detail: String, rank: usize) -> ScriptName {
+pub fn entry(
+    text: impl Into<String>,
+    kind: ScriptNameKind,
+    detail: String,
+    rank: usize,
+) -> ScriptName {
     ScriptName {
         text: text.into(),
         kind,
@@ -590,8 +604,12 @@ impl Checker<'_> {
             return self.is_place(Suggestions::Java(JavaPlace::Member(value)), false);
         }
         if let (Type::Named(class), true) = (&object.variable.type_, object.is_one()) {
+            let has_items = class == "NOTESDOCUMENT";
             let names = self.members(class, of_base);
             self.is_place(Suggestions::Names(names), false);
+            if has_items {
+                self.can_be_item(Items::Members);
+            }
         }
     }
 
@@ -1059,7 +1077,7 @@ fn form_of_function(text: &str) -> CallForm {
 }
 
 /// A word as it is written, without its suffix.
-fn text_of(lines: &[&str], token: &Token) -> String {
+pub fn text_of(lines: &[&str], token: &Token) -> String {
     let line = lines.get(token.line).copied().unwrap_or_default();
     let units = line.encode_utf16().skip(token.start);
     let text: Vec<u16> = units.take(token.end.saturating_sub(token.start)).collect();

@@ -19,6 +19,7 @@ mod csv;
 mod design;
 mod eml;
 mod export;
+mod form_fields;
 mod html;
 mod java_classes;
 mod java_suggestions;

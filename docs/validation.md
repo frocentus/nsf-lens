@@ -901,11 +901,12 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 - **Existing scripts:** at 41,243 words in 2,006 design files of 50 databases, the server was asked what can be there. At 10,956 of 11,231 words that begin a line, and at 9,987 of 10,025 types, the word itself was among
   the suggestions. Most of the others are words that the script declares there.
-- **Members:** the same is true for 7,548 of 8,753 words behind a point. Of the others, 851 are fields of documents, such as `document.Subject`, and for 351 the script does not say which object it is. Only 3 have another reason.
+- **Members:** the same is true for 8,298 of 8,753 words behind a point. Of the others, 101 are fields of documents that no form has and that the script does not use as a field elsewhere, and for 351 the script does not say which object it is. Only 3 have another reason.
+- **Fields in quotation marks:** of 6,660 names in calls such as `GetItemValue("Subject")`, 5,921 were suggested. 734 others are in no form, and the script does not use them as a field elsewhere; 5 are in scripts that are themselves a text in another script.
 - **Suggestions that fit:** 6,200 suggested names were put into these scripts at random. The check knew all of them; it only reported names that do not fit there by their kind or type, such as a number where an object is needed.
 - **Unfinished scripts:** in 1,400 files, 4,200 lines were cut off or got other characters at random. The server answered each time.
-- **Time:** 4 ms on average, 95 % of the answers in 16 ms, and 0.25 seconds at most, in a form with 480,000 characters.
-- **In Visual Studio Code:** members, names, types and arguments in an agent and in the script of a form were typed and accepted step by step, and the agent was saved.
+- **Time:** 4 ms on average, 95 % of the answers in 24 ms, and 0.31 seconds at most. The first list of fields in a database with 2,300 of them took 0.5 seconds.
+- **In Visual Studio Code:** members, fields, names, types and arguments in an agent and in the script of a form were typed and accepted step by step, and the agent was saved.
 - Not tested: other editors.
 
 ### Suggestions for Java

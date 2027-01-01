@@ -17,13 +17,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nsf_core::{CodeLanguage, Database, DesignKind, NoteClass};
 use nsf_writer::{
-    check_design_javascript, check_file_javascript, include_path, Found, IncludeFolders, JavaTypes,
-    ScriptCall, ScriptChecker, ScriptProblem, ScriptSpot, Severity, Sources, Suggestions,
+    check_design_javascript, check_file_javascript, include_path, FormField, Found, IncludeFolders,
+    JavaTypes, ScriptCall, ScriptChecker, ScriptProblem, ScriptSpot, Severity, Sources,
+    Suggestions,
 };
 use serde_json::{json, Value};
 
 use crate::attachments::safe_path;
 use crate::design::{directory, element_files, elements_of, FilePaths};
+use crate::form_fields::{merge, Form, KINDS};
 use crate::java_classes::{ClassFiles, JavaClasses};
 use crate::java_suggestions::{property, result, suggest, Suggestion};
 use crate::script_suggestions;
@@ -136,7 +138,12 @@ type State = (Option<SystemTime>, u64);
 struct Libraries {
     state: State,
     list: Rc<Vec<Library>>,
+    /// The elements with fields, if they were looked for.
+    forms: Rc<OnceCell<Vec<Form>>>,
 }
+
+/// The texts of forms on the disk.
+type FormTexts = RefCell<HashMap<PathBuf, (State, Rc<Form>)>>;
 
 /// Where classes of Java are from.
 #[derive(Default)]
@@ -158,6 +165,7 @@ struct Server<W> {
     waiting: VecDeque<String>,
     checker: ScriptChecker,
     databases: RefCell<HashMap<PathBuf, Libraries>>,
+    forms: FormTexts,
     java: Java,
 }
 
@@ -172,6 +180,7 @@ impl<W: Write> Server<W> {
             waiting: VecDeque::new(),
             checker: ScriptChecker::default(),
             databases: RefCell::default(),
+            forms: RefCell::default(),
             java: Java::default(),
         }
     }
@@ -373,6 +382,7 @@ impl<W: Write> Server<W> {
             place: &document.place,
             documents: &self.documents,
             databases: &self.databases,
+            forms: &self.forms,
             includes: &self.includes,
             java: &self.java,
             classes: None,
@@ -515,6 +525,7 @@ struct Neighbours<'a> {
     place: &'a Place,
     documents: &'a [Document],
     databases: &'a RefCell<HashMap<PathBuf, Libraries>>,
+    forms: &'a FormTexts,
     includes: &'a IncludeFolders,
     java: &'a Java,
     /// The classes in the script libraries that were found, if they matter.
@@ -560,10 +571,92 @@ impl Neighbours<'_> {
         let libraries = Libraries {
             state,
             list: list.clone(),
+            forms: Rc::default(),
         };
         let mut databases = self.databases.borrow_mut();
         databases.insert(database.to_owned(), libraries);
         Some(list)
+    }
+
+    /// The elements with fields in the same database or next to the file, as they
+    /// are in the editor or stored.
+    fn forms(&self) -> Vec<Form> {
+        let mut list = match self.place {
+            Place::Database(database, _) => {
+                // This also looks whether the file was changed.
+                let is_there = self.libraries(database).is_some();
+                let databases = self.databases.borrow();
+                let known = databases.get(database).filter(|_| is_there);
+                let forms = known.map(|known| known.forms.clone());
+                drop(databases);
+                let forms = forms.unwrap_or_default();
+                let read = || read_forms(database).unwrap_or_default();
+                forms.get_or_init(read).clone()
+            }
+            Place::File(file) => {
+                let root = file.parent().and_then(Path::parent);
+                let root = root.unwrap_or(Path::new(""));
+                let forms = KINDS
+                    .iter()
+                    .flat_map(|k| self.forms_in(root, directory(*k)));
+                forms.map(|form| (*form).clone()).collect()
+            }
+            Place::Unknown => Vec::new(),
+        };
+        for document in self.documents {
+            if let Some(directory) = self.directory_of_form(&document.place) {
+                let new = Form::of_text(directory, &document.text);
+                let is_it = |f: &Form| f.directory == directory && f.title == new.title;
+                list.retain(|f| !is_it(f));
+                list.push(new);
+            }
+        }
+        list
+    }
+
+    /// The directory of a form or similar element in the same database or directory.
+    fn directory_of_form(&self, place: &Place) -> Option<&'static str> {
+        let path = match (place, self.place) {
+            (Place::Database(a, path), Place::Database(b, _)) if is_same_path(a, b) => {
+                Path::new(path)
+            }
+            (Place::File(a), Place::File(b)) => {
+                let (root, other) = (a.parent()?.parent()?, b.parent()?.parent()?);
+                is_same_path(root, other).then_some(a.as_path())?
+            }
+            _ => return None,
+        };
+        let is_text = path.extension().is_some_and(|e| e == "txt");
+        let parent = path.parent()?.file_name()?;
+        let mut all = KINDS.iter().map(|k| directory(*k));
+        all.find(|name| is_text && parent == *name)
+    }
+
+    /// The texts of elements in a directory, read again if they were changed.
+    fn forms_in(&self, root: &Path, directory: &'static str) -> Vec<Rc<Form>> {
+        let files = std::fs::read_dir(root.join(directory));
+        let mut list = Vec::new();
+        let mut forms = self.forms.borrow_mut();
+        for file in files.into_iter().flatten().flatten() {
+            let path = file.path();
+            let is_text = path.extension().is_some_and(|e| e == "txt");
+            let Some(state) = file.metadata().ok().filter(|_| is_text) else {
+                continue;
+            };
+            if !state.is_file() || state.len() > MAX_SIZE as u64 {
+                continue;
+            }
+            let state = (state.modified().ok(), state.len());
+            let known = forms.get(&path).filter(|(known, _)| *known == state);
+            if let Some((_, form)) = known {
+                list.push(form.clone());
+            } else if let Ok(text) = std::fs::read(&path) {
+                let form = Rc::new(Form::of_text(directory, &String::from_utf8_lossy(&text)));
+                forms.insert(path, (state, form.clone()));
+                list.push(form);
+            }
+        }
+        list
     }
 
     fn add_classes(&self, new: &[Rc<ClassFiles>]) {
@@ -672,6 +765,18 @@ impl Sources for Neighbours<'_> {
             Some(bytes.into_iter().map(char::from).collect())
         });
         source.map_or(Found::Unknown, Found::Source)
+    }
+
+    fn fields(&self) -> Vec<FormField> {
+        let forms = self.forms();
+        let own = self.directory_of_form(self.place).and_then(|directory| {
+            let text = self.text_of(self.place)?;
+            Some((directory, Form::of_text(directory, &text).title))
+        });
+        let own = own
+            .as_ref()
+            .map(|(directory, title)| (*directory, title.as_str()));
+        merge(&forms.iter().collect::<Vec<_>>(), own)
     }
 
     fn libraries(&self) -> Vec<String> {
@@ -833,6 +938,23 @@ fn read_libraries(database: &Path) -> Option<Vec<Library>> {
     read.ok()?
 }
 
+/// The elements of a database that have fields.
+fn read_forms(database: &Path) -> Option<Vec<Form>> {
+    let bytes = std::fs::read(database).ok()?;
+    let read = catch_unwind(AssertUnwindSafe(|| {
+        let db = Database::open(&bytes).ok()?;
+        let has_fields = |class: u16| {
+            let class = NoteClass(class).of_element();
+            class == NoteClass::FORM || class == NoteClass::FIELD
+        };
+        let elements = elements_of(&db, has_fields).ok()?;
+        let forms = elements.iter().map(|(_, element)| element);
+        let forms = forms.filter(|e| KINDS.contains(&e.kind));
+        Some(forms.map(Form::of_element).collect())
+    }));
+    read.ok()?
+}
+
 /// What an address means, such as `file:///c%3A/scripts/a.lss`.
 fn place(uri: &str) -> Place {
     let Some((scheme, rest)) = uri.split_once(':') else {
@@ -866,10 +988,11 @@ fn place(uri: &str) -> Place {
     }
 }
 
+fn is_same_path(a: &Path, b: &Path) -> bool {
+    a == b || cfg!(windows) && slashes(a).to_lowercase() == slashes(b).to_lowercase()
+}
+
 fn is_same(a: &Place, b: &Place) -> bool {
-    let is_same_path = |a: &Path, b: &Path| {
-        a == b || cfg!(windows) && slashes(a).to_lowercase() == slashes(b).to_lowercase()
-    };
     match (a, b) {
         (Place::Database(a, inside), Place::Database(b, other)) => {
             is_same_path(a, b) && inside == other
@@ -1252,6 +1375,61 @@ mod tests {
             })
         );
         assert_eq!(ask(5), Value::Null);
+    }
+
+    #[test]
+    fn suggests_fields_of_forms() {
+        let folder = Folder::new("lsp-fields");
+        std::fs::create_dir(folder.0.join("forms")).unwrap();
+        let form = |title: &str, field: &str| {
+            format!("title: {title}\n\n---- text ----\n[{field}]\n\n---- fields ----\n{field}: text, editable\n")
+        };
+        std::fs::write(folder.0.join("forms/Order.txt"), form("Order", "Customer")).unwrap();
+        std::fs::write(folder.0.join("forms/Memo.txt"), form("Memo", "Topic")).unwrap();
+        let script = "Sub Initialize\nDim d As NotesDocument\nPrint d.^\nEnd Sub\n";
+        let agent = folder.uri("file", "agents/a.lss");
+        let in_file = suggested(&agent, script, IncludeFolders::default());
+        let customer = in_file.iter().find(|i| i["label"] == "Customer").unwrap();
+        assert_eq!(
+            (&customer["kind"], &customer["detail"]),
+            (&json!(5), &json!("text"))
+        );
+        assert_eq!(customer["documentation"], "From Order");
+        assert!(labels(&in_file).contains(&"Topic"));
+
+        // The same from a database.
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let raw = create_database("Test", now).unwrap();
+        let texts = [("Order", "Customer"), ("Memo", "Topic")].map(|(t, f)| (t, form(t, f)));
+        let new = texts.each_ref().map(|(title, text)| NewDesign {
+            kind: NewKind::Form,
+            title,
+            contents: text.as_bytes(),
+        });
+        let db = Database::open(&raw).unwrap();
+        let (raw, _) = create_design(&db, &new, &Locale::us(), now).unwrap();
+        std::fs::write(folder.0.join("a.nsf"), raw).unwrap();
+        let agent = folder.uri("nsf", "a.nsf/agents/a.lss");
+        let stored = suggested(&agent, script, IncludeFolders::default());
+        assert_eq!(labels(&stored), labels(&in_file));
+
+        // The form in the editor has another field, which comes first in its own script.
+        let text = form("Order", "Number");
+        let text = format!("{text}\n---- LotusScript ----\n{}", script.replace('^', ""));
+        let line = text.lines().position(|l| l == "Print d.").unwrap();
+        let uri = folder.uri("nsf", "a.nsf/forms/Order.txt");
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": 8 },
+        });
+        let ask = json!({ "id": 7, "method": "textDocument/completion", "params": params });
+        let (answers, _) = talk(&[open(&uri, "nsf-design", &text), ask]);
+        let answer = answers.iter().find(|a| a["id"] == 7).unwrap();
+        let mut list = answer["result"].as_array().unwrap().clone();
+        list.retain(|i| i["kind"] == 5);
+        list.sort_by_key(|i| i["sortText"].as_str().unwrap().to_owned());
+        assert_eq!(labels(&list)[..2], ["Number", "Topic"]);
+        assert!(!labels(&list).contains(&"Customer"));
     }
 
     #[test]

@@ -382,7 +382,8 @@ The server suggests what can follow at a place in LotusScript, also in the scrip
 
 | Place | Suggestions |
 |---|---|
-| behind the point of an object | the properties and methods of its class with their types, also those that it inherits |
+| behind the point of an object | the properties and methods of its class with their types, also those that it inherits; behind a `NotesDocument`, also [fields](#suggest-fields-of-documents) |
+| in `GetItemValue("`, `HasItem("`, `FieldGetText("` and so on | [fields](#suggest-fields-of-documents) |
 | in a calculation | variables, constants, functions and properties of the script and its libraries, the functions of LotusScript, and the constants of Notes |
 | at the beginning of a line | the same, statements, and what ends the block, such as `End If` |
 | behind `As` and `New` | the classes of Notes, own classes and types, and the types of LotusScript; behind `New` only classes that can be created |
@@ -396,7 +397,24 @@ The server suggests what can follow at a place in LotusScript, also in the scrip
 - **Variables without a type:** if a `Variant` is set to an object, its members are suggested, such as after `Set view = database.GetView("Orders")`. The same rules as for
   [Java](#suggest-java-in-lotusscript) say when the class is known.
 - **Private members** are only suggested in their own class and those derived from it, and private names of a library are left out.
-- **Not suggested** are the fields of a document, as in `document.Subject`, the members of OLE objects, names from files for `%INCLUDE` that the server does not find, and anything in texts and remarks.
+- **Not suggested** are the members of OLE objects, names from files for `%INCLUDE` that the server does not find, and anything in remarks and in other texts.
+
+##### Suggest fields of documents
+
+A document can have any fields. The server suggests these, in this order:
+
+1. if the script belongs to a form, subform or shared field: its fields, and those of the subforms in it
+2. names that the same script uses elsewhere for fields
+3. the fields of all other forms and subforms of the database, and its shared fields
+4. some fields with a meaning for Notes, such as `Form`, `SendTo` and `SaveOptions`
+
+- Each field is shown with its type and the forms that have it. Behind a point, the properties and methods of `NotesDocument` come first. A field with the same name as one of them, such as `Created`, is
+  only suggested in quotation marks, as is a name that LotusScript cannot have, such as `$Revisions`.
+- **In quotation marks**, only the name of the method counts, so fields are also suggested for a parameter without a type. This works for the methods of documents and of `NotesUIDocument` whose argument is
+  the name of a field, and in `New NotesItem(document, "` and `New NotesRichTextItem(document, "`.
+- **Scripts in files:** the forms come from the directories `forms`, `subforms` and `shared-fields` next to the one with the script, as `nsf-lens design` writes them.
+- Changes of a form in the editor count before they are saved.
+- It is not known which form a document has. A suggested field can be missing in it, and the check does not report unknown fields.
 
 #### Suggest Java in LotusScript
 

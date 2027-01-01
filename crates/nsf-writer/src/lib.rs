@@ -108,6 +108,7 @@ pub use richtext::{
     Borders, CellColor, FrameStyle, GradientDirection, Highlight, Link, LinkTarget, MergedCells,
     Picture, RichTextPart, Section, Table, TableBorders, TableFrame, TextRun, TextStyle,
 };
+pub use script_check::items::FormField;
 pub use script_check::java::{class_in, JavaPlace, JavaTypes, JavaValue};
 pub use script_check::suggest::{
     CallForm, ScriptCall, ScriptName, ScriptNameKind, ScriptSpot, Suggestions,

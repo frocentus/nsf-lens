@@ -647,6 +647,9 @@ impl Checker<'_> {
         let name = self.word_at(at);
         let found = classes::find(class.name).and_then(|class| classes::find_member(class, name));
         let Some((declaring, index)) = found else {
+            if class.name == "NOTESDOCUMENT" {
+                self.uses_item(at);
+            }
             let value = self.any(value)?;
             // Nothing is known of what a class without members adds to its base.
             if !class.has_items && !class.members.is_empty() {

@@ -7,6 +7,7 @@
 //! are not reported if a script library cannot be read.
 
 mod expressions;
+pub mod items;
 pub mod java;
 mod lexer;
 mod names;
@@ -16,6 +17,7 @@ mod statements;
 pub mod suggest;
 pub mod words;
 
+use items::FormField;
 use java::JavaTypes;
 use scope::{Checker, Known, Module};
 use suggest::{Around, Cursor, ScriptCall, ScriptSpot};
@@ -65,6 +67,10 @@ pub trait Sources {
     }
     /// The names of all script libraries, for suggestions.
     fn libraries(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The fields that documents can have, for suggestions.
+    fn fields(&self) -> Vec<FormField> {
         Vec::new()
     }
 }
@@ -256,6 +262,10 @@ impl Sources for PartOfDesign<'_> {
 
     fn libraries(&self) -> Vec<String> {
         self.sources.libraries()
+    }
+
+    fn fields(&self) -> Vec<FormField> {
+        self.sources.fields()
     }
 }
 

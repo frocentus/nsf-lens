@@ -64,6 +64,7 @@ In **JavaScript** for browsers and for the server, in scripts of forms and pages
 In **LotusScript**, [what can follow](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest-names-in-lotusscript):
 
 - **Members:** after the point of an object, the properties and methods of its class, for the classes of Notes and your own ones. This also works for a `Variant`, if the script says which object it is.
+- **Fields:** behind the point of a document and in texts such as `GetItemValue("`, the fields of the forms, first those of the same form. Changes of a form that are not saved count, too.
 - **Names:** variables, constants, procedures, classes and types of the script and its script libraries, the functions and statements of LotusScript, and the constants of Notes.
 - **Script libraries:** in `Use "`, those of the database.
 - **Arguments:** behind `(` and `,`, those of functions, procedures and methods.
