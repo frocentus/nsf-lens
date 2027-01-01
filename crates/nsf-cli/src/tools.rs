@@ -755,13 +755,18 @@ impl Tools {
         Ok((new.bytes.unwrap_or(bytes), notes))
     }
 
-    /// Records the user who changed an element, if the server knows them.
-    fn with_author(&self, place: usize, bytes: Vec<u8>, id: u32) -> Result<Vec<u8>, String> {
+    /// Records the user who changed an element, if the server knows them. `before` is the
+    /// database before the change, or `None` for a new element.
+    fn with_author(
+        &self,
+        before: Option<&Database>,
+        bytes: Vec<u8>,
+        id: u32,
+    ) -> Result<Vec<u8>, String> {
         if self.reader.user.is_empty() {
             return Ok(bytes);
         }
         let db = Database::open(&bytes).map_err(|e| e.to_string())?;
-        let before = Some(&self.open[place].db);
         record_author(&db, id, &self.reader.user, before).map_err(|e| e.to_string())
     }
 
@@ -786,7 +791,7 @@ impl Tools {
             return Ok(format!("{path} has these contents already\n"));
         };
         let (bytes, scripts) = self.with_scripts(place, bytes)?;
-        let bytes = self.with_author(place, bytes, id)?;
+        let bytes = self.with_author(Some(&self.open[place].db), bytes, id)?;
         self.store(place, &bytes)?;
         // With another title, the element has another file.
         let files = self.open[place].files()?;
@@ -826,7 +831,7 @@ impl Tools {
         let (bytes, ids) =
             created.map_err(|e| refused(database, &format!("{path} was not created"), &e))?;
         let (bytes, scripts) = self.with_scripts(place, bytes)?;
-        let bytes = self.with_author(place, bytes, ids[0])?;
+        let bytes = self.with_author(None, bytes, ids[0])?;
         self.store(place, &bytes)?;
         // The text of a view can have another title.
         let files = self.open[place].files()?;

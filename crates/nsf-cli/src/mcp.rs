@@ -248,7 +248,7 @@ impl Server {
 mod tests {
     use super::*;
     use crate::{Reader, Region};
-    use nsf_core::{Database, Locale, Timedate};
+    use nsf_core::{Database, FormulaDocument as _, Locale, Timedate};
     use nsf_writer::{
         create_database, create_design, documents_from_json, import_documents, NewDesign, NewKind,
     };
@@ -287,9 +287,13 @@ mod tests {
         }
 
         fn server(&self, write: bool) -> Server {
+            self.server_for("", write)
+        }
+
+        fn server_for(&self, user: &str, write: bool) -> Server {
             let reader = Reader {
                 region: Region::Us,
-                user: String::new(),
+                user: user.to_owned(),
             };
             Server::new(Tools::new(&[self.0.join("inside")], reader, write).unwrap())
         }
@@ -587,5 +591,47 @@ mod tests {
         assert_eq!(file("a.nsf").unwrap(), before);
         let names = std::fs::read_dir(place.0.join("inside")).unwrap();
         assert_eq!(names.count(), 2);
+    }
+
+    #[test]
+    fn new_and_changed_elements_record_the_user() {
+        let place = Place::new("mcp-user");
+        let mut server = place.server_for("CN=Jane Doe/O=Acme", true);
+        let mut run = |tool: &str, arguments: Value| {
+            let (content, is_error) = call(&mut server, tool, arguments);
+            assert!(!is_error, "{content}");
+        };
+        run("create_working_copy", json!({ "database": "a.nsf" }));
+        let library = "script-libraries/Tools.lss";
+        for (path, contents, create) in [
+            ("forms/Contact.txt", "title: Contact\n", true),
+            (library, "Dim n As Long", true),
+            (library, "Dim n As Integer", false),
+            ("style-sheets/a/b.css", "b {}", false),
+        ] {
+            let file = json!({ "database": "a.work.nsf", "path": path, "contents": contents, "create": create });
+            run("write_design_file", file);
+        }
+
+        let raw = std::fs::read(place.0.join("inside/a.work.nsf")).unwrap();
+        let db = Database::open(&raw).unwrap();
+        let mut found = Vec::new();
+        for note in &db.enumerate_notes().unwrap().notes {
+            let Some(source) = db.design_source(note) else {
+                continue;
+            };
+            let fields = db.formula_document(note);
+            let users = fields.item("$UpdatedBy");
+            let is_jane = users == Some(nsf_core::Value::text("CN=Jane Doe/O=Acme"));
+            found.push((source.title, is_jane, fields.item("$Revisions").is_some()));
+        }
+        found.sort();
+        let expected = [
+            ("Contact", true, false),
+            ("Tools", true, true),
+            ("a/b.css", true, true),
+            ("x.bin", false, false),
+        ];
+        assert_eq!(found, expected.map(|(t, u, r)| (t.to_owned(), u, r)));
     }
 }

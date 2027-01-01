@@ -521,7 +521,7 @@ Without `--write`, the server only reads. With it, there are five more tools:
 - LotusScript is [compiled](#compile-lotusscript). The answer names what Notes has to compile instead. Agents have to be
   [signed](#sign-design-elements) before they run. XPages, custom controls and Java files keep their old compiled classes until
   Designer builds the project.
-- With `--user`, the changed elements and documents record this name.
+- With `--user`, the changed and new elements and documents record this name.
 - Only databases in the format ODS 55 can be written.
 
 ## Writing with `nsf-writer`
@@ -674,7 +674,7 @@ The result is `source.nsf` with all files that were edited since the export.
   a new file name is a new one: together with `new=add`, it loses its other properties.
 - The signature of a changed element is removed. If it is needed,
   [sign the element again](#sign-design-elements).
-- With `by="CN=Jane Doe/O=Acme"`, this user is recorded [as in documents](#record-who-changed-a-document).
+- With `by="CN=Jane Doe/O=Acme"`, this user is recorded [as in documents](#record-who-changed-a-document), also in new elements.
 - A picture has to be a GIF, JPEG or PNG file. For images with several states, Designer can store the states one by one
   for browsers as well. These copies are removed, as Notes does when it imports such an image.
 - Git can change line ends in text files (`core.autocrlf`). They then count as edited.
@@ -2179,7 +2179,7 @@ cargo run --release -p nsf-writer --example set_field -- "by=CN=Jane Doe/O=Acme"
 ```
 
 With `by=` and the full name of a user, the document also gets the entries that Notes makes when that user saves it: the name
-in `$UpdatedBy` and the time of the previous change in `$Revisions`. The limits in the properties of the database apply.
+in `$UpdatedBy` and the time of the previous change in `$Revisions`, which a new one does not have yet. The limits in the properties of the database apply.
 `create_document`, `attach_file` and `remove_file` have the same option; it comes before the source file, and with
 `set_field` after `--add`. Without it both fields stay as they are. The name is not checked. In the library, the function
 is `record_author`, which is called after the change.
