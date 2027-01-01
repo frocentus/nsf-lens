@@ -1,0 +1,125 @@
+title: Company
+
+---- form ----
+type: document
+background: white
+header area: as high as its contents, no scroll bars, border 2px, border color #1f4e79
+
+---- styles ----
+font default: Segoe UI 10
+font title: Segoe UI 18, bold, white
+font subtitle: Segoe UI 10, white
+font label: Segoe UI 10, #5a6b7b
+font section: Segoe UI 12, bold, #1f4e79
+paragraph default: plain
+paragraph list: space before 1.5
+cell default: no lines, centered vertically
+cell banner: background #1f4e79, no lines, centered vertically
+
+---- text ----
+[table banner]
+||{banner} {title}[computed: name]
+||{banner} {subtitle}[computed: summary]
+[end of table]
+[end of header area]
+[table facts]
+|| {label}Company
+| [Company]
+| {label}Status
+| [Status]
+|| {label}Industry
+| [Industry]
+| {label}Expected revenue
+| [Revenue]
+|| {label}City
+| [City]
+| {label}Account manager
+| [Owner]
+|| {label}Website
+| [Website]
+| {label}Phone
+| [Phone]
+[end of table]
+{list}{section}Contacts
+{list}[view: Contacts]
+{list}{section}Activities
+{list}[view: Activities]
+{list}{section}Notes
+{list}[Body]
+
+---- fields ----
+Company: text, editable
+    options: initial focus
+Status: choices, editable
+    shown as: dialog list
+    choice: Prospect
+    choice: Customer
+    choice: Former customer
+Industry: text, editable
+Revenue: number, editable
+    numbers: fixed, 0 decimals, thousands separators, decimal sign ".", thousands sign ","
+City: text, editable
+Owner: choices, editable
+    shown as: dialog list
+    choice: Anna Berger
+    choice: Tom Novak
+Website: text, editable
+Phone: text, editable
+Body: rich text, editable
+
+---- embedded elements ----
+view Contacts: 22cm wide, 3.5cm high, scrollbars
+    border: solid 1px, #c5d3e0
+view Activities: 22cm wide, 4.5cm high, scrollbars
+    border: solid 1px, #c5d3e0
+
+---- tables ----
+banner: as wide as the window
+    columns: 100%
+    row height: 0.9cm
+facts: fixed width
+    columns: 3.5cm, 7.5cm, 4cm, 7cm
+    row height: 0.8cm
+
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+action 1: "Edit" (edit, hidden when editing)
+action 2: "Save and close" (hidden when reading)
+action 3: "New contact" (hidden when editing)
+action 4: "New activity" (hidden when editing)
+
+---- field Status, default value (formula) ----
+"Prospect"
+
+---- field Owner, default value (formula) ----
+"Anna Berger"
+
+---- field Company, input validation (formula) ----
+@If(Company = ""; @Failure("Please enter the name of the company."); @Success)
+
+---- computed text name, value (formula) ----
+@If(Company = ""; "New company"; Company)
+
+---- computed text summary, value (formula) ----
+@Implode(@Trim(Status : Industry : City); "  |  ")
+
+---- view Contacts, single category (formula) ----
+Company
+
+---- view Activities, single category (formula) ----
+Company
+
+---- action Save and close, click (formula) ----
+@Command([FileSave]);
+@Command([FileCloseWindow])
+
+---- action New contact, click (formula) ----
+@Command([Compose]; "Contact")
+
+---- action New activity, click (formula) ----
+@Command([Compose]; "Activity")
+
+---- window title (formula) ----
+@If(@IsNewDoc; "New company"; Company)

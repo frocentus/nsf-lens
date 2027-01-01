@@ -1,0 +1,33 @@
+title: Contacts
+
+---- view ----
+background: white
+alternate rows: #f4f7fb
+headings: flat
+heading background: #dce6f1
+row spacing: 1.25
+extend last column: yes
+
+---- styles ----
+font default: Segoe UI 10
+font titles: Segoe UI 9, bold, dark blue
+font group: Segoe UI 10, bold, dark blue
+
+---- columns ----
+selection:
+    SELECT Form = "Contact"
+column 1: Company "Company" (width 20, ascending, category, twistie)
+  font: group
+column 2: Name "Name" (width 22, ascending)
+column 3: Role "Role" (width 20)
+column 4: Email "E-mail" (width 28)
+column 5: Phone "Phone" (width 16)
+
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+action 1: "New contact"
+
+---- action New contact, click (formula) ----
+@Command([Compose]; "Contact")

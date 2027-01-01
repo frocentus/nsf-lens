@@ -214,6 +214,7 @@ The usage page lists all limitations and size limits for [reading](docs/usage.md
 |---|---|
 | [Installation](docs/installation.md) | downloads, extension for VS Code, building from source |
 | [Tutorial](docs/tutorial.md) | change a sample database in VS Code, with Git and with an AI program, step by step with pictures |
+| [Sample CRM](docs/crm/README.md) | a small CRM for Notes built from text files, with the finished database |
 | [Usage](docs/usage.md) | all commands, field types and limits |
 | [Text format of the design](docs/design-text.md) | what the text files of forms, views and other elements contain, and what they do not |
 | [Development](docs/development.md) | layout, tests, comparison with Notes |

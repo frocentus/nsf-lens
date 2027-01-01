@@ -1,0 +1,35 @@
+title: Companies
+
+---- view ----
+background: white
+alternate rows: #f4f7fb
+headings: flat
+heading background: #dce6f1
+row spacing: 1.25
+default view: yes
+
+---- styles ----
+font default: Segoe UI 10
+font titles: Segoe UI 9, bold, dark blue
+font group: Segoe UI 10, bold, dark blue
+
+---- columns ----
+selection:
+    SELECT Form = "Company"
+column 1: Status "Status" (width 14, ascending, category, twistie)
+  font: group
+column 2: Company "Company" (width 26, ascending)
+column 3: Industry "Industry" (width 18, click ascending)
+column 4: City "City" (width 14, click ascending)
+column 5: Owner "Account manager" (width 18, click ascending)
+column 6: Revenue "Expected revenue" (width 16, right, sum, title right)
+  numbers: fixed, 0 decimals, thousands separators, decimal sign ".", thousands sign ","
+
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+action 1: "New company"
+
+---- action New company, click (formula) ----
+@Command([Compose]; "Company")

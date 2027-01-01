@@ -1,0 +1,35 @@
+title: Activities
+
+---- view ----
+background: white
+alternate rows: #f4f7fb
+headings: flat
+heading background: #dce6f1
+row spacing: 1.25
+extend last column: yes
+
+---- styles ----
+font default: Segoe UI 10
+font titles: Segoe UI 9, bold, dark blue
+font group: Segoe UI 10, bold, dark blue
+
+---- columns ----
+selection:
+    SELECT Form = "Activity"
+column 1: Company "Company" (width 20, ascending, category, twistie)
+  font: group
+column 2: Date "Date" (width 12, descending)
+  dates: year month day, format "YYYY-MM-DD www hh:mm"
+column 3: Type "Type" (width 10)
+column 4: Subject "Subject" (width 40)
+column 5: "Status" (width 10)
+    @If(Type = "Task"; Status; "")
+
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+action 1: "New activity"
+
+---- action New activity, click (formula) ----
+@Command([Compose]; "Activity")

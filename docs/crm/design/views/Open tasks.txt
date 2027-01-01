@@ -1,0 +1,46 @@
+title: Open tasks
+
+---- view ----
+background: white
+alternate rows: #f4f7fb
+headings: flat
+heading background: #dce6f1
+row spacing: 1.25
+extend last column: yes
+
+---- styles ----
+font default: Segoe UI 10
+font titles: Segoe UI 9, bold, dark blue
+font group: Segoe UI 10, bold, dark blue
+
+---- columns ----
+selection:
+    SELECT Form = "Activity" & Type = "Task" & Status = "Open"
+column 1: Due "Due" (width 12, ascending)
+  dates: year month day, format "YYYY-MM-DD www hh:mm"
+column 2: Company "Company" (width 24)
+column 3: Subject "Subject" (width 40)
+
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+action 1: "Mark as done"
+
+---- action Mark as done (LotusScript) ----
+Option Declare
+
+Sub Click(Source As Button)
+    Dim workspace As New NotesUIWorkspace
+    Dim session As New NotesSession
+    Dim tasks As NotesDocumentCollection
+    Dim task As NotesDocument
+    Set tasks = session.CurrentDatabase.UnprocessedDocuments
+    Set task = tasks.GetFirstDocument()
+    While Not task Is Nothing
+        Call task.ReplaceItemValue("Status", "Done")
+        Call task.Save(True, False)
+        Set task = tasks.GetNextDocument(task)
+    Wend
+    Call workspace.ViewRefresh()
+End Sub

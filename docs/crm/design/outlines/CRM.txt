@@ -1,0 +1,7 @@
+title: CRM
+
+---- entries ----
+entry "Companies", view "Companies", opens in Content, without image
+entry "Contacts", view "Contacts", opens in Content, without image
+entry "Activities", view "Activities", opens in Content, without image
+entry "Open tasks", view "Open tasks", opens in Content, without image

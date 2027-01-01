@@ -1,0 +1,24 @@
+title: Navigation
+
+---- page ----
+background: #1f4e79
+
+---- styles ----
+font default: Segoe UI 10, white
+paragraph default: plain
+
+---- text ----
+[outline: CRM]
+
+---- embedded elements ----
+outline CRM: 5cm wide, as high as its contents, no scrollbars
+    title: simple
+    background: #1f4e79
+    title font: Segoe UI 18, bold, white
+    title entry: 1.5cm high
+    title label: left, 0.2cm from the left
+    top level font: Segoe UI 11, white
+    top level selected: yellow
+    top level under the mouse: yellow
+    top level entry: 0.9cm high
+    top level label: left, 0.2cm from the left

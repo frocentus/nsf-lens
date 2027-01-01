@@ -1,0 +1,107 @@
+title: Activity
+
+---- form ----
+type: document
+background: white
+inherit values: yes
+
+---- styles ----
+font default: Segoe UI 10
+font title: Segoe UI 18, bold, white
+font label: Segoe UI 10, #5a6b7b
+paragraph default: plain
+paragraph due: hidden by a formula
+cell default: no lines, centered vertically
+cell banner: background #1f4e79, no lines, centered vertically
+
+---- text ----
+[table banner]
+||{banner} {title}[computed: name]
+[end of table]
+[table facts]
+|| {label}Subject
+| [Subject]
+|| {label}Company
+| [Company]
+|| {label}Type
+| [Type]
+|| {label}Date
+| [Date]
+|| {due}{label}Due
+| {due}[Due]
+|| {due}{label}Status
+| {due}[Status]
+|| {label}Notes
+| [Body]
+[end of table]
+
+---- fields ----
+Subject: text, editable
+    options: initial focus
+Company: choices, editable
+    shown as: dialog list
+Type: choices, editable
+    options: refresh on change
+    shown as: radio buttons, 4 columns, no border
+    choice: Call
+    choice: Meeting
+    choice: E-mail
+    choice: Task
+Date: date/time, editable
+    dates: year month day, format "YYYY-MM-DD www hh:mm"
+Due: date/time, editable
+    dates: year month day, format "YYYY-MM-DD www hh:mm"
+Status: choices, editable
+    shown as: dialog list
+    choice: Open
+    choice: Done
+Body: rich text, editable
+
+---- tables ----
+banner: as wide as the window
+    columns: 100%
+    row height: 1.2cm
+facts: fixed width
+    columns: 3.5cm, 14cm
+    row height: 0.8cm
+
+---- actions ----
+bar background: #f0f4fa
+bar border: solid 0px 0px 1px 0px, #1f4e79
+button font: Segoe UI 9, dark blue
+action 1: "Edit" (edit, hidden when editing)
+action 2: "Save and close" (hidden when reading)
+
+---- paragraph due, hide when (formula) ----
+Type != "Task"
+
+---- field Company, default value (formula) ----
+Company
+
+---- field Company, choices (formula) ----
+@DbColumn("" : "NoCache"; ""; "Companies"; 2)
+
+---- field Type, default value (formula) ----
+"Call"
+
+---- field Date, default value (formula) ----
+@Today
+
+---- field Due, default value (formula) ----
+@Adjust(@Today; 0; 0; 7; 0; 0; 0)
+
+---- field Status, default value (formula) ----
+"Open"
+
+---- field Subject, input validation (formula) ----
+@If(Subject = ""; @Failure("Please enter a subject."); @Success)
+
+---- computed text name, value (formula) ----
+@If(Subject = ""; "New activity"; Subject)
+
+---- action Save and close, click (formula) ----
+@Command([FileSave]);
+@Command([FileCloseWindow])
+
+---- window title (formula) ----
+@If(@IsNewDoc; "New activity"; Subject)

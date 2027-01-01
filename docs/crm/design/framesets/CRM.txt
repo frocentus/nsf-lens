@@ -1,0 +1,9 @@
+title: CRM
+
+---- frames ----
+columns 220px *, border 0px
+    frame Navigation, page "Navigation", links open in Content, no scroll bars
+    frame Content, view "Companies"
+
+---- window title (formula) ----
+"CRM"
