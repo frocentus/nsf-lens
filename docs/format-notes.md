@@ -22,7 +22,7 @@ All values are little-endian. `+N` is an offset within the structure being descr
   (`position` in units of 256 bytes, `size` in bytes). The last
   `u32` (`trailer`) is 0 in all readable databases examined.
 - Further fields (file offsets): `0x0A` database ID, which is the creation time; `0x90` that time plus 30 days in new
-  databases; `0xB4` replica ID, `0xBE` (`u16`) cutoff interval of the replication in days (90); `0xC8` title as LMBCS, in
+  databases; `0xB4` replica ID, `0xBE` (`u16`) cutoff interval of the replication in days (90), `0xC0` [the cutoff date](#replication-and-archiving); `0xC8` title as LMBCS, in
   an area of 128 bytes, followed by the categories and the names of the templates, each after a line break; `0x1AC` and
   `0x1B8` the RRV IDs of the tables of the two indexes; `0x208` time of the last check for damage; `0x2EC` write count of
   the newest superblock.
@@ -885,6 +885,73 @@ The preview pane is at the bottom, with `w` at the bottom right, with `x` on the
 
 The DXL import stores `$AllowRESTDbAPI` as the text `1`. The dialog shows that as views and documents, but removes the item when it saves something else. The DXL export in turn does not know the number.
 The header and footer that the dialog has for printing are not in the database.
+
+### Replication and archiving
+
+Flags of the replication, `u16` at `0xBC` in the header of the file:
+
+| Bit | Meaning |
+|---|---|
+| `0x0004`, `0x0100` | replication is switched off; never possible |
+| `0x0008` | changed documents do not become unread |
+| `0x0010`, `0x1000` | deletions are not sent; not received |
+| `0x0020` | the design is hidden |
+| `0x0040`, `0x0400` | not in the catalog; not in the dialog to open databases |
+| `0x0080` | documents before the cutoff date are deleted |
+| `0x0200` | documents are shortened |
+| `0x0800` | no background agents |
+| `0x2000` | part of the index for several databases |
+| `0xC000` | priority: `0x0000` medium, `0x4000` high, `0xC000` low |
+
+- `0xBE` has the purge interval in days and `0xC0` the cutoff date, a time. When the deletion of old documents is switched on, Notes sets the date to that many days before now.
+  Deletion stubs before the cutoff date are always removed, documents only with the bit `0x0080`. The C API describes that this happens after a third of the interval.
+- Bit `0x20` of `0x2CF`: changes before the purge interval are not taken over.
+- Without `$TITLE` in the icon note, changes of the title are not sent; the title is then only at `0xC8`. `$LSECFlags` with `c` sends changes of the local encryption.
+
+Rules are notes of the class `0x0800`, one for each computer. The one for all computers also has the bit `0x8000`, and `0x174` has its ID. Replication ignores all rules
+without the bit `0x10` at `0x2C` of the header, even if the functions of Notes read them. After the last rule is deleted, the bit and the ID remain. The index of names
+has the rules with the names of their computers, but replication does not need this. All items have the flag for the summary:
+
+| Item | Contents |
+|---|---|
+| `$ReplVersion` | `2` |
+| `$TITLE` | name of the computer, `-` for all |
+| `$ReplSrcServers` | list of the servers it gets documents from, first `-` for all |
+| `$ReplFormula` | one for each server; `SELECT @All` without layout for all documents, `SELECT BY_VIEW_NOT_SUPPORTED` if views are chosen |
+| `$ReplClassMasks` | classes of notes as decimal numbers: documents `0x0001`, access control list `0x0040`, agents `0x0200`, design `0x05BE`, rules `0x0800`. The dialog also sets `0x7000` |
+| `$ReplForm` | `0`; can be missing |
+| `$ReplView`, `$ReplFields` | names, each list in one text with `;` between them, for fields also at the end |
+| `$ReplPrivateFolder` | empty |
+
+The lists have one entry for each server.
+
+Settings for archiving are in the profile document `archive profile`, and each set of criteria in a profile document with its name. `ArchivePrivatePolicyList` lists these names.
+The dialog signs both. It reads criteria without a signature, too. Of `archive profile` it only takes over everything if it stored the document itself: it then also
+sets `SignatureTime` to the time of the signature. In all other cases that were tried, even if only this item was removed or a script had signed the document again, opening the dialog is enough to
+change the settings: `IncLnks` becomes `0`, `ArcSrcChcs` `3`, and the document is signed. The dialog then shows the schedule as switched off, although `ScheduleArchiveEnabled` is still `1`.
+If `ArchiveModified`, which is meant for older versions, is `Yes`, it also adds the enabled criteria "Default for Last Modified".
+`SourceDBReplicaID` has to be the replica ID of the database; otherwise, Notes reports an incorrect archive profile.
+
+| Item of `archive profile` | Contents |
+|---|---|
+| `ScheduleArchiveEnabled` | `1` with a schedule |
+| `Schedule`, `WeekDays` | a time without date; `1` Sunday to `7` Saturday |
+| `NoDelPar`, `IgnoreChildren` | `1` and empty: documents stay if responses stay; otherwise `0` and `Yes` |
+| `EnblArcLog`, `ArchiveLog`, `ArchiveLogDBPath` | `1`, `Yes` and the path, with a log |
+| `IncLnks` | `1`: links in the log |
+| `ArchiveOnClientOrServer`, `ArcSrcChcs`, `ArcLocChcs` | `1`: on this computer |
+
+| Item of the criteria | Contents |
+|---|---|
+| `FullName`, `ArcEnbl` | the name; `1` enabled |
+| `HowToArc`, `ArchivePath` | `1` copy to this database, `2` only delete; without a path, Notes chooses it |
+| `HowToClean`, `PruneNoteOpts` | `1` and `0` delete; `2` and `1` keep the summary; `2` and `2` also 40 KB |
+| `ArcSlctAge` | `2` not modified, `3` expired, `4` selected by hand, `5` by the date of creation |
+| `ArcAgeNum`, `ArcAgeUnits` | how long; `1` days, `2` months, `3` years |
+| `ArcSel`, `ArcBy` | `1` and `0` for documents selected by hand, otherwise `0` and `1` |
+| `ArcFldr`, `ArchPubFolderList` | `1` and the names of views and folders |
+
+When Notes writes a profile document, it sets the time at `0x372` of the header.
 
 ### Response documents
 

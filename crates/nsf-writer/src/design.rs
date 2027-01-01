@@ -43,7 +43,7 @@ use crate::record::{ALL_OBJECTS, CONTAINER_OBJECT, DESIGN_OBJECTS, FILE_OBJECT};
 use crate::reencode_nibble_layer;
 
 /// Newest modification of a design element, in two places.
-const HEADER_DESIGN_TIMES: [usize; 2] = [0xAC, 0x342];
+pub(crate) const HEADER_DESIGN_TIMES: [usize; 2] = [0xAC, 0x342];
 /// IDs of the default elements, one for every note class from 2 on.
 const HEADER_DEFAULTS: usize = 0x14C;
 const HEADER_DATABASE_ID: Range<usize> = 0x0A..0x12;
@@ -56,7 +56,7 @@ const CLASS_DEFAULT: u16 = 0x8000;
 const KEPT_FLAGS: u16 = 0x4204;
 
 const FLAG_DELETED: u16 = 0x0001;
-const LOG_DESIGN: u16 = 0x10;
+pub(crate) const LOG_DESIGN: u16 = 0x10;
 
 /// The list of folders in the superblock: signature, number of entries, and
 /// from offset 8 on the entries, each beginning with a universal ID.

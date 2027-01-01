@@ -104,7 +104,7 @@ Writing:
 These functions are missing. What the existing ones refuse is listed under
 [limits when writing](usage.md#limits-when-writing).
 
-- Show or change replication settings, archiving, the full-text index and "Move views out of database". A document that is opened in browsers can only be read, not chosen.
+- Show or change the publishing date for CD-ROMs, archiving on a server, the full-text index and "Move views out of database". A document that is opened in browsers can only be read, not chosen.
 - Write the details of the simple actions for mails and for changing fields by form as files.
 - Decrypt contents; change encrypted documents and signed fields.
 - Write the index of a view with a partial hierarchy in which parents are missing.

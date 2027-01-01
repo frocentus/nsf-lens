@@ -472,7 +472,8 @@ impl Database {
             (_, FieldKind::Number, item) => item.as_number(),
             _ => None,
         };
-        let properties = DatabaseProperties::read(self.bytes(), text, number);
+        let mut properties = DatabaseProperties::read(self.bytes(), text, number);
+        properties.read_notes(self);
         let name = DatabaseProperties::NAME.to_owned();
         DesignSource {
             flags: items.text("$Flags"),

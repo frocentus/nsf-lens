@@ -61,10 +61,24 @@
       "patterns": [{ "include": "source.nsf-server-javascript" }]
     },
     "view-section": {
-      "begin": "^---- (?:view|calendar|form|subform|page|agent|properties) ----$",
+      "begin": "^---- (?:view|calendar|form|subform|page|agent|properties|replication|archiving|archive criteria) ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [
+        {
+          "match": "^(formula)(:) (.+)$",
+          "captures": {
+            "1": { "name": "keyword.other.nsf-design" },
+            "2": { "name": "punctuation.separator.nsf-design" },
+            "3": { "name": "meta.embedded.block.nsf-formula", "patterns": [{ "include": "source.nsf-formula" }] }
+          }
+        },
+        {
+          "begin": "^(?=    (?!constant:))",
+          "while": "^    ",
+          "contentName": "meta.embedded.block.nsf-formula",
+          "patterns": [{ "include": "source.nsf-formula" }]
+        },
         {
           "match": "^([^:]+)(:)",
           "captures": {

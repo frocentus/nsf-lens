@@ -967,8 +967,8 @@ move to folder "Archive"
 
 ## Database properties
 
-What Notes and Designer show in the dialog "Application Properties" is in the file `database/Properties.txt`. It has only the section
-`properties`:
+What Notes and Designer show in the dialog "Application Properties" is in the file `database/Properties.txt`. It begins with the section
+`properties`. Behind it are sections for [replication](#which-documents-a-replica-gets) and [archiving](#archiving), if the database has such settings.
 
 ```text
 ---- properties ----
@@ -1041,8 +1041,87 @@ remove its line.
 | `compress design`, `compress documents` | `yes`, `no`, for what is saved from then on | `no` |
 | `LZ1 for attachments` | `yes`, `no`, for new attachments | `no` |
 | `DAOS` | `yes`, `no`: a server stores large files outside of the database | `no` |
+| `replication` | `yes`, `no` (switched off for now), `never` | `yes` |
+| `replication priority` | `low`, `medium`, `high`: for schedules that go by it | `medium` |
+| `send deletions` | `yes`, `no`: other replicas delete the same documents | `yes` |
+| `send title` | `yes`, `no`: other replicas get the title and the categories when they change | `yes` |
+| `send local security` | `yes`, `no`: other replicas get changes of the encryption for local copies | `no` |
+| `receive deletions` | `yes`, `no`: documents that were deleted in other replicas are deleted here, too | `yes` |
+| `shorten documents` | `yes`, `no`: this replica gets documents without attachments and with only a part of large texts | `no` |
+| `purge interval` | `1 days` to `9999 days`. Notes removes deletion stubs that are older, [and more](usage.md#replication-and-archiving) | `90 days` |
+| `remove old documents` | `yes`, `no`: **Notes deletes documents** that were not changed within the purge interval | `no` |
+| `ignore changes before the purge interval` | `yes`, `no`: the replica takes no documents whose last change is older, so that deleted ones do not come back | `no` |
 
 [What to know before changing them](usage.md#database-properties) is on the usage page.
+
+### Which documents a replica gets
+
+Each section `replication` is for one computer and one server it gets documents from, as in the dialog "Replication Options" under "Space Savers" and "Advanced".
+There can be several:
+
+```text
+---- replication ----
+computer: any
+from: any
+formula: SELECT Form = "Order" & Status != "done"
+
+---- replication ----
+computer: CN=Hub/O=Acme
+from: any
+views: "Orders", "Customers"
+elements: documents, design, agents
+fields: Form, Number, Status
+```
+
+| Line | Meaning | Without it |
+|---|---|---|
+| `computer` | the server or person whose replica gets the documents, or `any` | `any` |
+| `from` | the server they come from, or `any` | `any` |
+| `views` | only documents in these views and folders | all |
+| `formula` | only documents that it selects. A formula with several lines begins below, with four spaces in front of each line | all |
+| `elements` | what is replicated at all: `documents`, `design`, `agents`, `access control list`, `replication rules`, or `none` | all but the rules |
+| `fields` | only these fields of the documents, separated by commas | all |
+| `other settings: yes` | something that the text does not show. The line can be kept, not added | |
+
+- A rule has views or a formula, not both.
+- Rules without any limit are left out, unless another rule for `any` has one: then they are exceptions from it.
+- Each computer needs a rule `from: any`. The program adds it if it is missing and has no limits, and asks for it otherwise.
+
+### Archiving
+
+`archiving` has the settings for all archives, and each section `archive criteria` says which documents are archived where:
+
+```text
+---- archiving ----
+schedule: 12:00 on Monday, Friday
+log: "archive\l_orders.nsf"
+
+---- archive criteria ----
+name: Old orders
+enabled: yes
+documents: not modified for 7 months
+views: "Done"
+archive: "archive\a_orders.nsf"
+keep: summary
+```
+
+| Line in `archiving` | Meaning | Without it |
+|---|---|---|
+| `schedule` | when Notes archives by itself: a time, and the days from `Sunday` to `Saturday` | never |
+| `delete documents with responses` | `yes`, `no`: also if some of the responses are not archived | `no` |
+| `log` | the path of a database that lists what was archived | no log |
+| `links in log` | `yes`, `no`: links to the archived documents | `no` |
+| `other settings: yes` | something that the text does not show, such as archiving on a server. It can only be kept | |
+
+| Line in `archive criteria` | Meaning | Without it |
+|---|---|---|
+| `name` | each name is there once | needed |
+| `enabled` | `yes`, `no` | `no` |
+| `documents` | `not modified for 12 months`, `older than 2 years`, `expired for 5 days`, each with a number of `days`, `months` or `years`; or `selected by hand` | needed |
+| `views` | only documents in these views and folders; not with `selected by hand` | all |
+| `archive` | the path of the archive, or `nothing`: the documents are deleted without a copy | Notes chooses `archive\a_` and the name of the file |
+| `keep` | what stays of an archived document: `nothing`, `summary`, `summary and 40 KB` | `nothing` |
+| `other settings: yes` | something that the text does not show. Only Notes can change these criteria | |
 
 ## Shared actions, help documents and the database script
 
@@ -1077,7 +1156,7 @@ names what Notes knows about an element and the text does not show.
 | Framesets | HTML names and attributes |
 | Outlines | – nothing found for the entries |
 | Agents | that an agent is hidden from old versions of Notes, the web or Notes itself |
-| Database | replication settings, archiving, encryption, the full-text index, and the navigators of older versions |
+| Database | the publishing date for CD-ROMs, archiving on a server, encryption, the full-text index, and the navigators of older versions |
 
 **In the text, but not editable:**
 

@@ -14,6 +14,7 @@ mod actions;
 mod address_book;
 mod agent_steps;
 mod agents;
+mod archiving;
 mod attachment;
 mod bdb;
 mod bitmap;
@@ -59,6 +60,7 @@ pub use plain::PlainValue;
 mod profile;
 pub use profile::{profile_key, ProfileDocument};
 mod reader;
+mod replication;
 mod row_codes;
 mod rrv;
 mod search;
@@ -80,6 +82,7 @@ pub use actions::{Action, ActionBar, ActionClick};
 pub use address_book::AddressBook;
 pub use agent_steps::with_simple_actions;
 pub use agents::AgentOptions;
+pub use archiving::{ArchiveCriteria, ArchiveField, ArchiveSettings};
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};
 pub use bucket::{scramble_bucket_nibbles, Bucket, BucketHeader, BucketSlot};
@@ -143,6 +146,7 @@ pub use pictures::{
     resource_name, DesignImage, ImageKind, ImageLook, RuleLook, COMPUTED_IMAGE, EMBEDDED_IMAGE,
     IMAGE, RULE_TEXT,
 };
+pub use replication::ReplicationRule;
 pub use row_codes::replace_row_codes;
 pub use rrv::{RrvBucketHeader, RrvEntry, RrvIter, RrvLocation, RRV_HEADER_LEN, RRV_SIGNATURE};
 pub use sections::{

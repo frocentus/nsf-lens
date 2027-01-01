@@ -893,6 +893,30 @@ const tests = {
     const view = `${head}open in browsers: first document in view "▮`;
     assert.ok(choose('By "Date"\\All', view, 'database').endsWith('view "By ""Date""\\All"'));
     assert.deepStrictEqual(labels('title: ▮', 'database'), []);
+    assert.ok(at('replication: ▮').includes('never'));
+    // Sections behind the properties.
+    assert.deepStrictEqual(at('\n-▮'), ['replication', 'archiving', 'archive criteria']);
+    assert.deepStrictEqual(at('\n---- archiving ----\n\n-▮'), ['replication', 'archive criteria']);
+    const rule = '\n---- replication ----\ncomputer: any\nfrom: any\n';
+    assert.strictEqual(choose('replication', `${head}\n-▮`, 'database'), head + rule);
+    assert.deepStrictEqual(at(`${rule}v▮`), ['views', 'formula', 'elements', 'fields']);
+    assert.ok(!at(`${rule}elements: documents, ▮`).includes('documents'));
+    assert.ok(at(`${rule}elements: documents, ▮`).includes('access control list'));
+    assert.deepStrictEqual(at(`${rule}fields: Status, ▮`), ['Customer']);
+    const views = `${head}${rule}views: "A, B", ▮`;
+    assert.ok(choose('By "Date"\\All', views, 'database').endsWith('views: "A, B", "By ""Date""\\All"'));
+    assert.deepStrictEqual(at(`${rule}views: "A", "B▮`), ['By "Date"\\All']);
+    const begun = `${head}${rule}views: "▮"`;
+    assert.ok(choose('By "Date"\\All', begun, 'database').endsWith('views: "By ""Date""\\All"'));
+    assert.ok(at(`${rule}formula: SELECT @Cont▮`).includes('@Contains'));
+    assert.ok(at(`${rule}formula:\n    SELECT @Cont▮`).includes('@Contains'));
+    const archive = '\n---- archiving ----\n';
+    assert.ok(!at(`${archive}schedule: 12:00 on Monday, ▮`).includes('Monday'));
+    assert.ok(at(`${archive}schedule: 12:00 on Monday, ▮`).includes('Friday'));
+    const criteria = '\n---- archive criteria ----\nname: A\n';
+    assert.ok(at(`${criteria}documents: ▮`).includes('selected by hand'));
+    assert.ok(at(`${criteria}keep: ▮`).includes('summary and 40 KB'));
+    assert.ok(!at(`${criteria}e▮`).includes('name'));
   },
   agents() {
     const agent = (rest) => labels(`---- agent ----\nenabled: yes\n${rest}`, 'agents');

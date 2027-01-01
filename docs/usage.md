@@ -664,6 +664,30 @@ design locking: yes
 - A design refresh by Notes takes some of the properties from the template.
 - The properties cannot be deleted, and there is only one such file.
 
+#### Replication and archiving
+
+`database/Properties.txt` also has [which documents a replica gets](design-text.md#which-documents-a-replica-gets) and
+[what is archived](design-text.md#archiving).
+
+- **The sections are complete.** Rules for replication and archive criteria that are removed from the text are removed from the database. Without the sections
+  `archiving` and `archive criteria`, all settings for archiving go. The program names the criteria that it removes.
+- **The purge interval has two effects.** Notes removes deletion stubs that are older than these days, and looks for them each time a third of the interval
+  is over: with 90 days about every 30 days. A replica that was not replicated for longer than the interval can bring deleted documents back, as the stubs are gone.
+  A short interval is therefore only good for databases that replicate often.
+- With `remove old documents: yes`, Notes also deletes the *documents* that were not changed within the interval.
+  The program sets the date from which on this applies, as the dialog does, and warns.
+- `archive: nothing` deletes documents without a copy, too. The program warns if such criteria are enabled.
+- **The dialog "Archive Settings" of Notes does not take over everything from others.** It shows the criteria and the log as written, but a `schedule` and `links in log: yes` as switched off,
+  and stores this for the links as soon as it is opened. This also happens with settings that a script has changed. Set both there again before you choose OK. The program warns about it.
+- The settings for archiving belong to the replica ID. In a copy with another one, Notes reports an incorrect archive profile until they are stored again.
+- The replication dialog of Notes has a mistake of its own: if you look at "Space Savers", go to another tab and choose OK, `ignore changes before the purge interval` is switched off.
+  On OK, it also adds a rule without contents for your own computer.
+- New criteria take effect when Notes archives the next time: from the menu, or with the `schedule`. The program itself never archives, replicates or deletes documents.
+- The properties for replication are for this one replica. Other replicas get the rules if `replication rules` are among their `elements`.
+- Notes stores some settings elsewhere, and the text does not have them: with which servers and when a person replicates, and the location at which scheduled archiving is active.
+- **Full-text index:** it is in a folder next to the file, such as `orders.ft`, and not part of the database. To create, update or delete it, use the
+  dialog of Notes or `nupdall`.
+
 #### Names, access and protection
 
 The first lines of a text file say how the element is called, who may use it, and what a refresh of the design does to it. [All lines](design-text.md#the-first-lines)

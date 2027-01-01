@@ -8,12 +8,14 @@
 use std::collections::BTreeMap;
 
 use crate::agent_steps::{quoted, take_quoted};
+use crate::archiving::{ArchiveCriteria, ArchiveSettings};
+use crate::replication::ReplicationRule;
 use crate::view_options::{is_yes, one_of, yes_or_no};
-use crate::{decode_lmbcs, encode_lmbcs};
+use crate::{decode_lmbcs, encode_lmbcs, Database};
 
 /// All properties with what they are if the text does not name them, and whether the text
 /// always has them.
-const PROPERTIES: [(&str, &str, bool); 61] = [
+const PROPERTIES: [(&str, &str, bool); 71] = [
     (TITLE, "", true),
     (CATEGORIES, "", false),
     (TYPE, STANDARD, false),
@@ -75,6 +77,16 @@ const PROPERTIES: [(&str, &str, bool); 61] = [
     ("compress documents", "no", false),
     ("LZ1 for attachments", "no", false),
     ("DAOS", "no", false),
+    (REPLICATION, "yes", false),
+    (PRIORITY, PRIORITIES[0].0, false),
+    ("send deletions", "yes", false),
+    (SEND_TITLE, "yes", false),
+    ("send local security", "no", false),
+    ("receive deletions", "yes", false),
+    ("shorten documents", "no", false),
+    (INTERVAL, "90 days", false),
+    (REMOVE_OLD, "no", false),
+    ("ignore changes before the purge interval", "no", false),
 ];
 const TITLE: &str = "title";
 const CATEGORIES: &str = "categories";
@@ -97,6 +109,11 @@ const EXPIRE: &str = "undelete within";
 const MORE_FIELDS: &str = "more fields";
 const LIMITS: [&str; 2] = ["entries in $Revisions", "entries in $UpdatedBy"];
 const COMPRESSION: &str = "LZ1 for attachments";
+const REPLICATION: &str = "replication";
+const PRIORITY: &str = "replication priority";
+const SEND_TITLE: &str = "send title";
+const INTERVAL: &str = "purge interval";
+const REMOVE_OLD: &str = "remove old documents";
 
 const STANDARD: &str = "standard";
 const LAST_VIEW: &str = "last view";
@@ -136,7 +153,7 @@ const fn switch(
     }
 }
 
-const SWITCHES: [Switch; 35] = [
+const SWITCHES: [Switch; 40] = [
     switch("copy profile documents", Some('G'), None, false),
     switch(
         "refresh design on admin server only",
@@ -203,15 +220,44 @@ const SWITCHES: [Switch; 35] = [
         Some((OF_REPLICATION + 1, 0x20)),
         false,
     ),
+    switch("send deletions", None, Some((OF_REPLICATION, 0x10)), true),
+    switch(
+        "receive deletions",
+        None,
+        Some((OF_REPLICATION + 1, 0x10)),
+        true,
+    ),
+    switch(
+        "shorten documents",
+        None,
+        Some((OF_REPLICATION + 1, 0x02)),
+        false,
+    ),
+    switch(REMOVE_OLD, None, Some((OF_REPLICATION, 0x80)), false),
+    switch(
+        "ignore changes before the purge interval",
+        None,
+        Some((11, 0x20)),
+        false,
+    ),
 ];
+/// Switched off for now, and for good.
+const NO_REPLICATION: [(&str, (usize, u8)); 2] = [
+    ("never", (OF_REPLICATION + 1, 0x01)),
+    ("no", (OF_REPLICATION, 0x04)),
+];
+/// In the two upper bits of the flags for replication.
+const PRIORITIES: [(&str, u8); 3] = [("medium", 0), ("low", 0xC0), ("high", 0x40)];
+const PRIORITY_BITS: (usize, u8) = (OF_REPLICATION + 1, 0xC0);
 /// Properties that are the letter `1` or another text in an item of their own, and whether
 /// that means "no".
-const OWN_ITEMS: [(&str, &str, &str, bool); 5] = [
+const OWN_ITEMS: [(&str, &str, &str, bool); 6] = [
     (XPAGES_ON_SERVER, "$LaunchXPageRunOnServer", "1", false),
     ("enhanced HTML", "$AllowPost8HTML", "1", false),
     ("Client Application Access", "$DisallowOpenInNBP", "1", true),
     ("export of views", "$DisableExport", "1", true),
     ("Unicode sorting", "$CollationType", "@UCA", false),
+    ("send local security", "$LSECFlags", "c", false),
 ];
 const DAOS: (&str, usize, u8) = ("$Daos", 10, 0x02);
 /// The kinds of databases, their letters and bits.
@@ -283,7 +329,7 @@ const UNREAD_NEVER: char = 'v';
 /// Counts the bytes of the replication flags behind those of the options.
 const OF_REPLICATION: usize = 16;
 /// The names of the texts that the note can have as items of their own.
-const TEXT_ITEMS: [&str; 18] = [
+const TEXT_ITEMS: [&str; 19] = [
     "$DefaultFrameset",
     "$DefaultClientXPage",
     "$DefaultNavigator",
@@ -302,6 +348,7 @@ const TEXT_ITEMS: [&str; 18] = [
     SORT_ORDER_ITEM,
     THEME_ITEM,
     DAOS.0,
+    "$LSECFlags",
 ];
 const LANGUAGE_ITEM: &str = "$DefaultLanguage";
 /// Set if there is a default language.
@@ -323,6 +370,8 @@ const MOST_IN_HEADER: usize = 127;
 
 /// Places in the header of the file.
 const REPLICATION_FLAGS: usize = 0xBC;
+/// Days after which Notes removes deletion stubs, and old documents if that is wanted.
+const PURGE_INTERVAL: usize = 0xBE;
 const OPTIONS: usize = 0x2C4;
 const NUMBERS: [usize; 3] = [0x320, 0x322, 0x328];
 const HEADER_TITLE: usize = 0xC8;
@@ -342,7 +391,15 @@ pub struct DatabaseProperties {
     texts: BTreeMap<&'static str, String>,
     /// As the items have them; 0 if there is none.
     numbers: [u16; 4],
+    interval: u16,
+    /// Without a title in the note, replicas do not get it.
+    keeps_title: bool,
+    replication: Vec<ReplicationRule>,
+    archive: Option<ArchiveSettings>,
 }
+
+/// A section behind the properties.
+type Section<'a> = Vec<(usize, &'a str)>;
 
 impl DatabaseProperties {
     /// The name of the section with the properties.
@@ -364,8 +421,9 @@ impl DatabaseProperties {
         number: impl Fn(&str) -> Option<f64>,
     ) -> Self {
         let mut out = Self::of_header(file);
-        if let Some(title) = text("$TITLE") {
-            out.set_info(&title);
+        match text("$TITLE") {
+            Some(title) => out.set_info(&title),
+            None => out.keeps_title = true,
         }
         out.flags = text("$Flags").unwrap_or_default();
         out.own_flags = text("$FlagsNoRefresh").unwrap_or_default();
@@ -384,8 +442,10 @@ impl DatabaseProperties {
 
     /// Those of a database without a note for them. Its letters are the ones that fit the
     /// bits in the header.
-    pub fn of_database_without_icon(file: &[u8]) -> Self {
+    pub fn of_database_without_icon(db: &Database) -> Self {
+        let file = db.bytes();
         let mut out = Self::of_header(file);
+        out.read_notes(db);
         // As new databases of Notes have them: nothing comes from a template.
         out.own_flags = format!("r{UNREAD_NEVER}");
         for switch in &SWITCHES {
@@ -413,6 +473,9 @@ impl DatabaseProperties {
         if let Some(bytes) = file.get(REPLICATION_FLAGS..REPLICATION_FLAGS + 2) {
             out.bits[OF_REPLICATION..].copy_from_slice(bytes);
         }
+        let days = file.get(PURGE_INTERVAL..PURGE_INTERVAL + 2);
+        let days = days.and_then(|b| b.try_into().ok());
+        out.interval = days.map_or(0, u16::from_le_bytes);
         let title = file.get(HEADER_TITLE..=HEADER_TITLE + MOST_IN_HEADER);
         let title = title.and_then(|t| t.split(|b| *b == 0).next());
         out.set_info(&decode_lmbcs(title.unwrap_or_default()));
@@ -454,7 +517,7 @@ impl DatabaseProperties {
     /// not need.
     pub fn text_items(&self) -> Vec<(&'static str, Option<String>)> {
         let mut out = vec![
-            ("$TITLE", Some(self.info())),
+            ("$TITLE", (!self.keeps_title).then(|| self.info())),
             ("$Flags", Some(self.flags.clone())),
             ("$FlagsNoRefresh", Some(self.own_flags.clone())),
         ];
@@ -474,6 +537,7 @@ impl DatabaseProperties {
         let mut out = vec![
             (OPTIONS, self.bits[..OF_REPLICATION].to_vec()),
             (REPLICATION_FLAGS, self.bits[OF_REPLICATION..].to_vec()),
+            (PURGE_INTERVAL, self.interval.to_le_bytes().to_vec()),
         ];
         for (at, number) in NUMBERS.into_iter().zip(self.header_numbers()) {
             out.push((at, number.to_le_bytes().to_vec()));
@@ -506,6 +570,58 @@ impl DatabaseProperties {
             (*always || value != *usual).then(|| line.trim_end().to_owned() + "\n")
         });
         lines.collect()
+    }
+
+    /// The sections behind that with the properties, with their names.
+    pub fn sections(&self) -> Vec<(&'static str, String)> {
+        let rules = ReplicationRule::shown(&self.replication).into_iter();
+        let rules = rules.map(|r| (ReplicationRule::HEADING, r.text()));
+        let mut out: Vec<(&'static str, String)> = rules.collect();
+        if let Some(archive) = &self.archive {
+            out.push((ArchiveSettings::HEADING, archive.text()));
+            let criteria = archive.criteria.iter();
+            out.extend(criteria.map(|c| (ArchiveCriteria::HEADING, c.text())));
+        }
+        out
+    }
+
+    /// Changes them to what these sections have. They come with the numbers of their lines.
+    pub fn set_sections(&mut self, sections: &[(&str, Section<'_>)]) -> Result<(), String> {
+        let named = |name: &str| -> Vec<Section<'_>> {
+            let found = sections.iter().filter(|s| s.0 == name);
+            found.map(|s| s.1.clone()).collect()
+        };
+        let rules = named(ReplicationRule::HEADING);
+        self.replication = ReplicationRule::parse_all(&rules, &self.replication)?;
+        let settings = named(ArchiveSettings::HEADING);
+        if settings.len() > 1 {
+            let name = ArchiveSettings::HEADING;
+            return Err(format!("the section '{name}' is there twice"));
+        }
+        let settings = settings.first().map(|s| &s[..]);
+        let criteria = named(ArchiveCriteria::HEADING);
+        self.archive = ArchiveSettings::parse_all(settings, &criteria, self.archive.as_ref())?;
+        Ok(())
+    }
+
+    /// Reads the settings that are in other notes.
+    pub(crate) fn read_notes(&mut self, db: &Database) {
+        self.replication = ReplicationRule::read_all(db);
+        self.archive = ArchiveSettings::read(db);
+    }
+
+    /// Also those that the text does not show because they change nothing.
+    pub fn replication(&self) -> &[ReplicationRule] {
+        &self.replication
+    }
+
+    pub fn archive(&self) -> Option<&ArchiveSettings> {
+        self.archive.as_ref()
+    }
+
+    /// The days if Notes removes documents that were not changed in them.
+    pub fn removes_old_documents(&self) -> Option<u16> {
+        self.is_on(REMOVE_OLD).then_some(self.interval)
     }
 
     fn has(&self, letter: char) -> bool {
@@ -568,6 +684,19 @@ impl DatabaseProperties {
                 hours => format!("{hours} hours"),
             },
             "DAOS" => yes_or_no(self.text_of(DAOS.0) == "1"),
+            REPLICATION => {
+                let mut off = NO_REPLICATION.iter();
+                let off = off.find(|(_, (at, bit))| self.bits[*at] & bit != 0);
+                off.map_or("yes", |o| o.0).to_owned()
+            }
+            PRIORITY => {
+                let bits = self.bits[PRIORITY_BITS.0] & PRIORITY_BITS.1;
+                // One combination has no name.
+                let found = PRIORITIES.iter().find(|p| p.1 == bits);
+                found.map_or("unknown", |p| p.0).to_owned()
+            }
+            SEND_TITLE => yes_or_no(!self.keeps_title),
+            INTERVAL => format!("{} days", self.interval),
             DATA_SERVICE => {
                 let what = DATA_SERVICE_FOR.get(usize::from(self.numbers[3]));
                 (*what.unwrap_or(&DATA_SERVICE_FOR[0])).to_owned()
@@ -690,6 +819,30 @@ impl DatabaseProperties {
             DATA_SERVICE => {
                 let found = (0..).zip(DATA_SERVICE_FOR).find(|d| d.1 == value);
                 self.numbers[3] = found.ok_or_else(|| one_of(DATA_SERVICE_FOR.into_iter()))?.0;
+            }
+            REPLICATION => {
+                let off = NO_REPLICATION.iter().find(|o| o.0 == value);
+                if off.is_none() && value != "yes" {
+                    let names = NO_REPLICATION.iter().rev().map(|o| o.0);
+                    return Err(one_of(["yes"].into_iter().chain(names)));
+                }
+                for (name, (at, bit)) in NO_REPLICATION {
+                    self.put_bit(at, bit, name == value);
+                }
+            }
+            PRIORITY => {
+                let found = PRIORITIES.iter().find(|p| p.0 == value);
+                let bits = found
+                    .ok_or_else(|| one_of(PRIORITIES.iter().map(|p| p.0)))?
+                    .1;
+                self.put_bit(PRIORITY_BITS.0, PRIORITY_BITS.1, false);
+                self.put_bit(PRIORITY_BITS.0, bits, true);
+            }
+            SEND_TITLE => self.keeps_title = !is_yes(value)?,
+            INTERVAL => {
+                let days = value.strip_suffix(" days").and_then(|d| d.parse().ok());
+                let days = days.filter(|d| (1..=9999).contains(d));
+                self.interval = days.ok_or("this is a time such as 90 days")?;
             }
             "DAOS" => {
                 let on = is_yes(value)?;
@@ -873,7 +1026,12 @@ fn put_choice(
     Ok(())
 }
 
-fn line(value: &str, most: usize) -> Result<String, String> {
+/// A text from the database as a line of the text.
+pub(crate) fn text_line(text: &str) -> String {
+    shown(text)
+}
+
+pub(crate) fn line(value: &str, most: usize) -> Result<String, String> {
     if value.contains(|c: char| c.is_control() || c == '\u{FFFD}') {
         return Err("this has a character that is not possible here".into());
     }

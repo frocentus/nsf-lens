@@ -1041,6 +1041,18 @@ The access control list works without `$ACLDigest` and `$Signature`.
 
 What the properties cause on a server was not checked.
 
+Settings for replication and archiving:
+
+| Check | Result |
+|---|---|
+| seven states set in the dialogs of Notes, as text and written into a new database | same text, and the same items as in the notes of Notes |
+| rules, criteria and a schedule written into 74 templates and databases, and removed again | read back as written; `nfixup` for 148 files finds nothing that it does not find in the original |
+| local replication of a changed, a new and a deleted document into 14 databases with written rules | only the documents of the formula or of the view arrive, only the chosen fields, no documents with `elements: design, agents, access control list`, no deletion with `send deletions: no` or `receive deletions: no`, and nothing with `replication: no`. A rule for another computer changes nothing |
+| the dialogs of Notes with the written settings | replication: all properties, both rules, views, formula, elements and fields are shown, and are the same after OK, except for an empty rule that Notes adds. Archiving: all four criteria, the log and the responses are shown; the schedule and the links in the log are not, [as with settings changed by a script](usage.md#replication-and-archiving) |
+| a form changed and saved in Domino Designer | the text of the properties, rules and criteria stays the same |
+
+`shorten documents` was only checked with small documents, where it has no visible effect. Archiving itself was not run: the programming interface of the client refuses it, also for a database whose settings Notes has stored. Schedules and replication with a server were not run either.
+
 ## In the window of the Notes client
 
 The client checks more than the programming interface. A person looked at these databases in the client:

@@ -161,7 +161,9 @@ const WRITING_TOOLS: [Tool; 5] = [
                       click (simple actions) ----`. \
                       database/Properties.txt has the properties of the database, such as \
                       `title: Orders`, `open in Notes: frameset \"Main\"` or `soft deletions: \
-                      yes`; one that is missing has its usual value. \
+                      yes`; one that is missing has its usual value. Its sections replication, \
+                      archiving and archive criteria say which documents a replica gets and \
+                      what is archived. \
                       Other names of fields are not adjusted elsewhere. With `create`, a new style \
                       sheet, image, theme, file, view, folder, shared column, shared field, \
                       frameset, outline, agent, script library or database/Properties.txt is created instead. Formulas \

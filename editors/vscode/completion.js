@@ -1100,7 +1100,77 @@ const PROPERTIES = {
   'compress documents': ['', YES_NO, 'no'],
   'LZ1 for attachments': ['', YES_NO, 'no'],
   DAOS: ['large files are stored outside of the database', YES_NO, 'no'],
+  replication: ['', { yes: '', no: 'switched off for now', never: '' }, 'yes'],
+  'replication priority': ['for schedules that go by it', { low: '', medium: '', high: '' }, 'medium'],
+  'send deletions': ['other replicas delete the same documents', YES_NO, 'yes'],
+  'send title': ['other replicas get the title and categories', YES_NO, 'yes'],
+  'send local security': ['other replicas get the setting for encryption', YES_NO, 'no'],
+  'receive deletions': ['documents that were deleted in others are deleted here', YES_NO, 'yes'],
+  'shorten documents': ['without attachments, and with a part of the text', YES_NO, 'no'],
+  'purge interval': [
+    'deletion stubs that are older are removed, every third of this time',
+    { '90 days': 'or another number' },
+    '90 days',
+  ],
+  'remove old documents': ['Notes deletes those not changed within the purge interval', YES_NO, 'no'],
+  'ignore changes before the purge interval': ['so that deleted documents do not come back', YES_NO, 'no'],
 };
+
+/** The sections behind the properties of the database, as the options of views. */
+const OF_DATABASE = {
+  replication: {
+    computer: ['which one gets the documents', { any: 'or the name of a server or person' }, 'any'],
+    from: ['the server they come from', { any: 'or the name of a server' }, 'any'],
+    views: ['only the documents in these', {}, 'all'],
+    formula: ['only the documents it selects', { 'SELECT ': '' }, 'all'],
+    elements: [
+      'what is replicated at all',
+      {
+        documents: '',
+        design: '',
+        agents: '',
+        'access control list': '',
+        'replication rules': '',
+        none: '',
+      },
+      'all but the rules',
+    ],
+    fields: ['only these fields of the documents', {}, 'all'],
+  },
+  archiving: {
+    schedule: ['when Notes archives by itself', { '12:00 on Monday': '' }, 'never'],
+    'delete documents with responses': ['also if some responses stay', YES_NO, 'no'],
+    log: ['a database that lists what was archived', { '"archive\\l_log.nsf"': '' }, 'none'],
+    'links in log': ['to the archived documents', YES_NO, 'no'],
+  },
+  'archive criteria': {
+    name: ['', {}, 'needed'],
+    enabled: ['', YES_NO, 'no'],
+    documents: [
+      'which ones',
+      {
+        'not modified for 12 months': 'or days, years',
+        'older than 2 years': 'by the date of creation',
+        'expired for 5 days': 'they were marked so in Notes',
+        'selected by hand': '',
+      },
+      'needed',
+    ],
+    views: ['only the documents in these', {}, 'all'],
+    archive: [
+      'the database for the copies',
+      { nothing: 'the documents are only deleted', '"archive\\a_old.nsf"': '' },
+      'a name by Notes',
+    ],
+    keep: ['what stays of the documents', { nothing: '', summary: '', 'summary and 40 KB': '' }, 'nothing'],
+  },
+};
+const DATABASE_HEADINGS = {
+  replication: ['which documents and elements a replica gets', 'computer: any\nfrom: any\n'],
+  archiving: ['when and how documents are archived', ''],
+  'archive criteria': ['which documents are archived', 'name: '],
+};
+const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** Options of agents, as those of views. */
 const AGENT = {
@@ -1771,7 +1841,7 @@ function formulaAt(lines, line, section) {
   if (isSteps(section)) {
     return simpleFormulaAt(lines, line, section);
   }
-  if (!['columns', 'view'].includes(section.name) || !lines[line].startsWith('    ')) {
+  if (!['columns', 'view', 'replication'].includes(section.name) || !lines[line].startsWith('    ')) {
     return undefined;
   }
   const isInside = (n) => n >= section.first && n < section.end && lines[n].startsWith('    ');
@@ -1786,6 +1856,9 @@ function formulaAt(lines, line, section) {
   const head = first > section.first ? lines[first - 1] : '';
   if (section.name === 'view') {
     return /^background image: *$/.test(head) ? { first, end, place: head } : undefined;
+  }
+  if (section.name === 'replication') {
+    return /^formula: *$/.test(head) ? { first, end, place: 'selection:' } : undefined;
   }
   const isFormula = /^(selection:|column \d+:|  hidden when:|  twistie image: *$)/.test(head);
   return isFormula && !lines[first].startsWith('    constant:')
@@ -1842,12 +1915,21 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (hasLines && isHeading) {
     return lineHeadings({ lines, line, before, after, sections, kind });
   }
+  if (language !== 'nsf-formula' && kind === 'database' && isHeading) {
+    const isBehind = sections.some((s) => s.name === 'properties');
+    return isBehind ? databaseHeadings({ lines, line, before, after, sections }) : [];
+  }
   const isAgent = language !== 'nsf-formula' && kind === 'agents';
   if (isAgent && isHeading) {
     return agentHeadings({ lines, line, before, after, sections });
   }
   if ((hasStyles || hasActions || hasEvents || isSharedField) && isHeading) {
     return headings({ lines, line, before, after, sections, fields, isForm, hasStyles, kind });
+  }
+  if (section && kind === 'database' && section.name === 'replication' && /^formula: /.test(before)) {
+    const [, own] = /^formula: (.*)$/.exec(before);
+    const all = own + after;
+    return inFormula({ lines: [own], after, all, names, fields, place: 'selection:', invoked });
   }
   if (formula) {
     return inFormula({
@@ -1872,7 +1954,12 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inSteps({ lines, line, before, after, section, invoked, names });
   }
   if (kind === 'database') {
-    return section.name === 'properties' ? inProperties({ lines, before, after, section, invoked, names }) : [];
+    if (section.name === 'properties') {
+      return inProperties({ lines, before, after, section, invoked, names });
+    }
+    return Object.hasOwn(OF_DATABASE, section.name)
+      ? inDatabase({ lines, before, after, section, invoked, names })
+      : [];
   }
   if (hasLines && section.name === LINES[kind].section) {
     return inLines({ lines, line, before, after, section, names, invoked, kind });
@@ -2438,6 +2525,61 @@ function inProperties({ lines, before, after, section, invoked, names }) {
     const isOpen = item.insert.endsWith('"');
     return isOpen ? { ...item, label: item.label.slice(0, -2), again: true } : item;
   });
+}
+
+/** Sections behind the properties of the database. Archiving is there once. */
+function databaseHeadings({ lines, line, before, after, sections }) {
+  const gap = line > 0 && lines[line - 1] !== '' ? '\n' : '';
+  const isFree = ([name]) => name !== 'archiving' || !sections.some((s) => s.name === name);
+  return Object.entries(DATABASE_HEADINGS)
+    .filter(isFree)
+    .map(([name, [detail, first]]) => ({
+      label: name,
+      detail,
+      insert: `${gap}---- ${name} ----\n${first}`,
+      filter: `---- ${name} ----`,
+      kind: 'heading',
+      before: before.length,
+      after: after.length,
+    }));
+}
+
+/** The lines of these sections. Some have lists with commas between the entries. */
+function inDatabase({ lines, before, after, section, invoked, names }) {
+  const options = OF_DATABASE[section.name];
+  const list = /^(views|elements|fields|schedule): ?(.*)$/.exec(before);
+  if (!list || !Object.hasOwn(options, list[1])) {
+    return inOptions({ lines, before, after, section, invoked, options });
+  }
+  const [, name, value] = list;
+  const days = name === 'schedule' ? /^\S* on (.*)$/.exec(value) : undefined;
+  if (name === 'schedule' && !days) {
+    return inOptions({ lines, before, after, section, invoked, options });
+  }
+  const isQuoted = name === 'views';
+  // A comma can be part of a name between quotes.
+  const parts = (days ? days[1] : value).match(isQuoted ? /(?:"[^"]*"?|[^",])+|(?<=,)$|^$/g : /[^,]+|(?<=,)$|^$/g);
+  const typed = parts.pop().trimStart();
+  const rest = (isQuoted && typed.startsWith('"') ? /^[^"]*"?/ : /^[^,]*/).exec(after)[0];
+  const used = [...parts, ...after.slice(rest.length).split(',')].map((part) => part.trim());
+  const known = {
+    views: () => (names.views || []).map((v) => [`"${v.name.replace(/"/g, '""')}"`, v.kind, v.name]),
+    fields: () => (names.fields || []).map((f) => [f.name, f.kind]),
+    elements: () => Object.entries(options.elements[1]).filter(([e]) => e !== 'none' || parts.length === 0),
+    schedule: () => WEEK.map((day) => [day, '']),
+  };
+  const free = known[name]().filter(([text]) => !used.includes(text));
+  return unique(
+    free.map(([text, detail, label = text]) => ({
+      label,
+      detail,
+      insert: text,
+      filter: text,
+      kind: isQuoted || name === 'fields' ? 'name' : 'type',
+      before: typed.length,
+      after: rest.length,
+    })),
+  );
 }
 
 /** The properties of a calendar; it can have several formats, and names of fonts. */

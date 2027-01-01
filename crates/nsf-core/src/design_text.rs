@@ -465,7 +465,10 @@ fn text(
 ) -> String {
     if let Some(properties) = &element.database {
         let heading = DatabaseProperties::HEADING;
-        return format!("---- {heading} ----\n{}", properties.text());
+        let sections = properties.sections().into_iter();
+        let sections = sections.map(|(name, text)| format!("\n---- {name} ----\n{text}"));
+        let sections: String = sections.collect();
+        return format!("---- {heading} ----\n{}{sections}", properties.text());
     }
     let mut out = element.head().text(element.kind);
     let mut section = |heading: &str, text: &str| {

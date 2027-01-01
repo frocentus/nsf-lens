@@ -48,7 +48,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Agents:** in the section `agent`, triggers, schedules and other options; in `search`, conditions; in `simple actions`, also of actions, buttons and hotspots, the actions, the lines below
   them, formulas, and the names of fields, forms, folders and agents.
 - **Database properties:** in `database/Properties.txt`, the properties that are not there yet, with their usual values, what each can be, and the names of framesets, pages, XPages and
-  views to open.
+  views to open. After `-`, the sections for replication and archiving; in them, the lines that are not there yet, names of views and fields, and formulas.
 - **JavaScript:** after `--`, the headings for events of forms, pages, fields, buttons and actions that have no script yet.
 - **Shared fields:** in forms, those of the database after `[`, and `shared` as a type; in their own files, the same as in the list of fields.
 
@@ -117,6 +117,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - Fonts of columns have names in the section `styles`, too; `default` and `titles` are for the whole view.
 - Each agent has a file `.txt` for what starts it: schedule, server, documents, conditions, rights. An agent with simple actions has them there, too.
 - `database/Properties.txt` has the title, the template names, what is opened first and the switches of the database. A line that you remove sets the property back.
+  Behind them, each section `replication` has what one computer gets, and `archiving` and `archive criteria` what Notes archives. A section that you remove is removed from the database.
 - The title, aliases, comment, access and protection of an element are in its first lines. If a form gets another title, keep the old one as an `alias:`,
   or its documents are no longer opened with it.
 - Sections for events, such as `---- query save (formula) ----` or `---- LotusScript ----`, can be added and removed in forms, pages, views and the database script.
