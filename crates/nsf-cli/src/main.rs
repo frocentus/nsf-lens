@@ -22,15 +22,18 @@ mod export;
 mod form_fields;
 mod html;
 mod java_classes;
+mod java_project;
 mod java_suggestions;
 mod lsp;
 mod mail;
 mod mcp;
 mod overview;
+mod plugins;
 mod script_suggestions;
 mod search;
 mod tools;
 mod views;
+mod zip;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -279,6 +282,40 @@ enum Command {
         /// Also write the compiled classes of XPages and Java files.
         #[arg(long)]
         classes: bool,
+    },
+    /// Show the Eclipse plugins that the XPages and Java code of a database can use.
+    ///
+    /// Without a database, lists all plugins with the libraries for XPages. Exits with
+    /// an error when the database needs something that is not there.
+    Plugins {
+        path: Option<PathBuf>,
+        /// Where plugins are: the program directory of a Notes client or Domino server,
+        /// an update site as a directory or ZIP archive, or a database with an update
+        /// site. Can be given several times.
+        #[arg(long = "from", value_name = "PATH", required = true)]
+        from: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write the Java files of a database as a project for Visual Studio Code or
+    /// Eclipse, with the plugins as its class path.
+    ///
+    /// For an existing project, brings it up to date. What was edited there stays.
+    JavaProject {
+        path: PathBuf,
+        /// Directory of the project. It must be new, empty or a project of this database.
+        output: PathBuf,
+        /// Where plugins are, as for `plugins`. An existing project knows it.
+        #[arg(long = "from", value_name = "PATH")]
+        from: Vec<PathBuf>,
+    },
+    /// Compile the Java files that were written into a working copy, and write the
+    /// classes into it. This needs the Notes client of the project.
+    ///
+    /// Code of the application can run, as in Designer.
+    JavaBuild {
+        /// Directory of a project of `java-project`.
+        project: PathBuf,
     },
     /// Let AI programs and editors read databases, with the Model Context
     /// Protocol (MCP) on the standard input and output.
@@ -979,6 +1016,49 @@ fn run(cli: Cli) -> Result<u8, String> {
                 return Err(format!("{count} element(s) could not be read completely"));
             }
             Ok(())
+        }
+        Command::JavaProject { path, output, from } => {
+            let summary = java_project::create(&path, &output, &from)?;
+            println!(
+                "{} has {} Java file(s), and {} archive(s) or directories with classes",
+                output.display(),
+                summary.sources,
+                summary.libraries
+            );
+            for note in &summary.notes {
+                println!("Note: {}", printable(note));
+            }
+            Ok(())
+        }
+        Command::JavaBuild { project } => {
+            let project = java_project::Project::open(&project)?;
+            print!("{}", printable_text(&tools::build_java(&project)?));
+            Ok(())
+        }
+        Command::Plugins { path, from, json } => {
+            let plugins = plugins::Plugins::read(&from)?;
+            let Some(path) = path else {
+                match json {
+                    true => print_json(&plugins.as_json())?,
+                    false => print!("{}", printable_text(&plugins.as_text())),
+                }
+                return Ok(0);
+            };
+            let bytes = read_file(&path)?;
+            let elements = Database::open(&bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|db| design::elements(&db))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let elements: Vec<_> = elements.into_iter().map(|e| e.1).collect();
+            let seen = plugins.needed_by(&plugins::Needs::of(&elements));
+            match json {
+                true => print_json(&plugins.seen_as_json(&seen))?,
+                false => print!("{}", printable_text(&plugins.seen_as_text(&seen))),
+            }
+            match seen.missing.len() {
+                0 => Ok(()),
+                count => Err(format!("{count} requirement(s) were not found")),
+            }
         }
         Command::Mails {
             path,

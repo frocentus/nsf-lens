@@ -62,6 +62,7 @@ jobs:
           cd editors/vscode
           node test/completion.js
           node test/javascript.js
+          node test/java-files.js
           node pack.js "../../dist/nsf-lens-vscode-$(node -p 'require("./package.json").version').vsix"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

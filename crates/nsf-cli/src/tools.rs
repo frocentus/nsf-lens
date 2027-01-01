@@ -10,14 +10,16 @@ use std::time::SystemTime;
 use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
     check_element_file, check_file_javascript, check_new_element, compile_scripts, create_design,
-    delete_design, documents_from_json, import_documents, record_author, replace_element_file,
-    ImportState, IncludeFolders, NewDesign, NewKind, RefusedScript, NAME_INDEX,
+    delete_design, documents_from_json, import_documents, record_author, replace_compiled_source,
+    replace_element_file, CompiledSource, ImportState, IncludeFolders, NewDesign, NewKind,
+    RefusedScript, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
 use crate::attachments::{message_text, printable};
 use crate::design::{directory, element_files, elements, FilePaths};
-use crate::{export, parse_id, search, status_name, views, Reader};
+use crate::java_project::Project;
+use crate::{export, parse_id, search, status_name, views, Reader, Region};
 
 /// The beginning of a note, which the extension for VS Code looks for.
 const MOVED: &str = "the file is now ";
@@ -962,6 +964,43 @@ fn refused(database: &str, result: &str, error: &Error) -> String {
         ),
         _ => format!("{result}: {error}"),
     }
+}
+
+/// Compiles the Java files of a project that were written into its working copy.
+pub fn build_java(project: &Project) -> Result<String, String> {
+    if !project.is_open() {
+        return Ok("the classes are up to date\n".into());
+    }
+    let reader = Reader {
+        region: Region::Us,
+        user: String::new(),
+    };
+    let now = reader.settings()?.now;
+    let mut tools = Tools::new(std::slice::from_ref(&project.database), reader, true)?;
+    let name = tools.name(&tools.roots[0]);
+    let place = tools.working_copy(&name)?;
+    let db = &tools.open[place].db;
+    let (built, elements) = project.build(db)?;
+    let mut compiled = Vec::new();
+    for (id, classes) in &built.classes {
+        let element = elements.iter().find(|e| e.id == *id);
+        let files = &element.ok_or("unknown element")?.source.files;
+        let new = CompiledSource {
+            source: files.first().map_or(&[], |f| &f.1),
+            config: files.get(1).map(|f| &f.1[..]),
+            classes,
+        };
+        compiled.push((*id, new));
+    }
+    let bytes = replace_compiled_source(db, &compiled, now).map_err(|e| e.to_string())?;
+    tools.store(place, &bytes)?;
+    project.built()?;
+    let count = compiled.len();
+    let notes = built.notes.iter().map(|n| format!("Note: {n}\n"));
+    Ok(format!(
+        "the classes of {count} element(s) were written\n{}",
+        notes.collect::<String>()
+    ))
 }
 
 fn is_working_copy(path: &Path) -> bool {

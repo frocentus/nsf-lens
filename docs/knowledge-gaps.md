@@ -180,6 +180,9 @@ These functions are missing. What the existing ones refuse is listed under
   - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
 - Create new XPages, custom controls and Java files.
+- Build Java files outside of `java/`, as their classes are design elements of their own. The build also does not find a library for XPages whose classes are in an archive
+  inside of a plugin, if the plugin comes from a ZIP archive or a database.
+- Read the plugins of an update site on a server that is only known by its address. Plugins that were installed on a Domino server were not there for a test; those of a client were.
 - In columns of views: own images for icons, the profile document with the colors of users, and colors of texts outside of the 240 of Notes. Whether Designer keeps the names of the fonts was not
   tested.
 - Formulas with

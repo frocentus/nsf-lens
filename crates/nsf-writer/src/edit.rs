@@ -518,6 +518,16 @@ impl Layout {
 
 impl<'a> Image<'a> {
     pub(crate) fn new(db: &'a Database, modified: Option<Timedate>) -> Result<Self> {
+        if db.header().was_left_open() {
+            // New data could take the place of notes that the lists do not know.
+            return Err(Error::Unsupported {
+                what: "database",
+                detail:
+                    "it was not closed properly; open and close it in Notes, or repair it with \
+                         nfixup, and take a new copy"
+                        .into(),
+            });
+        }
         let superblock = db
             .freshest_superblock()?
             .ok_or_else(|| damaged(0, "superblock", "missing"))?;
@@ -941,6 +951,21 @@ mod tests {
     fn note(db: &Database) -> ResolvedNote {
         let notes = db.enumerate_notes().unwrap().notes;
         *notes.iter().find(|n| n.rrv_identifier == NOTE).unwrap()
+    }
+
+    #[test]
+    fn refuses_a_database_that_was_left_open() {
+        let mut raw = embedded_seed_bytes().unwrap();
+        let change = |raw: &[u8]| {
+            let db = Database::open(raw).unwrap();
+            let value = FieldValue::Text("x");
+            crate::add_field(&db, NOTE, "New", value, None).map(|_| ())
+        };
+        assert!(change(&raw).is_ok());
+        // The flags behind the signature and the length.
+        raw[6 + 38] |= 1;
+        let error = change(&raw).unwrap_err().to_string();
+        assert!(error.contains("not closed properly"), "{error}");
     }
 
     /// Name, flags and content of every item.

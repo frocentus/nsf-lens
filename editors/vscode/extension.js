@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { Design } = require('./design');
+const { JavaProjects } = require('./java');
 const problems = require('./problems');
 const scripts = require('./scripts');
 const suggestions = require('./suggestions');
@@ -371,10 +372,24 @@ async function search(files, uri) {
   }
 }
 
+async function openJava(java, uri) {
+  const database = uri && uri.scheme === 'file' ? uri.fsPath : await chooseDatabase(uri);
+  if (database) {
+    await java.createAndOpen(database);
+  }
+}
+
 function activate(context) {
   const files = new DesignFiles();
+  const java = new JavaProjects(
+    program,
+    async (database) => (await files.design(database, vscode.Uri.file(database))).design,
+    (database, inside) => vscode.Uri.joinPath(folder(database), inside),
+  );
   context.subscriptions.push(
     files,
+    java,
+    vscode.workspace.onDidSaveTextDocument((document) => java.saved(document)),
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
     ...problems.register((uri, text) => files.check(uri, text)),
@@ -382,6 +397,8 @@ function activate(context) {
     vscode.commands.registerCommand('nsfLens.open', open),
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),
+    vscode.commands.registerCommand('nsfLens.openJava', (uri) => openJava(java, uri)),
+    vscode.commands.registerCommand('nsfLens.buildJava', () => java.build()),
   );
 }
 

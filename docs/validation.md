@@ -925,6 +925,21 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **In Visual Studio Code:** `s.GetC` and `("ArrayLis` were typed, and the suggestions accepted: `s.GetClass("java/util/ArrayList")`.
 - Not tested: other editors, and versions of Notes other than 14.5.
 
+### Plugins and Java projects
+
+- Designer 14.5.1 shows 1,085 plugins as its target platform. `nsf-lens plugins` finds the same number, and the names of the 7 libraries for XPages.
+- In 52 copies of templates with a file `plugin.xml`, all plugins named there are found, except for three in two old templates. They are optional there, and Notes 14.5.1 does not have them.
+- Eleven plugins, some with archives inside, gave the same result from a directory, a ZIP archive and the documents of an update site database.
+- The projects of three applications with 3, 16 and 25 Java files were opened with the Java server of the extension by Red Hat (1.59.0): no errors, with up to 66 archives. In an
+  earlier try without the plugins, there were 299.
+- With the project [XPages Jakarta EE](https://github.com/OpenNTF/org.openntf.xsp.jakartaee) 3.8.0, all 145 plugins and 3 libraries were found in the package as a directory and ZIP archive, in an update
+  site database, and after Designer had installed them. The four applications that come with it had no errors, each with another one of these sources (up to 124 archives), and an edited Java file was built in each. They had
+  not been closed properly, so they had to be repaired with `nfixup` first; `nfixup` reported nothing after the build.
+- Some templates of Notes 14.5 without settings for the compiler have classes for Java 21, the version of that client. Others have older classes. What Designer does without settings was not tested.
+- In Visual Studio Code with this extension, a Java file was edited with suggestions, saved and built. The class in the database had the change, and `nfixup` reported nothing new. Before the change,
+  the build made all 35 classes of the application with the same bytes as in the database.
+- A file that was changed in the database in the meantime was only replaced after the question, and an error in the code prevented the build.
+
 ### Check of JavaScript
 
 The check was compared with two engines: V8 (Node.js 22) for the browser, and the one for the server in Notes 14.5.

@@ -10,6 +10,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::zip::{Archive, Bytes};
+
 /// Larger files are not read.
 const MAX_SIZE: usize = 256 << 20;
 /// No class is as large as this.
@@ -23,54 +25,6 @@ const INTERFACE: u16 = 0x0200;
 const ABSTRACT: u16 = 0x0400;
 /// Made by the compiler, not by a person.
 const SYNTHETIC: u16 = 0x1000;
-
-/// Numbers in the order of the file, `None` behind its end.
-struct Bytes<'a> {
-    data: &'a [u8],
-    at: usize,
-    is_little: bool,
-}
-
-impl<'a> Bytes<'a> {
-    fn new(data: &'a [u8], at: usize, is_little: bool) -> Self {
-        Self {
-            data,
-            at,
-            is_little,
-        }
-    }
-
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(count)?;
-        let taken = self.data.get(self.at..end)?;
-        self.at = end;
-        Some(taken)
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        let bytes = self.take(2)?.try_into().ok()?;
-        Some(match self.is_little {
-            true => u16::from_le_bytes(bytes),
-            false => u16::from_be_bytes(bytes),
-        })
-    }
-
-    fn u32(&mut self) -> Option<u32> {
-        let bytes = self.take(4)?.try_into().ok()?;
-        Some(match self.is_little {
-            true => u32::from_le_bytes(bytes),
-            false => u32::from_be_bytes(bytes),
-        })
-    }
-
-    fn size(&mut self) -> Option<usize> {
-        usize::try_from(self.u32()?).ok()
-    }
-}
 
 /// A method or field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +78,7 @@ impl Class {
 #[derive(Default)]
 struct Constants<'a> {
     texts: HashMap<u16, Cow<'a, str>>,
-    /// The texts with the names of classes and packages.
+    /// The texts with the names of classes and packages, and those of values.
     names: HashMap<u16, u16>,
 }
 
@@ -141,10 +95,10 @@ impl<'a> Constants<'a> {
                     let text = String::from_utf8_lossy(bytes.take(length)?);
                     constants.texts.insert(index, text);
                 }
-                7 | 19 | 20 => {
+                7 | 8 | 19 | 20 => {
                     constants.names.insert(index, bytes.u16()?);
                 }
-                8 | 16 => {
+                16 => {
                     bytes.take(2)?;
                 }
                 15 => {
@@ -194,6 +148,41 @@ fn members(bytes: &mut Bytes, constants: &Constants<'_>) -> Option<Vec<Member>> 
     Some(members)
 }
 
+/// The text that a method without parameters always returns, if its code is nothing
+/// but `return "text";`.
+pub fn constant_result(class: &[u8], method: &str) -> Option<String> {
+    let mut bytes = Bytes::new(class, 0, false);
+    bytes.take(8)?;
+    let constants = Constants::read(&mut bytes)?;
+    bytes.take(6)?;
+    let count = bytes.u16()?;
+    bytes.take(usize::from(count) * 2)?;
+    for is_method in [false, true] {
+        for _ in 0..bytes.u16()? {
+            bytes.take(2)?;
+            let name = constants.texts.get(&bytes.u16()?)?;
+            let is_it = is_method && name == method;
+            bytes.take(2)?;
+            for _ in 0..bytes.u16()? {
+                let kind = constants.texts.get(&bytes.u16()?)?;
+                let length = bytes.size()?;
+                let data = bytes.take(length)?;
+                if !is_it || kind != "Code" {
+                    continue;
+                }
+                // Behind the sizes of the stack, the variables and the code.
+                let index = match data.get(8..)? {
+                    [0x12, index, 0xB0, ..] => u16::from(*index),
+                    [0x13, high, low, 0xB0, ..] => u16::from_be_bytes([*high, *low]),
+                    _ => return None,
+                };
+                return constants.name(index);
+            }
+        }
+    }
+    None
+}
+
 /// Whether other classes could use the class by its name. Anonymous classes
 /// have a number.
 fn is_nameable(name: &str) -> bool {
@@ -212,83 +201,29 @@ trait Container {
     fn read(&self, name: &str) -> Option<Vec<u8>>;
 }
 
-struct Entry {
-    is_packed: bool,
-    packed: usize,
-    size: usize,
-    offset: usize,
+/// The class files in a file `.jar`.
+struct Jar {
+    archive: Archive,
+    names: Vec<String>,
 }
 
-/// A file `.jar`, which is a ZIP archive.
-struct Archive {
-    data: Vec<u8>,
-    entries: HashMap<String, Entry>,
-}
-
-impl Archive {
-    fn open(data: Vec<u8>) -> Option<Self> {
-        // Behind the last record, there can be a comment.
-        let first = data.len().saturating_sub(22 + 0xFFFF);
-        let last = data.len().checked_sub(22)?;
-        let end = (first..=last)
-            .rev()
-            .find(|&at| data[at..].starts_with(b"PK\x05\x06"))?;
-        let mut bytes = Bytes::new(&data, end + 10, true);
-        let count = bytes.u16()?;
-        bytes.take(4)?;
-        bytes.at = bytes.size()?;
-        let mut entries = HashMap::new();
-        for _ in 0..count {
-            if bytes.u32()? != 0x0201_4B50 {
-                return None;
-            }
-            bytes.take(4)?;
-            let is_encrypted = bytes.u16()? & 1 != 0;
-            let method = bytes.u16()?;
-            bytes.take(8)?;
-            let (packed, size) = (bytes.size()?, bytes.size()?);
-            let (name, extra, comment) = (bytes.u16()?, bytes.u16()?, bytes.u16()?);
-            bytes.take(8)?;
-            let offset = bytes.size()?;
-            let name = String::from_utf8_lossy(bytes.take(name.into())?);
-            bytes.take(usize::from(extra) + usize::from(comment))?;
-            let class = name.strip_suffix(".class");
-            // Versions of a class for newer machines are not looked at.
-            let class = class.filter(|c| !c.starts_with("META-INF/") && is_nameable(c));
-            if let (Some(class), 0 | 8, false) = (class, method, is_encrypted) {
-                let entry = Entry {
-                    is_packed: method == 8,
-                    packed,
-                    size,
-                    offset,
-                };
-                entries.insert(class.to_owned(), entry);
-            }
-        }
-        Some(Self { data, entries })
+impl Jar {
+    fn new(archive: Archive) -> Self {
+        let classes = archive.names().filter_map(|n| n.strip_suffix(".class"));
+        // Versions of a class for newer machines are not looked at.
+        let classes = classes.filter(|c| !c.starts_with("META-INF/") && is_nameable(c));
+        let names = classes.map(str::to_owned).collect();
+        Self { archive, names }
     }
 }
 
-impl Container for Archive {
+impl Container for Jar {
     fn names(&self) -> Vec<String> {
-        self.entries.keys().cloned().collect()
+        self.names.clone()
     }
 
     fn read(&self, name: &str) -> Option<Vec<u8>> {
-        let entry = self.entries.get(name)?;
-        let mut bytes = Bytes::new(&self.data, entry.offset, true);
-        if bytes.u32()? != 0x0403_4B50 {
-            return None;
-        }
-        bytes.take(22)?;
-        let (name, extra) = (bytes.u16()?, bytes.u16()?);
-        bytes.take(usize::from(name) + usize::from(extra))?;
-        let packed = bytes.take(entry.packed)?;
-        match entry.is_packed {
-            true if entry.size <= MAX_CLASS => inflate(packed, entry.size),
-            true => None,
-            false => Some(packed.to_vec()),
-        }
+        self.archive.read(&format!("{name}.class"), MAX_CLASS)
     }
 }
 
@@ -302,7 +237,7 @@ pub struct ClassFiles {
 impl ClassFiles {
     /// The classes in a file `.jar`.
     pub fn of_archive(data: Vec<u8>) -> Option<Self> {
-        Some(Self::new(Box::new(Archive::open(data)?)))
+        Some(Self::new(Box::new(Jar::new(Archive::of_bytes(data)?))))
     }
 
     /// The classes of the Java virtual machine in a directory, such as `jvm` in
@@ -477,156 +412,6 @@ pub fn readable(descriptor: &str) -> String {
         _ => name.to_owned(),
     };
     short + &"[]".repeat(descriptor.len() - name.len())
-}
-
-/// The bits of packed data, each byte from its lowest one.
-struct Bits<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl Bits<'_> {
-    fn take(&mut self, count: usize) -> Option<usize> {
-        let mut value = 0;
-        for place in 0..count {
-            let byte = self.data.get(self.at / 8)?;
-            value |= usize::from(byte >> (self.at % 8) & 1) << place;
-            self.at += 1;
-        }
-        Some(value)
-    }
-
-    fn symbol(&mut self, code: &Huffman) -> Option<usize> {
-        let (mut value, mut first, mut index) = (0, 0, 0);
-        for count in &code.counts[1..] {
-            value = value << 1 | self.take(1)?;
-            if value < first + count {
-                return code.symbols.get(index + value - first).copied();
-            }
-            index += count;
-            first = (first + count) << 1;
-        }
-        None
-    }
-}
-
-struct Huffman {
-    /// How many symbols have a code of each length.
-    counts: [usize; 16],
-    /// The symbols in the order of their codes.
-    symbols: Vec<usize>,
-}
-
-impl Huffman {
-    fn new(lengths: &[usize]) -> Self {
-        let mut counts = [0; 16];
-        for &length in lengths {
-            counts[length] += 1;
-        }
-        counts[0] = 0;
-        let mut symbols: Vec<_> = (0..lengths.len()).filter(|&s| lengths[s] > 0).collect();
-        symbols.sort_by_key(|&s| (lengths[s], s));
-        Self { counts, symbols }
-    }
-}
-
-/// Unpacks data in the format *deflate* (RFC 1951).
-fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
-    const ORDER: [usize; 19] = [
-        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-    ];
-    let mut bits = Bits { data, at: 0 };
-    let mut out = Vec::with_capacity(size);
-    loop {
-        let is_last = bits.take(1)? == 1;
-        let (literals, distances) = match bits.take(2)? {
-            0 => {
-                bits.at = bits.at.next_multiple_of(8);
-                let length = bits.take(16)?;
-                bits.take(16)?;
-                let from = bits.at / 8;
-                out.extend_from_slice(data.get(from..from + length)?);
-                bits.at += length * 8;
-                if out.len() > size {
-                    return None;
-                }
-                if is_last {
-                    break;
-                }
-                continue;
-            }
-            1 => {
-                let mut lengths = [8; 288];
-                lengths[144..256].fill(9);
-                lengths[256..280].fill(7);
-                (Huffman::new(&lengths), Huffman::new(&[5; 30]))
-            }
-            2 => {
-                let count = bits.take(5)? + 257;
-                let all = count + bits.take(5)? + 1;
-                let mut lengths = [0; 19];
-                for &place in &ORDER[..bits.take(4)? + 4] {
-                    lengths[place] = bits.take(3)?;
-                }
-                let code = Huffman::new(&lengths);
-                let mut lengths = Vec::with_capacity(all);
-                while lengths.len() < all {
-                    let (length, times) = match bits.symbol(&code)? {
-                        16 => (*lengths.last()?, 3 + bits.take(2)?),
-                        17 => (0, 3 + bits.take(3)?),
-                        18 => (0, 11 + bits.take(7)?),
-                        length => (length, 1),
-                    };
-                    lengths.extend(std::iter::repeat(length).take(times));
-                }
-                (
-                    Huffman::new(&lengths[..count]),
-                    Huffman::new(lengths.get(count..all)?),
-                )
-            }
-            _ => return None,
-        };
-        loop {
-            let symbol = bits.symbol(&literals)?;
-            let length = match symbol {
-                0..=255 => {
-                    out.push(symbol as u8);
-                    if out.len() > size {
-                        return None;
-                    }
-                    continue;
-                }
-                256 => break,
-                257..=264 => symbol - 254,
-                265..=284 => {
-                    let extra = (symbol - 261) / 4;
-                    ((4 + (symbol - 265) % 4) << extra) + 3 + bits.take(extra)?
-                }
-                285 => 258,
-                _ => return None,
-            };
-            let symbol = bits.symbol(&distances)?;
-            let distance = match symbol {
-                0..=3 => symbol + 1,
-                4..=29 => {
-                    let extra = symbol / 2 - 1;
-                    ((2 + symbol % 2) << extra) + 1 + bits.take(extra)?
-                }
-                _ => return None,
-            };
-            let from = out.len().checked_sub(distance)?;
-            if out.len() + length > size {
-                return None;
-            }
-            for at in from..from + length {
-                out.push(out[at]);
-            }
-        }
-        if is_last {
-            break;
-        }
-    }
-    (out.len() == size).then_some(out)
 }
 
 /// The file `lib/modules` of a Java virtual machine, in the format *jimage* of
@@ -889,18 +674,6 @@ pub mod tests {
     }
 
     #[test]
-    fn unpacks_all_kinds_of_blocks() {
-        // Not packed, then with the fixed codes.
-        assert_eq!(inflate(b"\x01\x03\x00\xFC\xFFabc", 3).unwrap(), b"abc");
-        let packed = b"\x4B\x4C\x4A\x4E\x84\x21\x00";
-        assert_eq!(inflate(packed, 12).unwrap(), b"abcabcabcabc");
-        assert_eq!(inflate(packed, 11), None);
-        assert_eq!(inflate(packed, 13), None);
-        assert_eq!(inflate(&packed[..4], 12), None);
-        assert_eq!(inflate(b"\x07", 0), None);
-    }
-
-    #[test]
     fn shows_types_as_in_the_source() {
         let (types, result) = types_of(&OF[9..]).unwrap();
         let types: Vec<_> = types.into_iter().map(readable).collect();
@@ -961,8 +734,8 @@ pub mod tests {
 
     /// The class `Shape$Corner`.
     pub fn corner() -> Vec<u8> {
-        let archive = Archive::open(SHAPES.to_vec()).unwrap();
-        archive.read("Shape$Corner").unwrap()
+        let archive = Archive::of_bytes(SHAPES.to_vec()).unwrap();
+        archive.read("Shape$Corner.class", MAX_CLASS).unwrap()
     }
 
     #[test]

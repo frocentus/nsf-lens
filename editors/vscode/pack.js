@@ -23,6 +23,8 @@ const FILES = [
   'formula-words.json',
   'design.js',
   'server.js',
+  'java.js',
+  'java-files.js',
   'lotusscript.json',
   'formula.json',
   'server-javascript.json',

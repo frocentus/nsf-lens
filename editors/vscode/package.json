@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {
@@ -16,19 +16,22 @@
   "extensionKind": ["workspace"],
   "capabilities": {
     "virtualWorkspaces": { "supported": "limited", "description": "The databases themselves have to be local files." },
-    "untrustedWorkspaces": { "supported": true }
+    "untrustedWorkspaces": { "supported": "limited", "description": "Java files are neither written into databases nor built." }
   },
-  "activationEvents": ["onFileSystem:nsf", "onLanguage:lotusscript", "onLanguage:nsf-server-javascript"],
+  "activationEvents": ["onFileSystem:nsf", "onLanguage:lotusscript", "onLanguage:nsf-server-javascript", "workspaceContains:.nsf-lens/project.json"],
   "contributes": {
     "commands": [
       { "command": "nsfLens.open", "title": "Open Notes Database as Folder", "category": "NSF-Lens" },
       { "command": "nsfLens.copy", "title": "Create Working Copy of a Notes Database", "category": "NSF-Lens" },
-      { "command": "nsfLens.search", "title": "Search the Design of a Notes Database", "category": "NSF-Lens" }
+      { "command": "nsfLens.search", "title": "Search the Design of a Notes Database", "category": "NSF-Lens" },
+      { "command": "nsfLens.openJava", "title": "Open Java Project of a Notes Database", "category": "NSF-Lens" },
+      { "command": "nsfLens.buildJava", "title": "Build Java into the Notes Database", "category": "NSF-Lens" }
     ],
     "menus": {
       "explorer/context": [
         { "command": "nsfLens.open", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
         { "command": "nsfLens.copy", "when": "resourceScheme == file && resourceExtname =~ /^\\.(nsf|ntf)$/i", "group": "navigation" },
+        { "command": "nsfLens.openJava", "when": "resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.work\\.nsf(\\/|$)/i", "group": "navigation" },
         { "command": "nsfLens.search", "when": "resourceScheme == nsf", "group": "4_search" }
       ]
     },
@@ -54,6 +57,13 @@
           "default": [],
           "scope": "machine",
           "description": "Folders with files for %INCLUDE in LotusScript, such as the program folder of Notes. Its Java classes are suggested, too. Full paths."
+        },
+        "nsfLens.pluginSources": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "description": "Where the Eclipse plugins for Java are: the program folder of Notes, and update sites as folders, ZIP files or databases. Full paths. If it is empty, a Notes folder of nsfLens.includeFolders is used."
         }
       }
     },

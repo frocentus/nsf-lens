@@ -27,9 +27,12 @@ the [README](../README.md).
 | `mime <file>` | list or save the parts of MIME mails |
 | `mails <file> <folder>` | write mails as `.eml` files for other mail programs |
 | `design <file> <folder>` | write forms, views, agents and other design elements as text files |
+| `plugins [<file>] --from <place>` | show the Eclipse plugins that the Java code of a database can use |
+| `java-project <file> <folder>` | write the Java files as a project for Visual Studio Code or Eclipse |
+| `java-build <folder>` | compile the changed Java files of such a project into the working copy |
 
 `nsf-lens <command> --help` shows all options. All commands except `fields`, `export`, `html`,
-`mails` and `design` accept `--json`; `export` always writes JSON.
+`mails`, `design`, `java-project` and `java-build` accept `--json`; `export` always writes JSON.
 
 **Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
 `0x8FA`; without `0x` the number is decimal.
@@ -337,6 +340,50 @@ In the library, the function is `Database::design_source`.
 
 The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
 to the disk. Files of working copies can be edited and saved. It starts the server of the next section itself.
+
+### Show the plugins for XPages and Java
+
+```powershell
+nsf-lens plugins database.nsf --from "C:\Program Files\HCL\Notes"
+nsf-lens plugins --from "C:\Program Files\HCL\Notes"
+nsf-lens plugins database.nsf --from "C:\Program Files\HCL\Notes" --from updatesite.nsf --from extension.zip
+```
+
+XPages and Java code use classes from Eclipse plugins, those of Notes and those that were installed later on. With a database, the
+command lists the plugins that its code can use, and the libraries for XPages that it needs. If something is missing, it says what,
+and ends with an error, unless the database marks it as optional. Designer marks most of its own plugins so. Without a database, it lists all plugins and libraries.
+
+- **`--from`** names a place with plugins, and can be given several times:
+  - the program directory of a Notes client or Domino server, including what was installed there later on
+  - an update site as a directory or ZIP archive, also one inside of another ZIP archive or directory
+  - a database with an update site (`updatesite.ntf`), with the plugins attached to its documents
+- **What is needed** comes from the files `plugin.xml` and `WEB-INF/xsp.properties` (`xsp.library.depends`) of the database. As in Designer, a
+  plugin brings along those that it passes on (`visibility:=reexport`), and its fragments.
+- If a plugin is there in several versions, the newest one that fits is used. If the same version is at several places, the first place counts.
+- Nothing of the plugins is run. The name of a library is read from its class; if the class calculates the name, it is shown as unknown.
+
+### Edit Java in Visual Studio Code
+
+```powershell
+nsf-lens java-project orders.work.nsf orders.work-java --from "C:\Program Files\HCL\Notes"
+nsf-lens java-build orders.work-java
+```
+
+The [extension](../editors/vscode/README.md#java) does both with its commands. The tools for Java only work with real files, so `java-project` writes
+the Java files and archives (`WEB-INF/lib/*.jar`) of a database to a directory, together with the settings for Visual Studio Code and Eclipse:
+
+- **The class path** has the [plugins](#show-the-plugins-for-xpages-and-java) that the database can use. Packages that a plugin does not export are refused, as in Designer.
+- **The version of Java** is the one of the Notes client. The settings of the compiler are those of the database. If it has none, the classes are for the Java of this client, so a server with an older version of Java cannot run them.
+- **Plugins from archives and databases**, and archives inside of plugins, are unpacked to `.nsf-lens/plugins`. Those of an installed client are used where they are.
+- If the directory is already the project of this database, it is brought up to date. Files that were edited there stay, and the command names them.
+  `.classpath` is always written again, the other settings only if they are missing.
+
+`java-build` compiles the files that the extension has written into the working copy since the last build, and stores their classes there. What is said about the
+[build with a Notes client](#xpages-custom-controls-and-java) also applies here: an error prevents that anything is written, code of the
+application can run, and the new elements are not signed.
+
+- Only files in `java/` (`Code/Java` in Designer) are built. Those in other source folders, such as `files/WEB-INF/src`, can be edited, but their classes are built by Designer.
+- New Java files have to be created in Designer.
 
 ### Check LotusScript and JavaScript while typing
 
@@ -2398,6 +2445,8 @@ The writer refuses with an error message what it cannot handle safely.
 | Responses to a document | about 15,800, fewer for large documents |
 | Documents per database | tested up to 12,210 |
 
+- **A database that was not closed properly** is refused, for example after Notes was ended by force, or if it was copied while it was open. Open and close it in Notes, or repair
+  it with `nfixup`, and take a new copy.
 - **Signed and encrypted contents** cannot be changed.
 - **Rich text** is always replaced as a whole, including images and links. Buttons and the frame
   around a table cannot be written.

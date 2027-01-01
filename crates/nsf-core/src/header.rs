@@ -151,6 +151,12 @@ impl DbHeader {
         }
     }
 
+    /// Whether a program had the database open when it ended or the file was copied. The
+    /// lists of used space can then be older than the notes.
+    pub fn was_left_open(&self) -> bool {
+        !self.uses_byte_positions() && self.database_flags & 0x0001 != 0
+    }
+
     pub fn is_template(&self) -> bool {
         !self.uses_byte_positions() && self.database_flags & 0x0010 != 0
     }

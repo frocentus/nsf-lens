@@ -12,6 +12,7 @@ mod action_lines;
 mod agents;
 pub mod attach;
 pub mod author;
+pub mod build;
 mod check;
 mod codes;
 mod compiled;

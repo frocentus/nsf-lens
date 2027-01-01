@@ -8,7 +8,7 @@ use std::process::Command;
 use nsf_core::{Database, DesignKind, DesignSource, ResolvedNote};
 
 /// The program that does it. It is compiled first, with the same compiler.
-const PROGRAM: &str = include_str!("XPagesBuild.java");
+const PROGRAM: &str = include_str!("build/XPagesBuild.java");
 
 /// Plugins of the client that the libraries need, besides the XPages themselves.
 const PLUGINS: [&str; 8] = [
@@ -30,6 +30,17 @@ pub struct Element {
     pub source: DesignSource,
     /// New contents of the files, if it was edited.
     pub edited: Option<Vec<Vec<u8>>>,
+    /// What the files had when the classes were built, if `source` is newer already.
+    pub before: Option<Vec<Vec<u8>>>,
+}
+
+/// The result of [`build`].
+#[derive(Debug, Default)]
+pub struct Built {
+    /// The classes of all elements that have to be written.
+    pub classes: Vec<(u32, Classes)>,
+    /// What the user should know.
+    pub notes: Vec<String>,
 }
 
 impl Element {
@@ -42,7 +53,8 @@ impl Element {
         }
     }
 
-    fn name(&self) -> String {
+    /// Such as `java/org/example/Demo.java`.
+    pub fn name(&self) -> String {
         format!("{}/{}", self.folder(), self.source.title)
     }
 
@@ -74,7 +86,12 @@ pub fn elements(
         if kinds.contains(&source.kind) || is_setting {
             let id = note.rrv_identifier;
             let edited = edits.get(&id).cloned();
-            elements.push(Element { id, source, edited });
+            elements.push(Element {
+                id,
+                source,
+                edited,
+                before: None,
+            });
         }
     }
     elements
@@ -88,15 +105,17 @@ struct Outcome {
     errors: Vec<(String, u32, String)>,
 }
 
-/// Compile the design as it is in the database and as it was edited. Returns the
-/// classes of all elements that have to be written: those that were edited and
-/// those whose classes change with them.
+/// Compile the design as it is in the database and as it was edited, in the new
+/// directory `work`. Has the classes of all elements that have to be written: those
+/// that were edited and those whose classes change with them.
+///
+/// An installed Notes client is necessary. Code of the application can run.
 pub fn build(
     elements: &[Element],
     notes: &Path,
     plugins: &[PathBuf],
     work: &Path,
-) -> Result<Vec<(u32, Classes)>, Box<dyn Error>> {
+) -> Result<Built, Box<dyn Error>> {
     let work = Work::new(work)?;
     let before = stage(elements, &work.0.join("before"), false)?;
     let after = stage(elements, &work.0.join("after"), true)?;
@@ -110,13 +129,14 @@ fn decide(
     elements: &[Element],
     before: &Outcome,
     after: &Outcome,
-) -> Result<Vec<(u32, Classes)>, Box<dyn Error>> {
+) -> Result<Built, Box<dyn Error>> {
     let edited: HashSet<String> = elements
         .iter()
         .filter(|e| e.edited.is_some())
         .map(Element::name)
         .collect();
-    let mut failed = 0;
+    let mut built = Built::default();
+    let mut failed = Vec::new();
     let mut broken = HashSet::new();
     for error in &after.errors {
         let (source, line, message) = error;
@@ -128,19 +148,22 @@ fn decide(
         let old = !edited.contains(source)
             && (before.errors.iter()).any(|e| (&e.0, &e.2) == (source, message));
         if old {
-            println!("could not be compiled before either, stays: {place}: {message}");
+            let note = format!("could not be compiled before either, stays: {place}: {message}");
+            built.notes.push(note);
             broken.insert(source);
         } else {
-            eprintln!("{place}: {message}");
-            failed += 1;
+            failed.push(format!("{place}: {message}\n"));
         }
     }
-    if failed > 0 {
-        return Err(format!("{failed} error(s) in the build, so nothing was written").into());
+    if !failed.is_empty() {
+        let count = failed.len();
+        let failed = failed.concat();
+        return Err(
+            format!("{failed}{count} error(s) in the build, so nothing was written").into(),
+        );
     }
 
     let (mut same, mut all) = (0, 0);
-    let mut out = Vec::new();
     let mut stale = Vec::new();
     for element in elements.iter().filter(|e| e.is_compiled()) {
         let name = element.name();
@@ -166,19 +189,22 @@ fn decide(
             let mut new = new.clone();
             let place = |path: &str| stored.iter().position(|s| s.0 == path);
             new.sort_by_key(|c| place(&c.0).unwrap_or(usize::MAX));
-            out.push((element.id, new));
+            built.classes.push((element.id, new));
         } else if old.is_some_and(|old| !is_same(old, stored)) {
             stale.push(name);
         }
     }
-    println!("without the edits, {same} of {all} classes are built as they are in the database");
+    let note =
+        format!("without the edits, {same} of {all} classes are built as they are in the database");
+    built.notes.push(note);
     // With another compiler, all differ, and that says nothing about an element.
-    if stale.len() <= 10 {
+    if stale.len() <= 10 && same > 0 {
         for name in stale {
-            println!("its classes are not those of its present source, stay: {name}");
+            let note = format!("its classes are not those of its present source, stay: {name}");
+            built.notes.push(note);
         }
     }
-    Ok(out)
+    Ok(built)
 }
 
 fn is_same(a: &Classes, b: &Classes) -> bool {
@@ -228,7 +254,10 @@ fn stage(
         let present = element.source.files.iter().map(|f| &f.1);
         let files: Vec<&Vec<u8>> = match &element.edited {
             Some(new) if edited => new.iter().collect(),
-            _ => present.collect(),
+            _ => match &element.before {
+                Some(before) if !edited => before.iter().collect(),
+                _ => present.collect(),
+            },
         };
         let path = folder.join(&name);
         std::fs::create_dir_all(path.parent().unwrap_or(folder))?;
@@ -267,6 +296,7 @@ fn run(notes: &Path, plugins: &[PathBuf], work: &Path) -> Result<(), Box<dyn Err
     }
     jars.extend(client);
     for folder in plugins {
+        find_unpacked(folder, &mut jars)?;
         find_jars(folder, true, &mut jars)?;
     }
     let paths: Vec<String> = jars.iter().map(|j| text(j)).collect();
@@ -318,6 +348,20 @@ fn text(path: &Path) -> String {
     path.trim_start_matches("//?/").to_owned()
 }
 
+/// Notes unpacks most plugins that are installed later on, so their classes are files.
+fn find_unpacked(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if folder.is_dir() {
+        let entries = std::fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+        let paths = entries.into_iter().map(|e| e.path());
+        let mut plugins: Vec<_> = paths
+            .filter(|p| p.join("META-INF/MANIFEST.MF").is_file())
+            .collect();
+        plugins.sort();
+        found.append(&mut plugins);
+    }
+    Ok(())
+}
+
 fn find_jars(folder: &Path, below: bool, jars: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if !folder.is_dir() {
         return Ok(());
@@ -355,4 +399,30 @@ fn read(folder: &Path, names: HashSet<String>) -> Result<Outcome, Box<dyn Error>
         }
     }
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_plugins_that_are_unpacked() {
+        let exe = std::env::current_exe().unwrap();
+        let folder = exe.with_file_name(format!("unpacked-{}", std::process::id()));
+        for (path, is_plugin) in [("b_1", true), ("a_1", true), ("other", false)] {
+            let path = folder.join(path).join("META-INF");
+            std::fs::create_dir_all(&path).unwrap();
+            if is_plugin {
+                std::fs::write(path.join("MANIFEST.MF"), "").unwrap();
+            }
+        }
+        std::fs::write(folder.join("a_1/inner.jar"), "").unwrap();
+        let mut found = Vec::new();
+        find_unpacked(&folder, &mut found).unwrap();
+        find_jars(&folder, true, &mut found).unwrap();
+        find_unpacked(&folder.join("missing"), &mut found).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let expected = ["a_1", "b_1", "a_1/inner.jar"].map(|p| folder.join(p));
+        assert_eq!(found, expected);
+    }
 }

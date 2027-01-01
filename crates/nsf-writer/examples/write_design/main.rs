@@ -42,6 +42,7 @@ use std::path::{Component, Path, PathBuf};
 use nsf_core::{
     CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote, TEXT_FORMAT,
 };
+use nsf_writer::build;
 use nsf_writer::edit::now;
 use nsf_writer::{
     add_events, change_actions, change_agents, change_form_options, change_forms, change_framesets,
@@ -54,8 +55,6 @@ use nsf_writer::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-
-mod build;
 
 /// Folders with the files that can be written.
 const FOLDERS: [&str; 7] = [
@@ -324,7 +323,11 @@ fn write(
         let elements = build::elements(db, notes, &files);
         let work = PathBuf::from(format!("{output}.build"));
         let client = std::env::current_dir()?.join(client);
-        for (id, new) in build::build(&elements, &client, &options.plugins, &work)? {
+        let built = build::build(&elements, &client, &options.plugins, &work)?;
+        for note in built.notes {
+            println!("{note}");
+        }
+        for (id, new) in built.classes {
             if classes.insert(id, new).is_none() {
                 let element = elements.iter().find(|e| e.id == id);
                 let source = element.ok_or("unknown element")?.source.clone();

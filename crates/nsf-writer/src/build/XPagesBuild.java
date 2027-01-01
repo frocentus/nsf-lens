@@ -238,7 +238,9 @@ public class XPagesBuild {
         if (Files.exists(settings)) {
             Collections.addAll(args, "-properties", settings.toString());
         } else {
-            Collections.addAll(args, "-source", "1.8", "-target", "1.8", "-g", "-preserveAllLocals");
+            // The version of this Java, as in templates of Notes 14.5 without settings.
+            String version = System.getProperty("java.specification.version");
+            Collections.addAll(args, "-source", version, "-target", version, "-g", "-preserveAllLocals");
         }
         Collections.addAll(args, "-proc:none", "-encoding", "UTF-8", "-nowarn", "-proceedOnError");
         if (log != null) {

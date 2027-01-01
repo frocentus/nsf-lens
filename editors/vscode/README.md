@@ -78,6 +78,21 @@ For [Java](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#suggest
 
 In large databases, the names appear after some seconds.
 
+## Java
+
+**Open Java Project of a Notes Database** opens the Java files of a working copy in a window of its own. With the extension
+"Language Support for Java(TM) by Red Hat", which you install yourself, you then get suggestions, errors and navigation, also for the
+classes of Notes, XPages and [other plugins](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#edit-java-in-visual-studio-code).
+
+- The project is a directory next to the working copy, `orders.work-java` for `orders.work.nsf`. The command also brings it up to date later on; what you edited there stays.
+- **Saving** a file also writes it into the working copy. If it was changed there in the meantime, you are asked first.
+- **Build Java into the Notes Database**, also a button in the status bar, compiles the changed files and stores their classes. Until then, the
+  application runs with the old ones. If there is an error, nothing is stored.
+- The setting `nsfLens.pluginSources` says where the plugins are: the program folder of Notes, and update sites as folders, ZIP files or
+  databases. If it is empty, a Notes folder in `nsfLens.includeFolders` is used, or you are asked.
+- New Java files have to be created in Designer. Files in `files/WEB-INF/src` can be edited, but are built by Designer.
+- In a window that you do not trust, nothing is written or built, as a build can run code of the application.
+
 ## Mistakes
 
 In a working copy, mistakes are underlined in red shortly after typing, and the list **Problems** shows them all: wrong formulas, unknown types
@@ -162,6 +177,7 @@ This tests the suggestions, without VS Code:
 ```powershell
 node test/completion.js
 node test/javascript.js
+node test/java-files.js
 ```
 
 This starts a second VS Code with its own settings, which compares all files with those that `nsf-lens design`
