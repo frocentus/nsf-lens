@@ -16,6 +16,7 @@ use super::tables::begun;
 use super::*;
 use crate::codes::same_text;
 use crate::events::{event_of_new, is_button_event};
+use crate::simple_actions;
 
 const TEXT_HEADING: &str = "---- text ----";
 const FIELDS_HEADING: &str = "---- fields ----";
@@ -223,6 +224,7 @@ fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
         (" (formula)", CodeLanguage::Formula),
         (" (JavaScript)", CodeLanguage::JavaScript),
         (" (LotusScript)", CodeLanguage::LotusScript),
+        (simple_actions::ENDING, CodeLanguage::SimpleAction),
     ];
     let found = languages.into_iter();
     let mut found = found.filter_map(|(end, language)| Some((place.strip_suffix(end)?, language)));
@@ -236,11 +238,11 @@ fn new_section(source: &DesignSource, heading: &str) -> Option<NewSection> {
         true => source.buttons.iter().any(|b| b.name == name),
         false => source.fields.iter().any(|f| f.name == name),
     };
-    let is_possible = language == CodeLanguage::Formula
-        && match is_button {
-            true => event == CLICK,
-            false => known(&FORMULAS, event).is_some(),
-        };
+    let is_possible = match language {
+        CodeLanguage::Formula if !is_button => known(&FORMULAS, event).is_some(),
+        CodeLanguage::Formula | CodeLanguage::SimpleAction => is_button && event == CLICK,
+        _ => false,
+    };
     let is_event = is_button && language == CodeLanguage::JavaScript && is_button_event(event);
     if is_present && !is_possible && !is_event {
         return None;
@@ -908,6 +910,9 @@ pub(crate) fn compare(
     let edited = changed.iter().filter_map(|i| field_of(&source.codes[*i]));
     if let Some(name) = { edited }.find(|name| is_shared(name)) {
         return Err(shared(name));
+    }
+    for section in &added_codes {
+        simple_actions::check(&section.heading, section.language, &section.text)?;
     }
     if same_text(old, new) && added_codes.is_empty() && missing.is_empty() {
         return Ok(Default::default());
@@ -1800,7 +1805,7 @@ fn add_click(
 ) -> Outcome<()> {
     let NewSection { name, heading, .. } = &section;
     let is_possible = match section.language {
-        CodeLanguage::Formula => section.event == CLICK,
+        CodeLanguage::Formula | CodeLanguage::SimpleAction => section.event == CLICK,
         CodeLanguage::LotusScript => section.event.is_empty(),
         _ => false,
     };
@@ -1809,8 +1814,9 @@ fn add_click(
         if !is_possible && !is_event {
             return Err(format!(
                 "'{heading}' cannot be added: a new button can have a section '---- button {name}, \
-                 click (formula) ----', '---- button {name} (LotusScript) ----' or '---- button \
-                 {name}, onClick (JavaScript) ----'"
+                 click (formula) ----', '---- button {name}, click (simple actions) ----', \
+                 '---- button {name} (LotusScript) ----' or '---- button {name}, onClick \
+                 (JavaScript) ----'"
             ));
         }
         if button.click.is_some() || !is_event && !button.events.is_empty() {
@@ -1835,10 +1841,10 @@ fn add_click(
         .iter()
         .any(|c| owner(source, c) == Some((Owner::Button, old.to_owned())));
     let is_event = section.language == CodeLanguage::JavaScript;
-    if has_code || !is_event && (!is_possible || section.language != CodeLanguage::Formula) {
+    if has_code || !is_event && (!is_possible || section.language == CodeLanguage::LotusScript) {
         return Err(format!(
-            "'{heading}' cannot be added: only a button without code can get a formula or \
-             JavaScript"
+            "'{heading}' cannot be added: only a button without code can get a formula, \
+             simple actions or JavaScript"
         ));
     }
     let place = match out.buttons.iter().position(|b| b.name == old) {
@@ -1858,7 +1864,7 @@ fn add_click(
             let event = event_of_new(heading, &place, &section.event, section.text.clone())?;
             change.events.push(event);
         }
-        false => change.click = Some(section.text.clone()),
+        false => change.click = Some((section.language, section.text.clone())),
     }
     if change.click.is_some() && !change.events.is_empty() {
         return Err(only_one(name));
@@ -1867,7 +1873,10 @@ fn add_click(
 }
 
 fn only_one(button: &str) -> String {
-    format!("the button {button} can only have one of these: a formula, LotusScript or JavaScript")
+    format!(
+        "the button {button} can only have one of these: a formula, LotusScript, JavaScript or \
+         simple actions"
+    )
 }
 
 fn check_new_name(entry: &Entry) -> Outcome<()> {

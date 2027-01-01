@@ -42,8 +42,6 @@ mod windows {
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// The bit for the default form or view.
-    const CLASS_DEFAULT: u16 = 0x8000;
     /// `$Flags` of the notes in which agents keep their data.
     const AGENT_DATA: char = 'X';
     const DELETED: u16 = 0x0001;
@@ -304,7 +302,7 @@ mod windows {
     }
 
     fn element(db: &Database, note: &ResolvedNote) -> Option<Element> {
-        let class = note.header.note_class.0 & !CLASS_DEFAULT;
+        let class = note.header.note_class.of_element();
         let known = [
             NoteClass::INFO,
             NoteClass::FORM,

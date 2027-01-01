@@ -488,7 +488,7 @@ After the settings of an agent for changed documents were open in Designer, its 
 | `$OnBehalfOf` | name |
 | `$AssistType` | number: `0xFF00` and more is the kind of the first action as below, such as 65,413 for LotusScript. For simple actions, the import from DXL writes −1, for a formula 65,426 |
 
-Notes does not change `$AssistVersion` when an agent is switched on or off. A private agent is a note of the class `0x1200`.
+Notes does not change `$AssistVersion` when an agent is switched on or off. A private agent is a note of the class `0x1200`, and has `V` in `$Flags`.
 
 `$AssistQuery` has the conditions for the documents, after the record `81 06` with four zeros:
 
@@ -675,9 +675,9 @@ has a formula with HTML attributes at 20.
 | Record | Contents after the header |
 |---|---|
 | `BB FF` | hides paragraphs: `u16` number of the style, formula at 10 |
-| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x100` LotusScript, `0x20'0000` JavaScript that follows in records of its own, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
+| `A9 FF`, `AD FF` | buttons and hotspots: `u16` type, `u32` flags (`0x10` formula, `0x80` simple actions as in `BE FF`, in `AD FF`, `0x100` LotusScript, `0x20'0000` JavaScript that follows in records of its own, `0x10000` signed), `u16` length, code at 8, `u16` length of the signature and the signature |
 | `7E FF` | computed subform of older versions: the same |
-| `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple action, 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
+| `BE FF` | action: `u16` type at 2 (1 formula, 2 LotusScript, 3 simple actions: `10 00`, then the same as in [`$AssistAction`](#source-in-design-notes), 4 and 5 commands of Notes, 7 JavaScript that follows), `u16` lengths of title and hide formula at 10 and 12, title at 18, code on an even position, hide formula at the end |
 | `5E FF` | more about an action: `u16` 1 = checkbox, 2 = separator at 4, `u16` lengths at 6, 8 and 10 for value, label and label of the menu above; formulas from 24 |
 | `F6 FF`, `71 FF`, `78 FF` | resource: `u16` 1 = formula, `u16` kind at 4, `u16` length at 8; formula at 22 for an address, else at 30 |
 | `F2 FF` | target frame: `u16` length, `u16` 1 = formula, name or formula at 8 |

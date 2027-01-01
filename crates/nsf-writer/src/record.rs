@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use nsf_core::{
     decode_lmbcs, read_mime_part, walk_cd, Bdb, CdRecord, Database, Error, FieldKind, ItemWalkStop,
-    MimeKind, MimeSource, NameKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_COMPRESSED,
-    ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
+    MimeKind, MimeSource, NameKind, NoteClass, NoteItem, ResolvedNote, Result, Timedate,
+    ITEM_COMPRESSED, ITEM_NO_TYPE_WORD, ITEM_PLACEHOLDER, ITEM_SEAL, ITEM_SEALED, ITEM_SUMMARY,
 };
 
 use crate::edit::{put_time, put_u16, put_u32, refuse, tick, u16_of, u32_of, Encoded, Image};
@@ -406,6 +406,12 @@ impl Record {
 
     pub(crate) fn id(&self) -> u32 {
         u32_of(&self.header, ID)
+    }
+
+    /// Mark an agent as that of one user, or no longer.
+    pub(crate) fn mark_private(&mut self, on: bool) {
+        let private = (NoteClass::PRIVATE >> 8) as u8;
+        self.header[CLASS + 1] = self.header[CLASS + 1] & !private | if on { private } else { 0 };
     }
 
     /// Mark the note as the default one of its class, or no longer.

@@ -824,6 +824,9 @@ pub(crate) fn insert_known_note(
     put_u32(&mut originator, 16, 1);
     put_time(&mut originator, 20, created);
     let id = take_data_id(image)?;
+    if NoteClass(class).of_element() == NoteClass::FILTER {
+        image.bytes[HEADER_NO_AGENTS] &= !NO_AGENTS;
+    }
     let mark = if is_default { CLASS_DEFAULT } else { 0 };
     let mut record = Record::copy(id, &originator, class | mark, 0, created)?;
     add_own_items(image, &mut record, items, 1)?;

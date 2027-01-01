@@ -19,6 +19,7 @@ use crate::element::{is_settings, own_script, replace_element_file};
 use crate::form_lines::{begins_table, can_be_new, can_have_styles, has_other_tables};
 use crate::form_options::IMAGE_FORMULA;
 use crate::item_codes::can_be_code;
+use crate::simple_actions::{ENDING, OF_SECTION};
 use crate::view_formulas::ROW_FUNCTIONS;
 use crate::{create_design, NewDesign, NewKind, NAME_INDEX};
 
@@ -256,7 +257,7 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
                 }
                 (0, false)
             }
-            None if section == AgentOptions::ACTIONS_HEADING => {
+            None if section == AgentOptions::ACTIONS_HEADING || section.ends_with(ENDING) => {
                 let line = line.trim_end();
                 match line.strip_prefix("    ") {
                     None if line.starts_with("run formula") => (4, false),
@@ -482,7 +483,7 @@ fn calls(text: &[char]) -> Vec<Call> {
 /// Finds the place that a message is about. Messages name a line, a field or a
 /// section; else it is the first line that differs from the old text.
 fn locate(lines: &[&str], old: &[&str], detail: &str) -> TextProblem {
-    let (named, message) = match numbered(lines, detail) {
+    let (named, message) = match numbered(lines, detail).or_else(|| of_section(lines, detail)) {
         Some((line, rest)) => (Some(line), rest),
         None => (named(lines, detail), detail),
     };
@@ -553,6 +554,17 @@ fn numbered<'a>(lines: &[&str], detail: &'a str) -> Option<(usize, &'a str)> {
         _ => function.and_then(|f| below.position(|l| l.contains(f))),
     };
     Some((inside.map_or(line, |n| line + 1 + n), rest))
+}
+
+/// The line of messages such as `button B, click (simple actions): line 2 of the section: …`.
+fn of_section<'a>(lines: &[&str], detail: &'a str) -> Option<(usize, &'a str)> {
+    let (at, rest) = lines.iter().enumerate().find_map(|(at, line)| {
+        let rest = detail.strip_prefix(heading(line)?)?;
+        Some((at, rest.strip_prefix(": line ")?))
+    })?;
+    let (number, rest) = rest.split_once(OF_SECTION)?;
+    let line = at + number.parse::<usize>().ok()?;
+    (line < lines.len()).then_some((line, rest))
 }
 
 /// The line that a message names in another way.

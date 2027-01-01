@@ -185,6 +185,9 @@ pub fn change_agents(
         let mut record = Record::read(db, &note, title)?;
         record.take_items(&["$Signature"]);
         record.count_version(changed);
+        if new.is_private() != old.is_private() {
+            record.mark_private(new.is_private());
+        }
         let mut added = Vec::new();
         let olds = option_items(&old);
         for (item, before) in option_items(&new).into_iter().zip(olds) {
@@ -478,6 +481,36 @@ move to folder \"Archive\"
         let new = change(&raw, 0, &on).unwrap().unwrap();
         assert_eq!(agent_of(&new).1.text(None), on);
         assert_eq!(version(&new), version(&raw));
+    }
+
+    #[test]
+    fn private_agents() {
+        let class = |raw: &[u8]| {
+            let (id, source) = agent_of(raw);
+            let db = Database::open(raw).unwrap();
+            let note = find_note(&db, id, "agent").unwrap();
+            let agent = source.agent.unwrap();
+            (note.header.note_class.0, agent.switches, agent.flags)
+        };
+        let named = |class: u16, switches: &str, flags: &str| {
+            (class, switches.to_owned(), flags.to_owned())
+        };
+        let text = TEXT.replace("enabled: no\n", "enabled: yes\nprivate: yes\n");
+        let private = create(NewKind::SimpleAgent, &text).unwrap();
+        assert_eq!(class(&private), named(0x1200, "sEP", "f3SV"));
+        assert!(agent_of(&private).1.text(None).contains("\nprivate: yes\n"));
+        let shared = change(&private, 0, &text.replace("private: yes\n", ""));
+        let shared = shared.unwrap().unwrap();
+        assert_eq!(class(&shared), named(0x0200, "sE", "f3S"));
+        let private = change(&shared, 0, &text).unwrap().unwrap();
+        assert_eq!(class(&private), named(0x1200, "sEP", "f3SV"));
+
+        // The same for one with a script.
+        let code = create(NewKind::LotusScriptAgent, "Sub Initialize\nEnd Sub").unwrap();
+        let text = agent_of(&code).1.text(None) + "private: yes\n";
+        let private = change(&code, 1, &text).unwrap().unwrap();
+        assert_eq!(class(&private).0, 0x1200);
+        assert_eq!(agent_of(&private).1.codes, agent_of(&code).1.codes);
     }
 
     #[test]

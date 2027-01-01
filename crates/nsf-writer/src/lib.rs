@@ -50,6 +50,7 @@ mod richtext;
 mod script_check;
 mod script_compiler;
 mod scripts;
+mod simple_actions;
 pub mod template;
 pub mod trash;
 mod update;

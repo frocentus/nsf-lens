@@ -15,6 +15,7 @@ use crate::form_lines::font_family;
 use crate::lotusscript::designer_source_of;
 use crate::record::Record;
 use crate::scripts::TYPE_ACTION_COMPILED;
+use crate::simple_actions;
 
 const ACTIONS: &str = "$V5ACTIONS";
 /// The same for older clients. Designer no longer writes it.
@@ -247,6 +248,9 @@ impl ActionLine {
                         ActionClick::Formula(Vec::new())
                     }
                     Some((CodeLanguage::Formula, text)) => ActionClick::Formula(compile(text)?),
+                    Some((CodeLanguage::SimpleAction, text)) => {
+                        ActionClick::SimpleActions(simple_actions::with(&[], text, compile)?)
+                    }
                     Some((_, text)) => {
                         let text = designer_source_of(&text.replace("\r\n", "\n"), Some("BUTTON"))?;
                         let mut text = [&encode_lmbcs(&text)[..], &[0]].concat();
@@ -670,7 +674,7 @@ fn code_section(
         (" (formula)", CodeLanguage::Formula),
         (" (LotusScript)", CodeLanguage::LotusScript),
         (" (JavaScript)", CodeLanguage::JavaScript),
-        (" (simple action)", CodeLanguage::SimpleAction),
+        (simple_actions::ENDING, CodeLanguage::SimpleAction),
     ];
     let mut found = languages.into_iter();
     let found = found.find_map(|(end, language)| Some((place.strip_suffix(end)?, language)));
@@ -1053,7 +1057,7 @@ fn new_codes(mut sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<(
     }
     if !Action::is_command(&line.properties)? {
         let is_click = |s: &CodeSection| match s.language {
-            CodeLanguage::Formula => s.event == "click",
+            CodeLanguage::Formula | CodeLanguage::SimpleAction => s.event == "click",
             CodeLanguage::LotusScript => s.event.is_empty(),
             _ => false,
         };
@@ -1070,12 +1074,15 @@ fn new_codes(mut sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<(
         line.code =
             match sections.iter().position(is_click) {
                 Some(_) if !line.events.is_empty() => return Err(
-                    "an action can only have one of these: a formula, LotusScript or JavaScript"
+                    "an action can only have one of these: a formula, LotusScript, JavaScript or \
+                     simple actions"
                         .into(),
                 ),
                 Some(at) => {
                     let section = sections.remove(at);
-                    Some((section.language, section.code()?))
+                    let code = section.code()?;
+                    simple_actions::check(&section.heading, section.language, &code)?;
+                    Some((section.language, code))
                 }
                 None if !line.events.is_empty() => None,
                 None if Action::is_separator(&line.properties)? => {
@@ -1084,8 +1091,9 @@ fn new_codes(mut sections: Vec<CodeSection>, line: &mut ActionLine) -> Outcome<(
                 None => {
                     return Err(format!(
                     "a new action needs a command of Notes, such as 'edit', or a section '---- \
-                     action {title}, click (formula) ----', '---- action {title} (LotusScript) \
-                     ----' or '---- action {title}, onClick (JavaScript) ----'"
+                     action {title}, click (formula) ----', '---- action {title}, click (simple \
+                     actions) ----', '---- action {title} (LotusScript) ----' or '---- action \
+                     {title}, onClick (JavaScript) ----'"
                 ))
                 }
             };

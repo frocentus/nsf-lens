@@ -194,7 +194,7 @@ pub fn repair_imported_agents(
     let mut notes = db.enumerate_notes()?.notes;
     notes.retain(|note| {
         let is_wrong = |name: &str| name == ACTION_COMPILED_WRONG;
-        note.header.note_class.0 == NoteClass::FILTER
+        note.header.note_class.of_element() == NoteClass::FILTER
             && !note.in_trash
             && !note.header.is_likely_deletion_stub()
             && Record::read(db, note, ACTION).is_ok_and(|r| r.has(is_wrong))

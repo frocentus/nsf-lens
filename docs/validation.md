@@ -770,7 +770,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 
 - **Against Notes:** 166 agents were made by the DXL import of Notes, with each trigger, interval, condition, simple action and option. Eight of them have values that Designer
   does not offer, such as a weekday 0, and are shown as `unknown`. The others, written again from their text into an empty database, have the same items, except for values that Notes does not use, line breaks in mails, `$AssistType` of formulas and flags that follow
-  Designer and not the import. Apart from this, the DXL export of Notes shows the same for both. One private agent is not read.
+  Designer and not the import. Apart from this, the DXL export of Notes shows the same for both.
 - **Against Designer:** agents with each trigger, a reply, a mail, an overview and fields by form were changed and saved in Designer 14.5. All of them are read, and written with
   the same bytes, except for bytes that only fill up a length. Before this test, line breaks were lost in Designer, and such agents were not read.
 - **Random changes:** in several rounds, 210 agents in databases and templates got random settings and conditions, and then their own again. The texts are the same both times, and all other elements stay as they
@@ -779,6 +779,11 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   there are only the tests above.
 - **In Notes:** signed agents with simple actions, a formula and conditions ran from the menu and through COM. They set and extended fields, made copies, and put exactly the documents
   that meet the conditions into a folder. `nfixup` reports nothing.
+- **In actions, buttons and hotspots:** the DXL import of Notes made a form, a view and shared actions with each simple action in each of these places. All are read, and new ones have the same structure.
+  In 76 databases and templates, 1,823 forms, pages, views and folders got a new button, hotspot and action with four simple actions; the text is the same after writing and reading, and `nfixup` reports nothing new for
+  the 51 written files that were checked. In Notes, they set fields, run a formula, and put documents into a folder and remove them. Designer shows all of them, and after saving there, the text is the same.
+- **Private agents:** new ones with simple actions, a formula and LotusScript ran from the menu of Notes, and Designer shows them as private. Changed from private to shared and back, an agent has the class of one made by
+  Notes. Whether they stay hidden from other users was not tested.
 - **Not tested:** running on a schedule, by mail or on a server; actions that send mail were only looked at in Designer. Designer does not open an agent without a signature.
 
 ### Compiled LotusScript

@@ -108,6 +108,7 @@ const LAYOUT_END: u16 = 0xB9;
 const RESOURCE_NAME: &str = "name of a resource";
 const HOTSPOT_FORMULA: u32 = 0x10;
 const HOTSPOT_SCRIPT: u32 = 0x100;
+const HOTSPOT_ACTIONS: u32 = 0x80;
 /// The kind of a hotspot that is a subform.
 const SUBFORM: u16 = 14;
 /// How the text begins those of a computed text and a computed subform, and their codes.
@@ -529,8 +530,7 @@ fn text_parts(
 fn kind(class: u16, flags: &str) -> Option<DesignKind> {
     use DesignKind::*;
     let has = |c: char| flags.contains(c);
-    // Default elements have this bit.
-    let class = class & 0x7FFF;
+    let class = NoteClass(class).of_element();
     let first = |kinds: &[(char, DesignKind)], other| {
         let found = kinds.iter().find(|k| has(k.0));
         found.map_or(other, |k| k.1)
@@ -916,42 +916,46 @@ impl DesignSource {
             }
         } else {
             for (_, _, item) in items.named("$AssistAction") {
-                self.actions("", "action", item.data());
+                self.agent_code(item.data());
             }
         }
         self.agent = Some(agent);
     }
 
-    /// The formula or script of an agent, or simple actions elsewhere.
-    fn actions(&mut self, place: &str, event: &str, data: &[u8]) {
+    /// The formula or script of an agent.
+    fn agent_code(&mut self, data: &[u8]) {
         for record in walk_cd(data).records {
             let body = record.body;
             match record.signature {
                 AGENT_HEADER => {}
                 AGENT_FORMULA if body.len() > 6 => match Formula::from_compiled(&body[6..]) {
                     Ok(formula) => {
-                        // Only agents run on selected documents.
-                        let text = match place {
-                            "" => formula.selection_source(&Locale::us()),
-                            _ => formula.source(&Locale::us()),
-                        };
-                        self.code(place, event, CodeLanguage::Formula, text);
+                        // It runs on selected documents.
+                        let text = formula.selection_source(&Locale::us());
+                        self.code("", "action", CodeLanguage::Formula, text);
                     }
-                    Err(e) => self.problem(place, &format!("{event}: {e}")),
+                    Err(e) => self.problem("", &format!("action: {e}")),
                 },
                 AGENT_SCRIPT if body.len() >= 8 => {
                     let len = u32_at(body, 4) as usize;
                     let text = &body[8..body.len().min(len.saturating_add(8))];
-                    self.code(place, "", CodeLanguage::LotusScript, record_script(text));
+                    self.code("", "", CodeLanguage::LotusScript, record_script(text));
                 }
                 // Its source is in attached files.
                 AGENT_JAVA => {}
-                other => match agent_steps::action(other, body) {
-                    Some(text) => self.code(place, event, CodeLanguage::SimpleAction, text),
-                    None => self.problem(place, &format!("unknown action (record 0x{other:04X})")),
-                },
+                other => self.problem("", &format!("unknown action (record 0x{other:04X})")),
             }
         }
+    }
+
+    /// The simple actions of an action, button or hotspot.
+    fn simple_actions(&mut self, place: &str, data: &[u8]) {
+        let steps = agent_steps::click_actions(data);
+        for step in steps.iter().filter(|s| s.starts_with("unknown ")) {
+            self.problem(place, step);
+        }
+        let text = steps.join("\n");
+        self.stored(place, "click", CodeLanguage::SimpleAction, text, data);
     }
 
     fn problem(&mut self, place: &str, problem: &str) {
@@ -2220,6 +2224,9 @@ impl<'a, 'd> Contents<'a, 'd> {
             let place = self.place.clone();
             self.out
                 .stored(&place, "", CodeLanguage::LotusScript, text, data);
+        } else if flags & HOTSPOT_ACTIONS != 0 && matches!(kind, 2 | 3) {
+            let place = self.place.clone();
+            self.out.simple_actions(&place, data);
         } else if is_formula && !data.is_empty() && kind == SUBFORM {
             self.computed_subform(data);
         } else if let Some(kind) = EmbeddedKind::of(kind) {
@@ -2506,7 +2513,7 @@ impl<'a, 'd> Contents<'a, 'd> {
                 let len = data.len().saturating_sub(hide_len);
                 if kind == 3 && len > 2 {
                     let place = self.place.clone();
-                    self.out.actions(&place, "click", &data[2..len]);
+                    self.out.simple_actions(&place, &data[..len]);
                 }
                 self.hide_when(Some(&data[len..]));
             }

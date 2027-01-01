@@ -78,6 +78,7 @@ mod view_options;
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
 pub use actions::{Action, ActionBar, ActionClick};
 pub use address_book::AddressBook;
+pub use agent_steps::with_simple_actions;
 pub use agents::AgentOptions;
 pub use attachment::{AttachmentError, FileCompression, FileObject};
 pub use bdb::{Bdb, RrvBucketDescriptor, RrvBucketKind};

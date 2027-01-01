@@ -28,6 +28,14 @@ impl NoteClass {
     pub const REPLFORMULA: u16 = 0x0800;
     pub const PRIVATE: u16 = 0x1000;
 
+    /// The class without the marks for a default element and for a private agent.
+    pub fn of_element(self) -> u16 {
+        match self.0 & 0x7FFF {
+            class if class == Self::FILTER | Self::PRIVATE => Self::FILTER,
+            class => class,
+        }
+    }
+
     pub fn is_document(self) -> bool {
         self.0 & Self::DOCUMENT != 0
     }

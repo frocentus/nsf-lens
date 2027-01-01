@@ -140,7 +140,7 @@ These functions are missing. What the existing ones refuse is listed under
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
 - Show and change what the [text format of the design](design-text.md#what-the-text-does-not-contain) does not contain.
-- Read private agents, whose notes have the class `0x1200`, and change simple actions of forms and views.
+- Read and write private views and folders.
 - Agents after an import from DXL and after saving in Designer differ in `$AssistType` and in letters of `$Flags`. Both run; what else Notes does with these
   values is not known.
 - In the properties of forms: OLE objects of a certain class, and the data connection.

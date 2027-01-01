@@ -156,7 +156,9 @@ const WRITING_TOOLS: [Tool; 5] = [
                       search has conditions such as `form \"Order\"` or `created in the last 7 \
                       days`, one in a line. An agent without code has the section simple \
                       actions with lines such as `set field \"Status\" to \"open\"`; wrong lines \
-                      are refused with a list of those that are possible. \
+                      are refused with a list of those that are possible. Actions, buttons and \
+                      hotspots can have the same lines, in a section such as `---- action Done, \
+                      click (simple actions) ----`. \
                       database/Properties.txt has the properties of the database, such as \
                       `title: Orders`, `open in Notes: frameset \"Main\"` or `soft deletions: \
                       yes`; one that is missing has its usual value. \

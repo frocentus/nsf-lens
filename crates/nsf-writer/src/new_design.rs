@@ -421,7 +421,13 @@ pub fn create_design(
         let options = view.as_ref().map(NewView::options);
         let is_default = options.is_some_and(|o| has_default(ViewOptions::DEFAULT, o));
         let is_default = is_default || element.kind.design_kind() == DesignKind::Help;
-        let class = (class, is_default);
+        // A new agent with simple actions can be private from the beginning.
+        let is_private = |i: &OwnItem<'_>| i.0 == "$AssistFlags" && i.3.contains(&b'P');
+        let private = match items.iter().any(is_private) {
+            true => NoteClass::PRIVATE,
+            false => 0,
+        };
+        let class = (class | private, is_default);
         let id = insert_known_note(&mut image, class, &items, created, &unids[n])?;
         ids.push(id);
     }

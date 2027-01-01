@@ -383,7 +383,7 @@ fn heading(code: &DesignCode) -> String {
         CodeLanguage::LotusScript => "LotusScript",
         CodeLanguage::JavaScript => "JavaScript",
         CodeLanguage::ServerJavaScript => "server JavaScript",
-        CodeLanguage::SimpleAction => "simple action",
+        CodeLanguage::SimpleAction => "simple actions",
     };
     let place = [code.place.as_str(), code.event.as_str()];
     let place = place.into_iter().map(one_line);

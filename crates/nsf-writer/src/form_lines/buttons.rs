@@ -6,6 +6,7 @@ use super::{compile_text, long, short, BEGIN, COLOR, END, HTML};
 use crate::edit::refuse;
 use crate::events::{event_records, NewEvent};
 use crate::lotusscript::designer_source_of;
+use crate::simple_actions;
 
 pub(super) const BUTTON: u16 = 0xFFAB;
 /// What each button has in front of its label.
@@ -19,6 +20,7 @@ const KIND: u16 = 3;
 /// The records around a button, whether it has a formula or a script.
 pub(super) const AROUND: (&[u8], &[u8]) = (&[0, 0, 0xAD, 0xFF], &[0, 0, 0xAE, 0]);
 const HAS_FORMULA: u32 = 0x10;
+const HAS_ACTIONS: u32 = 0x80;
 const HAS_SCRIPT: u32 = 0x100;
 const HAS_JAVASCRIPT: u32 = 0x20_0000;
 const USUAL_FLAGS: u32 = 8;
@@ -30,8 +32,8 @@ const USUAL_FONT: &str = "sans-serif 10";
 pub struct ButtonChange {
     pub name: String,
     pub properties: ButtonProperties,
-    /// A formula for a button that has no code.
-    pub click: Option<String>,
+    /// A formula or simple actions for a button that has no code.
+    pub click: Option<(CodeLanguage, String)>,
     /// JavaScript for a button that has no code.
     pub events: Vec<NewEvent>,
 }
@@ -41,7 +43,7 @@ pub struct ButtonChange {
 pub struct NewButton {
     pub name: String,
     pub properties: ButtonProperties,
-    /// A formula or LotusScript.
+    /// A formula, simple actions or LotusScript.
     pub click: Option<(CodeLanguage, String)>,
     /// JavaScript instead of them.
     pub events: Vec<NewEvent>,
@@ -127,6 +129,10 @@ pub(super) fn hotspot_code(
             let script = designer_source_of(text, Some("BUTTON"))?;
             let script = [&encode_lmbcs(&script)[..], &[0]].concat();
             (SCRIPT_HOTSPOT, HAS_SCRIPT, script)
+        }
+        Some((CodeLanguage::SimpleAction, text)) => {
+            let actions = simple_actions::encode(&[], text, locale, changed)?;
+            (SCRIPT_HOTSPOT, HAS_ACTIONS, actions)
         }
         Some((_, text)) => {
             let formula = compile_text(text, locale, changed)?;

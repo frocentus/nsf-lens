@@ -1170,6 +1170,7 @@ const AGENT = {
   ],
   'public access': ['people without access can start it, too', YES_NO, 'no'],
   'user activation': ['people who are no designers can enable it', YES_NO, 'no'],
+  private: ['it belongs to one user, who signs it', YES_NO, 'no'],
   profile: ['people can choose documents with a profile', YES_NO, 'no'],
 };
 /** The conditions for documents. */
@@ -1213,6 +1214,7 @@ const OF_MAIL = {
   'subject formula': ['a formula in the lines below', undefined],
   body: ['the text in the lines below', undefined],
 };
+const CLICK_ACTIONS = 'simple actions for the click, without a formula or script';
 /** The simple actions, with the lines that they can have below them. */
 const SIMPLE = {
   'set field "Status" to "open"': ['a new value'],
@@ -1733,6 +1735,11 @@ function nameKind(before, call, place) {
   return kind && `${kind}s`;
 }
 
+/** Simple actions of an agent, or of an action, button or hotspot. */
+function isSteps(section) {
+  return section.name === 'simple actions' || section.name.endsWith(', click (simple actions)');
+}
+
 /** The same in the simple actions: below `run formula` and lines such as `to formula:`. */
 function simpleFormulaAt(lines, line, section) {
   const heads = [
@@ -1761,7 +1768,7 @@ function formulaAt(lines, line, section) {
   if (/\(formula\)$/.test(section.name)) {
     return { first: section.first, end: section.end, place: section.name };
   }
-  if (section.name === 'simple actions') {
+  if (isSteps(section)) {
     return simpleFormulaAt(lines, line, section);
   }
   if (!['columns', 'view'].includes(section.name) || !lines[line].startsWith('    ')) {
@@ -1860,6 +1867,9 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return section.name === 'agent'
       ? inOptions({ lines, before, after, section, invoked, options: AGENT })
       : inSteps({ lines, line, before, after, section, invoked, names });
+  }
+  if (isSteps(section)) {
+    return inSteps({ lines, line, before, after, section, invoked, names });
   }
   if (kind === 'database') {
     return section.name === 'properties' ? inProperties({ lines, before, after, section, invoked, names }) : [];
@@ -1974,7 +1984,7 @@ const NAMES_AFTER = [
   [/^run agent "([^"]*)$/, 'agents'],
 ];
 
-/** The conditions or the simple actions of an agent, one in a line, and the lines below one. */
+/** The conditions of an agent or simple actions, one in a line, and the lines below one. */
 function inSteps({ lines, line, before, after, section, invoked, names }) {
   for (const [place, kind] of NAMES_AFTER) {
     const typed = place.exec(before);
@@ -2042,7 +2052,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     ...range,
   });
   // Behind a formula or script, a list would be a part of it.
-  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript|JavaScript)\)$/.test(s.name));
+  const isLate = sections.some((s) => s.first <= line && / \((formula|LotusScript|JavaScript|simple actions)\)$/.test(s.name));
   const items = [];
   for (const [name, detail] of isLate ? [] : Object.entries(FIRST_SECTIONS[kind] || {})) {
     if (!names.has(name)) {
@@ -2073,6 +2083,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     const hasCode = [...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `));
     if (/^action\b/.test(what) && !hasCode) {
       items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
+      items.push(item(`${place}, click (simple actions)`, CLICK_ACTIONS));
       items.push(item(`${place} (LotusScript)`, 'a script for the click'));
       places.push(place);
     }
@@ -2101,6 +2112,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     const place = `button ${name}`;
     if (![...names].some((n) => n.startsWith(`${place.toLowerCase()} (`) || n.startsWith(`${place.toLowerCase()}, `))) {
       items.push(item(`${place}, click (formula)`, ACTION_FORMULAS.click));
+      items.push(item(`${place}, click (simple actions)`, CLICK_ACTIONS));
       items.push(item(`${place} (LotusScript)`, 'a script for the click'));
       places.push(place);
     }
@@ -2145,7 +2157,8 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
     const start = `action ${title}, on`.toLowerCase();
     const hasEvents = [...names].some((n) => n.startsWith(start) && n.endsWith(' (javascript)'));
     const hasScript = hasEvents || names.has(`action ${title} (lotusscript)`.toLowerCase());
-    const hasClick = hasCommand || has('click') || hasScript;
+    const hasSteps = names.has(`action ${title}, click (simple actions)`.toLowerCase());
+    const hasClick = hasCommand || has('click') || hasScript || hasSteps;
     for (const [event, detail] of Object.entries(ACTION_FORMULAS)) {
       const isPossible = { click: !hasClick, 'parent label': title.includes('\\') }[event];
       if (isPossible !== false && !has(event)) {
@@ -2153,6 +2166,7 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
       }
     }
     if (!hasClick) {
+      items.push(item(`action ${title}, click (simple actions)`, CLICK_ACTIONS));
       items.push(item(`action ${title} (LotusScript)`, 'a script for the click'));
       places.push(`action ${title}`);
     }

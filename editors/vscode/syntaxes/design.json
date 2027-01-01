@@ -248,7 +248,7 @@
       ]
     },
     "steps-section": {
-      "begin": "^---- (?:search|simple actions) ----$",
+      "begin": "^---- (?:search|simple actions|.+, click \\(simple actions\\)) ----$",
       "beginCaptures": { "0": { "name": "markup.heading.nsf-design" } },
       "while": "^(?!---- .+ ----$)",
       "patterns": [

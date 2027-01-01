@@ -45,7 +45,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
 - **Shared columns:** in views, a new column that is a copy of a shared one, and `(shared column …)` or `formula of shared column …` in a column.
 - **Framesets and outlines:** new lines, properties that are still possible, the names of views, pages, images and frames, and after `--` the headings
   for formulas that a line can still get.
-- **Agents:** in the section `agent`, triggers, schedules and other options; in `search`, conditions; in `simple actions`, the actions, the lines below
+- **Agents:** in the section `agent`, triggers, schedules and other options; in `search`, conditions; in `simple actions`, also of actions, buttons and hotspots, the actions, the lines below
   them, formulas, and the names of fields, forms, folders and agents.
 - **Database properties:** in `database/Properties.txt`, the properties that are not there yet, with their usual values, what each can be, and the names of framesets, pages, XPages and
   views to open.

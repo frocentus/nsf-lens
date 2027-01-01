@@ -445,6 +445,7 @@ const tests = {
       'action Menu\\New, label (formula)',
       'action Menu\\New, parent label (formula)',
       'action Menu\\New, value (formula)',
+      'action Menu\\New, click (simple actions)',
       'action Menu\\New (LotusScript)',
       'action Edit, hide when (formula)',
       'action Edit, label (formula)',
@@ -453,6 +454,12 @@ const tests = {
     const click = '---- action Menu\\New, click (formula) ----\n@True\n\n--▮';
     const rest = first(bar(two, click), 'views');
     assert.ok(!rest.some((l) => /click|LotusScript/.test(l)) && rest.length === 8);
+    // The steps of simple actions.
+    const steps = (rest) => bar(two, `---- action Menu\\New, click (simple actions) ----\n${rest}`);
+    assert.deepStrictEqual(first(steps('delete from database\n\n--▮'), 'views'), rest);
+    assert.ok(labels(steps('s▮'), 'views').includes('send mail message'));
+    assert.deepStrictEqual(labels(steps('run agent "▮'), 'views'), ['(Clean)']);
+    assert.ok(labels(steps('run formula\n    @Al▮'), 'views').includes('@All'));
     assert.deepStrictEqual(labels('title: A\n\n-▮', 'database'), []);
   },
   valuesAfterOptions() {
@@ -518,6 +525,7 @@ const tests = {
     // Headings.
     assert.ok(labels('title: P\n\n-▮', 'pages').includes('buttons'));
     const codes = labels(form('[Save]', save, '\n-▮'));
+    assert.ok(codes.includes('button Save, click (simple actions)'));
     assert.ok(codes.includes('button Save, click (formula)') && codes.includes('button Save (LotusScript)'));
     const done = '\n---- button Save, click (formula) ----\n1\n\n-▮';
     assert.ok(!labels(form('[Save]', save, done)).some((l) => l.startsWith('button Save')));
@@ -703,7 +711,12 @@ const tests = {
     assert.ok(list('h1: action\n    frame: ▮').includes('Content'));
     // Their formulas.
     const codes = labels(page(text, 'h1: action\nb: link to element from a formula', '\n-▮'));
-    for (const heading of ['hotspot h1, click (formula)', 'hotspot h1 (LotusScript)', 'hotspot h1, onClick (JavaScript)']) {
+    for (const heading of [
+      'hotspot h1, click (formula)',
+      'hotspot h1, click (simple actions)',
+      'hotspot h1 (LotusScript)',
+      'hotspot h1, onClick (JavaScript)',
+    ]) {
       assert.ok(codes.includes(heading), heading);
     }
     assert.ok(codes.includes('hotspot b, value (formula)') && codes.includes('hotspot b, kind of the element (formula)'));

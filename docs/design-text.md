@@ -77,7 +77,7 @@ End Sub
   `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `images`, `embedded elements`, `hotspots`, `sections`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
   be there several times, for example if an image in a hotspot has a script, too; the order tells them apart.
-- The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple action`.
+- The languages are `formula`, `LotusScript`, `JavaScript`, `server JavaScript` and `simple actions`. Versions up to 0.5.0 had a section `simple action` for each of them; export such a design again before you edit it.
 - Formulas are the source text that Notes shows, with numbers and dates as in the USA: `1.5`, `[12/24/2026]`.
 - LotusScript is shown as in the designer. The declarations that Designer adds to it are left out.
 - `index.json` lists the elements with more information: IDs, flags, what starts an agent, and `problems` for what could not be read.
@@ -470,7 +470,7 @@ help: pop-up on click, highlighted
 
 | Kind | |
 |---|---|
-| `action` | runs a formula, LotusScript or JavaScript: `hotspot h1, click (formula)`, `hotspot h1 (LotusScript)` or `hotspot h1, onClick (JavaScript)` |
+| `action` | runs a formula, LotusScript, JavaScript or [simple actions](#the-section-simple-actions): `hotspot h1, click (formula)`, `hotspot h1 (LotusScript)`, `hotspot h1, onClick (JavaScript)` or `hotspot h1, click (simple actions)` |
 | `pop-up on click`, `pop-up on mouse over` | shows a text, with one line `text:` for each of its lines |
 | `pop-up on click from a formula` | the same with the text from the section `hotspot h1, value (formula)` |
 | `link to URL "https://…"` | |
@@ -917,6 +917,7 @@ whole section can be missing for new agents.
 | `run as web user` | `yes` or `no` (usual) |
 | `run on behalf of` | a name between quotes |
 | `restricted operations` | `not allowed` (usual), `allowed`, `allowed with full administration rights` |
+| `private` | `yes` or `no` (usual): only the user who signed the agent sees it |
 | `remote debugging`, `public access`, `user activation`, `profile` | `yes` or `no` (usual) |
 
 Notes checks some of these only when the agent runs, for example whether the signer has the rights for it on the server.
@@ -940,6 +941,14 @@ The conditions for the documents, one in a line. All have to be true, unless `te
 
 They run one after the other. The lines below an action are indented by 4 spaces.
 
+Actions, buttons and hotspots can have simple actions instead of a formula or script, in all elements with [actions](#actions). Their section has the same lines:
+
+```text
+---- action Done, click (simple actions) ----
+set field "Status" to "done"
+move to folder "Archive"
+```
+
 | Action | Lines below it |
 |---|---|
 | `set field "A" to "x"`, `append to field "A" "x"` | a value with several lines, instead of the one between quotes |
@@ -954,7 +963,7 @@ They run one after the other. The lines below an action are indented by 4 spaces
 | `send document`, `mark document read`, `mark document unread`, `delete from database` | – |
 
 - `unknown action 0x…` and `unknown condition 0x…` stand for something that this version does not understand. They can be moved and removed.
-- In an agent with code, there are no simple actions. An agent whose only action is a formula is a `.formula` file.
+- In an agent with code, there are no simple actions, and an action, button or hotspot has either these or other code. An agent whose only action is a formula is a `.formula` file.
 
 ## Database properties
 
@@ -1067,13 +1076,12 @@ names what Notes knows about an element and the text does not show.
 | Columns | own images for the icons; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | HTML names and attributes |
 | Outlines | – nothing found for the entries |
-| Agents | that an agent is hidden from old versions of Notes, the web or Notes itself; private agents are left out |
+| Agents | that an agent is hidden from old versions of Notes, the web or Notes itself |
 | Database | replication settings, archiving, encryption, the full-text index, and the navigators of older versions |
 
 **In the text, but not editable:**
 
 - the title of shared fields, shared actions, help documents and the database script
-- simple actions of forms, views and shared actions, and the formulas inside of them
 - the types `rich text lite`, `formula` and `other` of a field; [more limits for forms](usage.md#lines-and-fields-of-forms)
 
 **Not examined:** the three templates have no

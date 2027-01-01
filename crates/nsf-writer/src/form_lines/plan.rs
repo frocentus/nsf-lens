@@ -329,7 +329,7 @@ impl<'b, 'a> Plan<'b, 'a> {
                 return self.fail(format!("the button {name} has another code already"));
             }
             let click = match &change.click {
-                Some(text) => (CodeLanguage::Formula, &text[..]),
+                Some((language, text)) => (*language, &text[..]),
                 None => (CodeLanguage::JavaScript, ""),
             };
             let (title, locale) = (self.title, new_parts.locale);

@@ -205,6 +205,38 @@ pub(crate) fn actions(data: &[u8]) -> Vec<String> {
     out
 }
 
+/// What an action, a button and a hotspot have in front of their simple actions.
+const CLICK_START: [u8; 2] = [0x10, 0];
+
+/// The simple actions of an action, button or hotspot in the text form.
+pub(crate) fn click_actions(data: &[u8]) -> Vec<String> {
+    actions(data.get(CLICK_START.len()..).unwrap_or_default())
+}
+
+/// The data of an action, button or hotspot with these simple actions. `old` is what it has
+/// now, or nothing if it is new. `compile` makes the formulas.
+///
+/// The numbers of lines in messages count from the first one of `text`.
+pub fn with_simple_actions(
+    old: &[u8],
+    text: &str,
+    compile: Compile<'_>,
+) -> std::result::Result<Vec<u8>, String> {
+    let (start, old) = match old.is_empty() {
+        true => (&CLICK_START[..], old),
+        false => old.split_at(CLICK_START.len().min(old.len())),
+    };
+    let is_known = old.is_empty() || old.starts_with(&ACTIONS_START);
+    if start.len() != CLICK_START.len() || !is_known {
+        return Err("is stored in an unknown way".into());
+    }
+    if text.trim().is_empty() {
+        return Err("at least one simple action is needed".into());
+    }
+    let lines: Vec<Line<'_>> = text.lines().zip(1..).map(|(l, n)| (n, l)).collect();
+    Ok([start, &with_actions(old, &lines, compile)?].concat())
+}
+
 /// Characters that a line of the text cannot have.
 fn has_lost_text(text: &str) -> bool {
     text.contains(|c: char| c == '\u{FFFD}' || c.is_control() && c != '\n')

@@ -95,7 +95,7 @@ const WEB_USER: &str = "run as web user";
 const RESTRICTED: &str = "restricted operations";
 /// All options with their usual values. One without a usual value is only there if it
 /// is needed.
-const OPTIONS: [(&str, &str); 19] = [
+const OPTIONS: [(&str, &str); 20] = [
     (ENABLED, "yes"),
     (TRIGGER, MENU),
     (SCHEDULE, ""),
@@ -112,6 +112,7 @@ const OPTIONS: [(&str, &str); 19] = [
     (BEHALF, ""),
     ("remote debugging", "no"),
     (RESTRICTED, NOT_ALLOWED),
+    ("private", "no"),
     ("public access", "no"),
     ("user activation", "no"),
     ("profile", "no"),
@@ -196,6 +197,12 @@ impl AgentOptions {
 
     pub fn is_enabled(&self) -> bool {
         self.switches.contains('E')
+    }
+
+    /// Does it belong to one user? Its note then has the class [`crate::NoteClass::PRIVATE`] in
+    /// addition.
+    pub fn is_private(&self) -> bool {
+        self.switches.contains('P')
     }
 
     /// What starts it, such as `scheduled` or `action menu selection`.
@@ -299,6 +306,7 @@ impl AgentOptions {
                 None => NOT_ALLOWED.to_owned(),
                 Some(level) => name_of(&LEVELS, level).unwrap_or(UNKNOWN).to_owned(),
             },
+            "private" => yes(self.is_private()),
             "public access" => yes(self.public_access),
             "user activation" => yes(self.more_flags.contains('a')),
             "profile" => yes(self.more_flags.contains('F')),
@@ -398,6 +406,11 @@ impl AgentOptions {
             }
             "remote debugging" => set_letter(&mut self.switches, 'R', yes()?),
             RESTRICTED => self.restricted = Some(number_of(&LEVELS, value, None)?),
+            "private" => {
+                let on = yes()?;
+                set_letter(&mut self.switches, 'P', on);
+                set_letter(&mut self.flags, 'V', on);
+            }
             "public access" => self.public_access = yes()?,
             "user activation" => set_letter(&mut self.more_flags, 'a', yes()?),
             "profile" => set_letter(&mut self.more_flags, 'F', yes()?),

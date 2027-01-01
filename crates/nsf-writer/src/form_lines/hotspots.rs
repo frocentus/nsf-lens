@@ -13,6 +13,7 @@ use super::{compile_text, long, short, Body, NewParts, Part, BEGIN, END, HTML};
 use crate::edit::{refuse, u16_of};
 use crate::events::{event_records, is_button_event, NewEvent};
 use crate::links::{encode_link, parse_link, stored_formulas};
+use crate::simple_actions;
 
 type Outcome<T> = std::result::Result<T, String>;
 
@@ -60,7 +61,7 @@ pub struct HotspotProperties {
     pub value: Option<String>,
     /// The formula for the kind of the element that a link leads to.
     pub element_kind: Option<String>,
-    /// The formula or LotusScript of an action.
+    /// The formula, simple actions or LotusScript of an action.
     pub click: Option<(CodeLanguage, String)>,
     /// JavaScript instead of them.
     pub events: Vec<NewEvent>,
@@ -220,6 +221,7 @@ pub(super) fn section(heading: &str) -> Option<(String, &str, CodeLanguage)> {
         (" (formula)", CodeLanguage::Formula),
         (" (JavaScript)", CodeLanguage::JavaScript),
         (" (LotusScript)", CodeLanguage::LotusScript),
+        (simple_actions::ENDING, CodeLanguage::SimpleAction),
     ];
     let mut languages = languages.into_iter();
     let (place, language) = languages.find_map(|(end, l)| Some((place.strip_suffix(end)?, l)))?;
@@ -227,6 +229,7 @@ pub(super) fn section(heading: &str) -> Option<(String, &str, CodeLanguage)> {
     let is_event = match language {
         CodeLanguage::JavaScript => is_button_event(event),
         CodeLanguage::Formula => [CLICK, VALUE, ELEMENT_KIND].contains(&event),
+        CodeLanguage::SimpleAction => event == CLICK,
         _ => event.is_empty(),
     };
     let is_known = is_event && is_possible_name(name);
@@ -316,7 +319,7 @@ impl HotspotProperties {
         let is_action = words.kind == Kind::Action;
         let only_one = Err(format!(
             "'{heading}' cannot be added: an action can only have one of these: a formula, \
-             LotusScript or JavaScript"
+             LotusScript, JavaScript or simple actions"
         ));
         match (language, event) {
             (CodeLanguage::JavaScript, _) if is_action => {
@@ -327,7 +330,10 @@ impl HotspotProperties {
                 let event = crate::events::event_of_new(heading, place, event, text)?;
                 self.events.push(event);
             }
-            (CodeLanguage::Formula, CLICK) | (CodeLanguage::LotusScript, _) if is_action => {
+            (CodeLanguage::Formula | CodeLanguage::SimpleAction, CLICK)
+            | (CodeLanguage::LotusScript, _)
+                if is_action =>
+            {
                 if self.click.is_some() || !self.events.is_empty() {
                     return only_one;
                 }
@@ -340,7 +346,8 @@ impl HotspotProperties {
             _ => {
                 return Err(format!(
                     "'{heading}' does not fit the kind of this hotspot: an action has a section \
-                     with 'click (formula)', '(LotusScript)' or 'onClick (JavaScript)', and a \
+                     with 'click (formula)', 'click (simple actions)', '(LotusScript)' or 'onClick \
+                     (JavaScript)', and a \
                      pop-up or link '{FROM_FORMULA}' has one with '{VALUE} (formula)'",
                     FROM_FORMULA = FROM_FORMULA.trim()
                 ))

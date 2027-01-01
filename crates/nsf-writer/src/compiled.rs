@@ -208,7 +208,7 @@ pub fn has_compiled_scripts(db: &Database, note: &ResolvedNote) -> Result<bool> 
 }
 
 fn is_design(note: &ResolvedNote) -> bool {
-    let class = note.header.note_class.0 & 0x7FFF;
+    let class = note.header.note_class.of_element();
     let is_design = [
         NoteClass::FORM,
         NoteClass::VIEW,
@@ -716,7 +716,7 @@ impl<'a> Compiler<'a> {
         let names = db.bucket_descriptor_block()?;
         let mut shared_actions = HashMap::new();
         let is_form =
-            |n: &&ResolvedNote| is_design(n) && n.header.note_class.0 & 0x7FFF == NoteClass::FORM;
+            |n: &&ResolvedNote| is_design(n) && n.header.note_class.of_element() == NoteClass::FORM;
         for note in notes.iter().filter(is_form) {
             let element = Element::read(db, note)?;
             let element = element.filter(|e| e.source.kind == DesignKind::SharedActions);
@@ -727,8 +727,9 @@ impl<'a> Compiler<'a> {
             }
         }
         let mut libraries = Vec::new();
-        let is_script =
-            |n: &&ResolvedNote| is_design(n) && n.header.note_class.0 & 0x7FFF == NoteClass::FILTER;
+        let is_script = |n: &&ResolvedNote| {
+            is_design(n) && n.header.note_class.of_element() == NoteClass::FILTER
+        };
         for note in notes.iter().filter(is_script) {
             let source = db.design_source(note);
             let source = source.filter(|s| {

@@ -715,7 +715,7 @@ fn read_libraries(database: &Path) -> Option<Vec<Library>> {
         let mut paths = FilePaths::default();
         let mut list = Vec::new();
         // Agents are such notes, too, but most of the others take longer to read.
-        let is_script = |class: u16| class & 0x7FFF == NoteClass::FILTER;
+        let is_script = |class: u16| NoteClass(class).of_element() == NoteClass::FILTER;
         for (note, element) in elements_of(&db, is_script).ok()? {
             if element.kind != DesignKind::ScriptLibrary {
                 continue;

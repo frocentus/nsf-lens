@@ -210,6 +210,8 @@ pub enum ActionClick {
     LotusScript(Vec<u8>),
     /// The records of its events, and behind them those with their languages.
     JavaScript(Vec<u8>),
+    /// As [`crate::with_simple_actions`] makes them.
+    SimpleActions(Vec<u8>),
     /// A command of Notes, such as `edit`.
     Command,
 }
@@ -223,6 +225,7 @@ const SHARED: usize = 14;
 const TITLE: usize = 18;
 const KIND_FORMULA: u16 = 1;
 const KIND_SCRIPT: u16 = 2;
+const KIND_SIMPLE: u16 = 3;
 /// The commands of Notes since version 8, and the older ones.
 const KIND_NEW_COMMAND: u16 = 4;
 const KIND_COMMAND: u16 = 5;
@@ -416,13 +419,14 @@ impl Action {
         let (kind, flags, data) = match (&click, command) {
             (ActionClick::Formula(data), None) => (KIND_FORMULA, 0, &data[..]),
             (ActionClick::LotusScript(data), None) => (KIND_SCRIPT, 0, &data[..]),
+            (ActionClick::SimpleActions(data), None) => (KIND_SIMPLE, 0, &data[..]),
             (ActionClick::JavaScript(_), None) => (KIND_JAVASCRIPT, 0, &[][..]),
             (ActionClick::Command, Some((.., true))) => (KIND_COMMAND, 0, &[0; 4][..]),
             (ActionClick::Command, Some(_)) => (KIND_NEW_COMMAND, NEW_COMMAND, &[0; 4][..]),
             (ActionClick::Command, None) => {
                 return Err("this command of Notes is not known".into());
             }
-            _ => return Err("a command of Notes has no formula or script of its own".into()),
+            _ => return Err("a command of Notes has no code of its own".into()),
         };
         let mut body = vec![0; TITLE];
         body[KIND] = kind as u8;
@@ -436,11 +440,14 @@ impl Action {
             return Err("the code is too long for an action".into());
         }
         let mut records = vec![Record::new(ACTION, &body)];
-        if kind == KIND_SCRIPT {
-            records.push(Record::new(
-                PROPERTY,
-                &[1, 0, 0xD5, 0, 2, 0, 0, 0, 0, 0, 0, 0],
-            ));
+        let number = match kind {
+            KIND_SCRIPT => 2,
+            KIND_SIMPLE => 1,
+            _ => 0,
+        };
+        if number > 0 {
+            let property = [1, 0, 0xD5, 0, number, 0, 0, 0, 0, 0, 0, 0];
+            records.push(Record::new(PROPERTY, &property));
         }
         if let ActionClick::JavaScript(events) = &click {
             let walk = walk_cd(events);

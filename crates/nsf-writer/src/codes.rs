@@ -35,6 +35,7 @@ use crate::properties::parse_properties;
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::scripts::{encode_lotusscript, script_parts};
+use crate::simple_actions;
 use crate::view_formulas::ViewFormulas;
 
 // Records with formulas.
@@ -64,11 +65,9 @@ const HOTSPOT_FLAGS: usize = 2;
 const HOTSPOT_SIZE: usize = 6;
 const HOTSPOT_DATA: usize = 8;
 
-const ACTION_KIND: usize = 2;
 const ACTION_TITLE_SIZE: usize = 10;
 const ACTION_HIDE_SIZE: usize = 12;
 const ACTION_TITLE: usize = 18;
-const SIMPLE_ACTIONS: usize = 3;
 
 const EVENT_SIZE: usize = 8;
 const EVENT_LEN: usize = 28;
@@ -531,6 +530,7 @@ pub(crate) struct Change<'a> {
 enum New {
     Formula(Vec<u8>),
     LotusScript(String),
+    SimpleActions(Vec<u8>),
     /// The JavaScript of an event, which has several records.
     Event(String),
 }
@@ -556,7 +556,13 @@ fn new_items(
         let Some(place) = code.location else {
             return Err(fail("this code cannot be written yet".into()));
         };
+        let item = &items[place.item];
         let data = match code.language {
+            CodeLanguage::SimpleAction => {
+                let old = item.data().get(place.start..place.start + place.len);
+                let new = simple_actions::encode(old.unwrap_or_default(), text, locale, changed);
+                New::SimpleActions(new.map_err(fail)?)
+            }
             CodeLanguage::Formula => {
                 let formula = Formula::parse(text, locale).map_err(|e| fail(e.to_string()))?;
                 let formula = formula.compile(locale, changed);
@@ -574,7 +580,6 @@ fn new_items(
             }
             _ => return Err(fail("this code cannot be written yet".into())),
         };
-        let item = &items[place.item];
         // Older clients have a copy of the actions.
         if name(item).as_deref() == Some(ACTIONS) {
             let old = items.iter().enumerate();
@@ -812,7 +817,7 @@ fn new_record(
         let heading = change.code.heading();
         let unknown = || refuse(title, format!("{heading}: is stored in an unknown way"));
         let mut new = match &change.data {
-            New::Formula(formula) => formula.clone(),
+            New::Formula(data) | New::SimpleActions(data) => data.clone(),
             New::LotusScript(text) => [&encode_lmbcs(text)[..], &[0]].concat(),
             New::Event(_) => return Err(unknown()),
         };
@@ -889,9 +894,6 @@ fn size_field(
         TARGET_FRAME => 0,
         EMBEDDED_VIEW => 8,
         FRAME => at.checked_sub(2)?,
-        ACTION if u16_of(body, ACTION_KIND) == SIMPLE_ACTIONS && change.code.event == "click" => {
-            return None;
-        }
         ACTION if change.code.event == "hide when" => ACTION_HIDE_SIZE,
         ACTION => return Some(None),
         ACTION_EXTENSION => match &change.code.event[..] {

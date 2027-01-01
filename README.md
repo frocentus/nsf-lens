@@ -34,7 +34,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Bring the whole design to the state of a template
 - Write edited files of the design back: images, style sheets, formulas, LotusScript and JavaScript, actions, options,
   columns, fonts and formats of views, calendars, the properties of forms and their header area, and their lines, fonts, paragraph styles, fields, buttons, tables,
-  computed texts, hotspots, links, subforms, images, horizontal rules, embedded views and outlines, framesets and outlines, schedules, conditions and simple actions of agents
+  computed texts, hotspots, links, subforms, images, horizontal rules, embedded views and outlines, framesets and outlines, simple actions, schedules and conditions of agents
 - Compile changed LotusScript without Notes, as far as the program knows what it uses; the rest is named, for Notes to compile
 - Change the properties of a database: title, template names, what is opened first, and all switches
 - Create forms, subforms, pages, views, folders, agents, script libraries, files, framesets, outlines, shared actions, columns and fields, and help documents from new text files, and delete elements

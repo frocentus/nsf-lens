@@ -810,7 +810,9 @@ window.close();
 - All LotusScript of the element is [compiled](#compile-lotusscript) again, except for shared actions, where only the changed action is.
 - For a new event procedure, such as `Sub Querysave(Source As Notesuidocument, Continue As Variant)`, the line in `BindEvents`
   is added by the program, and in a new script this procedure itself, which Designer does not show.
-- Simple actions and the formulas inside of them cannot be written yet, nor the selection of a view without columns.
+- The selection of a view without columns cannot be written yet.
+- [Simple actions](design-text.md#the-section-simple-actions) can be changed, added, moved and removed. Each one that stays the same keeps its bytes.
+  If a document is open for reading, Notes does not store what simple actions of its form change in it; while editing, and in views, they work.
 - A button can have a signature of its own. It is removed if its formula or script changes.
 - If an element has a copy of its actions for older clients, the copy gets the same formula. If more than a formula of the actions changes,
   the copy is removed.
@@ -1326,7 +1328,7 @@ Check: 3cm wide, rounded
 | To | Edit |
 |---|---|
 | change how it looks | its line in `buttons` and [those below](design-text.md#the-section-buttons) |
-| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)`, `button Name (LotusScript)` or [`button Name, onClick (JavaScript)`](#javascript-for-events) |
+| add a button | `[Name]` in a line, also in a table, its line in `buttons`, and a section `button Name, click (formula)`, `button Name, click (simple actions)`, `button Name (LotusScript)` or [`button Name, onClick (JavaScript)`](#javascript-for-events) |
 | add one that looks as usual | the same, with the line `Name:` |
 | move a button | its brackets; its properties and its code go with it |
 | rename a button | the name in the brackets, in `buttons` and in the heading of its code. This is also its new label if it has no line `label:` |
@@ -1816,7 +1818,7 @@ FIELD Status := "done"; ""
 | To | Edit |
 |---|---|
 | change what is shown | the title and the properties in the line |
-| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)`, `action <title> (LotusScript)` or [`action <title>, onClick (JavaScript)`](#javascript-for-events) |
+| add an action | a line at any place; the number does not matter. Its code goes to a section `action <title>, click (formula)`, `action <title>, click (simple actions)`, `action <title> (LotusScript)` or [`action <title>, onClick (JavaScript)`](#javascript-for-events) |
 | add a command of Notes | only the line, with `edit` or another one in parentheses |
 | add a shared action | only the line, with its title and `shared action 2` in parentheses, such as `action 5: "More\Close" (shared action 2)` |
 | move an action | its line; its sections can stay where they are |
@@ -1874,7 +1876,6 @@ FIELD Status := "done"; ""
 - Compiled LotusScript belongs to the place of an action. After moving, adding or removing, the
   element is [compiled](#compile-lotusscript) again.
 - A command cannot get a formula instead, and the other way around: remove the action and add a new one with another title.
-- Simple actions stay as they are; they can be moved and removed with their action, but not added.
 - `by a formula` without its section, and the section without `by a formula`, are refused. To use a fixed image instead, write its name and remove the section.
 
 #### Shared actions
@@ -1943,6 +1944,7 @@ This signs forms, views, agents, script libraries and all other design elements 
 no signature, and those that were changed after they were signed. The program needs Windows and an installed Notes client,
 which signs through its C API (`NSFNoteSign`) with the ID that it uses at the moment.
 
+- A private agent belongs to the user who signs it. Notes lists it in the menu "Actions" only after "View > Agents" was opened once in this database; this is the same for private agents made in Designer.
 - The client does not run an agent without a signature ("Document is not signed."). For LotusScript in a form without one, it
   shows a security alert if the script does something that needs a permission.
 - If the ID has a password, Notes asks for it. The program does not take a password. Notes does not ask if a Notes client is
