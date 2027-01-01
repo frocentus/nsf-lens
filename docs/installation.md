@@ -21,7 +21,7 @@ The ZIP file contains:
 
 | Program | Purpose | Needs Notes |
 |---|---|---|
-| `nsf-lens` | reads databases, and is the server for AI programs and the extension ([commands](usage.md#reading-with-nsf-lens)) | no |
+| `nsf-lens` | reads databases, and is the server for AI programs and the extension ([commands](usage.md#reading-with-nsf-lens)) | only to [build XPages and Java](usage.md#build-xpages-and-java) |
 | `write_design` | writes edited design files into a new copy of a database ([how](usage.md#write-edited-design-files)) | only to build XPages and Java |
 | `sign_design` | signs design elements, and lets Notes compile LotusScript; only in the file for Windows ([how](usage.md#sign-design-elements)) | yes, 64 bits |
 
