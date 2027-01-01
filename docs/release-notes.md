@@ -4,30 +4,27 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 
 **New in this version**
 
-- **New design elements from text files:** forms, subforms, pages, the two help documents and the database script. New views and folders can have their events and scripts from the start
-- **Shared actions** can be created, added, moved and removed as text, and used in new forms and views
-- **Properties of a database** as text: title, template names, what is opened first, and the switches of the dialog in Notes
-- Forms and pages: hotspots, pop-ups and links, paragraphs that are hidden by a formula, and images of actions, buttons and the action bar that a formula chooses
-- Title, aliases, comment and access of elements can be changed as text, and events can be added and removed
-- **LotusScript:** scripts that use Java (LS2J) or `%INCLUDE` are compiled without Notes, too. Long expressions compile faster; those with more than 400 operators and members are refused
-- Visual Studio Code: suggestions for Java in LotusScript, and for everything new in the text files
-- Limits for damaged or manipulated databases, so that they cannot use up memory or time
-- Fixed in LotusScript: wrong code for `Set` with a `Variant` property of an own class, and wrong line numbers (`Erl`) behind a `:` between statements
-- Fixed in forms: formulas that hide paragraphs were not shown if several styles share them, and HTML pages did not hide these paragraphs. Removing a line or cell could lose such a formula for other
-  paragraphs. Styles that Designer numbered anew lost their names
-- Fixed: a field named like `@unid` could replace the ID of its document in the JSON export
+- **Visual Studio Code suggests LotusScript:** properties and methods of the classes of Notes and of your own ones, also of a `Variant` if the script says which object it is; names, types, script libraries, statements and constants. The
+  arguments of calls are shown, too
+- **Simple actions** in actions, buttons and hotspots of forms, pages, views, folders and shared actions, with the same lines as in agents
+- **Private agents** are read, and can be created and changed
+- **Replication and archiving** as text in `database/Properties.txt`: the settings, the rules for what a replica gets, and the archive criteria
+- **Forms and pages:** sections with their titles, borders and states; links to documents, views and databases by their IDs; embedded navigators, editors, date pickers, folder panes and controls for uploading files. Fields with
+  LotusScript can get another name
+- **Views and folders:** images in the background and for twisties, also by a formula; the frame to open in, formats for names of people, and columns whose title opens another view
 
 **What works differently now**
 
-- CSV: texts that start with `=`, `+`, `-` or `@` get a `'` in front, so that Excel does not run them as formulas. Numbers and dates stay as they are
-- `nsf-lens compare` ends with 0 if everything is the same, 1 if there are differences, and 2 if there is an error
-- A file that cannot be saved no longer stops `attachments`, `html` and `design`: the rest is written, and the command ends with an error
-- File names have at most 240 bytes, and invisible characters in them become `_`
-- The MCP server limits answers to about 200,000 bytes, unless a higher `limit` is given, and requests to 64 MB
-- Changes in the copy of a shared action that Notes would ignore are refused. Change the shared action itself
+- `write_design` refuses texts from another version of `nsf-lens` that do not show the same as those of this one, also if the file is named
+- In Visual Studio Code, `Enter` only accepts a suggestion in scripts and texts of the design if it changes the text. So it begins a new line after `Else`. The setting `editor.acceptSuggestionOnEnter` changes this
 
-**Before you go on with older texts:** export designs again before you edit them if their forms or pages have hotspots, links or paragraphs hidden by a formula, or if an action bar has an image by a
-formula. Their texts have new marks and headings.
+**Before you go on with older texts:** export designs again before you edit them. The texts show more than in version 0.5.0. What a text lacks would be removed, so `write_design` refuses older texts of these elements:
+
+- forms and pages with sections, link icons, links made in Designer, or embedded navigators, editors, date pickers, folder panes and controls for uploading files
+- views, folders and shared columns with images, a frame to open in, formats for names, or links in titles
+- `database/Properties.txt` with settings for replication or archiving, and elements with simple actions
+
+Do not copy older texts of them into a new export, as this is not noticed. Older texts of all other elements can still be written. Visual Studio Code and the MCP server always read the current texts.
 
 Update both, the program and the extension.
 

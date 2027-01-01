@@ -327,7 +327,7 @@ XPages and Java files can be [written back](#write-edited-design-files).
 - `--classes` also writes the compiled classes of XPages and Java files, below `WEB-INF/classes`. `index.json` always lists
   them.
 - The files do not depend on where an element is in the database, so two exports of the same design are the same. Only
-  `index.json` has note IDs. Its `sha256` has the hash of each file, in the order of `files`.
+  `index.json` has note IDs. Its `sha256` has the hash of each file, in the order of `files`, and `text_format` the state of the [text format](design-text.md).
 - If two elements have the same title, the second file gets a number. Characters that file names cannot have become `_`.
 - If something cannot be read or written, the command says so for each element and ends with an error. The rest is written.
 
@@ -649,6 +649,8 @@ The result is `source.nsf` with all files that were edited since the export.
 - If one of the edited files cannot be written, nothing is. This is also the case if the element was changed in the
   database after the export. Files that are named, such as `style-sheets/main.css` after the folder, are written anyway,
   and only these.
+- Texts of another version of `nsf-lens` can show less than those of this one, and what a text lacks would be removed. So a text from such an export is refused, also if it is named, unless this version
+  would write the same. Export the design again and edit the new text, but do not copy the old one over it, as this is not noticed. `text_format` in `index.json` says which versions show the same.
 - If a file is missing, its element stays. With `missing=delete`, the elements without any of their files are
   [deleted](#delete-forms-views-and-agents), but only if they were not changed in the database after the export. An element with
   a new file name is a new one: together with `new=add`, it loses its other properties.

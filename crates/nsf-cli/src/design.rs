@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, ResolvedNote};
+use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, ResolvedNote, TEXT_FORMAT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -107,6 +107,7 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
             "unid": note.header.unid_hex(),
             "classes": element.classes.iter().map(|c| &c.0).collect::<Vec<_>>(),
             "files": files.iter().map(|f| format!("{kind}/{}", f.0)).collect::<Vec<_>>(),
+            "text_format": TEXT_FORMAT,
             // With these, a program can tell which files were edited later on.
             "sha256": files.iter().map(|f| &f.1).collect::<Vec<_>>(),
             "agent": element.agent.as_ref().map(|agent| json!({
@@ -315,6 +316,7 @@ mod tests {
         let index: Vec<Value> = serde_json::from_slice(&index.unwrap()).unwrap();
         let failed = index.iter().find(|e| e["title"] == "a.css/b.css").unwrap();
         assert_eq!(failed["files"], json!([]));
+        assert!(index.iter().all(|e| e["text_format"] == TEXT_FORMAT));
         assert_eq!(failed["not_written"], Value::Null);
         let problem = failed["problems"][0].as_str().unwrap();
         assert!(problem.starts_with("cannot write "), "{problem}");

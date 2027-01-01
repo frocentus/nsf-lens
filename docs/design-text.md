@@ -21,7 +21,8 @@ the [usage page](usage.md#write-edited-design-files).
 
 The text shows what an element says and does: texts, fields, columns, formulas and scripts. It is **not a complete copy** of the element, as
 DXL is. When a file is written back, only what was edited changes in the database; everything that the text
-does not show stays as it is.
+does not show stays as it is. What the text does show is removed if its lines are missing. Texts of an
+older version of the program can lack such lines, so they are [refused](usage.md#write-edited-design-files) if the text of an element is another one now.
 
 | Element | File | Can be edited | Can be created |
 |---|---|---|---|

@@ -111,7 +111,7 @@ pub use database_properties::DatabaseProperties;
 pub use design::{
     is_computed_name, is_table_line, CodeLanguage, DesignCode, DesignField, DesignKind,
     DesignSource, TextPart, TextPartKind, TextPlace, COMPUTED, COMPUTED_SUBFORM, COMPUTED_TEXT,
-    HEADER_END, TABLE_END,
+    HEADER_END, TABLE_END, TEXT_FORMAT,
 };
 pub use embedded::{DesignEmbedded, EmbeddedKind, EmbeddedLook};
 pub use eml::Mail;

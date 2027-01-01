@@ -30,7 +30,8 @@
 //! written if one of them cannot be, or if the element was changed in the
 //! database in the meantime. Files that are given by name, such as
 //! `style-sheets/main.css`, replace the element in any case; with `build=`, their
-//! classes are compiled even if the source is the same. The source database is only
+//! classes are compiled even if the source is the same. Texts of another version of
+//! `nsf-lens` are refused if they do not show the same as those of this one. The source database is only
 //! read and an existing output file is never overwritten. Mistakes in the syntax of
 //! JavaScript are shown, but the file is written.
 
@@ -38,7 +39,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use nsf_core::{CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote};
+use nsf_core::{
+    CodeLanguage, Database, DesignKind, DesignSource, Locale, ResolvedNote, TEXT_FORMAT,
+};
 use nsf_writer::edit::now;
 use nsf_writer::{
     add_events, change_actions, change_agents, change_form_options, change_forms, change_framesets,
@@ -97,6 +100,8 @@ struct Entry {
     folder: String,
     title: String,
     unid: String,
+    /// Whether another version of the program wrote texts that can show less.
+    has_other_format: bool,
 }
 
 /// What to do with the classes of edited sources.
@@ -680,6 +685,7 @@ fn read_index(folder: &Path) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
             folder: text("kind"),
             title: text("title"),
             unid: text("unid"),
+            has_other_format: element["text_format"].as_u64() != Some(TEXT_FORMAT.into()),
         });
     }
     Ok(entries)
@@ -716,14 +722,32 @@ fn folder_of(kind: DesignKind) -> &'static str {
 /// The note of an element whose files are missing.
 fn to_delete(db: &Database, notes: &[ResolvedNote], entry: &Entry) -> Result<u32, String> {
     let (note, source) = find(db, notes, entry)?;
-    if hash(&first_file(db, note, &source)?) != entry.files[0].1 {
-        return Err(CHANGED.into());
-    }
+    entry.check(0, &first_file(db, note, &source)?, false)?;
     println!("{:X} {} is deleted", note.rrv_identifier, entry.files[0].0);
     Ok(note.rrv_identifier)
 }
 
 const CHANGED: &str = "the element was changed in the database after the export";
+const OTHER_FORMAT: &str = "another version of nsf-lens wrote this text, and it is no longer the same \
+     as that of the database; export the design again and edit the new text, as all that the old one \
+     does not show would be removed";
+
+impl Entry {
+    /// Whether a file can replace what the element has now. One that is named can
+    /// also do so if the element was changed after the export.
+    fn check(&self, at: usize, present: &[u8], is_named: bool) -> Result<(), &'static str> {
+        let (file, old) = &self.files[at];
+        if hash(present) == *old {
+            return Ok(());
+        }
+        let is_text = file.ends_with(".txt") && !FOLDERS.contains(&self.folder.as_str());
+        match self.has_other_format && is_text {
+            true => Err(OTHER_FORMAT),
+            false if is_named => Ok(()),
+            false => Err(CHANGED),
+        }
+    }
+}
 
 /// The note of an element in the index.
 fn find<'a>(
@@ -808,8 +832,8 @@ fn edited_agent(
             (1, true, [_]) => source.text(None),
             _ => return fail("this file cannot be written yet"),
         };
-        if !is_named && hash(present.as_bytes()) != *old {
-            return fail(CHANGED);
+        if let Err(reason) = entry.check(at, present.as_bytes(), is_named) {
+            return fail(reason);
         }
         let Ok(text) = std::str::from_utf8(&new) else {
             return fail("is not in UTF-8");
@@ -884,8 +908,8 @@ fn edited_script(
             Some(code) if number == 0 => code,
             _ => source.text(None),
         };
-        if !is_named && hash(present.as_bytes()) != *old {
-            return fail(CHANGED);
+        if let Err(reason) = entry.check(number, present.as_bytes(), is_named) {
+            return fail(reason);
         }
         let id = note.rrv_identifier;
         // Mistakes are found before anything is written.
@@ -968,8 +992,8 @@ fn edited(
             false => None,
         };
         let present = source.text(design.as_ref());
-        if !names.contains(file) && hash(present.as_bytes()) != entry.files[0].1 {
-            return fail(CHANGED);
+        if let Err(reason) = entry.check(0, present.as_bytes(), names.contains(file)) {
+            return fail(reason);
         }
         let Ok(new) = std::str::from_utf8(new) else {
             return fail("is not in UTF-8");
@@ -1076,4 +1100,35 @@ fn new_files(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_texts_of_another_format() {
+        let entry = |folder: &str, file: &str, has_other_format| Entry {
+            files: vec![(file.to_owned(), hash(b"old"))],
+            folder: folder.to_owned(),
+            title: String::new(),
+            unid: String::new(),
+            has_other_format,
+        };
+        let form = entry("forms", "forms/a.txt", false);
+        assert_eq!(form.check(0, b"old", false), Ok(()));
+        assert_eq!(form.check(0, b"new", false), Err(CHANGED));
+        assert_eq!(form.check(0, b"new", true), Ok(()));
+        // What both versions show in the same way can be written.
+        let form = entry("forms", "forms/a.txt", true);
+        assert_eq!(form.check(0, b"old", true), Ok(()));
+        assert_eq!(form.check(0, b"new", false), Err(OTHER_FORMAT));
+        assert_eq!(form.check(0, b"new", true), Err(OTHER_FORMAT));
+        // These are not in the text format.
+        for (folder, file) in [("files", "files/a.txt"), ("agents", "agents/a.lss")] {
+            let entry = entry(folder, file, true);
+            assert_eq!(entry.check(0, b"new", false), Err(CHANGED));
+            assert_eq!(entry.check(0, b"new", true), Ok(()));
+        }
+    }
 }

@@ -44,6 +44,10 @@ use std::ops::Range;
 // Records in the contents of forms, actions and agents.
 const TEXT: u16 = 0xFF85;
 const PARAGRAPH: u16 = 0x81;
+/// The state of the text format, which the export writes into `index.json`. It gets
+/// a higher number when the texts show more of an element than before. What a text
+/// lacks is removed, so an older one must not replace a newer one.
+pub const TEXT_FORMAT: u32 = 2;
 /// The line of a form behind the last cell of a table.
 pub const TABLE_END: &str = "[end of table]";
 /// Ends the header area of a form, alone in its line.
