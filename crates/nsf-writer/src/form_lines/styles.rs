@@ -1757,6 +1757,25 @@ mod tests {
         assert_eq!(formulas_of(&new, id), (expected, Vec::new()));
     }
 
+    #[test]
+    fn a_control_behind_a_shared_formula_gets_a_text() {
+        let (raw, id) = with_shared_formula();
+        let fields = "C\n\n---- fields ----\nX: choices, editable\n    shown as: combo box\n    \
+                      control: 5cm wide\n    choice: One\n";
+        let (labeled, _) = changed(&raw, id, &[("B\n", "B [X]\n"), ("C\n", fields)]);
+        let (alone, _) = changed(&labeled, id, &[("B [X]\n", "[X]\n")]);
+        let db = Database::open(&alone).unwrap();
+        let note = find_note(&db, id, "form").unwrap();
+        let items = db.note_items(&note);
+        let body = items.iter().find(|i| i.data().starts_with(&[0x81, 2]));
+        let records = walk_cd(body.unwrap().data()).records;
+        let at = records.iter().position(|r| r.signature == CONTROL).unwrap();
+        // The formula, the empty text, and the beginning of the field.
+        let before: Vec<u16> = records[at - 3..at].iter().map(|r| r.signature).collect();
+        assert_eq!(before, [SHARED_FORMULA, TEXT, BEGIN]);
+        assert_eq!(records[at - 2].body.len(), 4);
+    }
+
     fn text_of(raw: &[u8], id: u32) -> String {
         let db = Database::open(raw).unwrap();
         source_of(&db, id).unwrap().text(None)

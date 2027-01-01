@@ -649,7 +649,7 @@ With a control, border 0 is a single line, 1 is inset and 2 is none. Choices wit
 always has an inset border, unless `40'0000` (single line) or `20'0000` (none) is there at +4.
 
 `F7 FF` has 32 bytes behind its head, and a field with it is never the first thing in its paragraph: if nothing else is in front of it, there is an
-empty text `85 FF`. Its font can be another one than that of the field. This is so for all 3,635 such fields in 40 templates and demos, most of them in cells of tables. Without that
+empty text `85 FF`, also behind a shared formula `BC 06` or a border `FC FF` of the paragraph. Its font can be another one than that of the field. This is so for all 3,635 such fields in 40 templates and demos, most of them in cells of tables. Without that
 text, Notes does not open a form with such a field in a cell; outside of tables it does, and also if the record has 30 bytes. Fields without `F7 FF` can be the first ones.
 
 If a field gets another type, these records can keep parts of the old one, which Notes ignores.

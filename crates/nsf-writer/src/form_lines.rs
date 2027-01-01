@@ -293,6 +293,7 @@ const FIELD: u16 = 0xFF8A;
 const FIELD_EXTENSION: u16 = 0xFFFE;
 const FIELD_MORE: u16 = 0xFFB0;
 const CONTROL: u16 = 0xFFF7;
+const PARAGRAPH_BORDER: u16 = 0xFFFC;
 const HINT: u16 = 0xFFE9;
 const HTML: u16 = 0xFF7A;
 /// Records that begin a table, a hotspot, a section and so on.
@@ -550,7 +551,10 @@ fn put_texts_before_controls(title: &str, bodies: &mut [(usize, Vec<u8>)]) -> Re
                 let start = record.bytes.as_ptr() as usize - data.as_ptr() as usize;
                 places.push((start, long(title, TEXT, font)?));
             }
-            is_first = [PARAGRAPH, STYLE].contains(&record.signature);
+            // Formulas and the border of the paragraph can be between its style and the field.
+            let is_own = plan::DEFINITIONS.contains(&record.signature)
+                || record.signature == PARAGRAPH_BORDER;
+            is_first = [PARAGRAPH, STYLE].contains(&record.signature) || is_first && is_own;
         }
         for (start, text) in places.into_iter().rev() {
             data.splice(start..start, text);
@@ -2011,6 +2015,33 @@ pub(crate) mod tests {
             let (outside, _) = changed(&raw, id, &[("Title\n", "[X]\n"), (text, &new)]);
             assert!(found(&outside, "X").ends_with(" DD FFF7"), "{kind}");
             assert_eq!(count(&outside), 1, "{kind}");
+        }
+    }
+
+    #[test]
+    fn what_belongs_to_the_paragraph_is_no_text_in_front_of_a_control() {
+        let field = enclosed(CONTROL, &[&long("", CONTROL, &[0; 32]).unwrap()]);
+        let text = long("", TEXT, &[0; 4]).unwrap();
+        let formula = short(plan::SHARED_FORMULA, &[2, 0, 3, 0]);
+        let border = long("", PARAGRAPH_BORDER, &[0; 54]).unwrap();
+        let paragraph = [short(PARAGRAPH, &[]), short(STYLE, &[3, 0])].concat();
+        for own in [
+            &[][..],
+            &formula,
+            &border,
+            &[&formula[..], &border].concat(),
+        ] {
+            let start = [&paragraph[..], own].concat();
+            // Also if the body is divided there.
+            let mut bodies = [(0, start.clone()), (1, field.clone())];
+            put_texts_before_controls("", &mut bodies).unwrap();
+            assert_eq!(bodies[0].1, start);
+            assert_eq!(bodies[1].1, [&text[..], &field].concat());
+            // It is there only once, and another field needs none.
+            let whole = [&start[..], &bodies[1].1, &field].concat();
+            let mut bodies = [(0, whole.clone())];
+            put_texts_before_controls("", &mut bodies).unwrap();
+            assert_eq!(bodies[0].1, whole);
         }
     }
 
