@@ -35,7 +35,7 @@
 //! read and an existing output file is never overwritten. Mistakes in the syntax of
 //! JavaScript are shown, but the file is written.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -490,15 +490,14 @@ fn write(
         }
         image = new.bytes.unwrap_or(image);
     }
+    // An element can have several changes, such as the code and the options of an agent.
+    let all = sources.iter().chain(&simple).chain(&codes);
+    let all: BTreeSet<u32> = all.chain(&texts).chain(&reshaped).map(|c| c.id).collect();
     if let Some(user) = &options.user {
-        let all = sources.iter().chain(&simple).chain(&codes);
-        let all = all.chain(&texts).chain(&reshaped);
-        for change in all {
-            image = record_author(&Database::open(&image)?, change.id, user, Some(db))?;
+        for &id in &all {
+            image = record_author(&Database::open(&image)?, id, user, Some(db))?;
         }
     }
-    let all = sources.iter().chain(&simple).chain(&codes);
-    let all: HashSet<u32> = all.chain(&texts).chain(&reshaped).map(|c| c.id).collect();
     println!("{} element(s) changed", all.len());
     if !added.is_empty() {
         image = create(image, &added, options)?;
@@ -1133,9 +1132,67 @@ mod tests {
         }
     }
 
+    const JANE: &str = "CN=Jane Doe/O=Acme";
+
+    fn options_of_jane() -> Options {
+        Options {
+            user: Some(JANE.to_owned()),
+            mode: Mode::Refuse,
+            plugins: Vec::new(),
+            includes: Vec::new(),
+            add: true,
+            delete: false,
+        }
+    }
+
+    #[test]
+    fn code_and_options_of_an_agent_are_one_change() {
+        let start = now().unwrap();
+        let empty = nsf_writer::create_database("Test", start).unwrap();
+        let agent = NewDesign {
+            kind: NewKind::FormulaAgent,
+            title: "Mark",
+            contents: b"@All",
+        };
+        let db = Database::open(&empty).unwrap();
+        let (image, ids) = create_design(&db, &[agent], &Locale::us(), start).unwrap();
+
+        let db = Database::open(&image).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let note = notes.iter().find(|n| n.rrv_identifier == ids[0]).unwrap();
+        let source = || db.design_source(note).unwrap();
+        let text = source().text(None);
+        let text = text.replacen("title: Mark\n", "title: Mark\ncomment: Marks all\n", 1);
+        let change = |files, changes| Change {
+            id: ids[0],
+            source: source(),
+            files,
+            changes,
+            number: 0,
+        };
+        let changes = design_text_changes(&source(), None, &text).unwrap();
+        assert!(!changes.is_empty());
+        let both = vec![
+            change(vec![b"SELECT @True".to_vec()], TextChanges::default()),
+            change(Vec::new(), changes),
+        ];
+        let image = write(&db, &notes, both, &[], &[], &options_of_jane(), "").unwrap();
+
+        let new = Database::open(&image).unwrap();
+        let notes = new.enumerate_notes().unwrap().notes;
+        let changed = notes.iter().find(|n| n.rrv_identifier == ids[0]).unwrap();
+        let source = new.design_source(changed).unwrap();
+        assert_eq!(source.codes[0].source.trim_end(), "SELECT @True");
+        assert!(source.text(None).contains("comment: Marks all"));
+        let fields = new.formula_document(changed);
+        assert_eq!(fields.item("$UpdatedBy"), Some(FieldContents::text(JANE)));
+        // Only the time of the state before.
+        let before = FieldContents::time(note.header.sequence_time);
+        assert_eq!(fields.item("$Revisions"), Some(before));
+    }
+
     #[test]
     fn new_elements_record_their_user() {
-        const JANE: &str = "CN=Jane Doe/O=Acme";
         let start = now().unwrap();
         let empty = nsf_writer::create_database("Test", start).unwrap();
         let add = |kind, title: &str, contents: &str| Added {
@@ -1166,17 +1223,9 @@ mod tests {
                 "---- fields ----\nName: text, editable\n",
             ),
         ];
-        let options = Options {
-            user: Some(JANE.to_owned()),
-            mode: Mode::Refuse,
-            plugins: Vec::new(),
-            includes: Vec::new(),
-            add: true,
-            delete: false,
-        };
         let db = Database::open(&empty).unwrap();
         let notes = db.enumerate_notes().unwrap().notes;
-        let image = write(&db, &notes, Vec::new(), &[], &added, &options, "").unwrap();
+        let image = write(&db, &notes, Vec::new(), &[], &added, &options_of_jane(), "").unwrap();
 
         let db = Database::open(&image).unwrap();
         let mut titles = Vec::new();
