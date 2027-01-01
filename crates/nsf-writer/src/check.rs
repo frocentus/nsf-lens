@@ -237,6 +237,9 @@ fn heading(line: &str) -> Option<&str> {
     line.trim_end().strip_prefix("---- ")?.strip_suffix(" ----")
 }
 
+/// The option of a view with the image in its background, which can have a formula below.
+const BACKGROUND: &str = "background image:";
+
 /// The formulas in their sections, and those of the columns of a view.
 fn blocks(lines: &[&str]) -> Vec<Block> {
     let mut out = Vec::new();
@@ -261,9 +264,13 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
                     _ => continue,
                 }
             }
+            None if section == "view" => match line.trim_end() == BACKGROUND {
+                true => (4, false),
+                false => continue,
+            },
             None if section != "columns" => continue,
             None => match line.trim_end() {
-                "selection:" | "  hidden when:" => (4, false),
+                "selection:" | "  hidden when:" | "  twistie image:" => (4, false),
                 line if line.starts_with("column ") => (4, true),
                 _ => continue,
             },
@@ -539,7 +546,12 @@ fn numbered<'a>(lines: &[&str], detail: &'a str) -> Option<(usize, &'a str)> {
     let line = lines.iter().position(|l| l.starts_with(&start))?;
     let function = rest.split_whitespace().find(|w| w.starts_with('@'));
     let mut below = lines[line + 1..].iter().take_while(|l| l.starts_with(' '));
-    let inside = function.and_then(|f| below.position(|l| l.contains(f)));
+    let inside = match rest.split_once(": ") {
+        Some((name, _)) if ["click opens", "twistie image"].contains(&name) => {
+            below.position(|l| l.trim_start().starts_with(name))
+        }
+        _ => function.and_then(|f| below.position(|l| l.contains(f))),
+    };
     Some((inside.map_or(line, |n| line + 1 + n), rest))
 }
 
@@ -1083,6 +1095,24 @@ mod tests {
             format!("{wide}, <red>)")
         );
         assert!(one(wide, "column 2: $1 \"B\" (width x").starts_with("<column 2"));
+        // Lines and formulas about images, names and other views.
+        let a = "column 1: A \"A\" (width 9)\n";
+        for (lines, wrong) in [
+            ("  names: a person\n", "  names: <a person>"),
+            ("  twistie image: a.gif\n", "  twistie image: <a.gif>"),
+            ("  twistie image:\n    \"a\" + @Al\n", "    \"a\" + <@Al>"),
+            ("  click opens: Other\n", "  click opens: <Other>"),
+        ] {
+            assert_eq!(one(a, &format!("{a}{lines}")), wrong);
+        }
+        let white = "background: white\n";
+        for (lines, wrong) in [
+            ("background image: a.gif\n", "background image: <a.gif>"),
+            ("background image:\n    @Al\n", "    <@Al>"),
+            ("open in frame: Main\n", "<open in frame: Main>"),
+        ] {
+            assert_eq!(one(white, &format!("{white}{lines}")), wrong);
+        }
         let first = "---- columns ----";
         let calendar = format!("---- calendar ----\ntoday: bright\n\n{first}");
         assert_eq!(one(first, &calendar), "today: <bright>");

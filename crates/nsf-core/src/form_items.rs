@@ -11,14 +11,14 @@ const UNKNOWN: &str = ViewOptions::UNKNOWN;
 pub(crate) const NONE: &str = "none";
 
 /// A text between quotes, if it fits in one line.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     match text.contains(char::is_control) {
         true => UNKNOWN.to_owned(),
         false => format!("\"{text}\""),
     }
 }
 
-fn unquoted(value: &str) -> Option<&str> {
+pub(crate) fn unquoted(value: &str) -> Option<&str> {
     let text = value.strip_prefix('"')?.strip_suffix('"')?;
     (!text.is_empty() && !text.contains(char::is_control)).then_some(text)
 }

@@ -1447,6 +1447,8 @@ sets it back.
 |---|---|
 | `responses in a hierarchy` | `no`, `yes`: responses are below their documents |
 | `background`, `heading background`, `margin background` | `white` or another color |
+| `background image` | an image of the database, as in `"back.gif"`, or [a formula](#background-images-and-frames) below; usually there is no such line |
+| `background repeat` | `once`, `vertically`, `horizontally`, `tiled`, `size to fit`, `centered`; only together with an image |
 | `alternate rows` | `none` or a color for every second row |
 | `grid` | `none`, or `solid`, `dashed`, `dotted` or `dashed and dotted` with a color, as in `solid, gray` |
 | `headings` | `beveled`, `simple`, `flat`, `none` |
@@ -1466,6 +1468,7 @@ sets it back.
 | `evaluate actions` | `no`, `yes`: the formulas of the actions run for each selected document |
 | `new documents` | `no`, `yes`: people can create documents in the rows |
 | `customizations` | `yes`, `no`: people can change the columns for themselves |
+| `open in frame` | a frame and its frameset, as in `"Content" in "Main"`; usually there is no such line |
 | `view switcher`, `navigator`, `colored icons` | `no`, `yes` |
 | `default view` | `no`, `yes`: Notes opens the database with it, unless its launch settings say otherwise. At most one view or folder has it; the former one loses it |
 | `show in menu` | `no`, `yes` |
@@ -1484,6 +1487,28 @@ sets it back.
 - [Calendars](#calendars) have their colors and headings in a section of their own. Options that only lists have do nothing there.
 - For a view with the option "show response documents without their parents", the hierarchy can only be changed in Designer.
 - Views that were last saved by an old version of Notes can have no place for some options. These are refused.
+
+#### Background images and frames
+
+```text
+---- view ----
+background: white
+background image: "paper.gif"
+background repeat: tiled
+open in frame: "Content" in "Main"
+```
+
+- The image is one of the database, with its name in `images`. Whether it exists is not checked. Notes shows it behind the rows.
+- A formula for its name is in the lines below, with 4 spaces in front of each:
+
+  ```text
+  background image:
+      @If(@UserName = "CN=Ann Hill/O=Acme"; "blue.gif"; "paper.gif")
+  ```
+
+- Removing the line of the image also needs the line `background repeat` to be removed.
+- `open in frame` is stored as Designer does it. But Notes 14.5 opened a view with it without the frameset, from a link, a Notes URL and the commands `OpenView` and
+  `FileOpenDatabase`; with a form, it worked. To be sure, name the frame in the link, the entry of the outline or the frameset.
 
 #### Calendars
 
@@ -1674,6 +1699,26 @@ column 3: Due "Due" (width 18)
 - Without the lines `numbers:` and `dates:`, the values look as the settings of the computer say. Removing a line sets this back.
 - `nsf-lens view` shows the plain values, without these formats.
 - Views that were last saved by a very old version of Notes have no place for these properties. This is refused with a message.
+
+#### Names, twisties and other views
+
+More lines below a column say how names of people look, which image the twisties have, and that a click on the title opens another view:
+
+```text
+column 1: Team "Team" (width 20, ascending, category, twistie)
+  twistie image: "arrow.gif"
+column 2: Owner "Owner" (width 25)
+  names: a name, online status, at the top
+column 3: Total "Total" (width 12, right)
+  click opens: Projects\By Total
+```
+
+- **`names:`** has `a name` if the value is the name of a person, and `online status` to show whether that person is there. `at the top`, `in the middle` or
+  `at the bottom` places its mark in high rows. `name from Owner` takes the name for the status from another column; it comes last.
+- **`twistie image:`** is an image of the database with two triangles of the same size side by side: on the left for closed rows, on the right for open ones. As in the background, a formula in the lines below can choose it.
+- **`click opens:`** has the title or alias of a view or folder of the database. If several have the name, or the view is missing, its universal ID stands there. It
+  cannot be used together with `click ascending` or `click descending`. New views can open each other if they are written in the same step.
+- Removing a line removes the property. In a column that comes from a [shared column](#shared-columns), these lines belong to the shared one.
 
 #### Actions of forms and views
 

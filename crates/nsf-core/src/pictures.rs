@@ -274,7 +274,7 @@ impl ImageLook {
     }
 
     pub fn kind(&self) -> ImageKind {
-        if link_formulas(&self.resource)[0].is_some() {
+        if self.formula().is_some() {
             return ImageKind::Computed;
         }
         match self.resource().is_empty() {
@@ -322,6 +322,11 @@ impl ImageLook {
             return Err(format!("'{name}' cannot be the name of an image resource"));
         }
         self.set_link(0, &encode_lmbcs(name))
+    }
+
+    /// The compiled formula with the name of the image resource, if there is one.
+    pub(crate) fn formula(&self) -> Option<&[u8]> {
+        link_formulas(&self.resource)[0]
     }
 
     /// `formula` is compiled.

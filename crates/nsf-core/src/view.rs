@@ -68,6 +68,8 @@ const COLUMN_FORMAT: usize = 32;
 const COLUMN_FLAGS3: usize = 24;
 const COLUMN_HAS_TIME: usize = 0x0040;
 const COLUMN_HAS_NUMBER: usize = 0x0080;
+/// The universal ID of the view that a click opens.
+const COLUMN_OPENED: std::ops::Range<usize> = 6..22;
 const COLUMN_HAS_NAMES: usize = 0x0800;
 const COLUMN_TITLE_HIDDEN: usize = 0x1000;
 const COLUMN_SHARED: usize = 0x2000;
@@ -97,6 +99,8 @@ const COLUMN_HIDDEN: u16 = 0x0008;
 const COLUMN_RESPONSES: u16 = 0x0010;
 const COLUMN_CLICK_ASCENDING: u16 = 0x0100;
 const COLUMN_CLICK_DESCENDING: u16 = 0x0200;
+/// A click on the title opens another view.
+const COLUMN_OPENS_VIEW: u16 = 0x0800;
 const COLUMN_HAS_SECOND: u16 = 0x1000;
 const COLUMN_SECOND_DESCENDING: u16 = 0x2000;
 /// The number of the second column in `VIEW_COLUMN_FORMAT2`.
@@ -209,6 +213,10 @@ pub struct ViewColumn {
     /// on the title, and whether this is descending.
     #[serde(skip)]
     pub second: Option<(usize, bool)>,
+    /// The view that a click on the title opens: its title, or its universal ID if it is not
+    /// there or others have the same title.
+    #[serde(skip)]
+    pub opens: Option<String>,
     /// Position in the records of the index.
     #[serde(skip)]
     pub(crate) position: Option<usize>,
@@ -251,6 +259,7 @@ impl ViewColumn {
             shared: None,
             look: ColumnLook::default(),
             second: None,
+            opens: None,
             position: None,
             formula: Vec::new(),
             hide_formula: Vec::new(),
@@ -425,12 +434,17 @@ impl Database {
         let text = |name: &str| item(name).map_or(String::new(), |i| decode_lmbcs(i.data()));
         let flags = text("$Flags");
         let options = (!flags.contains(SHARED_COLUMN)).then(|| {
-            let [head, view, more] = view_parts(format.data());
+            let [head, view, more, even_more, image] = view_parts(format.data());
             let unique = |i: &NoteItem<'_>| i.data().get(4).is_some_and(|b| b & UNIQUE_KEYS != 0);
             ViewOptions {
                 head,
                 view,
                 more,
+                even_more,
+                image,
+                frame: item("$FrameInfo")
+                    .and_then(|i| i.as_text_list())
+                    .unwrap_or_default(),
                 index: text("$Index"),
                 flags,
                 unique_keys: item("$Collation").is_some_and(unique),
@@ -439,7 +453,14 @@ impl Database {
                 is_default: self.is_default(note),
             }
         });
-        let format = view_format(format.data())?;
+        let mut format = view_format(format.data())?;
+        self.name_views(
+            format
+                .columns
+                .iter_mut()
+                .flat_map(|c| &mut c.opens)
+                .collect(),
+        )?;
         // For each typeface its number, its family and its name; not as in forms.
         let faces = item("$Fonts").and_then(|i| i.as_text_list());
         let faces = faces.unwrap_or_default();
@@ -547,6 +568,7 @@ impl Database {
                 shared: None,
                 look: ColumnLook::default(),
                 second: None,
+                opens: None,
                 position: None,
                 formula: Vec::new(),
                 hide_formula: Vec::new(),
@@ -687,6 +709,7 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
                 ..ColumnLook::default()
             },
             second: None,
+            opens: None,
             position: None,
             formula: texts[2].to_vec(),
             hide_formula: Vec::new(),
@@ -720,7 +743,12 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
                 dates: parts.dates.to_vec(),
                 numbers: parts.numbers.to_vec(),
                 more: parts.more.to_vec(),
+                image: parts.image.to_vec(),
+                names: parts.names.to_vec(),
             };
+            if first & COLUMN_OPENS_VIEW != 0 {
+                column.opens = Some(unid(&parts.about[COLUMN_OPENED])?);
+            }
         }
     }
     Ok(ViewFormat {
@@ -730,10 +758,11 @@ pub(crate) fn view_format(format: &[u8]) -> Result<ViewFormat> {
     })
 }
 
-/// What `$ViewFormat` has about the whole view: its start, a part behind the texts
-/// of the columns, and one behind the data of the columns. Old views do not have
-/// all of them; the others are empty.
-fn view_parts(format: &[u8]) -> [Vec<u8>; 3] {
+/// What `$ViewFormat` has about the whole view: its start, a part behind the texts of the
+/// columns, one behind the data of the columns, another one behind the formulas that hide
+/// them, and the image in the background. Old views do not have all of them; the others
+/// are empty.
+fn view_parts(format: &[u8]) -> [Vec<u8>; 5] {
     let size_at = |at: usize| u16_of(format, at).map_or(0, usize::from);
     let part = |at: usize, size: usize| format.get(at..at + size).unwrap_or_default().to_vec();
     let count = size_at(2);
@@ -750,7 +779,20 @@ fn view_parts(format: &[u8]) -> [Vec<u8>; 3] {
         true => part(more_at, size_at(more_at)),
         false => Vec::new(),
     };
-    [part(0, VIEW_FORMAT_HEADER), view, more]
+    // The formulas that hide the columns, and the images for their twisties.
+    let hides = (0..count).map(|i| columns_at + i * COLUMN_FORMAT2);
+    let hides: usize = hides.map(|at| size_at(at + 26) + size_at(at + 28)).sum();
+    let even_more_at = more_at + more.len() + hides;
+    let even_more = match more.is_empty() {
+        true => Vec::new(),
+        false => part(even_more_at, size_at(even_more_at)),
+    };
+    let image_at = even_more_at + even_more.len();
+    let image = match even_more.is_empty() || size_at(image_at) != IMAGE_RECORD {
+        true => Vec::new(),
+        false => part(image_at, size_at(image_at + 2).next_multiple_of(2)),
+    };
+    [part(0, VIEW_FORMAT_HEADER), view, more, even_more, image]
 }
 
 /// The formulas that hide columns. They are behind the texts of the columns, in
@@ -782,6 +824,9 @@ struct ColumnParts<'a> {
     about: &'a [u8],
     dates: &'a [u8],
     numbers: &'a [u8],
+    names: &'a [u8],
+    /// The image for its twisties, with its record.
+    image: &'a [u8],
     /// The title, if the view does not show it.
     title: Option<&'a [u8]>,
     /// The name of the shared column.
@@ -803,10 +848,12 @@ fn column_parts(format: &[u8], at: usize, count: usize) -> Option<Vec<ColumnPart
     let mut all = Vec::new();
     for i in 0..count {
         let column = columns_at + i * COLUMN_FORMAT2;
-        // The formula that hides it, and the image for its categories.
-        at += size_at(column + 26)? + size_at(column + 28)?;
+        // The formula that hides it, and the image for its twisties.
+        let image_at = at + size_at(column + 26)?;
+        at = image_at + size_at(column + 28)?;
         all.push(ColumnParts {
             about: format.get(column..column + COLUMN_FORMAT2)?,
+            image: format.get(image_at..at)?,
             ..Default::default()
         });
     }
@@ -833,9 +880,9 @@ fn column_parts(format: &[u8], at: usize, count: usize) -> Option<Vec<ColumnPart
         let signs = size_at(start + 8)? + size_at(start + 12)? + sum(start + 33..start + 34)?;
         (parts.numbers, start) = take(52 + signs)?;
     }
-    for _ in all.iter().filter(|p| has(p, COLUMN_HAS_NAMES)) {
+    for parts in all.iter_mut().filter(|p| has(p, COLUMN_HAS_NAMES)) {
         let size = (size_at(start)? == NAMES_SIGNATURE).then(|| size_at(start + 2))??;
-        start = take(size)?.1;
+        (parts.names, start) = take(size)?;
     }
     for parts in all.iter_mut().filter(|p| has(p, COLUMN_TITLE_HIDDEN)) {
         let part = take(2 + size_at(start)?)?;
@@ -951,7 +998,7 @@ struct Leaf {
     data: Vec<u8>,
 }
 
-fn unid(id: &[u8]) -> Result<String> {
+pub(crate) fn unid(id: &[u8]) -> Result<String> {
     let half = |at| Timedate::from_bytes(&id[at..at + 8]).map(|t| t.notes_hex_id());
     Ok(half(0)? + &half(8)?)
 }
@@ -1460,6 +1507,7 @@ mod tests {
             shared: None,
             look: ColumnLook::default(),
             second: None,
+            opens: None,
             position: Some(position),
             formula: Vec::new(),
             hide_formula: Vec::new(),

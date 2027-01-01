@@ -1291,7 +1291,7 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   2. `0x0040`: format of times (`58 43`), 30 bytes and the separators, whose lengths are the bytes at +15 to +18
   3. `0x0080`: format of numbers (`59 43`), 52 bytes and the signs, with their lengths at +8, +12 and +33
   4. `0x0800`: names for awareness (`60 43`) with their size at +2
-  5. `0x1000`: `u16` length and name of the image resource with the icons
+  5. `0x1000`: `u16` length and text of the hidden title
   6. `0x2000`: `u16` length and name of the shared column
   7. `0x8000`: more about the column (`61 43`) with its size at +2
 - `$ViewFormat` starts with 10 bytes: `u16` 1, `u16` number of columns, `u16` number of the last name such as `$5` that Designer gave,
@@ -1319,11 +1319,18 @@ Each formula of a column is in `$ViewFormat` for the designer. Notes calculates 
   | `59 43` | +2 decimals, format and flags as above; +6 own signs, +8 and +12 sizes of the decimal and thousands sign; +31 own currency, +32 `01` behind, `02` with space, +33 its size with a zero at the end. Notes ignores +31 and +32 if +6 is 0; with +6, it takes missing signs from the user |
   | `61 43` | +4 `01` second row below, `04` fills the window, `08` sorting on demand; +10 in narrow windows 1 wrap, 2 hide; +16 line of the row; +18 in tiles 1 bottom, 2 hide |
 
-  The title of a column with a hidden title is not in the texts, but in a part of its own (`u16` length, text) in front of the name of the shared column. A
+  The title of a column with a hidden title is not in the texts, but in a part of its own (`u16` length, text) in front of the name of the shared column. With
+  the flag `10` at +24 of the 46 bytes, the column has an image for its twisties: a record `F6 FF`, as in the background, behind the formula that
+  hides the column. Its size, rounded up to an even number, is the `u16` at +28 of the 46 bytes. If a click opens another view, the 16 bytes at +6 have its universal ID. A
   sorting on demand has the flag 2 at +4 of its `$Collation`. Keys of old versions can have the flags 2 and 4 where the column does not.
 - In views, the item `$Fonts` is a list of texts: number, family and name of each typeface. It is not the record of rich text. With the family 0, the DXL
   export has `sans-serif` in place of the name.
-- An image in the background of a view is a record `F6 FF` behind the 66 bytes, with a `u16` size of the record at +2.
+- **Names of people** (`60 43`): flags at +4 (`01` a name, `02` online status; its place is `04` top, `08` middle, `10` bottom), `u16` length of the name of a
+  column at +8, `u16` length of its second name at +10. The names follow at +28. This column has the name that belongs to the online status.
+- **An image in the background of a view** has the flag `02` at +3 of the 66 bytes. Behind these are 8 bytes: `u16` 8, `u32` 0, and `u16` how it is repeated
+  (1 once, 2 vertically, 3 horizontally, 4 tiled, 5 size to fit, 6 centered). Behind the formulas that hide columns is a record `F6 FF` with its `u16` size at +2
+  and the name of an image resource or a formula. Some views have the 8 bytes with a 6, but neither flag nor image.
+- **The frame that a view opens in** is in the item `$FrameInfo`, as with forms.
 - A view needs these items: `$TITLE`, `$Flags` (`Y`, and `F3Y` for a folder), `$FormulaClass` (`1`), `$Formula`, `$ViewFormat`,
   `$Collation`, and the texts `$Index`, `$Comment` and `$DesignerVersion`. The index objects can be missing: Notes adds them.
 - The items `$Collation`, `$Collation1` and so on have the sortings: `u16` size, `u16` number of keys, `00 44`, then 7 bytes per

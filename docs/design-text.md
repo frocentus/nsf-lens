@@ -642,7 +642,9 @@ column 2: $7 "Total" (width 10, right, sum, title right, shared column Total)
 - `shared column Total` in the parentheses, always as the last property: the column is [a copy of this shared column](usage.md#shared-columns). With
   `formula of shared column Total`, only its formula is; title, width and look belong to the view.
 - The formula is below it, with 4 spaces in front of each line; `hidden when:` hides the column. Lines with 2 spaces have
-  [the fonts and the formats of numbers and dates](usage.md#fonts-numbers-and-dates-of-columns).
+  [the fonts and the formats of numbers and dates](usage.md#fonts-numbers-and-dates-of-columns), and
+  [how names look, the image of twisties, and the view that a click on the title opens](usage.md#names-twisties-and-other-views).
+- An image in the background and the image of twisties can come from a formula. It is in the lines below then, with 4 spaces in front.
 - Actions, [events](#events-of-forms-views-and-the-database) and scripts follow in sections of their own, as in forms. `globals` and `LotusScript` are the
   scripts of a view.
 
@@ -990,8 +992,8 @@ names what Notes knows about an element and the text does not show.
 | Fields | what a field of the type rich text lite can contain, and its help text |
 | Forms | when an object is launched, the data connection and encryption keys for new documents |
 | Actions | actions for swiping on mobile devices and for composite applications |
-| Views | form and frame to open, images in the background, link column, views without a server index, settings for browsers, conversations and narrow windows |
-| Columns | that a click opens another view, and which one; the image of a twistie or of the icons; the format of names; the profile document with the colors of users; settings for browsers and XPages |
+| Views | link column, views without a server index, settings for browsers, conversations and narrow windows |
+| Columns | own images for the icons; the profile document with the colors of users; settings for browsers and XPages |
 | Framesets | HTML names and attributes |
 | Outlines | – nothing found for the entries |
 | Agents | that an agent is hidden from old versions of Notes, the web or Notes itself; private agents are left out |

@@ -24,6 +24,8 @@ use looks::LookLine;
 mod calendar;
 mod columns;
 mod layout;
+#[cfg(test)]
+mod link_tests;
 mod looks;
 mod new;
 mod options;
@@ -189,6 +191,23 @@ impl ViewFormulas {
         *self == Self::default()
     }
 
+    /// The views that a click on the title of a column is to open, by the names in the text.
+    pub fn opened_views(&self) -> impl Iterator<Item = &str> {
+        let changed = self
+            .properties
+            .iter()
+            .filter_map(|(_, change)| match change {
+                ColumnChange::Opens(view) => Some(&view[..]),
+                ColumnChange::Shared(new) => Some(&new.opens[..]),
+                _ => None,
+            });
+        let new = self.order.iter().flatten().filter_map(|place| match place {
+            ColumnPlace::New(new) => Some(&new.opens[..]),
+            ColumnPlace::Present(_) => None,
+        });
+        changed.chain(new).filter(|name| !name.is_empty())
+    }
+
     /// Does the view get columns from shared ones?
     fn needs_shared(&self) -> bool {
         let changed = self
@@ -233,6 +252,13 @@ impl Part {
             return Err(format!("line {}: a formula is missing", self.number));
         }
         self.checked_text().map(|text| Some(text.to_owned()))
+    }
+
+    /// A formula in place of a value in the line, behind an empty line.
+    fn formula_below(&self) -> std::result::Result<String, String> {
+        let lines = self.checked_text()?.lines();
+        let lines = lines.map(|line| format!("\n{}", line.trim_end()));
+        Ok(lines.collect())
     }
 
     fn checked_text(&self) -> std::result::Result<&str, String> {
@@ -365,10 +391,13 @@ pub fn replace_view_formulas(
             return replace_view_formulas(&Database::open(&image)?, &then, locale, changed);
         }
     }
-    let columns = match needs {
+    let mut columns = match needs {
         true => SharedColumns::read(db, &notes)?,
         false => SharedColumns::default(),
     };
+    if found.iter().any(|f| f.1.opened_views().next().is_some()) {
+        columns.add_views(db, Vec::new())?;
+    }
     let given: Vec<_> = found.iter().map(|f| (f.0, f.1.clone())).collect();
     for (note, formulas) in given {
         let source = db.design_source(note);
@@ -625,7 +654,7 @@ fn replace(
         if is_copy && !shared.contains(index) {
             return Err(fail(format!("{place} {IS_SHARED}")));
         }
-        let result = format.change(*index, change);
+        let result = format.change(*index, change, taking);
         result.map_err(|e| fail(format!("{place}: {e}")))?;
     }
     if let Some(order) = &formulas.order {
@@ -651,7 +680,8 @@ fn replace(
                 Some(CalendarChange::Removed) => base.set_calendar(false),
                 _ => {}
             }
-            let mut after = options::changed(&base, &formulas.options).map_err(fail)?;
+            let after = options::changed(&base, &formulas.options, locale, changed);
+            let mut after = after.map_err(fail)?;
             if let Some(change) = &formulas.calendar {
                 let present = item(calendar::ITEM).map(|i| i.data());
                 let new = change.apply(present, &mut after, &mut format);
@@ -1667,12 +1697,12 @@ mod tests {
         // New, moved and gone.
         let new = "\"New\" (width 5, right)\n    1 + 2\n  hidden when:\n    z";
         let changes = edit(&[&c, new, &a]).unwrap();
-        let new = ColumnPlace::New(NewColumn {
+        let new = ColumnPlace::New(Box::new(NewColumn {
             heading: "\"New\" (width 5, right)".into(),
             formula: "1 + 2".into(),
             hidden_when: "z".into(),
             ..NewColumn::default()
-        });
+        }));
         assert_eq!(changes.order.unwrap(), [Present(2), new, Present(0)]);
         assert!(changes.properties.is_empty() && changes.columns.is_empty());
         // The numbers do not matter then.
@@ -1722,12 +1752,12 @@ mod tests {
 
     /// A column of a new view, given like in a text.
     fn new_column(heading: &str, formula: &str, hidden_when: &str) -> ColumnPlace {
-        ColumnPlace::New(NewColumn {
+        ColumnPlace::New(Box::new(NewColumn {
             heading: heading.into(),
             formula: formula.into(),
             hidden_when: hidden_when.into(),
             ..NewColumn::default()
-        })
+        }))
     }
 
     /// A view with columns whose end of `$ViewFormat` has all optional parts.

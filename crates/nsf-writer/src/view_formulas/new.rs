@@ -217,8 +217,7 @@ impl NewView {
             }
             let fonts = styles.fonts_of(part, look).map_err(fail_all)?;
             [column.font, column.title_font] = fonts;
-            column.numbers = look.numbers().to_owned();
-            column.dates = look.dates().to_owned();
+            look.complete(column);
         }
         if styles.has_names() {
             let names: Vec<_> = looks.iter().map(|(_, look)| look.fonts()).collect();
@@ -232,12 +231,18 @@ impl NewView {
         needs_shared(self.columns.iter().map(|c| &c.heading[..]))
     }
 
-    /// The items of the view, except for its name.
+    /// The views that a click on the title of a column opens, by their names.
+    pub(crate) fn opened_views(&self) -> impl Iterator<Item = &str> {
+        let opened = self.columns.iter().map(|c| &c.opens[..]);
+        opened.filter(|name| !name.is_empty())
+    }
+
     /// The options that are given or usual.
     pub(crate) fn options(&self) -> &[(String, String)] {
         &self.options
     }
 
+    /// The items of the view, except for its name.
     pub(crate) fn items(
         &self,
         kind: DesignKind,
@@ -283,7 +288,7 @@ impl NewView {
             true => &[][..],
             false => &self.options,
         };
-        let mut options = options::changed(&plain, new).map_err(fail)?;
+        let mut options = options::changed(&plain, new, locale, created).map_err(fail)?;
         let calendar = self.calendar.as_ref();
         let calendar = calendar.map(|c| c.apply(None, &mut options, &mut format));
         let calendar = calendar.transpose().map_err(fail)?.flatten();
@@ -371,6 +376,10 @@ impl NewView {
                 items.push(text(name, "1"));
             }
         }
+        if !options.frame.is_empty() {
+            let frame = text_list(&self.title, &options.frame)?;
+            items.push((options::FRAME, TYPE_TEXT_LIST, signed, frame));
+        }
         Ok(items)
     }
 
@@ -409,7 +418,11 @@ impl NewView {
             rest: [&about[..], &MORE_ABOUT_VIEW].concat(),
             faces: Vec::new(),
         };
-        let columns = self.columns.iter().cloned().map(ColumnPlace::New);
+        let columns = self
+            .columns
+            .iter()
+            .cloned()
+            .map(|c| ColumnPlace::New(Box::new(c)));
         let columns: Vec<_> = columns.collect();
         let arranged = format.arrange(&columns, shared, locale, created);
         arranged.map_err(|e| refuse(&self.title, e))?;
@@ -423,6 +436,7 @@ pub(super) fn plain_options() -> ViewOptions {
         head: HEAD_FLAT.to_vec(),
         view: ABOUT_VIEW.to_vec(),
         more: MORE_ABOUT_VIEW[..usize::from(MORE_ABOUT_VIEW[0])].to_vec(),
+        even_more: MORE_ABOUT_VIEW[usize::from(MORE_ABOUT_VIEW[0])..].to_vec(),
         index: String::new(),
         flags: "Y".into(),
         ..ViewOptions::default()

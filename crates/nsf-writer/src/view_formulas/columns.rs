@@ -5,10 +5,12 @@ use nsf_core::{
 };
 
 use super::layout::NewColumn;
+use super::shared::Taking;
 use super::{
     Format, COLUMN_2, COLUMN_FLAGS_2, SEPARATE_VALUES, SORTING_COLUMN, SORTING_HEAD, TOTAL,
 };
 use crate::edit::{put_u16, u16_of};
+use crate::form_lines::compile_text;
 
 pub(super) const FLAGS: usize = 2;
 const WIDTH: usize = 12;
@@ -19,8 +21,10 @@ const HIDDEN: usize = 0x0008;
 const RESPONSES_ONLY: usize = 0x0010;
 const CLICK_ASCENDING: usize = 0x0100;
 const CLICK_DESCENDING: usize = 0x0200;
-/// A click on the title opens another view.
+/// A click on the title opens another view, whose universal ID is in the 46 bytes of a column.
+const OPENED_VIEW: std::ops::Range<usize> = 6..22;
 const CLICK_OPENS_VIEW: usize = 0x0800;
+const OPENS_AND_SORTS: &str = "a click on the title can open a view or sort this one, not both";
 /// After a click, the view is also sorted by a second column.
 pub(super) const SECOND_COLUMN: usize = 0x1000;
 pub(super) const SECOND_DESCENDING: usize = 0x2000;
@@ -75,6 +79,14 @@ pub enum ColumnChange {
     Numbers(String),
     /// How dates and times look; empty if this is left to the user.
     Dates(String),
+    /// How names of people look; empty for nothing special.
+    Names(String),
+    /// The image for the twisties: its name between quotes, a formula behind an empty line, or
+    /// empty for the usual ones.
+    TwistieImage(String),
+    /// The title, an alias or the universal ID of the view that a click on the title opens, or
+    /// empty.
+    Opens(String),
     /// It becomes a copy of a shared column, takes only the formula from one, or belongs to
     /// the view alone, as this line and those below it say. For a copy, no other changes
     /// are possible.
@@ -391,7 +403,12 @@ pub(super) fn keep_old_bits(sortings: &mut [Vec<u8>], stored: &[(&str, &[u8])]) 
 }
 
 impl Format {
-    pub(super) fn change(&mut self, index: usize, change: &ColumnChange) -> Result<(), String> {
+    pub(super) fn change(
+        &mut self,
+        index: usize,
+        change: &ColumnChange,
+        taking: &Taking<'_>,
+    ) -> Result<(), String> {
         let count = self.columns.len();
         if index >= count {
             return Err(format!("the view has only {count} columns"));
@@ -410,6 +427,18 @@ impl Format {
             ColumnChange::Dates(text) => {
                 return self.change_look(index, &|look| look.set_dates(text))
             }
+            ColumnChange::Names(text) => {
+                return self.change_look(index, &|look| look.set_names(text))
+            }
+            ColumnChange::TwistieImage(image) => {
+                let Some(formula) = image.strip_prefix('\n') else {
+                    return self.change_look(index, &|look| look.set_twistie_image(image));
+                };
+                let formula = compile_text(formula, taking.locale, taking.now);
+                let formula = formula.map_err(|e| format!("twistie image: {e}"))?;
+                return self.change_look(index, &|look| look.set_twistie_formula(&formula));
+            }
+            ColumnChange::Opens(view) => return self.set_opened(index, view, taking),
             _ => {}
         }
         let only_in_5 = self.flags_3(index).unwrap_or(0) & HIDDEN_IN_5 != 0;
@@ -433,8 +462,8 @@ impl Format {
                 ascending,
                 descending,
             } => {
-                if flags & CLICK_OPENS_VIEW != 0 {
-                    return Err("a click on the title opens another view".into());
+                if flags & CLICK_OPENS_VIEW != 0 && (*ascending || *descending) {
+                    return Err(OPENS_AND_SORTS.into());
                 }
                 set(&mut flags, CLICK_ASCENDING, *ascending);
                 set(&mut flags, CLICK_DESCENDING, *descending);
@@ -479,6 +508,32 @@ impl Format {
             );
         }
         Ok(())
+    }
+
+    /// The view that a click on the title opens.
+    fn set_opened(&mut self, index: usize, view: &str, taking: &Taking<'_>) -> Result<(), String> {
+        let id = match view {
+            "" => None,
+            view => {
+                let found = taking.all.view(view);
+                Some(found.map_err(|e| format!("click opens: {e}"))?)
+            }
+        };
+        self.change_look(index, &|look| {
+            let flags = u16_of(&look.column, FLAGS);
+            if id.is_some() && flags & (CLICK_ASCENDING | CLICK_DESCENDING) != 0 {
+                return Err(OPENS_AND_SORTS.into());
+            }
+            let place = look.about.get_mut(OPENED_VIEW);
+            let place = place.ok_or("the view was saved by an old version of Notes")?;
+            place.copy_from_slice(&id.unwrap_or_default());
+            let flags = match id {
+                Some(_) => flags | CLICK_OPENS_VIEW,
+                None => flags & !CLICK_OPENS_VIEW,
+            };
+            look.column[FLAGS..FLAGS + 2].copy_from_slice(&(flags as u16).to_le_bytes());
+            Ok(())
+        })
     }
 
     /// The column that sorts the view after this one, if someone clicks on its title.

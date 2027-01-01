@@ -581,6 +581,18 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - Notes built the index of a list that became a calendar, with the same rows as before. In the window of Notes, the calendar of a demo looks as wanted.
 - **Switches in the window of Notes 14.5:** a view for each switch shows what it does, see [calendars](usage.md#calendars). Three make no difference there.
 
+### Images, names and links of views
+
+- **Places:** Notes made 25 views from DXL, with images in the background and for twisties, all ways to repeat an image, a frame, formats of names and columns that open
+  a view. Taken out of the text and put back, these parts have the same bytes as those from Notes.
+- **In 39 templates,** 166 views have one of them. In 158, all of them were removed from the text and added again: the text is the same as before, and so are the bytes, except
+  for a flag that one old view did not have. 8 views have them in copies of shared columns, which are changed in their own element. 142 of the views
+  were created again from their texts with the same parts; the others have functions such as `@DocDescendants`.
+- **DXL:** the export of Notes names the images, formulas, frames, formats of names and opened views of a demo as they are in its text. `nfixup` reports nothing.
+- **In the window of Notes 14.5,** images appear once, tiled and centered, by name and by formula. Twisties change their image when a row is closed, and a click on a
+  title opens the right view or folder. Designer shows the images too, and after changing and saving two views and a folder all of these lines are the same.
+  The [frame of a view](usage.md#background-images-and-frames) had no effect there. Nobody checked the online status, as this needs a Sametime server.
+
 ### Looks of columns
 
 - **Places:** Notes made 167 views from DXL, one for each option and value. The bytes that differ from a view without the option are the tables in the

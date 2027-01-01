@@ -68,6 +68,7 @@ mod time;
 mod value_formats;
 mod view;
 mod view_columns;
+mod view_links;
 mod view_options;
 
 pub use acl::{AccessControlList, AccessLevel, AclEntry, EntryKind};
@@ -160,4 +161,5 @@ pub use view::{
     ViewTotal, ViewValue,
 };
 pub use view_columns::ColumnLook;
+pub use view_links::stored_unid;
 pub use view_options::ViewOptions;

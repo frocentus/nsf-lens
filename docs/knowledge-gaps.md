@@ -136,7 +136,6 @@ These functions are missing. What the existing ones refuse is listed under
 - Take over the fields that other Notes systems send in `X-Notes-Item`; the import leaves them out.
 - Move design elements to the trash, restore or delete them there; change a trash with more than 1,700 notes.
 - In new and existing forms: add links to documents, views and databases by their number. The names of tables that are only HTML IDs are not taken over into a new form.
-- Show, change and add the background image of views. None was found in the templates.
 - Remove JavaScript of an event of an action; show actions for swiping on mobile devices.
 - In images of forms: their frames, areas to click on, images of other databases, adding embedded images, and attributes of horizontal rules
   for browsers.
@@ -181,8 +180,7 @@ These functions are missing. What the existing ones refuse is listed under
   - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
 - Create new XPages, custom controls and Java files.
-- In columns of views: that a click opens another view, own images for twisties and icons, the format of names, the profile document with the colors of
-  users, and colors of texts outside of the 240 of Notes. Whether Designer keeps the names of the fonts was not
+- In columns of views: own images for icons, the profile document with the colors of users, and colors of texts outside of the 240 of Notes. Whether Designer keeps the names of the fonts was not
   tested.
 - Formulas with
   functions about the place of a row such as `@DocNumber` are refused.

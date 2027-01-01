@@ -1,8 +1,8 @@
 //! Columns of a view that come from a shared column. The view has a copy of it.
 
 use nsf_core::{
-    decode_lmbcs, encode_lmbcs, Database, DesignKind, FontStyle, Formula, Locale, ResolvedNote,
-    Result, SharedUse, Timedate,
+    decode_lmbcs, encode_lmbcs, stored_unid, Database, DesignKind, FontStyle, Formula, Locale,
+    ResolvedNote, Result, SharedUse, Timedate,
 };
 
 use super::columns::{differences, ColumnChange, Heading, FLAGS, SECOND_COLUMN};
@@ -15,9 +15,15 @@ use super::{
 };
 use crate::edit::{refuse, u16_of};
 
-/// The shared columns of a database.
+/// The shared columns of a database, and the views that a click on a title can open.
 #[derive(Default)]
-pub(crate) struct SharedColumns(Vec<SharedColumn>);
+pub(crate) struct SharedColumns {
+    columns: Vec<SharedColumn>,
+    views: Vec<NamedView>,
+}
+
+/// The universal ID of a view as it is stored, and its title and aliases.
+pub(crate) type NamedView = ([u8; 16], Vec<String>);
 
 struct SharedColumn {
     /// Its title and aliases. Copies have the last one: Designer finds them by it.
@@ -68,12 +74,42 @@ impl SharedColumns {
                 SharedColumn::new(names.collect(), format, formula, &view).ok_or_else(unknown)?,
             );
         }
-        Ok(Self(all))
+        Ok(Self {
+            columns: all,
+            views: Vec::new(),
+        })
+    }
+
+    /// Learn the names of the views in the database, and those of `new` ones.
+    pub(crate) fn add_views(&mut self, db: &Database, new: Vec<NamedView>) -> Result<()> {
+        let present = db.view_names()?.into_iter();
+        let present = present.filter_map(|(id, names)| Some((stored_unid(&id)?, names)));
+        self.views = present.chain(new).collect();
+        Ok(())
+    }
+
+    /// The universal ID of the view with this title, alias or universal ID.
+    pub(super) fn view(&self, name: &str) -> std::result::Result<[u8; 16], String> {
+        let has = |names: &Vec<String>| names.iter().any(|n| n == name);
+        let mut found = self.views.iter().filter(|(_, names)| has(names));
+        match (found.next(), found.next()) {
+            (Some((id, _)), None) => Ok(*id),
+            (Some(_), Some(_)) => Err(format!(
+                "several views have the name '{name}'; write the universal ID of one instead"
+            )),
+            (None, _) => {
+                stored_unid(name).ok_or_else(|| format!("there is no view or folder '{name}'"))
+            }
+        }
     }
 
     /// Add one that does not exist yet.
     pub(crate) fn add(&mut self, view: &NewView, locale: &Locale, created: Timedate) -> Result<()> {
-        let format = view.format(true, &Self::default(), locale, created)?;
+        let views = Self {
+            columns: Vec::new(),
+            views: self.views.clone(),
+        };
+        let format = view.format(true, &views, locale, created)?;
         let fail = |detail: String| refuse(&view.title, detail);
         let text = view.columns.first().map_or("", |c| &c.formula);
         let formula = match text {
@@ -82,13 +118,13 @@ impl SharedColumns {
         };
         let names = std::iter::once(&view.title).chain(&view.aliases);
         let new = SharedColumn::new(names.cloned().collect(), format, formula, view);
-        self.0
+        self.columns
             .push(new.ok_or_else(|| fail("a shared column is always a single one".into()))?);
         Ok(())
     }
 
     fn find(&self, name: &str) -> std::result::Result<&SharedColumn, String> {
-        let mut all = self.0.iter();
+        let mut all = self.columns.iter();
         let found = all.find(|c| c.names.iter().any(|n| n == name));
         found.ok_or_else(|| format!("there is no shared column {name}"))
     }
@@ -188,6 +224,23 @@ impl SharedColumn {
         if given.dates != self.text.dates {
             out.properties
                 .push(ColumnChange::Dates(given.dates.clone()));
+        }
+        if given.names != self.text.names {
+            out.properties
+                .push(ColumnChange::Names(given.names.clone()));
+        }
+        if given.twistie_image != self.text.twistie_image {
+            let image = given.twistie_image.clone();
+            out.properties.push(ColumnChange::TwistieImage(image));
+        }
+        if given.opens != self.text.opens {
+            // Before the others: a click can sort the view instead.
+            let at = match given.opens.is_empty() {
+                true => 0,
+                false => out.properties.len(),
+            };
+            let change = ColumnChange::Opens(given.opens.clone());
+            out.properties.insert(at, change);
         }
         Ok(out)
     }
@@ -327,7 +380,7 @@ impl Format {
             self.count_name(at);
         }
         for change in &new.properties {
-            self.change(at, change)?;
+            self.change(at, change, taking)?;
         }
         let new_name = &self.columns[at].name;
         let is_renamed = !old_name.is_empty() && *new_name != old_name;

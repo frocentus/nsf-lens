@@ -26,7 +26,7 @@ const TITLE_FONT: std::ops::Range<usize> = 2..6;
 pub enum ColumnPlace {
     /// A column that the view has already, with its number from 0.
     Present(usize),
-    New(NewColumn),
+    New(Box<NewColumn>),
 }
 
 /// A column that a view gets.
@@ -44,9 +44,16 @@ pub struct NewColumn {
     /// one beside it.
     pub font: Option<FontStyle>,
     pub title_font: Option<FontStyle>,
-    /// How numbers and dates look, as in the text of the view, or empty.
+    /// How numbers, dates and names look, as in the text of the view, or empty.
     pub numbers: String,
     pub dates: String,
+    pub names: String,
+    /// The image for the twisties: its name between quotes, a formula behind an empty
+    /// line, or empty.
+    pub twistie_image: String,
+    /// The title, an alias or the universal ID of the view that a click on the title
+    /// opens, or empty.
+    pub opens: String,
 }
 
 /// Parts that only some columns have. They are behind each other: first all of
@@ -72,8 +79,8 @@ fn record(data: &[u8], signature: &[u8; 2]) -> Option<usize> {
     data.starts_with(signature).then(|| word(data, 2))?
 }
 
-/// The formats of times and numbers with their signs, that of names, the names of
-/// the image with the icons and of the shared column, and more about the column.
+/// The formats of times and numbers with their signs, that of names, a title that the view
+/// does not show, the name of the shared column, and more about the column.
 const OPTIONAL: [OptionalPart; 6] = [
     OptionalPart {
         flag: 0x0040,
@@ -111,7 +118,7 @@ pub(super) struct Rest {
     pub columns: Vec<MoreAboutColumn>,
     more: Vec<u8>,
     /// With the image in the background, if there is one.
-    even_more: Vec<u8>,
+    pub even_more: Vec<u8>,
     /// Zeros.
     end: Vec<u8>,
 }
@@ -119,7 +126,7 @@ pub(super) struct Rest {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct MoreAboutColumn {
     pub about: Vec<u8>,
-    /// The formula that hides it, and the image for its categories.
+    /// The formula that hides it, and the image for its twisties.
     pub hides: Vec<u8>,
     pub optional: [Vec<u8>; OPTIONAL.len()],
 }
@@ -324,13 +331,16 @@ impl Format {
                 ColumnChange::Numbers as fn(String) -> ColumnChange,
             ),
             (&new.dates, ColumnChange::Dates),
+            (&new.names, ColumnChange::Names),
+            (&new.twistie_image, ColumnChange::TwistieImage),
+            (&new.opens, ColumnChange::Opens),
         ] {
             if !text.is_empty() {
                 changes.push(change(text.clone()));
             }
         }
         for change in changes {
-            self.change(at, &change)?;
+            self.change(at, &change, taking)?;
         }
         if heading.shared.is_some() {
             self.take_shared(at, new, taking)?;
@@ -524,15 +534,16 @@ fn new_column(column: &Lines<'_>, styles: &Styles) -> Result<NewColumn, String> 
         });
     }
     let [font, title_font] = styles.fonts_of(column.part, &column.look)?;
-    Ok(NewColumn {
+    let mut out = NewColumn {
         font,
         title_font,
-        numbers: column.look.numbers().to_owned(),
-        dates: column.look.dates().to_owned(),
         heading: column.heading.to_owned(),
         formula: text(Some(column.part))?,
         hidden_when: text(column.hidden)?,
-    })
+        ..NewColumn::default()
+    };
+    column.look.complete(&mut out);
+    Ok(out)
 }
 
 pub(super) const ONLY_ONE_LINE: &str =
@@ -719,6 +730,11 @@ pub(super) fn compare_columns<'a>(
         if is.is_short || was.shared != is.shared && is.whole().is_some() {
             continue;
         }
+        // First of all: a click can sort the view from then on.
+        if column.look.opens().is_empty() && !before.look.opens().is_empty() {
+            let gone = ColumnChange::Opens(String::new());
+            changes.properties.push((old_at, gone));
+        }
         if before.heading != column.heading {
             let new = heading_changes(before.heading, column.heading);
             let new = new.map_err(|e| at_line(column, &e))?;
@@ -739,12 +755,22 @@ pub(super) fn compare_columns<'a>(
                 .filter(|f| fonts[1].as_ref() != Some(f))
                 .map(ColumnChange::TitleFont),
         );
-        let (numbers, dates) = (column.look.numbers(), column.look.dates());
-        if numbers != before.look.numbers() {
-            looks.push(ColumnChange::Numbers(numbers.to_owned()));
+        type Property = (fn(&LookLines) -> &str, fn(String) -> ColumnChange);
+        let properties: [Property; 4] = [
+            (LookLines::numbers, ColumnChange::Numbers),
+            (LookLines::dates, ColumnChange::Dates),
+            (LookLines::names, ColumnChange::Names),
+            (LookLines::twistie_image, ColumnChange::TwistieImage),
+        ];
+        for (value, change) in properties {
+            let new = value(&column.look);
+            if new != value(&before.look) {
+                looks.push(change(new.to_owned()));
+            }
         }
-        if dates != before.look.dates() {
-            looks.push(ColumnChange::Dates(dates.to_owned()));
+        let opens = column.look.opens();
+        if !opens.is_empty() && opens != before.look.opens() {
+            looks.push(ColumnChange::Opens(opens.to_owned()));
         }
         changes
             .properties
@@ -797,7 +823,7 @@ pub(super) fn compare_columns<'a>(
     for (column, found) in new.iter().zip(found) {
         order.push(match found {
             Some(old) => ColumnPlace::Present(old),
-            None => ColumnPlace::New(new_column(column, &new_styles)?),
+            None => ColumnPlace::New(Box::new(new_column(column, &new_styles)?)),
         });
     }
     changes.order = Some(order);

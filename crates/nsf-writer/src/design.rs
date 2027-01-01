@@ -576,18 +576,6 @@ pub(crate) fn clear_marks(bytes: Vec<u8>, class: u16) -> Result<Vec<u8>> {
     image.finish()
 }
 
-/// Add a design note that is made here, and make it the default one of its class.
-pub(crate) fn insert_default_note(
-    image: &mut Image<'_>,
-    class: u16,
-    items: &[OwnItem<'_>],
-    created: Timedate,
-) -> Result<u32> {
-    let id = insert_own_note(image, class | CLASS_DEFAULT, items, created)?;
-    put_u32(&mut image.bytes, default_place(class), id);
-    Ok(id)
-}
-
 /// Whether these options make an element the default one.
 pub(crate) fn has_default(option: &str, options: &[(String, String)]) -> bool {
     options.iter().any(|o| o.0 == option && o.1 == "yes")
@@ -817,15 +805,32 @@ pub(crate) fn insert_own_note(
     items: &[OwnItem<'_>],
     created: Timedate,
 ) -> Result<u32> {
+    let unid = new_universal_id(image, &IdIndex::locate(image)?, created)?;
+    insert_known_note(image, (class, false), items, created, &unid)
+}
+
+/// The same with a new universal ID that is known before. `class` also tells whether the note
+/// becomes the default one of its class.
+pub(crate) fn insert_known_note(
+    image: &mut Image<'_>,
+    (class, is_default): (u16, bool),
+    items: &[OwnItem<'_>],
+    created: Timedate,
+    unid: &[u8; 16],
+) -> Result<u32> {
     let mut index = IdIndex::locate(image)?;
     let mut originator = [0; ORIGINATOR_LEN];
-    originator[..16].copy_from_slice(&new_universal_id(image, &index, created)?);
+    originator[..16].copy_from_slice(unid);
     put_u32(&mut originator, 16, 1);
     put_time(&mut originator, 20, created);
     let id = take_data_id(image)?;
-    let mut record = Record::copy(id, &originator, class, 0, created)?;
+    let mark = if is_default { CLASS_DEFAULT } else { 0 };
+    let mut record = Record::copy(id, &originator, class | mark, 0, created)?;
     add_own_items(image, &mut record, items, 1)?;
     insert(image, &mut index, id, &originator, record)?;
+    if is_default {
+        put_u32(&mut image.bytes, default_place(class), id);
+    }
     Ok(id)
 }
 

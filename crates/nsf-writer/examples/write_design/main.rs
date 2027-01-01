@@ -364,9 +364,14 @@ fn write(
         }
     }
     // Views can use new shared columns, forms new shared fields, and both new shared actions.
+    // A column of a view can also open a new view, which can open another new one.
+    let opened = texts.iter().flat_map(|c| c.changes.view.opened_views());
+    let opened: HashSet<&str> = opened.collect();
+    let is_view = |a: &Added| matches!(a.kind, NewKind::View | NewKind::Folder);
+    let is_opened = added.iter().any(|a| is_view(a) && has_name(a, &opened));
     let is_first = |a: &&Added| {
         use NewKind::*;
-        matches!(a.kind, SharedColumn | SharedField | SharedActions)
+        matches!(a.kind, SharedColumn | SharedField | SharedActions) || is_opened && is_view(a)
     };
     let (first, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_first);
     if !first.is_empty() {
@@ -514,6 +519,14 @@ fn write(
         println!("the classes are still the old ones: build the project in Designer");
     }
     Ok(image)
+}
+
+/// Whether the new element has one of these names as its title or alias.
+fn has_name(element: &Added, names: &HashSet<&str>) -> bool {
+    let text = String::from_utf8_lossy(&element.contents);
+    let head = text.lines().take_while(|l| !l.starts_with("----"));
+    let given = head.filter_map(|l| l.strip_prefix("title:").or(l.strip_prefix("alias:")));
+    names.contains(&element.title[..]) || given.map(str::trim).any(|name| names.contains(name))
 }
 
 /// Add new elements to a database that was made from `source`.

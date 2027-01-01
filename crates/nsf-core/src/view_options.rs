@@ -2,13 +2,17 @@
 //! properties of a view.
 
 use crate::color_by_number;
+use crate::form_items::{frame_item, frame_text, NONE};
 use crate::text_styles::{color_number, color_text, parse_color};
+use crate::view_links::{computed_image_record, image_record, image_text};
 
 /// All options with what they are if the text does not name them. The text always
 /// has the marked ones.
-const OPTIONS: [(&str, &str, bool); 38] = [
+const OPTIONS: [(&str, &str, bool); 41] = [
     (HIERARCHY, "no", true),
     ("background", "white", true),
+    (IMAGE, NONE, false),
+    (REPEAT, "once", false),
     ("alternate rows", "none", true),
     ("grid", "none", true),
     (HEADINGS, "beveled", true),
@@ -27,6 +31,7 @@ const OPTIONS: [(&str, &str, bool); 38] = [
     ("margin border", "yes", false),
     ("space below headings", "0px", false),
     ("collapsed", "no", false),
+    (FRAME, NONE, false),
     ("opens at", "last position", false),
     ("on refresh", "show indicator", false),
     ("evaluate actions", "no", false),
@@ -47,6 +52,20 @@ const OPTIONS: [(&str, &str, bool); 38] = [
     ("log updates", "no", false),
 ];
 const HEADINGS: &str = "headings";
+const IMAGE: &str = "background image";
+/// This only means something if the background has an image.
+const REPEAT: &str = "background repeat";
+const REPEAT_NAMES: [(&str, u8); 6] = [
+    ("once", 1),
+    ("vertically", 2),
+    ("horizontally", 3),
+    ("tiled", 4),
+    ("size to fit", 5),
+    ("centered", 6),
+];
+const REPEAT_AT: usize = 6;
+const HAS_IMAGE: (usize, u8) = (3, 0x02);
+const FRAME: &str = "open in frame";
 const DEFAULT: &str = "default view";
 /// In `$Flags`.
 const CALENDAR: char = 'c';
@@ -158,6 +177,8 @@ const MORE_SIZE: usize = 66;
 /// The most hours or days, and the most pixels.
 const MOST: u32 = 9999;
 const UNKNOWN: &str = ViewOptions::UNKNOWN;
+const OLD_VERSION: &str = "an old version of Notes made this view, which has no place for this; \
+                           save it in Designer first";
 
 /// The look and behavior of a view or folder, as Notes stores them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -168,6 +189,12 @@ pub struct ViewOptions {
     pub head: Vec<u8>,
     pub view: Vec<u8>,
     pub more: Vec<u8>,
+    /// What is behind the formulas that hide the columns, and the record with the image in
+    /// the background.
+    pub even_more: Vec<u8>,
+    pub image: Vec<u8>,
+    /// The item `$FrameInfo`.
+    pub frame: Vec<String>,
     /// The items `$Index` and `$Flags`.
     pub index: String,
     pub flags: String,
@@ -205,6 +232,9 @@ impl ViewOptions {
     pub const UNKNOWN: &'static str = "unknown";
     /// Tells whether this is the default view of the database.
     pub const DEFAULT: &'static str = DEFAULT;
+    /// The image in the background. Its value can be a formula, whose lines are behind an
+    /// empty one: see [`ViewOptions::set_image_formula`].
+    pub const IMAGE: &'static str = IMAGE;
 
     /// The names of all options with their values if nothing else is given.
     pub fn defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -218,9 +248,29 @@ impl ViewOptions {
         let lines = OPTIONS.iter().filter(|o| o.0 != HEADINGS || !is_calendar);
         let lines = lines.filter_map(|(name, usual, always)| {
             let value = self.get(name)?;
-            (*always || value != *usual).then(|| format!("{name}: {value}\n"))
+            (*always || value != *usual).then(|| with_formula(name, &value))
         });
         lines.collect()
+    }
+
+    /// Let a compiled formula give the name of the image in the background.
+    pub fn set_image_formula(&mut self, formula: &[u8]) -> Result<(), String> {
+        self.put_image(computed_image_record(formula)?)
+    }
+
+    fn put_image(&mut self, image: Vec<u8>) -> Result<(), String> {
+        let (at, bit) = HAS_IMAGE;
+        let is_old = self.even_more.len() <= REPEAT_AT + 1;
+        self.put(More, at, bit, if image.is_empty() { 0 } else { bit })?;
+        if is_old {
+            return Err(OLD_VERSION.into());
+        }
+        // Views without an image can have any number.
+        if image.is_empty() || self.image.is_empty() {
+            self.even_more[REPEAT_AT..REPEAT_AT + 2].copy_from_slice(&[1, 0]);
+        }
+        self.image = image;
+        Ok(())
     }
 
     /// Does the view show its documents in a calendar? See [`crate::Calendar`].
@@ -260,9 +310,7 @@ impl ViewOptions {
 
     fn put(&mut self, part: Part, at: usize, mask: u8, value: u8) -> Result<(), String> {
         if self.part(part).is_none() {
-            let detail = "an old version of Notes made this view, which has no place for this; \
-                          save it in Designer first";
-            return Err(detail.into());
+            return Err(OLD_VERSION.into());
         }
         let bytes = match part {
             Head => &mut self.head,
@@ -315,6 +363,15 @@ impl ViewOptions {
             "headings" if has(FLAT_HEADINGS)? => "flat".into(),
             "headings" if has(SIMPLE_HEADINGS)? => "simple".into(),
             "headings" => "beveled".into(),
+            IMAGE if self.image.is_empty() => return None,
+            IMAGE => image_text(&self.image),
+            REPEAT if self.image.is_empty() => return None,
+            REPEAT => match self.even_more.get(REPEAT_AT..REPEAT_AT + 2)? {
+                [repeat, 0] => value_name(&REPEAT_NAMES, *repeat),
+                _ => UNKNOWN.to_owned(),
+            },
+            FRAME if self.frame.is_empty() => return None,
+            FRAME => frame_text(&self.frame),
             "lines per row" => self.byte(View, ROW_LINES)?.max(1).to_string(),
             "heading lines" => self.byte(View, HEADING_LINES)?.max(1).to_string(),
             "margin" => {
@@ -484,6 +541,18 @@ impl ViewOptions {
                     self.put(Head, at, bit, switch(kind == value, bit))?;
                 }
             }
+            IMAGE => self.put_image(image_record(value)?)?,
+            REPEAT if self.image.is_empty() => {
+                return Err(format!(
+                    "there is no image in the background; add one with '{IMAGE}'"
+                ));
+            }
+            REPEAT => {
+                let repeat = value_of(&REPEAT_NAMES, value)?;
+                let place = self.even_more.get_mut(REPEAT_AT..REPEAT_AT + 2);
+                place.ok_or(OLD_VERSION)?.copy_from_slice(&[repeat, 0]);
+            }
+            FRAME => self.frame = frame_item(value)?,
             "lines per row" => self.put(View, ROW_LINES, 0xFF, count(value, 9)?)?,
             "heading lines" => self.put(View, HEADING_LINES, 0xFF, count(value, 5)?)?,
             "margin" => {
@@ -594,6 +663,18 @@ impl ViewOptions {
     }
 }
 
+/// A line with a name and its value, which can be a formula: it begins with an empty line
+/// and follows below.
+pub(crate) fn with_formula(name: &str, value: &str) -> String {
+    match value.strip_prefix('\n') {
+        Some(formula) => {
+            let lines = formula.lines().map(|line| format!("    {line}\n"));
+            format!("{name}:\n{}", lines.collect::<String>())
+        }
+        None => format!("{name}: {value}\n"),
+    }
+}
+
 pub(crate) fn value_name(values: &[(&str, u8)], stored: u8) -> String {
     let found = values.iter().find(|v| v.1 == stored);
     found.map_or(UNKNOWN, |v| v.0).to_owned()
@@ -643,6 +724,43 @@ mod tests {
         };
         options.head[6] = 0x02;
         options
+    }
+
+    #[test]
+    fn an_image_and_a_frame_are_set() {
+        let mut options = plain();
+        let lines = |options: &ViewOptions| {
+            let text = options.text();
+            let is_new =
+                |l: &&str| l.contains("image") || l.contains("repeat") || l.contains("frame");
+            text.lines()
+                .filter(is_new)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        // Some views without an image have another number.
+        options.even_more = vec![8, 0, 0, 0, 0, 0, 6, 0];
+        assert_eq!(lines(&options), [""; 0]);
+        assert!(options.set(REPEAT, "tiled").is_err());
+        options.set(IMAGE, "\"a.gif\"").unwrap();
+        assert_eq!(lines(&options), ["background image: \"a.gif\""]);
+        assert_eq!((options.more[3], options.even_more[6]), (0x02, 1));
+        for (name, number) in REPEAT_NAMES {
+            options.set(REPEAT, name).unwrap();
+            assert_eq!(options.even_more[6], number);
+            assert_eq!(options.get(REPEAT).unwrap(), name);
+        }
+        options.set(FRAME, "\"Top\" in \"Main\"").unwrap();
+        assert_eq!(options.frame, ["Main", "Top"]);
+        assert_eq!(lines(&options).len(), 3);
+        options.set(IMAGE, "none").unwrap();
+        options.set(FRAME, "none").unwrap();
+        assert_eq!(lines(&options), [""; 0]);
+        assert_eq!((options.more[3], options.even_more[6]), (0, 1));
+        // Views of old versions have no place for it.
+        options.even_more.clear();
+        assert!(options.set(IMAGE, "\"a.gif\"").is_err());
+        assert_eq!(options.more[3], 0);
     }
 
     #[test]

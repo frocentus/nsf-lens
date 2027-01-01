@@ -1,18 +1,22 @@
 //! The options of a view or folder: its look and its behavior.
 
-use nsf_core::{encode_lmbcs, Result, ViewOptions, ITEM_SUMMARY};
+use nsf_core::{encode_lmbcs, Locale, Result, Timedate, ViewOptions, ITEM_SUMMARY};
 
+use super::layout::Rest;
 use super::{
-    position_of_sorting, CalendarChange, Format, Part, Place, ViewFormulas, COLUMN_2, HEAD,
-    ITEM_SIGN, SORTING, TYPE_TEXT,
+    position_of_sorting, text_list, CalendarChange, Format, Part, Place, ViewFormulas, COLUMN_2,
+    HEAD, ITEM_SIGN, SORTING, TYPE_TEXT, TYPE_TEXT_LIST,
 };
 use crate::design::OwnItem;
 use crate::edit::u16_of;
+use crate::form_lines::compile_text;
 use crate::record::Record;
 
 /// The line above the options.
 pub(super) const HEADING: &str = "---- view ----";
 const INDEX: &str = "$Index";
+/// A frameset and one of its frames, in which the view opens.
+pub(super) const FRAME: &str = "$FrameInfo";
 const FLAGS: &str = "$Flags";
 const LOGS_UPDATES: &str = "$LogViewUpdates";
 const PUBLIC_ACCESS: &str = "$PublicAccess";
@@ -25,24 +29,37 @@ const UNIQUE_KEYS: u8 = 0x01;
 
 /// The options in these lines, with those that are not named.
 pub(super) fn parse(lines: &[&Part]) -> std::result::Result<Vec<(String, String)>, String> {
-    let mut given: Vec<(&str, &str)> = Vec::new();
+    let mut given: Vec<(&str, String)> = Vec::new();
     // Any view has the parts that are needed to see whether a value is right.
     let mut plain = super::new::plain_options();
+    // Some only mean something with another one in front of them.
+    let order = |part: &&Part| {
+        let name = part.line.split(':').next().unwrap_or_default().trim();
+        ViewOptions::defaults().position(|d| d.0 == name)
+    };
+    let mut lines: Vec<&Part> = lines.to_vec();
+    lines.sort_by_key(order);
     for part in lines {
         let fail = |detail: String| Err(format!("line {}: {detail}", part.number));
-        if !part.text.is_empty() {
-            return fail("the lines below are not understood".into());
-        }
         let Some((name, value)) = part.line.split_once(':') else {
             return fail("an option is a name and a value, as in 'background: white'".into());
         };
         let (name, value) = (name.trim(), value.trim());
+        let value = match value {
+            "" if name == ViewOptions::IMAGE && !part.text.is_empty() => part.formula_below()?,
+            _ if !part.text.is_empty() => {
+                return fail("the lines below are not understood".into());
+            }
+            value => value.to_owned(),
+        };
         if given.iter().any(|g| g.0 == name) {
             return fail(format!("'{name}' is given twice"));
         }
         // Values that are not understood can only stay.
-        let result = match value {
+        let result = match &value[..] {
             ViewOptions::UNKNOWN => Ok(()),
+            // It is compiled later.
+            formula if formula.starts_with('\n') => plain.set(name, "\"image\""),
             value => plain.set(name, value),
         };
         if let Err(detail) = result {
@@ -52,7 +69,7 @@ pub(super) fn parse(lines: &[&Part]) -> std::result::Result<Vec<(String, String)
     }
     let all = ViewOptions::defaults().map(|(name, usual)| {
         let found = given.iter().find(|g| g.0 == name);
-        (name.to_owned(), found.map_or(usual, |g| g.1).to_owned())
+        (name.to_owned(), found.map_or(usual, |g| &g.1).to_owned())
     });
     Ok(all.collect())
 }
@@ -88,10 +105,16 @@ pub(super) fn compare<'a>(
 pub(super) fn changed(
     before: &ViewOptions,
     new: &[(String, String)],
+    locale: &Locale,
+    now: Timedate,
 ) -> std::result::Result<ViewOptions, String> {
     let mut after = before.clone();
     for (name, value) in new {
-        let result = after.set(name, value);
+        let result = match value.strip_prefix('\n') {
+            Some(formula) if name == ViewOptions::IMAGE => compile_text(formula, locale, now)
+                .and_then(|formula| after.set_image_formula(&formula)),
+            _ => after.set(name, value),
+        };
         result.map_err(|detail| format!("{name}: {detail}"))?;
     }
     Ok(after)
@@ -176,6 +199,21 @@ pub(super) fn store(
             (None, None) => {}
         }
     }
+    if before.frame != after.frame {
+        let name = present.iter().find(|n| n.eq_ignore_ascii_case(FRAME));
+        let list = match after.frame.is_empty() {
+            true => None,
+            false => Some(text_list(FRAME, &after.frame)?),
+        };
+        match (name, list) {
+            (Some(name), Some(list)) => record.replace_data(name, |_| Some(list.clone()))?,
+            (Some(name), None) => drop(record.take_items(&[name])),
+            (None, Some(list)) => {
+                new.push((FRAME, TYPE_TEXT_LIST, ITEM_SUMMARY | ITEM_SIGN, list));
+            }
+            (None, None) => {}
+        }
+    }
     if before.unique_keys != after.unique_keys {
         let first = present.iter().find(|n| position_of_sorting(n) == Some(0));
         record.replace_data(first.unwrap_or(&SORTING), |sorting| {
@@ -202,6 +240,12 @@ impl Format {
         let columns = u16_of(&self.rest, 0);
         put(&mut self.rest, &options.view)?;
         let more = columns + COLUMN_2 * self.columns.len();
-        put(self.rest.get_mut(more..)?, &options.more)
+        put(self.rest.get_mut(more..)?, &options.more)?;
+        if !options.even_more.is_empty() {
+            let mut rest = Rest::read(&self.rest, self.columns.len())?;
+            rest.even_more = [&options.even_more[..], &options.image].concat();
+            self.rest = rest.write();
+        }
+        Some(())
     }
 }

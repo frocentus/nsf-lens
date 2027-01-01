@@ -13,16 +13,17 @@ use crate::action_lines::shared_actions;
 use crate::agents::NewAgent;
 use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
 use crate::codes::rich_text;
+use crate::create::new_universal_id;
 use crate::design::{
-    check_defaults, clear_marks, design_changed, has_default, insert_default_note, insert_own_note,
-    OwnItem,
+    check_defaults, clear_marks, design_changed, has_default, insert_known_note, OwnItem,
 };
-use crate::edit::{check_version, find_note, next_time, refuse, store_in, Image};
+use crate::edit::{check_version, find_note, next_time, refuse, store_in, tick, Image};
 use crate::element::replace_element_file;
 use crate::files::{encode_file, size, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA, IMAGE_TYPE};
 use crate::form_lines::{compile_text, parse_shared_field, shared_field_items};
 use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
 use crate::head::{add_head, check_first_lines, check_lines, new_head, only_names, shift_line};
+use crate::index::IdIndex;
 use crate::item_codes::object_of;
 use crate::links::{self, Sections};
 use crate::lotusscript::{designer_source, designer_source_of};
@@ -343,6 +344,27 @@ pub fn create_design(
     let mut columns = SharedColumns::default();
     if views.iter().flatten().any(NewView::needs_shared) {
         columns = SharedColumns::read(db, &notes)?;
+    }
+    let mut created = next_time(db, created)?;
+    let mut image = Image::new(db, Some(created))?;
+    // A click can also open a view that is new.
+    let index = IdIndex::locate(&image)?;
+    let times = std::iter::successors(Some(created), |time| Some(tick(*time)));
+    let unids = times.take(elements.len());
+    let unids = unids.map(|time| new_universal_id(&image, &index, time));
+    let unids = unids.collect::<Result<Vec<_>>>()?;
+    let mut opened = views.iter().flatten().flat_map(NewView::opened_views);
+    if opened.next().is_some() {
+        let new = elements.iter().zip(&heads).zip(&unids);
+        let new = new.filter(|((e, _), _)| matches!(e.kind, NewKind::View | NewKind::Folder));
+        let new = new.filter_map(|((_, head), unid)| {
+            let head = head.as_ref()?;
+            let names = std::iter::once(&head.title).chain(&head.aliases);
+            Some((*unid, names.cloned().collect()))
+        });
+        columns.add_views(db, new.collect())?;
+    }
+    if views.iter().flatten().any(NewView::needs_shared) {
         for (element, view) in elements.iter().zip(&views) {
             if let (NewKind::SharedColumn, Some(view)) = (element.kind, view) {
                 columns.add(view, locale, created)?;
@@ -350,8 +372,6 @@ pub fn create_design(
         }
     }
 
-    let mut created = next_time(db, created)?;
-    let mut image = Image::new(db, Some(created))?;
     let mut ids = Vec::new();
     for (n, ((element, view), text_of)) in elements.iter().zip(&views).zip(&texts).enumerate() {
         if n > 0 {
@@ -389,11 +409,9 @@ pub fn create_design(
         let options = view.as_ref().map(NewView::options);
         let is_default = options.is_some_and(|o| has_default(ViewOptions::DEFAULT, o));
         let is_default = is_default || element.kind.design_kind() == DesignKind::Help;
-        let insert = match is_default {
-            true => insert_default_note,
-            false => insert_own_note,
-        };
-        ids.push(insert(&mut image, class, &items, created)?);
+        let class = (class, is_default);
+        let id = insert_known_note(&mut image, class, &items, created, &unids[n])?;
+        ids.push(id);
     }
     design_changed(&mut image, created)?;
     let mut bytes = image.finish()?;

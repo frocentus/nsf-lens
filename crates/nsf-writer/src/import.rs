@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use nsf_core::{
-    profile_key, Database, FieldKind, NameKind, PlainValue, ResolvedNote, Result, Timedate, Value,
+    profile_key, stored_unid, Database, FieldKind, NameKind, PlainValue, ResolvedNote, Result,
+    Timedate, Value,
 };
 
 use crate::author::{check_user, enter, enter_first, limits};
@@ -219,7 +220,7 @@ fn plan<'a>(
         let unid = document.universal_id.as_ref();
         let universal_id = unid
             .map(|text| {
-                parse_unid(text).ok_or_else(|| refuse("@unid", format!("'{text}' is wrong")))
+                stored_unid(text).ok_or_else(|| refuse("@unid", format!("'{text}' is wrong")))
             })
             .transpose()?;
         let note = unid.and_then(|id| ids.get(&id.to_uppercase()).copied());
@@ -507,20 +508,6 @@ fn at(n: usize, error: nsf_core::Error) -> nsf_core::Error {
         },
         other => other,
     }
-}
-
-/// A universal ID as it is stored, from the form that Notes shows.
-fn parse_unid(text: &str) -> Option<[u8; 16]> {
-    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0; 16];
-    for (i, byte) in out.iter_mut().enumerate() {
-        // Both halves are stored with the last byte first.
-        let at = 2 * (i / 8 * 8 + 7 - i % 8);
-        *byte = u8::from_str_radix(&text[at..at + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 #[cfg(test)]

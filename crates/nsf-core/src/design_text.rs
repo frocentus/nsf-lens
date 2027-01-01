@@ -10,6 +10,7 @@ use crate::outline::{OutlineContents, OutlineEntry};
 use crate::pictures::DesignImage;
 use crate::text_styles::{color_text, hide_formulas};
 use crate::view::{ColumnAlignment, ViewColumn, ViewDesign, ViewTotal};
+use crate::view_options::with_formula;
 use crate::{
     Calendar, ColumnLook, FontStyle, Formula, Locale, Result, TextStyle, ViewOptions,
     DEFAULT_STYLE, TITLE_STYLE,
@@ -120,6 +121,15 @@ fn view_text(design: &ViewDesign) -> String {
         }
         if let Some(dates) = column.look.dates_text() {
             out += &format!("  dates: {}\n", printable(&dates));
+        }
+        if let Some(names) = column.look.names_text() {
+            out += &format!("  names: {}\n", printable(&names));
+        }
+        if let Some(image) = column.look.twistie_image() {
+            out += &with_formula("  twistie image", &image);
+        }
+        if let Some(view) = &column.opens {
+            out += &format!("  click opens: {}\n", printable(view));
         }
         if let Some(formula) = column.hide_formula() {
             out += &format!("  hidden when:\n{}\n", source_text(&formula, false));

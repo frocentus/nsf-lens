@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use crate::value_formats::{
     dates_text, numbers_text, parse_dates, parse_numbers, LEFT_TO_THE_USER,
 };
-use crate::FontStyle;
+use crate::view_links::{computed_image_record, image_record, image_text};
+use crate::{decode_lmbcs, encode_lmbcs, FontStyle, ViewOptions};
 
 /// The parts of `$ViewFormat` about one column.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -21,6 +22,10 @@ pub struct ColumnLook {
     pub numbers: Vec<u8>,
     /// What came with later versions; empty if nothing of it was set.
     pub more: Vec<u8>,
+    /// The record with the image for the twisties; empty if the column has the usual ones.
+    pub image: Vec<u8>,
+    /// How names of people look; empty if this was never set.
+    pub names: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +46,27 @@ const HAS_NUMBERS: u8 = 0x80;
 /// In the second byte of the flags.
 const HAS_MORE: u8 = 0x80;
 const MORE_SIZE: u8 = 0x54;
+const HAS_IMAGE: u8 = 0x10;
+const IMAGE_SIZE: usize = 28;
+/// In the second byte of the flags.
+const HAS_NAMES: u8 = 0x08;
+/// The part about names: signature, size, flags, length of the name of a column, and that
+/// of an alias of a shared column, which is always 0. The name follows.
+const NAMES_MARK: [u8; 2] = [0x60, 0x43];
+const NAME_FLAGS: usize = 4;
+const NAME_LENGTH: usize = 8;
+const ALIAS_LENGTH: usize = 10;
+const NAMES_HEAD: usize = 28;
+/// Words with their bits; only one of the last three is possible.
+const NAME_WORDS: [(&str, u8); 5] = [
+    ("a name", 0x01),
+    ("online status", 0x02),
+    ("at the top", 0x04),
+    ("in the middle", 0x08),
+    ("at the bottom", 0x10),
+];
+const PLACES: u8 = 0x1C;
+const NAME_FROM: &str = "name from ";
 const LINE_NUMBER: usize = 16;
 const FONT: usize = 14;
 const TITLE_FONT: usize = 2;
@@ -277,6 +303,113 @@ impl ColumnLook {
         Ok(())
     }
 
+    /// The image for the twisties, if it is an own one: its name between quotes, or the lines
+    /// of a formula behind an empty one.
+    pub fn twistie_image(&self) -> Option<String> {
+        (!self.image.is_empty()).then(|| image_text(&self.image))
+    }
+
+    /// Change the image for the twisties. An empty text stands for the usual ones.
+    pub fn set_twistie_image(&mut self, name: &str) -> Result<(), String> {
+        self.put_image(image_record(name)?)
+    }
+
+    /// The same with a compiled formula.
+    pub fn set_twistie_formula(&mut self, formula: &[u8]) -> Result<(), String> {
+        self.put_image(computed_image_record(formula)?)
+    }
+
+    fn put_image(&mut self, image: Vec<u8>) -> Result<(), String> {
+        self.has_all_parts()?;
+        let size = u16::try_from(image.len()).map_err(|_| "the image is too long")?;
+        self.about[IMAGE_SIZE..IMAGE_SIZE + 2].copy_from_slice(&size.to_le_bytes());
+        let flag = if size > 0 { HAS_IMAGE } else { 0 };
+        self.about[FLAGS_3] = self.about[FLAGS_3] & !HAS_IMAGE | flag;
+        self.image = image;
+        Ok(())
+    }
+
+    /// What the column tells about names of people, if something is set.
+    pub fn names_text(&self) -> Option<String> {
+        if self.names.is_empty() {
+            return None;
+        }
+        let word = |at: usize| {
+            let bytes = self.names.get(at..at + 2)?;
+            Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+        };
+        let read = || {
+            let flags = word(NAME_FLAGS)?;
+            let more = word(NAME_FLAGS + 2)? | word(ALIAS_LENGTH)?;
+            let bits = u8::try_from(flags).ok().filter(|_| more == 0)?;
+            let is_place = (bits & PLACES).count_ones() < 2;
+            let all = NAME_WORDS.iter().fold(0, |all, w| all | w.1);
+            if bits & !all != 0 || !is_place {
+                return None;
+            }
+            let words = NAME_WORDS.iter().filter(|w| bits & w.1 != 0);
+            let mut out: Vec<String> = words.map(|w| w.0.to_owned()).collect();
+            let end = NAMES_HEAD + usize::from(word(NAME_LENGTH)?);
+            let name = decode_lmbcs(self.names.get(NAMES_HEAD..end)?);
+            if name.contains(char::is_control) || name.trim() != name {
+                return None;
+            }
+            if !name.is_empty() {
+                out.push(format!("{NAME_FROM}{name}"));
+            }
+            Some(out.join(", "))
+        };
+        let text = read().unwrap_or_else(|| ViewOptions::UNKNOWN.to_owned());
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Change what the column tells about names. An empty text stands for nothing.
+    pub fn set_names(&mut self, text: &str) -> Result<(), String> {
+        self.has_all_parts()?;
+        if text.is_empty() {
+            self.names.clear();
+            self.about[FLAGS_3 + 1] &= !HAS_NAMES;
+            return Ok(());
+        }
+        let (mut bits, mut name, mut rest) = (0u8, "", text.trim());
+        while !rest.is_empty() {
+            // The name can contain anything, and is the last one.
+            if let Some(column) = rest.strip_prefix(NAME_FROM) {
+                (name, rest) = (column.trim(), "");
+                if name.is_empty() {
+                    return Err("the name of the column is missing".into());
+                }
+                continue;
+            }
+            let (word, more) = rest.split_once(',').unwrap_or((rest, ""));
+            let word = word.trim();
+            rest = more.trim();
+            let found = NAME_WORDS.iter().find(|w| w.0 == word);
+            let (_, bit) = found.ok_or_else(|| {
+                let words = NAME_WORDS.map(|w| w.0).join(", ");
+                format!("'{word}' is not known here; possible are: {words}, {NAME_FROM}Column")
+            })?;
+            if bits & bit != 0 || bit & PLACES != 0 && bits & PLACES != 0 {
+                return Err(format!("'{word}' does not fit the others"));
+            }
+            bits |= bit;
+        }
+        let name = encode_lmbcs(name);
+        let size = (NAMES_HEAD + name.len()).next_multiple_of(2);
+        let too_long = |_| "the name of the column is too long";
+        let stored = u16::try_from(size).map_err(too_long)?;
+        let mut names = vec![0; NAMES_HEAD];
+        names[..2].copy_from_slice(&NAMES_MARK);
+        names[2..4].copy_from_slice(&stored.to_le_bytes());
+        names[NAME_FLAGS] = bits;
+        names[NAME_LENGTH..NAME_LENGTH + 2].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        names.extend(name);
+        names.resize(size, 0);
+        self.names = names;
+        self.about[FLAGS_3 + 1] |= HAS_NAMES;
+        Ok(())
+    }
+
     /// How dates and times look, if this is not left to the settings of the user.
     pub fn dates_text(&self) -> Option<String> {
         let basic = self.column.get(DATES..DATES + 4)?.try_into().ok()?;
@@ -340,6 +473,39 @@ mod tests {
         assert_eq!(look.column[2], HIDDEN);
         look.set(group, None).unwrap();
         assert_eq!((look.column[2], look.about[FLAGS_3]), (0, HIDE_FORMULA));
+    }
+
+    #[test]
+    fn names_and_twisties_are_set() {
+        let mut look = look();
+        // The flags, and the names as Notes stores them.
+        for (text, flags, name) in [
+            ("a name", 0x01, ""),
+            ("online status, at the top, name from B", 0x06, "B"),
+            ("a name, online status, in the middle", 0x0B, ""),
+            ("at the bottom, name from Some, One", 0x10, "Some, One"),
+        ] {
+            look.set_names(text).unwrap();
+            assert_eq!(look.names_text().as_deref(), Some(text));
+            assert_eq!(look.names[..3], [0x60, 0x43, look.names.len() as u8]);
+            assert_eq!(look.names[4..9], [flags, 0, 0, 0, name.len() as u8]);
+            assert!(look.names[28..].starts_with(name.as_bytes()));
+            assert_eq!(look.about[25], HAS_NAMES);
+        }
+        for wrong in ["a person", "a name, a name", "at the top, in the middle"] {
+            assert!(look.set_names(wrong).is_err(), "{wrong}");
+        }
+        look.names[4] = 0x0C;
+        assert_eq!(look.names_text().as_deref(), Some("unknown"));
+        look.set_names("").unwrap();
+        assert_eq!((look.names_text(), look.about[25]), (None, 0));
+
+        look.set_twistie_image("\"a.gif\"").unwrap();
+        assert_eq!(look.twistie_image().as_deref(), Some("\"a.gif\""));
+        assert_eq!((look.about[24], look.about[28]), (HAS_IMAGE, 40));
+        look.set_twistie_image("").unwrap();
+        assert_eq!((look.about[24], look.about[28]), (0, 0));
+        assert!(ColumnLook::default().set_twistie_image("").is_err());
     }
 
     #[test]

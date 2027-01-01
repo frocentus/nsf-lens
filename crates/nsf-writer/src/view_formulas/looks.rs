@@ -7,7 +7,7 @@ use nsf_core::{
 };
 
 use super::calendar::CalendarLines;
-use super::layout::Rest;
+use super::layout::{NewColumn, Rest};
 use super::{Format, Part, Place};
 use crate::edit::u16_of;
 
@@ -16,10 +16,11 @@ pub(super) const HEADING: &str = "---- styles ----";
 /// Notes has numbers of its own for the typefaces below.
 const FIRST_FACE: u8 = 5;
 const TITLE_HIDDEN: usize = 0x1000;
-/// The formats for dates and numbers, the hidden title and what came later, in the
+/// The formats for dates, numbers and names, the hidden title and what came later, in the
 /// optional parts of a column.
 const DATES: usize = 0;
 const NUMBERS: usize = 1;
+const NAMES: usize = 2;
 const TITLE: usize = 3;
 pub(super) const SHARED_NAME: usize = 4;
 const MORE: usize = 5;
@@ -34,6 +35,10 @@ pub(super) enum LookLine {
     TitleFont,
     Numbers,
     Dates,
+    Names,
+    TwistieImage,
+    /// The view that a click on the title opens.
+    Opens,
 }
 
 impl LookLine {
@@ -45,6 +50,9 @@ impl LookLine {
             "title font" => Self::TitleFont,
             "numbers" => Self::Numbers,
             "dates" => Self::Dates,
+            "names" => Self::Names,
+            "twistie image" => Self::TwistieImage,
+            "click opens" => Self::Opens,
             _ => return None,
         };
         Some((kind, value.trim()))
@@ -58,6 +66,10 @@ pub(super) struct LookLines {
     title_font: Option<String>,
     numbers: Option<String>,
     dates: Option<String>,
+    names: Option<String>,
+    /// A name between quotes, or a formula behind an empty line.
+    twistie_image: Option<String>,
+    opens: Option<String>,
 }
 
 impl LookLines {
@@ -66,14 +78,22 @@ impl LookLines {
         let Some((kind, value)) = LookLine::parse(&part.line) else {
             return fail("this is not understood".into());
         };
-        if !part.text.is_empty() {
-            return fail("the lines below are not understood".into());
-        }
+        let value = match (kind, value) {
+            (LookLine::TwistieImage, "") if !part.text.is_empty() => part.formula_below()?,
+            _ if !part.text.is_empty() => {
+                return fail("the lines below are not understood".into());
+            }
+            (_, value) => value.to_owned(),
+        };
+        let value = &value[..];
         let place = match kind {
             LookLine::Font => &mut self.font,
             LookLine::TitleFont => &mut self.title_font,
             LookLine::Numbers => &mut self.numbers,
             LookLine::Dates => &mut self.dates,
+            LookLine::Names => &mut self.names,
+            LookLine::TwistieImage => &mut self.twistie_image,
+            LookLine::Opens => &mut self.opens,
         };
         if value.is_empty() {
             return fail("the value is missing; without the line, the usual one counts".into());
@@ -83,6 +103,10 @@ impl LookLines {
             _ if value == "unknown" => Ok(()),
             LookLine::Numbers => plain_look().set_numbers(value),
             LookLine::Dates => plain_look().set_dates(value),
+            LookLine::Names => plain_look().set_names(value),
+            LookLine::TwistieImage if value.starts_with('\n') => Ok(()),
+            LookLine::TwistieImage => plain_look().set_twistie_image(value),
+            LookLine::Opens => Ok(()),
             _ => match is_style_name(value) {
                 true => Ok(()),
                 false => Err(format!("'{value}' is not the name of a font")),
@@ -112,6 +136,28 @@ impl LookLines {
 
     pub(super) fn dates(&self) -> &str {
         self.dates.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn names(&self) -> &str {
+        self.names.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn twistie_image(&self) -> &str {
+        let image = self.twistie_image.as_deref();
+        image.filter(|i| *i != "none").unwrap_or_default()
+    }
+
+    pub(super) fn opens(&self) -> &str {
+        self.opens.as_deref().unwrap_or_default()
+    }
+
+    /// Fill in what has no font.
+    pub(super) fn complete(&self, column: &mut NewColumn) {
+        column.numbers = self.numbers().to_owned();
+        column.dates = self.dates().to_owned();
+        column.names = self.names().to_owned();
+        column.twistie_image = self.twistie_image().to_owned();
+        column.opens = self.opens().to_owned();
     }
 }
 
@@ -221,12 +267,15 @@ impl Format {
         let column = &mut self.columns[index];
         let is_hidden = |about: &[u8]| u16_of(about, super::FLAGS_3) & TITLE_HIDDEN != 0;
         let was_hidden = is_hidden(&more.about);
+        let hide_size = u16_of(&more.about, super::HIDE_SIZE);
         let mut look = ColumnLook {
             column: column.data.clone(),
             about: more.about.clone(),
             dates: more.optional[DATES].clone(),
             numbers: more.optional[NUMBERS].clone(),
             more: more.optional[MORE].clone(),
+            image: more.hides.split_off(hide_size.min(more.hides.len())),
+            names: more.optional[NAMES].clone(),
         };
         change(&mut look)?;
         column.data = look.column;
@@ -234,6 +283,8 @@ impl Format {
         more.optional[DATES] = look.dates;
         more.optional[NUMBERS] = look.numbers;
         more.optional[MORE] = look.more;
+        more.optional[NAMES] = look.names;
+        more.hides.extend(look.image);
         // A hidden title is in another place.
         if is_hidden(&more.about) != was_hidden {
             let place = &mut more.optional[TITLE];

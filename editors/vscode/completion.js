@@ -89,8 +89,17 @@ const COLUMN_LINES = {
   'title font': 'a font of the section styles for the title',
   numbers: 'how numbers look',
   dates: 'how dates and times look',
+  names: 'how names of people look',
+  'twistie image': 'an image for the twisties, such as "twistie.gif"',
+  'click opens': 'a click on the title opens another view',
   'hidden when': 'a formula that hides the column',
 };
+/** How names of people look: what is shown, and where the online status is. */
+const NAMES_OF_PEOPLE = [
+  { 'a name': 'the value is the name of a person' },
+  { 'online status': 'a mark beside the name' },
+  { 'at the top': 'the mark in high rows', 'in the middle': '', 'at the bottom': '' },
+];
 const WITH_NAMES = ['names', 'authors', 'readers'];
 const FROM_LISTS = ['choices', ...WITH_NAMES];
 const SEVERAL = 'several values';
@@ -227,10 +236,18 @@ const COLORS = {
   '#': 'any other color, such as #336699',
 };
 const YES_NO = { yes: '', no: '' };
+/** An image comes from a formula in the next lines. */
+const FROM_FORMULA = 'from a formula below';
 /** Options of views: what each means, and its values. The last one is the usual value. */
 const VIEW = {
   'responses in a hierarchy': ['responses are below their documents', YES_NO, 'no'],
   background: ['the color behind the rows', COLORS, 'white'],
+  'background image': ['an image of the database behind the rows, such as "back.gif"', { [FROM_FORMULA]: '' }, 'none'],
+  'background repeat': [
+    'how the image is shown',
+    { once: '', vertically: '', horizontally: '', tiled: '', 'size to fit': '', centered: '' },
+    'once',
+  ],
   'alternate rows': ['the color of every second row', { none: '', ...COLORS }, 'none'],
   grid: [
     'lines between rows and columns, such as solid, gray',
@@ -278,6 +295,11 @@ const VIEW = {
   'evaluate actions': ['formulas of actions run for each selected document', YES_NO, 'no'],
   'new documents': ['documents can be created in the rows of the view', YES_NO, 'no'],
   customizations: ['people can change width and order of the columns', YES_NO, 'yes'],
+  'open in frame': [
+    'a frame and its frameset',
+    { '"Frame" in "Frameset"': 'such as "Content" in "Main"' },
+    'none',
+  ],
   'view switcher': ['', YES_NO, 'no'],
   navigator: ['', YES_NO, 'no'],
   'colored icons': ['icons have the color of the scheme', YES_NO, 'no'],
@@ -1655,7 +1677,7 @@ function formulaAt(lines, line, section) {
   if (section.name === 'simple actions') {
     return simpleFormulaAt(lines, line, section);
   }
-  if (section.name !== 'columns' || !lines[line].startsWith('    ')) {
+  if (!['columns', 'view'].includes(section.name) || !lines[line].startsWith('    ')) {
     return undefined;
   }
   const isInside = (n) => n >= section.first && n < section.end && lines[n].startsWith('    ');
@@ -1668,7 +1690,10 @@ function formulaAt(lines, line, section) {
     end += 1;
   }
   const head = first > section.first ? lines[first - 1] : '';
-  const isFormula = /^(selection:|column \d+:|  hidden when:)/.test(head);
+  if (section.name === 'view') {
+    return /^background image: *$/.test(head) ? { first, end, place: head } : undefined;
+  }
+  const isFormula = /^(selection:|column \d+:|  hidden when:|  twistie image: *$)/.test(head);
   return isFormula && !lines[first].startsWith('    constant:')
     ? { first, end, place: head }
     : undefined;
@@ -1774,11 +1799,15 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
     return inFields({ lines, line, before, after, sections, fields, invoked, names, isForm });
   }
   if (section.name === 'view' && isView) {
-    const options = { ...VIEW };
+    // Options begin in front; only formulas have spaces.
+    if (before.startsWith(' ')) {
+      return [];
+    }
+    const options = { ...VIEW, 'background image': withImages(VIEW['background image'], names) };
     if (sections.some((s) => s.name === 'calendar')) {
       delete options.headings;
     }
-    return inOptions({ lines, before, after, section, invoked, options });
+    return withFormulaBelow(inOptions({ lines, before, after, section, invoked, options }));
   }
   if (hasStyles && [`${section.name}s`, section.name].includes(kind)) {
     const options = formOptions(lines, kind, names);
@@ -1793,7 +1822,7 @@ function suggest({ language, kind, lines, line, character, names = NO_NAMES, inv
   if (section.name === 'columns' && isView) {
     // A shared column cannot come from another one.
     const shared = kind === 'shared-columns' ? [] : names.sharedColumns || [];
-    return inColumns({ lines, line, before, after, section, invoked, shared });
+    return inColumns({ lines, line, before, after, section, invoked, shared, names });
   }
   return [];
 }
@@ -2175,14 +2204,26 @@ function inStyles({ lines, before, after, section, invoked, isView }) {
     }));
 }
 
+/** An option whose values are also the images of the database. */
+function withImages([detail, others, usual], names) {
+  const images = (names.images || []).map(({ name }) => [`"${name}"`, '']);
+  return [detail, { ...others, ...Object.fromEntries(images) }, usual];
+}
+
+/** The formula begins in the next line, without a space behind the colon. */
+function withFormulaBelow(found) {
+  return found.map((item) => {
+    const isBelow = item.label === FROM_FORMULA;
+    return isBelow ? { ...item, insert: '\n    ', before: item.before + 1 } : item;
+  });
+}
+
 /** The options that this kind of element has. */
 function formOptions(lines, kind, names) {
   const own = Object.entries(FORM_LINES).filter(([, option]) => option[3].split(' ').includes(kind));
   const options = Object.fromEntries(own);
   if (options['background image']) {
-    const [detail, others, usual] = options['background image'];
-    const images = (names.images || []).map(({ name }) => [`"${name}"`, '']);
-    options['background image'] = [detail, { ...others, ...Object.fromEntries(images) }, usual];
+    options['background image'] = withImages(options['background image'], names);
   }
   if (kind === 'forms') {
     const fields = fieldsOf(lines).filter((field) => field.kind.startsWith('rich text'));
@@ -3404,7 +3445,7 @@ function belowField({ lines, line, before, after, names }) {
 }
 
 /** New columns, and the properties of a column. */
-function inColumns({ lines, line, before, after, section, invoked, shared }) {
+function inColumns({ lines, line, before, after, section, invoked, shared, names }) {
   const copy = /^column \d+: [^\s"(]* ?\((s[^,]*)?$/.exec(before);
   const copies = shared.map(({ name }) => [`shared column ${name}`, 'a copy of this column']);
   if (copy && /^[^,]*$/.test(after)) {
@@ -3463,6 +3504,10 @@ function inColumns({ lines, line, before, after, section, invoked, shared }) {
         after: rest.length,
       }));
   }
+  const link = /^  (names|twistie image|click opens): ?(.*)$/.exec(before);
+  if (link) {
+    return inLink({ name: link[1], value: link[2], after, names });
+  }
   const look = /^  (title font|font|numbers|dates): ?(.*)$/.exec(before);
   if (look) {
     return inLook({ lines, name: look[1], value: look[2], after });
@@ -3514,6 +3559,28 @@ function inColumns({ lines, line, before, after, section, invoked, shared }) {
     },
     ...added,
   ];
+}
+
+/** Below a column: how names look, an image, or the view that a click on the title opens. */
+function inLink({ name, value, after, names }) {
+  if (name === 'names') {
+    return inList({ groups: NAMES_OF_PEOPLE, value, after });
+  }
+  const range = { kind: 'name', before: value.length, after: after.length };
+  if (name === 'click opens') {
+    return unique(
+      (names.views || []).map((view) => ({
+        label: view.name,
+        detail: view.kind,
+        insert: view.name,
+        ...range,
+      })),
+    );
+  }
+  const [, images] = withImages(['', { [FROM_FORMULA]: '' }, ''], names);
+  return withFormulaBelow(
+    Object.keys(images).map((label) => ({ label, detail: '', insert: label, ...range })),
+  );
 }
 
 /** Below a column: the name of a font, or how numbers and dates look. */

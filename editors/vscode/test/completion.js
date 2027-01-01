@@ -230,6 +230,30 @@ const tests = {
     assert.deepStrictEqual(labels(view('unread rows: red, ▮'), 'views'), ['bold']);
     assert.deepStrictEqual(labels(view('constructor: ▮'), 'views'), []);
   },
+  'images, frames and other views'() {
+    const view = (line) => `---- view ----\nbackground: white\n${line}\n\n---- columns ----\n`;
+    const images = labels(view('background image: ▮'), 'views');
+    assert.deepStrictEqual(images, ['from a formula below', '"logo.gif"', '"back.png"']);
+    assert.ok(
+      choose('"back.png"', view('background image: "lo▮gi'), 'folders').includes('\nbackground image: "back.png"\n'),
+    );
+    const below = choose(images[0], view('background image: ▮'), 'views');
+    assert.ok(below.includes('\nbackground image:\n    \n'), below);
+    assert.ok(labels(view('background image:\n    @Le▮'), 'views').includes('@Left'));
+    assert.deepStrictEqual(labels(view('grid: none\n    @Le▮'), 'views'), []);
+    assert.ok(labels(view('background repeat: ▮'), 'views').includes('size to fit'));
+    assert.deepStrictEqual(labels(view('open in frame: ▮'), 'views'), ['"Frame" in "Frameset"']);
+
+    const column = (line) => `---- columns ----\ncolumn 1: A "A" (width 5)\n${line}`;
+    assert.deepStrictEqual(labels(column('  click opens: ▮'), 'views'), ['By "Date"\\All']);
+    const opens = choose('By "Date"\\All', column('  click opens: B▮y'), 'shared-columns');
+    assert.ok(opens.endsWith('  click opens: By "Date"\\All'));
+    assert.deepStrictEqual(labels(column('  twistie image: ▮'), 'views'), images);
+    assert.ok(choose(images[0], column('  twistie image: ▮'), 'views').endsWith('  twistie image:\n    '));
+    assert.ok(labels(column('  twistie image:\n    @Le▮'), 'views').includes('@Left'));
+    const people = labels(column('  names: a name, at the top, ▮'), 'views');
+    assert.deepStrictEqual(people, ['online status']);
+  },
   'options of forms'() {
     const form = (line, kind = 'form') =>
       `---- ${kind} ----\nbackground: white\n${line}\n\n---- fields ----\nBody: rich text, editable\nA: text, editable\n`;
@@ -338,7 +362,15 @@ const tests = {
     assert.ok(!labels(two('column 2: B "B" (width 10, ▮)'), 'views').some((l) => /^then/.test(l)));
 
     const lines = labels(two('  font: big\n  ▮'), 'views');
-    assert.deepStrictEqual(lines, ['title font', 'numbers', 'dates', 'hidden when']);
+    assert.deepStrictEqual(lines, [
+      'title font',
+      'numbers',
+      'dates',
+      'names',
+      'twistie image',
+      'click opens',
+      'hidden when',
+    ]);
     assert.ok(choose('title font', two('  t▮'), 'views').endsWith('\n  title font: '));
     assert.deepStrictEqual(labels(two('  font: ▮'), 'views'), ['default', 'big']);
     assert.ok(choose('big', two('  title font: de▮fault'), 'views').endsWith('  title font: big'));
