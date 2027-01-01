@@ -293,6 +293,7 @@ const FIELD: u16 = 0xFF8A;
 const FIELD_EXTENSION: u16 = 0xFFFE;
 const FIELD_MORE: u16 = 0xFFB0;
 const CONTROL: u16 = 0xFFF7;
+const PARAGRAPH_BORDER: u16 = 0xFFFC;
 const HINT: u16 = 0xFFE9;
 const HTML: u16 = 0xFF7A;
 /// Records that begin a table, a hotspot, a section and so on.
@@ -311,6 +312,7 @@ const BEGINS: [u16; 8] = [
 const FIELD_SIZES: [usize; 6] = [18, 20, 24, 26, 28, 30];
 const FIELD_PARTS: usize = 32;
 const NAME_SIZE: usize = 26;
+const FIELD_FONT: std::ops::Range<usize> = 14..18;
 /// The part with the choices.
 const CHOICES: usize = 5;
 /// Flags of a field: those of its type and kind, and those that are only shown.
@@ -410,7 +412,9 @@ pub fn change_forms(
             plan.rename_piece(old, new)?;
         }
         body.change_lines(&mut plan, &source, changes, new_parts)?;
-        let new_bodies = place_header(title, plan.finish(&bodies), changes.header)?;
+        let mut new_bodies = plan.finish(&bodies);
+        put_texts_before_controls(title, &mut new_bodies)?;
+        let new_bodies = place_header(title, new_bodies, changes.header)?;
 
         // The last one first, so that the numbers still fit.
         let mut new: BTreeMap<usize, Vec<Vec<u8>>> = BTreeMap::new();
@@ -527,6 +531,36 @@ pub fn change_forms(
     }
     design_changed(&mut image, changed)?;
     image.finish()
+}
+
+/// Put an empty text in front of fields with a control that would be the first thing in
+/// their paragraph, as Notes and Designer always do. In a cell of a table, Notes does not
+/// open the form without it.
+fn put_texts_before_controls(title: &str, bodies: &mut [(usize, Vec<u8>)]) -> Result<()> {
+    let mut is_first = false;
+    for (_, data) in bodies {
+        let mut places = Vec::new();
+        let records = walk_cd(data).records;
+        for (i, record) in records.iter().enumerate() {
+            let is_control =
+                record.signature == BEGIN && record.body.ends_with(&CONTROL.to_le_bytes());
+            if is_control && is_first {
+                let mut behind = records[i..].iter();
+                let font = behind.find(|r| r.signature == FIELD);
+                let font = font.and_then(|f| f.body.get(FIELD_FONT)).unwrap_or(&[0; 4]);
+                let start = record.bytes.as_ptr() as usize - data.as_ptr() as usize;
+                places.push((start, long(title, TEXT, font)?));
+            }
+            // Formulas and the border of the paragraph can be between its style and the field.
+            let is_own = plan::DEFINITIONS.contains(&record.signature)
+                || record.signature == PARAGRAPH_BORDER;
+            is_first = [PARAGRAPH, STYLE].contains(&record.signature) || is_first && is_own;
+        }
+        for (start, text) in places.into_iter().rev() {
+            data.splice(start..start, text);
+        }
+    }
+    Ok(())
 }
 
 /// Designer stores an item for each stored field, with its name and type but no
@@ -1318,7 +1352,7 @@ impl NewParts<'_> {
                     true => shared_fields::reference(),
                     false => new_look(new.data_type, new.editing),
                 };
-                look.head[14..18].copy_from_slice(&field.font);
+                look.head[FIELD_FONT].copy_from_slice(&field.font);
                 let colors = walk_cd(&field.colors).records;
                 look.colors = colors.iter().map(|c| c.body.to_vec()).collect();
                 let set = look.set_all(&new.look);
@@ -1936,6 +1970,78 @@ pub(crate) mod tests {
             let wide = "    control: 5cm wide\n";
             let (_, found) = changed(&all, id, &[(control, wide)]);
             assert!(found.contains(&format!("{field}{wide}")), "{found}");
+        }
+    }
+
+    #[test]
+    fn a_control_is_never_the_first_in_its_paragraph() {
+        let (raw, id) = form(b"C", &["B", "A"]);
+        let text = "\nA: text, editable\n";
+        let combo = "choices, editable\n    shown as: combo box\n    choice: Open";
+        let list = "choices, editable\n    shown as: list box\n    choice: Open";
+        let sized = "text, editable\n    control: 5cm wide, 0.635cm high";
+        // An empty text in the font of the field.
+        let found = |raw: &[u8], name: &str| {
+            let all = records(raw, id);
+            let at = all.iter().position(|r| *r == format!("[{name}]")).unwrap();
+            let begin = all[..at].iter().rposition(|r| r == "DD").unwrap();
+            all[begin - 2..=begin + 1].join(" ")
+        };
+        let count = |raw: &[u8]| records(raw, id).iter().filter(|r| r.len() == 1).count();
+        for kind in [combo, list, sized, "color, editable", "time zone, editable"] {
+            let field = format!("\nA: {kind}\n");
+            // A text in front of it is enough.
+            let (labeled, _) = changed(&raw, id, &[(text, &field)]);
+            assert_eq!(found(&labeled, "A"), "s3 4Cell  DD FFF7", "{kind}");
+            assert_eq!(count(&labeled), 0, "{kind}");
+            // In a cell of a table: without its text, and a new one.
+            let (alone, shown) = changed(&labeled, id, &[("|| Cell [A]", "|| [A]")]);
+            assert_eq!(found(&alone, "A"), "s3 1 DD FFF7", "{kind}");
+            assert!(shown.contains("|| [A]\n"), "{shown}");
+            let new = format!("\nX: {kind}{text}");
+            let places = [("|| Cell [A]", "|| [X] [A]"), (text, &new)];
+            let (new_line, shown) = changed(&raw, id, &places);
+            assert_eq!(found(&new_line, "X"), "s3 1 DD FFF7", "{kind}");
+            assert!(shown.contains("|| [X] [A]\n"), "{shown}");
+            // A field that is there gets a control.
+            let (plain, _) = changed(&raw, id, &[("|| Cell [A]", "|| [A]")]);
+            assert_eq!(count(&plain), 0, "{kind}");
+            let (all, _) = changed(&plain, id, &[(text, &field)]);
+            assert_eq!(found(&all, "A"), "s3 1 DD FFF7", "{kind}");
+            // Another change does not add a second one.
+            let (again, _) = changed(&all, id, &[("Title\n", "Titles\n")]);
+            assert_eq!(count(&again), 1, "{kind}");
+            // Outside of tables.
+            let (outside, _) = changed(&raw, id, &[("Title\n", "[X]\n"), (text, &new)]);
+            assert!(found(&outside, "X").ends_with(" DD FFF7"), "{kind}");
+            assert_eq!(count(&outside), 1, "{kind}");
+        }
+    }
+
+    #[test]
+    fn what_belongs_to_the_paragraph_is_no_text_in_front_of_a_control() {
+        let field = enclosed(CONTROL, &[&long("", CONTROL, &[0; 32]).unwrap()]);
+        let text = long("", TEXT, &[0; 4]).unwrap();
+        let formula = short(plan::SHARED_FORMULA, &[2, 0, 3, 0]);
+        let border = long("", PARAGRAPH_BORDER, &[0; 54]).unwrap();
+        let paragraph = [short(PARAGRAPH, &[]), short(STYLE, &[3, 0])].concat();
+        for own in [
+            &[][..],
+            &formula,
+            &border,
+            &[&formula[..], &border].concat(),
+        ] {
+            let start = [&paragraph[..], own].concat();
+            // Also if the body is divided there.
+            let mut bodies = [(0, start.clone()), (1, field.clone())];
+            put_texts_before_controls("", &mut bodies).unwrap();
+            assert_eq!(bodies[0].1, start);
+            assert_eq!(bodies[1].1, [&text[..], &field].concat());
+            // It is there only once, and another field needs none.
+            let whole = [&start[..], &bodies[1].1, &field].concat();
+            let mut bodies = [(0, whole.clone())];
+            put_texts_before_controls("", &mut bodies).unwrap();
+            assert_eq!(bodies[0].1, whole);
         }
     }
 

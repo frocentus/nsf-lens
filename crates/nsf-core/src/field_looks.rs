@@ -129,7 +129,8 @@ const DATE_SEPARATORS: usize = 56;
 /// negative numbers and the currency.
 const NUMBER_TEXTS: [usize; 4] = [2, 6, 10, CURRENCY_SIZE];
 
-const CONTROL_SIZE: usize = 30;
+/// In all fields that Notes and Designer have written.
+const CONTROL_SIZE: usize = 32;
 const PERCENT_WIDE: u16 = 0x20;
 const ALIGNED: u16 = 0x100;
 const INCH: u16 = 1440;
@@ -1267,6 +1268,7 @@ mod tests {
             assert_eq!(list.get("control").as_deref(), Some(USUAL_CONTROL));
             assert_eq!(word(&list.control, 6), INCH);
             assert_eq!(word(&list.control, 8), INCH / 4);
+            assert_eq!(list.control.len(), CONTROL_SIZE);
             // Its own size stays, and without one it is the usual one again.
             set(&mut list, &[("control", "5cm wide")]);
             assert_eq!(list.get("control").as_deref(), Some("5cm wide"));
