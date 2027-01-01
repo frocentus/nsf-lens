@@ -191,6 +191,7 @@ Kind != "Company"
 
 - Styles with the same formula share a section. A change there counts for all of them. To give one another formula, write a section of its own.
 - The line of the style and the section belong together: one without the other is a mistake.
+- In exports of version 0.4.0 and older, these headings had numbers instead of names. Export such a design again before you edit it.
 - A formula is not shown if no line has the style, or if it is stored but switched off. It stays in the element.
 
 ### The section `text`
