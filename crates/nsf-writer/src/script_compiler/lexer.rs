@@ -61,9 +61,12 @@ impl Line {
         self.apart.contains(&token)
     }
 
-    /// The line of a token, or of the last one.
+    /// The line of a token. Behind all of them, it is that where the statement
+    /// ends, which can be an empty one that `_` adds.
     pub fn place_of(&self, token: usize) -> Position {
-        let token = token.min(self.tokens.len().saturating_sub(1));
+        if token >= self.tokens.len() {
+            return self.place;
+        }
         let part = self.parts.iter().rev().find(|(first, _)| *first <= token);
         Position {
             number: part.map_or(self.place.number, |(_, number)| *number),
@@ -582,7 +585,13 @@ fn read_line(
             let len = rest.find(|c| !is_letter(c)).unwrap_or(rest.len());
             let word: String = rest[..len].chars().filter_map(upper).collect();
             if word == "REM" {
+                if !matches!(tokens.last(), None | Some(Token::Symbol(":"))) {
+                    return Err("Rem must begin a statement".into());
+                }
                 return Ok(LineEnd::Closed);
+            }
+            if word.starts_with('_') {
+                return Err("a name cannot begin with '_'".into());
             }
             rest = &rest[len..];
             let suffix = rest.chars().next().and_then(Type::from_suffix);
@@ -668,7 +677,7 @@ fn read_number<'a>(text: &'a str, tokens: &mut Vec<Token>) -> Result<&'a str, St
         len = digits(len + 1);
         whole = false;
     }
-    if text[len..].starts_with(['E', 'e']) {
+    if text[len..].starts_with(['E', 'e', 'D', 'd']) {
         let sign = usize::from(text[len + 1..].starts_with(['+', '-']));
         let end = digits(len + 1 + sign);
         if end > len + 1 + sign {
@@ -677,7 +686,7 @@ fn read_number<'a>(text: &'a str, tokens: &mut Vec<Token>) -> Result<&'a str, St
         }
     }
     // A number without an end is no error for `parse`.
-    let number = text[..len].parse().ok();
+    let number = text[..len].replace(['D', 'd'], "e").parse().ok();
     let number = number.filter(|number: &f64| number.is_finite());
     let number = number.ok_or(TOO_LARGE)?;
     let rest = &text[len..];

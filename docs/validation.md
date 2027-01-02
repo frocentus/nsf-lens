@@ -844,6 +844,10 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Properties outside of classes, hidden names and constants as texts:** 1,768 own scripts for them, and for the two classes `NotesCSEventParticipantDocument` and `NotesCSReservationDocument`, many of them at random: 1,452 are the
   same, 241 were refused by both and 75 only by `compile_script`, mostly texts that depend on the settings of Windows. About 100 libraries with such properties, and agents that use them, have no other bytes, either. A library and an agent were
   written with `write_design`, signed, and ran in Notes (through COM) with the right results; Notes made the same code from their source. In 58 installed databases and templates, nothing changed, as none of them seems to need this.
+- **`IsA`, `DefInt`, blocks in one line and calculations with constants:** of 19,869 own scripts for them, many of them at random, 14,091 are the same, 2,753 were refused by both and 3,025 only by `compile_script`, mostly functions of
+  constants and texts that depend on the settings of Windows. Another 4,100 random calculations with named constants have no difference, either. An agent with all of them was written with `write_design`, signed, and ran in Notes
+  (through COM) with the right results; Notes made the same code from its source, and the same results. In 56 installed databases and templates, 6 elements are still refused if the files for `%INCLUDE` are there; 47 were before.
+  Two older mistakes were found and are corrected: libraries of `Declare … Lib` behind an array of the script were in the wrong order, and `name(1) = 5` was compiled as a call if the name is a procedure, where Notes refuses it.
 - **Objects for properties:** 430 scripts set properties of own classes with `Set`. Before, `compile_script` refused objects of Notes there, and its code was wrong for properties that are variants. Now 358 are the same, 66 were
   refused by both and 6 only by `compile_script`.
 - **Files for `%INCLUDE`:** an agent with `lsconst.lss` was written with `includes=`, signed, and ran in Notes with the right values and the right line in `Erl`. `sign_design compile=all` made
@@ -897,6 +901,7 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Classes and arrays:** none of another 29,000 scripts with them, with all classes of Notes and with `With`, `Null` and `Option Compare`, which Notes accepts, has a reported mistake.
 - **Two false messages:** the check reports `Print Date.x`, and `ReDim a(1)` in front of a later `Dim a` of the script, although Notes accepts both. No script of a template has this.
 - **Events, `%If` and letters:** none of the 479 scripts for them that Notes accepts has a reported mistake.
+- **`IsA`, `DefInt`, blocks in one line and constants:** of 19,831 scripts for them, the check reports one that Notes accepts, `v Is N` with the result of `TimeNumber` as the constant `N`.
 - **Random damage:** in scripts of templates, single words and characters were removed, changed or added. Notes refused 3,545 of them, and the check 3,505 of these (99 %).
   About 88 % of the messages are in the changed line or next to it. No script that Notes still accepts was reported.
 - **Existing scripts:** 1,154 design files of 33 databases went through `nsf-lens lsp`, with their libraries. No mistake was reported. Half of the answers took less than

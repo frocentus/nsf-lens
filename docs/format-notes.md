@@ -1689,7 +1689,7 @@ fixed length has `0x1006`, and its length stands where others have the class. It
   several times, unless it declares the same names again. Notes adds `.lss` to a name without an extension when it looks for the file. It looks for a relative name in
   its program folder, also if the name is in an included file, and not next to that file. It reads the files in the ANSI code page of Windows: UTF-8 gives wrong letters, and a file
   with a byte order mark is refused.
-- **Constants that are variants.** A constant with the value `Null`, or with the result of a function such as `Len("abc")`, has `0x8000` in its second type: `0x8001` for `Null`,
+- **Constants that are variants.** A constant with the value `Null`, or with the [result of a function](#calculations-with-constants) such as `Len("abc")`, has `0x8000` in its second type: `0x8001` for `Null`,
   `0x8003` for a `Long`, `0x800B` for a `Boolean`. A text of this kind is `7D` followed by `93` in the code.
 - **Undeclared variables.** Without `Option Declare`, a name that is only read is a variant, too, and is declared like one that is set.
 - **Forward declarations.** `Declare` in `(Forward)`, which Designer writes itself, only adds the names of the parameters. The name of a procedure is added
@@ -1826,6 +1826,7 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | Code | Instruction |
 |---|---|
 | `00`, `1C` | `End`, `Exit Sub` |
+| `04` | `End` with a value, which is an `Integer` on the stack |
 | `18` | `Stop` |
 | `0A` to `17` | [handling of errors](#labels-and-errors) |
 | `05` | function or statement for [files](#files), with its number |
@@ -1853,6 +1854,7 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 | `A6` | `Set` |
 | `A8` to `B5`, `BC` to `C6` | operators |
 | `D4`, `D5` | `Evaluate`, `Execute` |
+| `D8` | `IsA`, for an object and the name of a class as a text. The script then needs version 3.1 |
 
 - **Items with a type.** Where a type is needed, as for an argument, an item is `55`, `u16` declaration, `u16` type, `u16` position of a class. With arguments, it is `53`,
   declaration, arguments, `26`, type and class. The type is that of the parameter, with `0x0800` if a conversion follows. The class is that of the parameter, or
@@ -1865,7 +1867,23 @@ statements behind the first of these `%INCLUDE` always have `1B`.
   refused.
 - An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.
 - Values of members are converted twice in some places, for example as arguments: `9B 9B`. An element of an array that an own function, method or property returns, such as `f()(0)`, is only converted once, unless the method or property belongs to an object, as in `o.m()(0)`. In an assignment, this happens only if they are in parentheses, and for an operator such as `+` or `=` never.
+- **`Next k, j, i`** is the same code as three times `Next`, in the same line.
+- **Blocks in an `If` in one line.** `For`, `ForAll`, `Do`, `While`, `Select Case` and `With` can stand behind `Then` and `Else` if they also end there. So can `Dim` and `Static`.
+- **`Len` of a variable of a `Type`** is the function `0x25` with the address of the variable, as for a text variable.
+- **`DefInt A-C, X`** and the similar statements give a type to names without `As` and without a sign, by their first letter, also to functions and parameters.
+  Notes only takes them in front of all declarations, and each letter once.
+- **`name(…) = value`** is refused if the name is a procedure or a function such as `CreateObject`. `Run (1) < 2` is a call whose argument is the comparison.
 - The exact rules for types, constants, missing arguments and references are in `types.rs`, `builtins.rs` and `codegen.rs`.
+
+#### Calculations with constants
+
+Notes calculates many functions of constants while it compiles, such as `Len`, `InStr`, `Val`, `Str`, `Round`, `Sqr`, `Log`, `TimeNumber` and `TimeSerial`.
+
+- **Number or variant.** The result of a function is used like a number, but is stored as a variant, with `0x8000` in its type. A name that stands for a constant counts as a variant in the same way, also if its value is a
+  plain number. What is calculated from it keeps this mark with `+`, `-` and `*` if it is the left side and is not converted, with `^`, `\`, `Mod` and the logical operators if it is on either side, and with `/` and comparisons never.
+  Minus, `Not`, and functions such as `Abs`, `Sqr`, `Log` and `Round` keep the mark of their argument.
+- **Texts next to them.** `"4" + Len("ab")` is the text `42`, but `1 + "4"` is the number 5. Texts such as `"&H10"` are numbers, too.
+- **Exactness.** The results of `^` and `Log` are the nearest `Double`, as far as tested; `compile_script` refuses those that are almost in the middle between two. Those of `Sin`, `Cos`, `Tan`, `Atn` and `Exp` are not in all cases, so `compile_script` only takes the few values that were seen.
 
 #### Labels and errors
 

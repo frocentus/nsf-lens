@@ -624,3 +624,33 @@ fn java_methods_can_have_any_name() {
         assert_eq!(check_script(&script, &Nothing), [], "{word}");
     }
 }
+
+#[test]
+fn numbers_in_texts_and_with_exponents() {
+    right("n = \"&HFF\" : n = 1 + \"&H10\" : n = 1D3 + 1.5d-2");
+    right("Dim b As Boolean\nb = \"True\" : b = \"false\"");
+    wrong("n = \"&HX\"", "\"&HX\"", "this text is no number");
+    wrong("n = \"True\"", "\"True\"", "this text is no number");
+}
+
+#[test]
+fn elements_of_results() {
+    let script = |line: &str| {
+        format!(
+            "Property Get Part(n As Integer) As Variant\nEnd Property\n\
+             Property Get Size(n As Integer) As Integer\nEnd Property\n\
+             Sub Initialize\nDim v As Variant\n{line}\nEnd Sub\n"
+        )
+    };
+    assert_eq!(check_script(&script("v = Part(1)(0)"), &Nothing), []);
+    assert_ne!(check_script(&script("v = Size(1)(0)"), &Nothing), []);
+    assert_ne!(check_script(&script("v = v(1)(0)"), &Nothing), []);
+}
+
+#[test]
+fn statements_for_letters_and_loops() {
+    let script = "DefInt A-C\nDefStr D\nSub Initialize\nDim v As Variant\n\
+                  For a = 1 To 2\nFor b = 1 To 2\nNext b, a\n\
+                  If v IsA \"Other\" Then End 3\nEnd Sub\n";
+    assert_eq!(check_script(script, &Nothing), []);
+}

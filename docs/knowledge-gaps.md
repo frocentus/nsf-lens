@@ -157,8 +157,10 @@ These functions are missing. What the existing ones refuse is listed under
 - [Suggest in LotusScript](usage.md#suggest-names-in-lotusscript) the members of OLE objects and the names of parameters in the classes of Notes; for [Java](usage.md#suggest-java-in-lotusscript), the classes in the directory `ndext` of Notes, those of Notes with Java 8, and the members of objects from other script libraries.
 - Compile all of LotusScript without Notes. `compile_script` in `nsf-writer` makes the same bytes as Notes for a part of the language
   ([format](format-notes.md#compiled-lotusscript)), and the program [uses it](usage.md#compile-lotusscript) for changed scripts. All else is refused with the line and the reason:
-  - directives except `%If`, `%REM` and `%INCLUDE`; `LSet` of records; `With` in a static procedure, which Notes compiles wrongly; `Dim` and `Static` behind the `Then` of an `If` in one line
-  - a name for a constant that is a number from a function such as `Len`; constants as arguments of `TimeNumber`, `Sin`, `Exp`, `Round` and similar functions; `.Member` as an argument without a `With` around it
+  - directives except `%If`, `%REM` and `%INCLUDE`, and `%If Defined(…)`; `With` in a static procedure, which Notes compiles wrongly; an empty line behind a `Next a, b _` that goes on there; `IMESetMode 1` as a statement
+  - `Sin`, `Cos`, `Tan`, `Atn`, `Exp` and similar functions of a constant, except for a few values such as 0 and 1, as the last digit that Notes stores cannot be foretold; with a variable, they are compiled
+  - constants in `Atn2`, in some uses of `Int`, `Fix`, `Fraction` and `TypeName`, on both sides of `Like`, and as `Single` or `Currency` in calculations; some [comparisons of texts](format-notes.md#calculations-with-constants) with results of functions
+  - `IsA` with some values in parentheses; a parameter without a type in `Declare … Lib` behind `DefInt` and similar statements; `.Member` as an argument without a `With` around it
   - constants as the document of `Evaluate`; a formula that the
     [formula compiler](format-notes.md#compiled-formulas) refuses
   - classes that other programs add with `UseLSX`, except for those of `"*javacon"`; also `UseLSX "njavacon"`, and classes for Java in front of the `UseLSX` or `Use` that brings them
@@ -167,7 +169,7 @@ These functions are missing. What the existing ones refuse is listed under
   - in classes: a member that is used before the variable of its type is declared, and some calls through the name of the function that is running, where Notes takes the result instead
   - members of `Button`, `Field`, `Navigator` and other classes of design elements; events of a variant. The compiler knows 1,666 members of the classes of Notes 14.5, but there may
     be more, as Notes does not list them: they were found by their names. The meaning of the flag `0x8000` of some classes and methods is not known
-  - `%INCLUDE` of a file with a full path or outside of the [given folders](usage.md#compile-lotusscript), or with letters beyond ASCII in its texts; some calculations with constants, such as numbers with decimals or an exponent that become a text, as they depend on the settings of
+  - `%INCLUDE` of a file with a full path or outside of the [given folders](usage.md#compile-lotusscript), or with letters beyond ASCII in its texts; constants that become a text as numbers with decimals or an exponent, dates and times, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
   - from script libraries: `ReDim` of an array with several dimensions, and procedures with a type that is not known, also if
     only one of their local variables has it; spaces around the name behind `Use`

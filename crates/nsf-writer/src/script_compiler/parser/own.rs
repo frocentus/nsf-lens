@@ -241,7 +241,7 @@ impl Parser<'_> {
                 {
                     None
                 }
-                Token::Word(_, suffix) => Some(suffix.unwrap_or(Type::Variant)),
+                Token::Word(name, suffix) => Some(suffix.unwrap_or(self.default_type(name))),
                 _ => None,
             }),
         };
@@ -634,7 +634,7 @@ impl Parser<'_> {
         if self.peek_word() != Some("AS") {
             return Err("AS is missing".into());
         }
-        let type_ = self.type_and_length(None)?;
+        let type_ = self.type_and_length(&name, None)?;
         if self.peek().is_some() {
             return Err("the end of this line cannot be compiled".into());
         }

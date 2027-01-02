@@ -237,6 +237,8 @@ pub enum Expression {
     Execute(Box<Expression>),
     /// Whether two objects are the same.
     Is(Box<Expression>, Box<Expression>),
+    /// Whether the class of an object, or one below it, has a name.
+    IsA(Box<Expression>, Box<Expression>),
     /// Whether a list has an element.
     IsElement(Box<Expression>),
     /// The name of the element in the variable of a `ForAll`.
@@ -443,7 +445,7 @@ pub enum StatementKind {
     SetErr(Expression),
     Exit(Loop),
     ExitProcedure,
-    End,
+    End(Option<Expression>),
     /// The values, whether a comma is in front of each, and whether the line
     /// is not ended. The number of a file can come first.
     Print(Option<Part>, Vec<PrintItem>, bool),

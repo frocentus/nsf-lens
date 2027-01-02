@@ -2268,6 +2268,8 @@ Notes has to compile this LotusScript, for instance by sign_design compile=new
 - Notes reads these files in the code page of the computer. If a file has letters beyond ASCII that get into the compiled code, Notes has to compile the script. In remarks, they do not matter.
 - Scripts that use Java are compiled, too, with `UseLSX "*javacon"` or `Use` for a library with Java code. The names of its classes and methods are not checked: a wrong one is an
   error when the script runs.
+- Scripts with constants are compiled like others. Only a few calculations are left to Notes, such as `Sin(1)` or the text of `1.5`, where the result depends on Notes or on the settings of the computer. With a variable, as in
+  `Sin(x)`, they are compiled, too.
 - Notes also has to compile an `Evaluate` with a number or date that depends on the settings of the computer.
 - Copies of a shared action in forms and views get the compiled code of the current shared action, as in Notes, also if their own source is older.
 - Agents have to be [signed](#sign-design-elements) before they run, and so do forms and views if security alerts are to be avoided.

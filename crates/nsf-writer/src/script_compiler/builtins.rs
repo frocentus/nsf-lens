@@ -237,6 +237,7 @@ const FUNCTIONS: &[Function] = &[
     new("HEX", &[6, 0x47], ONE_LONG, Returns::Text),
     runs("HOUR", &[6, 0x17], ONE_VALUE, VARIANT),
     runs("IMPLODE", &[6, 0xAD], JOIN, IS_STRING),
+    runs("IMESETMODE", &[6, 0x84], &[(INTEGER, NOTHING)], IS_INTEGER),
     runs("IMESTATUS", &[6, 0x18], &[], IS_INTEGER),
     runs("INPUT", &[5, 0x1F], FROM_FILE, Returns::Text),
     runs("INPUTB", &[5, 0x20], FROM_FILE, Returns::Text),

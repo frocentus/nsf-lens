@@ -1,0 +1,54 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Function Twice(number)
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Defint I-K
+Defstr T
+Deflng L, N
+Defvar V
+Dim shelf(3) As String
+Declare Function Ticks Lib "other" Alias "Count" (number As Long) As Long
+Dim lengths(1 To 4) As Integer
+Declare Sub Rest Lib "third" ()
+Type Pair
+left_ As Integer
+right_ As String*4
+End Type
+Class Ground
+Public kind As Variant
+Property Set Many As Variant
+kind = Many
+End Property
+End Class
+Class Sand As Ground
+End Class
+'++LotusScript Development Environment:2:1:Twice:1:8
+Function Twice(number)
+Twice = number * 2
+End Function
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim document As NotesDocument, any_ As Variant, one As New Sand, pair_ As Pair, flag As Boolean, count As Integer
+i = 1D3
+title = i & l
+Set any_ = one
+flag = any_ Isa "Ground"
+flag = any_ Isa title And Not document Isa "NotesDocument"
+If any_ Isa Nothing Then flag = True
+Print Len(pair_), Lenb(pair_)
+one.Many = shelf
+For i = 1 To 3
+For j = 1 To 2
+For k = 1 To 2
+Print i, j
+Next k, j, i
+If flag Then For i = 1 To 2: Print i: Next: Print "done" Else Do While flag: flag = False: Loop
+If flag Then Select Case i: Case 1: Print 1: Case Else: Print 2: End Select
+If count = 1 Then Dim session As New NotesSession: Print session.UserName
+Print Ticks(Twice(l))
+count = Imesetmode(1)
+End 3
+End Sub

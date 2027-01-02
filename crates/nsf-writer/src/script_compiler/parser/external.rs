@@ -43,7 +43,7 @@ impl Parser<'_> {
                     }
                     false => Shape::Single,
                 };
-                let (type_, number) = self.external_type(suffix, by_value, false)?;
+                let (type_, number) = self.external_type(&name, suffix, by_value, false)?;
                 if by_value
                     && (shape != Shape::Single || matches!(type_, Type::Record(_) | Type::Own(_)))
                 {
@@ -66,7 +66,7 @@ impl Parser<'_> {
         let mut number = NO_RESULT;
         let mut result = None;
         if is_function {
-            let (type_, found) = self.external_type(suffix, true, true)?;
+            let (type_, found) = self.external_type(name, suffix, true, true)?;
             if matches!(type_, Type::Variant | Type::Currency | Type::Record(_)) {
                 return Err("a function of another library cannot return this".into());
             }
@@ -95,6 +95,7 @@ impl Parser<'_> {
             (number, alias, library_id),
             &types,
         );
+        self.script.late.push(super::Late::Library);
         let returned = result.map_or(Returned::Nothing, Returned::Value);
         self.procedures.insert(name.to_string(), returned);
         let imported = (name.to_string(), Symbol::At(symbol), result, parameters);
@@ -123,6 +124,7 @@ impl Parser<'_> {
     /// Reads a type, and returns its number. Some are only possible here.
     fn external_type(
         &mut self,
+        name: &str,
         suffix: Option<Type>,
         by_value: bool,
         is_result: bool,
@@ -144,7 +146,11 @@ impl Parser<'_> {
             self.position += count;
             return Ok((type_, number));
         }
-        let type_ = self.type_of(suffix)?;
+        let has_type = suffix.is_some() || self.peek_word() == Some("AS");
+        if !has_type && self.default_type(name) != Type::Variant {
+            return Err("a parameter needs a type behind DefInt and similar".into());
+        }
+        let type_ = self.type_of("", suffix)?;
         Ok((type_, type_.number()))
     }
 }

@@ -581,12 +581,13 @@ impl Declarations {
         position
     }
 
-    /// Adds the libraries of these functions.
-    pub fn finish_externals(&mut self) {
-        for (function, name) in std::mem::take(&mut self.externals) {
-            let position = self.external_library(name);
-            set(&mut self.bytes, usize::from(function) + 0x18, position);
-        }
+    /// Adds the library of the function that was declared first or last, of those
+    /// that have none yet.
+    pub fn finish_external(&mut self, first: bool) {
+        let index = if first { 0 } else { self.externals.len() - 1 };
+        let (function, name) = self.externals.remove(index);
+        let position = self.external_library(name);
+        set(&mut self.bytes, usize::from(function) + 0x18, position);
     }
 
     fn finish_procedure(&mut self, position: u16, result: u16) -> (usize, u16) {
@@ -827,7 +828,7 @@ impl Declarations {
                 // The type of the result is not by value there.
                 let type_ = types.first().map_or(0, |(number, _)| number & !BY_VALUE);
                 let position = self.add_external(0, name, (type_, alias, library), &own);
-                self.finish_externals();
+                self.finish_external(false);
                 let mut place = usize::from(position) + 0x26;
                 for (_, class) in types {
                     place += 2;

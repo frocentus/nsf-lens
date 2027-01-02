@@ -72,11 +72,13 @@ mod op {
     pub const MISSING_OBJECT: u8 = 0x8C;
     pub const STORE_OBJECT: u8 = 0xA6;
     pub const IS: u8 = 0xC5;
+    pub const IS_A: u8 = 0xD8;
     pub const LINE: u8 = 0x1A;
     pub const NEXT_STATEMENT: u8 = 0x1B;
     pub const EXIT: u8 = 0x1C;
     pub const END_PROCEDURE: u8 = 0x1D;
     pub const END: u8 = 0x00;
+    pub const END_WITH_RESULT: u8 = 0x04;
     /// Functions for files, and others. The number follows.
     pub const FILE: u8 = 0x05;
     pub const FUNCTION: u8 = 0x06;
@@ -351,7 +353,6 @@ pub fn generate(
     let names = &mut script.names;
     let declarations = &mut script.declarations;
     declarations.finish_class_uses();
-    declarations.finish_externals();
     let mut late = Vec::new();
     for declaration in std::mem::take(&mut script.late) {
         let position = match declaration {
@@ -376,6 +377,10 @@ pub fn generate(
                 libraries.import_member(names, declarations, (class, member), dimensions)
             }
             Late::Imported(position) => position,
+            Late::Library => {
+                declarations.finish_external(true);
+                0
+            }
             Late::Runtime(id, function) => {
                 declarations.add_runtime((id, function.name), function.number, &function.types())
             }
@@ -985,7 +990,12 @@ impl Generator<'_> {
                 self.code.push(op::EXIT);
                 Ok(())
             }
-            StatementKind::End => {
+            StatementKind::End(Some(result)) => {
+                self.typed(result, Type::Integer)?;
+                self.put(op::END_WITH_RESULT, None, -1);
+                Ok(())
+            }
+            StatementKind::End(None) => {
                 self.code.push(op::END);
                 Ok(())
             }
@@ -1209,8 +1219,7 @@ impl Generator<'_> {
             variable.type_.is_direct() || matches!(variable.type_, Type::Boolean | Type::Byte);
         // A variable or constant that had to be converted is stored in the
         // general way.
-        let named =
-            matches!(value, Expression::Named(constant, _) if constant.type_() != variable.type_);
+        let named = matches!(value, Expression::Named(constant, _) if constant.plain().type_() != variable.type_);
         let same = !named && (!pushed.variable || pushed.type_ == variable.type_);
         if direct && simple && same {
             self.put(op::STORE_AS, None, -2);
@@ -1682,7 +1691,7 @@ impl Generator<'_> {
             // Parentheses around a constant with a name make no difference.
             let inner = without_group(expression);
             if let Expression::Named(value, _) = inner {
-                if value.type_() == type_ || type_ == Type::Variant {
+                if value.plain().type_() == type_ || type_ == Type::Variant {
                     return self.value(inner);
                 }
             }
@@ -1779,6 +1788,8 @@ impl Generator<'_> {
             | Value::Currency(_)
             | Value::Compared(_)
             | Value::Null
+            | Value::Date(_)
+            | Value::Marked(_)
             | Value::Variant(_) => {
                 self.stored_constant(value.clone());
             }
@@ -1813,7 +1824,7 @@ impl Generator<'_> {
             let position = self.symbol(*position);
             self.put(op::VALUE, Some(position), 1);
             return Ok(Pushed {
-                type_: value.type_(),
+                type_: value.plain().type_(),
                 variable: false,
                 reference: false,
             });
@@ -2026,19 +2037,39 @@ impl Generator<'_> {
                 self.put(op::EXECUTE, None, 0);
             }
             Expression::Is(left, right) => {
-                for side in [left, right] {
-                    if matches!(**side, Expression::Evaluate(_)) {
-                        return Err(NO_OBJECT.into());
-                    }
-                    if is_of_base(side) {
-                        return Err("a value of the base class cannot be compared here".into());
-                    }
-                    match as_item(side) {
-                        Some(item) => self.item(item, None)?,
-                        None => drop(self.object(side)?),
-                    }
-                }
+                self.side_of_is(left)?;
+                self.side_of_is(right)?;
                 self.put(op::IS, None, -1);
+            }
+            Expression::IsA(object, class) => {
+                if matches!(
+                    **object,
+                    Expression::Group(_) | Expression::Me(_) | Expression::New(..)
+                ) {
+                    return Err("IsA needs an object in a variable or from a member".into());
+                }
+                match &**object {
+                    Expression::Whole(variable) => self.load_from(variable)?,
+                    object => self.side_of_is(object)?,
+                }
+                match &**class {
+                    Expression::Nothing => {
+                        self.object(class)?;
+                        self.convert(Type::String);
+                    }
+                    // Notes does not convert these.
+                    Expression::Element(..) => drop(self.any_value(class)?),
+                    Expression::Group(inner)
+                        if fold(inner)?.is_none()
+                            && !matches!(&**inner, Expression::Variable(v) if v.owner.is_none())
+                            && self.type_of(inner)? != Type::String =>
+                    {
+                        return Err("IsA cannot be compiled with parentheses here yet".into());
+                    }
+                    _ => drop(self.converted_once(class, Type::String)?),
+                }
+                self.declarations.need_version((3, 1));
+                self.put(op::IS_A, None, -1);
             }
         }
         Ok(result)
@@ -2103,6 +2134,20 @@ impl Generator<'_> {
         }
         self.any_value(expression)?;
         Ok(type_)
+    }
+
+    /// Writes an object for `Is` or `IsA`.
+    fn side_of_is(&mut self, side: &Expression) -> Result<()> {
+        if matches!(side, Expression::Evaluate(_)) {
+            return Err(NO_OBJECT.into());
+        }
+        if is_of_base(side) {
+            return Err("a value of the base class cannot be compared here".into());
+        }
+        match as_item(side) {
+            Some(item) => self.item(item, None),
+            None => self.object(side).map(drop),
+        }
     }
 
     /// Writes the object whose member follows.
@@ -2597,6 +2642,10 @@ impl Generator<'_> {
         if let Type::Record(_) = target.type_ {
             return Err("the values of a Type cannot be used here".into());
         }
+        self.refer_to_part(target)
+    }
+
+    fn refer_to_part(&mut self, target: &Target) -> Result<()> {
         self.address(target)?;
         if matches!(target.storage, Storage::Element(_)) {
             self.reference(Type::Variant);
@@ -2685,6 +2734,11 @@ impl Generator<'_> {
                 _ => return Err(WHOLE.into()),
             }
             return Ok(());
+        }
+        if let (Pass::Address, Expression::Variable(target)) = (pass, argument) {
+            if let Type::Record(_) = target.type_ {
+                return self.refer_to_part(target);
+            }
         }
         if matches!(argument, Expression::Group(_)) || pass == Pass::Address {
             self.type_of_value(argument)?;
@@ -2980,7 +3034,12 @@ impl Generator<'_> {
             class = self.last_class(Some(type_), class);
             if let Expression::Whole(variable) = argument {
                 let same = shape.is_like(variable.shape) && type_ == variable.type_;
-                let variant = shape == Shape::Single && type_ == Type::Variant && !by_value;
+                let variant = shape == Shape::Single && type_ == Type::Variant;
+                if variant && index == 0 && first == First::Value {
+                    self.load_from(variable)?;
+                    continue;
+                }
+                let variant = variant && !by_value;
                 if !same && !variant {
                     return Err(format!("a parameter of {name} is no such array or list"));
                 }
@@ -3193,6 +3252,9 @@ impl Generator<'_> {
                 return Ok(type_);
             }
         }
+        if let Expression::Named(value, _) = expression {
+            return Ok(value.plain().type_());
+        }
         if let Some(value) = fold(expression)? {
             return Ok(value.type_());
         }
@@ -3235,7 +3297,7 @@ impl Generator<'_> {
             Expression::Item(_) | Expression::Element(..) | Expression::Indexed(..) => {
                 Type::Variant
             }
-            Expression::Is(..) => Type::Boolean,
+            Expression::Is(..) | Expression::IsA(..) => Type::Boolean,
             Expression::Evaluate(_) => Type::Variant,
             Expression::Execute(_) => Type::Integer,
             Expression::Whole(_) => return Err(WHOLE.into()),
