@@ -338,11 +338,9 @@ fn row(
         true => row.fits(found) && found.iter().any(|f| f.is_shipped),
         false => found.is_empty(),
     });
-    let newest: BTreeSet<_> = row
-        .found
-        .iter()
-        .map(|f| f.first().map(|f| &f.order))
-        .collect();
+    // What is switched off does not count, even if it is newer.
+    let newest = |found: &Vec<Found>| found.iter().find(|f| !f.is_off).map(|f| f.order.clone());
+    let newest: BTreeSet<_> = row.found.iter().map(newest).collect();
     row.state = if !is_there || !row.needed.iter().all(|(versions, _)| row.is_met(versions)) {
         match is_optional {
             true => State::Optional,
@@ -565,7 +563,15 @@ mod tests {
             "framework/rcp/eclipse/plugins/a.jar",
             &jar("org.eclipse.osgi", "3.0.0", ""),
         );
+        put(
+            "framework/rcp/eclipse/plugins/both.jar",
+            &jar("both", "1.0.0", ""),
+        );
         let later = "workspace/applications/eclipse";
+        put(
+            &format!("{later}/plugins/both.jar"),
+            &jar("both", "2.0.0", ""),
+        );
         put(
             &format!("{later}/plugins/app.jar"),
             &jar("app", "1.0.0", ""),
@@ -586,7 +592,8 @@ mod tests {
         feature("part", "<plugin id='app' version='1.0.0'/>");
         feature(
             "off",
-            "<plugin id='app' version='1.0.0'/><plugin id='api' version='5.0.0'/>",
+            "<plugin id='app' version='1.0.0'/><plugin id='api' version='5.0.0'/>\
+             <plugin id='both' version='2.0.0'/>",
         );
         put(
             "workspace/.config/org.eclipse.update/platform.xml",
@@ -601,6 +608,7 @@ mod tests {
                 ("plugins/app.jar", &app),
                 ("plugins/api.jar", &api),
                 ("plugins/newer.jar", &newer),
+                ("plugins/both.jar", &jar("both", "2.0.0", "")),
                 ("plugins/tool.jar", &jar("tool", "2.1.0", "")),
             ]),
         );
@@ -668,7 +676,9 @@ part of Notes: 2 plugin(s)
 
         let all = all.unwrap();
         assert_eq!(all.missing(), 0);
-        assert_eq!(all.plugins.len(), 6);
+        assert_eq!(all.plugins.len(), 7);
+        // Notes loads its own older one.
+        assert!(states(&all).contains(&("both".into(), State::Different)));
         assert!(states(&all).contains(&("newer".into(), State::NotEverywhere)));
         assert!(one.is_err());
     }

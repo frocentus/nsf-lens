@@ -393,7 +393,7 @@ part of Notes: 241 plugin(s)
 
 - **With a database,** it compares all that has to be there so that the application runs. This is more than its code can use: also the plugins that other plugins need (`Require-Bundle`), and those with the packages that they
   take (`Import-Package`). Plugins that are only looked for at run time are not among them. To see these, compare without a database, which shows all plugins.
-- **`(off)`** means that the plugin was installed, but its feature was disabled in Notes, under "Application Management". Notes does not load it then.
+- **`(off)`** means that the plugin was installed, but its feature was disabled in Notes, under "Application Management". Notes does not load it then. If it loads another version of the same plugin that fits, the plugin is under "different versions".
 - **`(does not fit)`** means that another plugin needs a different version.
 - **At no place:** what is missing everywhere. This is an error at the end, as without `--compare`. A package that no plugin has is not reported, as it can come from Java.
 - Plugins of Notes itself are only counted if the update sites do not have them, and so are those with the same version everywhere. `--json` has them all, with the plugins that need them.
