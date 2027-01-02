@@ -1,0 +1,48 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Const size = Len("abc")
+Const half = Len("abc") * 2.5
+Const same = Len("ab") = 2
+Const root = 2 ^ 0.5
+Const late = 3 * size
+Dim places(size) As Integer
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim count As Integer, number As Double, text As String, any_ As Variant, flag As Boolean
+Const more = size + 1
+any_ = size + 1
+any_ = 1 + size
+any_ = size * 1.5
+any_ = (size) + 70000
+any_ = 2 ^ half
+any_ = half / 2
+any_ = half + 1 \ size
+any_ = Not half
+any_ = -size
+any_ = Abs(size)
+any_ = Sqr(half)
+any_ = more
+any_ = any_ + size
+any_ = count And half
+number = size
+text = size & "/" & more
+flag = same
+any_ = Len("ab") + "4"
+any_ = "4" = Len("abcd")
+any_ = 1 + Len("ab") & "x"
+any_ = Timenumber(1, 2, 3)
+any_ = Timeserial(23, 59, 59)
+any_ = Round(2.345, 2) + Round(25, -1)
+any_ = Log(2) + Exp(0) + Atn(1)
+any_ = Instr(2, "abCD", "cd", 1)
+any_ = Val("12.5abc") + Val("&HFF")
+any_ = 1 + "&H10" + " 5"
+any_ = Str(1.5) & Str(-2)
+any_ = Abs(-2.5@)
+flag = "True"
+Print places(size), late, root
+End Sub

@@ -20,6 +20,7 @@ pub enum Type {
     Record(u16),
 }
 
+use super::precise;
 use Type::*;
 
 impl Type {
@@ -146,6 +147,7 @@ impl Type {
 /// Types behind the values of constants that only exist there.
 pub const COMPARED: u32 = 0x800B;
 pub const NULL: u32 = 0x8001;
+const DATE: u32 = 0x8007;
 
 /// The value of a constant.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,8 +166,13 @@ pub enum Value {
     Byte(u8),
     /// A variant that has no value.
     Null,
+    /// A variant with a date or time, in days.
+    Date(f64),
     /// A variant with a value, as some functions return it.
     Variant(Box<Value>),
+    /// A number that is used like any other, but is stored as a variant: the value
+    /// of a constant whose name stands for a variant.
+    Marked(Box<Value>),
 }
 
 impl Value {
@@ -179,7 +186,8 @@ impl Value {
             Value::Single(_) => Single,
             Value::Currency(_) => Currency,
             Value::Byte(_) => Byte,
-            Value::Null | Value::Variant(_) => Variant,
+            Value::Null | Value::Date(_) | Value::Variant(_) => Variant,
+            Value::Marked(value) => value.type_(),
         }
     }
 
@@ -192,6 +200,7 @@ impl Value {
             Value::String(_) => ("STRING", 8),
             Value::Boolean(_) | Value::Compared(_) => ("BOOLEAN", 11),
             Value::Null => ("NULL", 1),
+            Value::Marked(value) => return value.type_name(),
             _ => return None,
         })
     }
@@ -199,9 +208,54 @@ impl Value {
     /// A variant with this value.
     pub fn into_variant(self) -> Self {
         match self {
-            Value::Null | Value::Variant(_) => self,
+            Value::Null | Value::Date(_) | Value::Variant(_) => self,
+            Value::Marked(value) => Value::Variant(value),
             Value::Compared(value) => Value::Variant(Box::new(Value::Boolean(value))),
             _ => Value::Variant(Box::new(self)),
+        }
+    }
+
+    /// The value of a variant. Where a constant is used by its name, it is not
+    /// seen as one.
+    pub fn plain(&self) -> &Self {
+        match self {
+            Value::Variant(value) if !matches!(**value, Value::Date(_)) => value,
+            Value::Marked(value) => value,
+            _ => self,
+        }
+    }
+
+    /// The same, where the result of a calculation can still be stored as a
+    /// variant.
+    pub fn marked(&self) -> Self {
+        match self {
+            Value::Variant(value) if value.type_() != Variant => Value::Marked(value.clone()),
+            _ => self.clone(),
+        }
+    }
+
+    /// Whether the value is still stored as a variant after it was converted.
+    fn is_marked_as(&self, type_: Type) -> bool {
+        matches!(self, Value::Marked(value) if value.type_() == type_)
+    }
+
+    /// The number itself, if it is only marked as a variant.
+    pub fn plain_number(&self) -> &Self {
+        match self {
+            Value::Marked(value) => value,
+            _ => self,
+        }
+    }
+
+    /// The same number, stored as a variant.
+    pub fn into_marked(self) -> Self {
+        match self {
+            Value::Long(_)
+            | Value::Double(_)
+            | Value::Single(_)
+            | Value::Currency(_)
+            | Value::Integer(_) => Value::Marked(Box::new(self)),
+            _ => self,
         }
     }
 
@@ -212,12 +266,12 @@ impl Value {
             Value::Integer(value) => bytes[..2].copy_from_slice(&value.to_le_bytes()),
             Value::Long(value) => bytes[..4].copy_from_slice(&value.to_le_bytes()),
             Value::Single(value) => bytes[..4].copy_from_slice(&value.to_le_bytes()),
-            Value::Double(value) => bytes = value.to_le_bytes(),
+            Value::Double(value) | Value::Date(value) => bytes = value.to_le_bytes(),
             Value::Currency(value) => bytes = value.to_le_bytes(),
             Value::Boolean(value) | Value::Compared(value) => {
                 bytes[..2].fill(if *value { 0xFF } else { 0 })
             }
-            Value::Variant(value) => return value.bytes(),
+            Value::Variant(value) | Value::Marked(value) => return value.bytes(),
             Value::String(_) | Value::Byte(_) | Value::Null => {}
         }
         bytes
@@ -247,6 +301,8 @@ impl Value {
             | Value::Single(_)
             | Value::Currency(_)
             | Value::Compared(_)
+            | Value::Date(_)
+            | Value::Marked(_)
             | Value::Null => true,
         }
     }
@@ -256,7 +312,8 @@ impl Value {
         match self {
             Value::Compared(_) => COMPARED,
             Value::Null => NULL,
-            Value::Variant(value) => 0x8000 | value.stored_type(),
+            Value::Date(_) => DATE,
+            Value::Variant(value) | Value::Marked(value) => 0x8000 | value.stored_type(),
             _ => u32::from(self.type_().code()),
         }
     }
@@ -269,6 +326,9 @@ impl Value {
         operator: Operator,
         first: bool,
     ) -> Result<Type, &'static str> {
+        if let Value::Marked(value) = self {
+            return value.next_to(other, operator, first);
+        }
         match operator {
             _ if self.type_() == Variant => Ok(Variant),
             Operator::Concatenate => Ok(String),
@@ -311,14 +371,24 @@ impl Value {
             Value::Double(value) => *value,
             Value::Boolean(value) | Value::Compared(value) => 0.0 - f64::from(u8::from(*value)),
             Value::String(text) => {
-                // Texts with a sign or a decimal point are left out: they
-                // could depend on the regional settings.
-                let digits =
-                    (1..=9).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit());
-                return digits.then(|| text.parse().ok()).flatten();
+                // Texts with a decimal point are left out: they depend on the
+                // regional settings.
+                let text = text.trim_matches(' ');
+                if let Some(digits) = text.strip_prefix('&') {
+                    // More would be another number for other types.
+                    let number = i32::from_str_radix(digits.get(1..)?, radix(digits)?).ok();
+                    let is_number = digits.as_bytes()[1].is_ascii_alphanumeric();
+                    return number.filter(|n| is_number && *n < 0x8000).map(f64::from);
+                }
+                let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+                let is_number = (1..=9).contains(&digits.len())
+                    && digits.bytes().all(|byte| byte.is_ascii_digit());
+                return text.parse().ok().filter(|_| is_number);
             }
-            Value::Variant(value) => return value.number(),
-            Value::Single(_) | Value::Currency(_) | Value::Byte(_) | Value::Null => return None,
+            Value::Variant(value) | Value::Marked(value) => return value.number(),
+            Value::Single(value) => f64::from(*value),
+            Value::Currency(value) => *value as f64 / 10_000.0,
+            Value::Byte(_) | Value::Null | Value::Date(_) => return None,
         })
     }
 
@@ -327,7 +397,7 @@ impl Value {
         if self.type_() == type_ || type_ == Variant {
             return Ok(self.clone());
         }
-        if let Value::Variant(value) = self {
+        if let Value::Variant(value) | Value::Marked(value) = self {
             return value.convert(type_);
         }
         if type_ == String {
@@ -355,6 +425,12 @@ impl Value {
                 _ => Err("this constant cannot be converted to a string yet"),
             };
         }
+        if let (Value::String(text), Boolean) = (self, type_) {
+            let is_text = |other: &str| text.eq_ignore_ascii_case(other);
+            if is_text("True") || is_text("False") {
+                return Ok(Value::Boolean(is_text("True")));
+            }
+        }
         let number = self
             .number()
             .ok_or("this constant cannot be converted to the other type yet")?;
@@ -379,6 +455,16 @@ impl Value {
             Byte => Value::Byte(whole(0.0, 255.0)? as u8),
             _ => return Err("this constant cannot be converted to the other type yet"),
         })
+    }
+}
+
+/// What the letter in numbers such as `&HFF` says.
+pub fn radix(text: &str) -> Option<u32> {
+    match text.bytes().next()?.to_ascii_uppercase() {
+        b'H' => Some(16),
+        b'O' => Some(8),
+        b'B' => Some(2),
+        _ => None,
     }
 }
 
@@ -562,6 +648,72 @@ impl Operator {
         )
     }
 
+    /// The result for a text and the number of a variant, which is used as a text
+    /// there too. There is none for other values.
+    fn fold_texts(
+        self,
+        left: &Value,
+        right: &Value,
+    ) -> Option<Result<Option<Value>, &'static str>> {
+        let is_number = |value: &Value| match value {
+            Value::Variant(value) => value.type_() != String,
+            Value::Date(_) => true,
+            _ => false,
+        };
+        let is_text = |value: &Value| value.type_() != String && value.plain().type_() == String;
+        if self.is_comparison() {
+            let is_other = |value: &Value| is_number(value) || value.type_() == Boolean;
+            if is_text(left) && is_other(right) || is_other(left) && is_text(right) {
+                return Some(Err("this text cannot be compared here yet"));
+            }
+        }
+        let is_used = is_number(left) && right.type_() == String
+            || is_number(right) && left.type_() == String;
+        if !is_used || self != Self::Add && !self.is_comparison() {
+            return None;
+        }
+        let (left, right) = match (left.convert(String), right.convert(String)) {
+            (Ok(left), Ok(right)) => (left, right),
+            (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
+        };
+        let (Value::String(left), Value::String(right)) = (&left, &right) else {
+            return None;
+        };
+        if self == Self::Add {
+            let text = Value::String(format!("{left}{right}"));
+            return Some(Ok(Some(text.into_variant())));
+        }
+        // The order of other texts depends on the language.
+        let is_simple = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        if !is_simple(left) || !is_simple(right) {
+            return Some(Err("texts cannot be compared here yet"));
+        }
+        let order = left.cmp(right);
+        Some(Ok(Some(Value::Variant(Box::new(Value::Boolean(
+            match self {
+                Self::Less => order.is_lt(),
+                Self::LessOrEqual => order.is_le(),
+                Self::Equal => order.is_eq(),
+                Self::GreaterOrEqual => order.is_ge(),
+                Self::Greater => order.is_gt(),
+                _ => order.is_ne(),
+            },
+        ))))))
+    }
+
+    /// Whether the result for two constants is stored as a variant because one of
+    /// them is. Notes calculates in the place of a value that it need not convert,
+    /// for most operators in that of the left one.
+    fn keeps_mark(self, left: &Value, right: &Value) -> bool {
+        let type_ = self.rule(left.type_(), right.type_()).constant;
+        match self {
+            Self::Add | Self::Subtract | Self::Multiply => left.is_marked_as(type_),
+            Self::Power => left.is_marked_as(type_) || right.is_marked_as(type_),
+            _ if self.is_whole() => left.is_marked_as(type_) || right.is_marked_as(type_),
+            _ => false,
+        }
+    }
+
     /// The same if one side is a variant. Texts are not compared here, as this
     /// needs the order of the language.
     fn fold_variants(self, left: &Value, right: &Value) -> Result<Option<Value>, &'static str> {
@@ -575,6 +727,16 @@ impl Operator {
     /// does not compare texts.
     pub fn fold(self, left: &Value, right: &Value) -> Result<Option<Value>, &'static str> {
         const LATER: &str = "this operator cannot be used with two constants yet";
+        if let (Value::Marked(_), _) | (_, Value::Marked(_)) = (left, right) {
+            let result = self.fold(left.plain_number(), right.plain_number())?;
+            return Ok(result.map(|value| match self.keeps_mark(left, right) {
+                true => value.into_marked(),
+                false => value,
+            }));
+        }
+        if let Some(result) = self.fold_texts(left, right) {
+            return result;
+        }
         match (self, left, right) {
             (Self::Like, ..) => return Err(LATER),
             (_, Value::Null, Value::Null) => return Ok(Some(Value::Null)),
@@ -623,11 +785,10 @@ impl Operator {
             Self::Divide if b != 0.0 => a / b,
             Self::Power => {
                 let result = a.powf(b);
-                // Others could have another last digit.
-                if b.fract() != 0.0 || result.fract() != 0.0 || result.abs() > 9e15 {
-                    return Err(LATER);
+                match b.fract() != 0.0 || result.fract() != 0.0 || result.abs() > 9e15 {
+                    true => precise::power(a, b).ok_or(LATER)?,
+                    false => result,
                 }
-                result
             }
             _ if self.is_comparison() => {
                 return Ok(Some(Value::Compared(match self {

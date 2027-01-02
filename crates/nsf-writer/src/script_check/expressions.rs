@@ -188,7 +188,7 @@ impl Checker<'_> {
         }
         for (text, other) in [(left, right), (right, left)] {
             let is_no_number = matches!(&text.constant,
-                Some(Constant::Text(text)) if !text.contains(|c: char| c.is_ascii_digit()));
+                Some(Constant::Text(text)) if is_no_number(text));
             let needs_number = match operator {
                 "*" | "/" | "\\" | "MOD" | "^" => other.variable.type_ != Type::Unknown,
                 _ => other.variable.type_.is_number(),
@@ -346,8 +346,12 @@ impl Checker<'_> {
             value = Value::new(type_, from);
             value.set_origin(object, None);
         } else {
+            let is_function = words::is_function(self.word());
             value = self.name()?;
             self.follow_name(&mut value);
+            if !is_function {
+                self.index_result(&mut value)?;
+            }
         }
         value.from = from;
         while self.is(".") && !self.is_stopped() {
@@ -356,8 +360,25 @@ impl Checker<'_> {
                 true => self.followed_member(value)?,
                 false => self.member_of(value)?,
             };
+            self.index_result(&mut value)?;
         }
         Ok(value)
+    }
+
+    /// The index of an element behind the arguments of a property or function:
+    /// `item.Values(1)(0)`
+    fn index_result(&mut self, value: &mut Value) -> Result<()> {
+        let can_have = matches!(value.variable.type_, Type::Variant | Type::Unknown)
+            && value.is_one()
+            && value.source != Source::Variable;
+        let is_behind = self.at > 0 && self.is_at(self.at - 1, ")");
+        if can_have && is_behind && self.has_arguments() {
+            self.arguments()?;
+            let name = value.name;
+            *value = Value::new(Type::Unknown, value.from);
+            value.name = name;
+        }
+        Ok(())
     }
 
     fn is_stopped(&self) -> bool {
@@ -976,7 +997,10 @@ impl Checker<'_> {
         }
         match &value.constant {
             Some(Constant::Text(text)) if wanted.is_number() => {
-                if !text.contains(|c: char| c.is_ascii_digit()) {
+                let is_truth = ["True", "False"]
+                    .iter()
+                    .any(|t| text.eq_ignore_ascii_case(t));
+                if is_no_number(text) && !(is_truth && *wanted == Type::Boolean) {
                     self.note(value.name, NO_NUMBER);
                 }
             }
@@ -994,6 +1018,15 @@ impl Checker<'_> {
             _ => {}
         }
     }
+}
+
+/// Whether a text can be no number, such as `abc`, but unlike `&HFF`.
+fn is_no_number(text: &str) -> bool {
+    let has_digits = |digits: &str| {
+        let radix = crate::script_compiler::types::radix(digits);
+        radix.is_some_and(|radix| digits[1..].starts_with(|c: char| c.is_digit(radix)))
+    };
+    !text.contains(|c: char| c.is_ascii_digit()) && !text.strip_prefix('&').is_some_and(has_digits)
 }
 
 pub fn type_of(type_: crate::script_compiler::types::Type) -> Type {

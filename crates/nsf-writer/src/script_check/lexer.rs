@@ -438,14 +438,14 @@ fn number(text: &str) -> (usize, Kind) {
     if text[len..].starts_with('.') {
         len = digits(len + 1);
     }
-    if text[len..].starts_with(['E', 'e']) {
+    if text[len..].starts_with(['E', 'e', 'D', 'd']) {
         let sign = usize::from(text[len + 1..].starts_with(['+', '-']));
         let end = digits(len + 1 + sign);
         if end > len + 1 + sign {
             len = end;
         }
     }
-    let value = text[..len].parse().ok();
+    let value = text[..len].replace(['D', 'd'], "E").parse().ok();
     let has_suffix = text[len..].starts_with(['%', '&', '!', '#', '@']);
     (len + usize::from(has_suffix), Kind::Number(value))
 }

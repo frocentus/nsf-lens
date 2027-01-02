@@ -13,6 +13,7 @@ mod lexer;
 mod libraries;
 mod object;
 mod parser;
+mod precise;
 mod syntax;
 pub(crate) mod types;
 
@@ -137,7 +138,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 62] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 64] = scripts![
         "empty",
         "assign",
         "operators",
@@ -200,6 +201,8 @@ mod tests {
         "agent_settings",
         "agent_hidden_names",
         "agent_calendar",
+        "agent_letters",
+        "agent_names_of_results",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -691,7 +694,7 @@ mod tests {
             ("On Error 70000 Resume Next", "number of the error"),
             ("again:\nagain:", "AGAIN"),
             ("Goto again", "AGAIN"),
-            ("If x Then : y = 2\nEnd If", "statement cannot be compiled"),
+            ("If x Then : y = 2\nEnd If", "the statement END"),
             (
                 "Select Case 1\nCase 1: again: x = 1\nEnd Select",
                 "behind Case",
@@ -710,7 +713,6 @@ mod tests {
                 "Dim a(1) As String * 2, b(1) As String * 3\nForall v In a\nEnd Forall\nForall v In b\nEnd Forall",
                 "another type",
             ),
-            ("Const SIZE = Len(\"abc\")", "cannot have a name yet"),
             ("Static a As Integer\nEnd Sub\nPrivate Static Sub b", "STATIC"),
             // There is no compiler for formulas here.
             ("x = Evaluate(\"@Now\")", "no compiler for formulas"),
@@ -948,6 +950,97 @@ mod tests {
         }
         for wrong in ["1.5", "0.5@", "1E20", "1.5 * 3"] {
             compile(&format!("Dim t As String\nt = {wrong}")).expect_err(wrong);
+        }
+    }
+
+    #[test]
+    fn refuses_results_that_are_not_known() {
+        for right in [
+            "Sin(0)",
+            "Exp(1)",
+            "Log(3)",
+            "2 ^ 0.5",
+            "Round(2.5, 0)",
+            "Val(\"1.5\")",
+            "TimeNumber(1, 2, 3)",
+            "1 + \"&HFF\"",
+            "Len(\"ab\") + \"4\"",
+        ] {
+            compile(&format!("Dim v\nv = {right}")).expect(right);
+        }
+        for wrong in [
+            "Sin(1)",
+            "Exp(2)",
+            "Atn2(1, 2)",
+            "1.5@ + 1",
+            "\"a\" Like \"b\"",
+            "Int(1.5@)",
+            "1 + \"1.5\"",
+            "Len(\"ab\") = \"x\"",
+            "UCase(\"4\") = True",
+            "CStr(1) & 1.5",
+        ] {
+            compile(&format!("Dim v\nv = {wrong}")).expect_err(wrong);
+        }
+    }
+
+    #[test]
+    fn refuses_wrong_default_types() {
+        let with = |lines: &str| {
+            let source = format!("{lines}\nSub Initialize\nEnd Sub");
+            compile_script(&source, AGENT_MODULE, &References::NONE)
+        };
+        with("Option Public\nDefInt A-C, X\nDefStr D").unwrap();
+        for (wrong, message) in [
+            ("DefInt A-C\nDefStr B", "only have one type"),
+            ("DefInt 1", "a word is missing"),
+            ("DefInt AB", "a letter is missing"),
+            ("Dim x\nDefInt A", "DefInt"),
+        ] {
+            let error = with(wrong).expect_err(wrong).message;
+            let (error, message) = (error.to_uppercase(), message.to_uppercase());
+            assert!(error.contains(&message), "{wrong}: {error}");
+        }
+    }
+
+    #[test]
+    fn refuses_wrong_statements_in_one_line() {
+        for right in [
+            "For a = 1 To 2\nFor b = 1 To 2\nNext b, a",
+            "If a Then For b = 1 To 2: Print b: Next Else Print 1",
+            "If a Then Dim c As Integer: c = 1",
+            "End 3",
+            "b = v IsA \"Other\"",
+        ] {
+            compile(&format!("Dim a, b, v\n{right}")).expect(right);
+        }
+        for wrong in [
+            "For a = 1 To 2\nFor b = 1 To 2\nNext a, b",
+            "For a = 1 To 2\nNext a, b",
+            "If a Then For b = 1 To 2: Print b",
+            "If a Then Print 1: Next",
+            "b = 1 IsA \"Other\"",
+            "b = v IsA",
+            "a = 1 Rem text",
+            "_c = 1",
+            "End \"a\", 1",
+        ] {
+            compile(&format!("Dim a, b, v\n{wrong}")).expect_err(wrong);
+        }
+    }
+
+    #[test]
+    fn refuses_values_for_procedures() {
+        let with = |line: &str| {
+            let source = format!("Sub Run(a)\nEnd Sub\nSub Initialize\n{line}\nEnd Sub");
+            compile_script(&source, AGENT_MODULE, &References::NONE)
+        };
+        for right in ["Run (1)", "Run (1) + 2", "Run (1) < 2", "Run ((1) = 2)"] {
+            with(right).expect(right);
+        }
+        for wrong in ["Run(1) = 2", "Run (1) = 2", "CreateObject(1) = 2"] {
+            let error = with(wrong).expect_err(wrong).message;
+            assert!(error.contains("cannot be set"), "{wrong}: {error}");
         }
     }
 
