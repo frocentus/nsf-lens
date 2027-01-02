@@ -4082,4 +4082,4 @@ function signature({ language, lines, line, character }) {
   };
 }
 
-module.exports = { suggest, signature, scan, parametersOf };
+module.exports = { suggest, signature, scan, parametersOf, sectionsOf, findFormula, nameKind, linesOf };

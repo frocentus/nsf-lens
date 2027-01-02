@@ -23,6 +23,8 @@ const FILES = [
   'formula-words.json',
   'design.js',
   'folding.js',
+  'jumps.js',
+  'navigation.js',
   'server.js',
   'building.js',
   'plugins.js',

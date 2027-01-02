@@ -14,6 +14,17 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 - **The sections of such a text can be collapsed** with the arrow beside their heading. In a large form, `Ctrl+K Ctrl+8` ("Fold All Regions") leaves only the headings, and `Ctrl+K Ctrl+J` ("Unfold All") opens all again.
   Inside of the sections, this also works for tables and sections in the text of a form, for procedures and comments in LotusScript, and for indented lines.
 
+## Find your way in a design text
+
+- **Outline:** the view "Outline" in the explorer shows the sections of a form, view or similar element, with its fields, buttons, actions, columns and the procedures of its scripts.
+  `Ctrl+Shift+O` searches in it.
+- **From a name to its properties:** `Ctrl+click` or `F12` on a field, button, hotspot, table, section, image or style in the text leads to its line in the list. This also works for the fields in formulas and for the headings of
+  formulas and scripts.
+- **From the line in the list to all places:** `Ctrl+click` on the name there, or `Shift+F12`, lists where the text, formulas and headings have it. LotusScript and JavaScript are not searched.
+- **To other elements:** subforms, views, outlines and images in the text, names between quotes such as `view "Orders"`, and those in formulas such as `@DbLookup`, `@Command([OpenView]; "Orders")` or `Form = "Order"`
+  open the element, if the database has it. `shared action 3` leads to the shared action, `shared` behind a field to the shared field. If there are several with the same name, such as in several languages, the editor lists them.
+  This needs the folder of a database, not a text on the disk.
+
 ## Suggestions
 
 While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the names from the database.

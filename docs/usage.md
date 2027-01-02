@@ -346,6 +346,9 @@ to the disk. Files of working copies can be edited and saved. It starts the serv
 
 The sections of a form, view or similar element can be collapsed with the arrow beside their heading, and all at once with `Ctrl+K Ctrl+8`. `Ctrl+K Ctrl+J` opens them again.
 
+The view "Outline" and `Ctrl+Shift+O` list its sections, fields, buttons, actions and procedures. `Ctrl+click` on a name leads to its properties, or opens the subform, view, image or other element with this name.
+[More](../editors/vscode/README.md#find-your-way-in-a-design-text)
+
 ### Show the plugins for XPages and Java
 
 ```powershell

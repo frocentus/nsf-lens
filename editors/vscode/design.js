@@ -162,13 +162,17 @@ class Design {
   }
 
   async readNames() {
-    const names = { fields: [] };
+    // `paths` has the files of all elements with a name, also if several have the same one.
+    const names = { fields: [], paths: [] };
     Object.values(NAMED).forEach((kind) => (names[kind] = []));
     const list = await this.server.call('list_design', { limit: ALL });
     const files = rows(list.text).map((row) => row.split('\t'));
     for (const [path, , title] of files) {
       const kind = NAMED[path.split('/')[0]];
       // Agents have a file for their code and one for their options.
+      if (kind && title && !path.endsWith('.lss')) {
+        names.paths.push({ kind, name: title, path });
+      }
       if (kind && title && !names[kind].some((n) => n.name === title)) {
         names[kind].push({ name: title });
       }
@@ -180,11 +184,16 @@ class Design {
     }
     names.fields = fieldsIn(lines);
     names.frames = framesIn(await this.search('frame ', ALL, 'framesets'));
-    for (const folder of ['forms', 'views', 'folders', 'shared-columns']) {
-      for (const { text, line } of await this.search('alias: ', ALL, folder)) {
+    const suggested = ['forms', 'views', 'folders', 'shared-columns'];
+    for (const folder of [...suggested, 'framesets', 'outlines', 'pages', 'subforms']) {
+      for (const { path, text, line } of await this.search('alias: ', ALL, folder)) {
         // Only at the top; the same text can be in a script.
         if (text.startsWith('alias: ') && line < 20) {
-          names[NAMED[folder]].push({ name: text.slice(7), kind: 'alias' });
+          const name = text.slice(7);
+          names.paths.push({ kind: NAMED[folder], name, path });
+          if (suggested.includes(folder)) {
+            names[NAMED[folder]].push({ name, kind: 'alias' });
+          }
         }
       }
     }
