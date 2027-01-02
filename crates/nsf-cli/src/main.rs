@@ -292,6 +292,8 @@ enum Command {
     ///
     /// Without a database, lists all plugins with the libraries for XPages. Exits with
     /// an error when the database needs something that is not there.
+    ///
+    /// With `--compare`, shows the versions at each place next to each other.
     Plugins {
         path: Option<PathBuf>,
         /// Where plugins are: the program directory of a Notes client or Domino server,
@@ -305,6 +307,10 @@ enum Command {
         /// must be new or empty.
         #[arg(long, value_name = "DIRECTORY", conflicts_with_all = ["json", "path"])]
         unpack: Option<PathBuf>,
+        /// Show what the places have of all that the database needs to run, or of all
+        /// plugins without a database. What Notes does not load is marked.
+        #[arg(long, conflicts_with = "unpack")]
+        compare: bool,
     },
     /// Compile the XPages, custom controls and Java files that were edited in a working
     /// copy, and write the classes into it. This needs a Notes client.
@@ -1084,7 +1090,30 @@ fn run(cli: Cli) -> Result<u8, String> {
             from,
             json,
             unpack,
+            compare,
         } => {
+            let needs = |path: &PathBuf| {
+                let bytes = read_file(path)?;
+                let elements = Database::open(&bytes)
+                    .map_err(|e| e.to_string())
+                    .and_then(|db| design::elements(&db))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let elements: Vec<_> = elements.into_iter().map(|e| e.1).collect();
+                Ok::<_, String>(plugins::Needs::of(&elements))
+            };
+            let ended = |missing: usize| match missing {
+                0 => Ok(()),
+                count => Err(format!("{count} requirement(s) were not found")),
+            };
+            if compare {
+                let needs = path.as_ref().map(needs).transpose()?;
+                let comparison = plugins::Comparison::new(&from, needs.as_ref())?;
+                match json {
+                    true => print_json(&comparison.as_json())?,
+                    false => print!("{}", printable_text(&comparison.as_text())),
+                }
+                return ended(comparison.missing()).map(|()| 0);
+            }
             let plugins = plugins::Plugins::read(&from)?;
             if let Some(folder) = unpack {
                 attachments::prepare_target(&folder)?;
@@ -1099,21 +1128,12 @@ fn run(cli: Cli) -> Result<u8, String> {
                 }
                 return Ok(0);
             };
-            let bytes = read_file(&path)?;
-            let elements = Database::open(&bytes)
-                .map_err(|e| e.to_string())
-                .and_then(|db| design::elements(&db))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let elements: Vec<_> = elements.into_iter().map(|e| e.1).collect();
-            let seen = plugins.needed_by(&plugins::Needs::of(&elements));
+            let seen = plugins.needed_by(&needs(&path)?);
             match json {
                 true => print_json(&plugins.seen_as_json(&seen))?,
                 false => print!("{}", printable_text(&plugins.seen_as_text(&seen))),
             }
-            match seen.missing.len() {
-                0 => Ok(()),
-                count => Err(format!("{count} requirement(s) were not found")),
-            }
+            ended(seen.missing.len())
         }
         Command::Mails {
             path,

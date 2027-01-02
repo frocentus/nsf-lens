@@ -24,6 +24,7 @@ const FILES = [
   'design.js',
   'server.js',
   'building.js',
+  'plugins.js',
   'java.js',
   'sources.js',
   'java-files.js',

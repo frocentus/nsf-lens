@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use nsf_core::{Database, DesignKind, DesignSource};
 use serde_json::{json, Value};
 
+mod comparison;
+
+pub use comparison::Comparison;
+
 use crate::java_classes::constant_result;
 use crate::zip::Archive;
 
@@ -99,6 +103,7 @@ struct Require {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Export {
     pub package: String,
+    version: Version,
     /// Others better do not use it.
     pub is_internal: bool,
 }
@@ -172,6 +177,8 @@ pub struct Plugin {
     /// A fragment is a part of another plugin.
     host: Option<String>,
     requires: Vec<Require>,
+    /// The packages that it takes from any plugin that has them.
+    imports: Vec<Require>,
     pub exports: Vec<Export>,
     class_path: Vec<String>,
     pub libraries: Vec<Library>,
@@ -212,9 +219,21 @@ impl Plugin {
                 clause.value("x-internal") == "true" || !clause.value("x-friends").is_empty();
             let export = |package| Export {
                 package,
+                version: Version::of(clause.value("version")),
                 is_internal,
             };
-            clause.names.into_iter().map(export).collect::<Vec<_>>()
+            let names = clause.names.iter().cloned();
+            names.map(export).collect::<Vec<_>>()
+        });
+        let imports = clauses(get("Import-Package")).flat_map(|clause| {
+            let import = |name| Require {
+                name,
+                versions: Range::of(clause.value("version")),
+                is_passed_on: false,
+                is_optional: clause.value("resolution") == "optional",
+            };
+            let names = clause.names.iter().cloned();
+            names.map(import).collect::<Vec<_>>()
         });
         let host = clauses(get("Fragment-Host")).next();
         let host = host.map(|h| h.name()).filter(|h| !h.is_empty());
@@ -224,6 +243,7 @@ impl Plugin {
         let mut plugin = Self {
             order: Version::of(&version),
             requires: requires.collect(),
+            imports: imports.collect(),
             exports: exports.collect(),
             libraries: Vec::new(),
             name,
@@ -854,6 +874,25 @@ fn is_named(name: &str, end: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(end))
 }
 
+/// Where a Notes client or Domino server keeps what was installed later on.
+fn workspaces(folder: &Path) -> Vec<PathBuf> {
+    let data = std::fs::read(folder.join("notes.ini")).ok();
+    let data = data.and_then(|ini| {
+        let ini = String::from_utf8_lossy(&ini).into_owned();
+        let mut lines = ini.lines().filter_map(|l| l.split_once('='));
+        let line = lines.find(|(name, _)| name.trim().eq_ignore_ascii_case("directory"))?;
+        Some(PathBuf::from(line.1.trim()))
+    });
+    let is_client = folder.join("framework").is_dir();
+    let names: &[&str] = match is_client {
+        true => &["workspace"],
+        false => &["workspace", "domino/workspace"],
+    };
+    let data = data.iter().map(PathBuf::as_path).chain([folder]);
+    data.flat_map(|data| names.iter().map(move |name| data.join(name)))
+        .collect()
+}
+
 /// The directories with plugins of a Notes client, a Domino server or an update site.
 pub fn places(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -872,21 +911,8 @@ pub fn places(folder: &Path) -> Vec<PathBuf> {
     for part in ["rcp", "shared"] {
         add(programs.join(part).join("eclipse/plugins"));
     }
-    let data = std::fs::read(folder.join("notes.ini")).ok();
-    let data = data.and_then(|ini| {
-        let ini = String::from_utf8_lossy(&ini).into_owned();
-        let mut lines = ini.lines().filter_map(|l| l.split_once('='));
-        let line = lines.find(|(name, _)| name.trim().eq_ignore_ascii_case("directory"))?;
-        Some(PathBuf::from(line.1.trim()))
-    });
-    for data in data.iter().map(PathBuf::as_path).chain([folder]) {
-        // What was installed later on: in a client, and in a server.
-        for workspace in ["workspace", "domino/workspace"] {
-            let is_client = workspace == "workspace";
-            if is_client || !programs.ends_with("framework") {
-                add(data.join(workspace).join("applications/eclipse/plugins"));
-            }
-        }
+    for workspace in workspaces(folder) {
+        add(workspace.join("applications/eclipse/plugins"));
     }
     add(folder.join("eclipse/plugins"));
     add(folder.join("plugins"));

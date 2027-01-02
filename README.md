@@ -23,7 +23,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the access control list
 - Show the source text of formulas, also those of view columns; the library also calculates them
 - Write the design as text files: formulas, scripts, fields, images and style sheets, for search, comparison and Git
-- Show the Eclipse plugins that XPages and Java code need, and edit Java files in Visual Studio Code with the classes of Notes and XPages
+- Show the Eclipse plugins that XPages and Java code need, compare those of a Notes client and of update sites, and edit Java files in Visual Studio Code with the classes of Notes and XPages
 - Build changed and new XPages, custom controls and Java files with the files of a Notes client, without Designer
 - Write XPages and custom controls in Visual Studio Code with suggestions, descriptions and checks for all tags, also those of other plugins
 - Browse the design as a folder in Visual Studio Code, and edit it in working copies, with suggestions and

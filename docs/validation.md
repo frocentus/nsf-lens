@@ -935,6 +935,8 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - With the project [XPages Jakarta EE](https://github.com/OpenNTF/org.openntf.xsp.jakartaee) 3.8.0, all 145 plugins and 3 libraries were found in the package as a directory and ZIP archive, in an update
   site database, and after Designer had installed them. The four applications that come with it had no errors, each with another one of these sources (up to 124 archives), and an edited Java file was built in each. They had
   not been closed properly, so they had to be repaired with `nfixup` first; `nfixup` reported nothing after the build.
+- `plugins --compare` shows the same 1,363 plugins and versions as a separate program in Python that reads the same files. For the four applications with Jakarta EE, between 323 and 336 plugins are needed, and this program found
+  no requirement and no package that the comparison overlooks. 144 plugins were shown as switched off after three features had been disabled in Designer; the one left is also a part of Notes, which loads it from there.
 - Some templates of Notes 14.5 without settings for the compiler have classes for Java 21, the version of that client. Others have older classes. What Designer does without settings was not tested.
 - In Visual Studio Code with this extension, a Java file was edited with suggestions, saved and built. The class in the database had the change, and `nfixup` reported nothing new. Before the change,
   the build made all 35 classes of the application with the same bytes as in the database.

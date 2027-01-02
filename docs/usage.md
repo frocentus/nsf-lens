@@ -27,7 +27,7 @@ the [README](../README.md).
 | `mime <file>` | list or save the parts of MIME mails |
 | `mails <file> <folder>` | write mails as `.eml` files for other mail programs |
 | `design <file> <folder>` | write forms, views, agents and other design elements as text files |
-| `plugins [<file>] --from <place>` | show the Eclipse plugins that the Java code of a database can use |
+| `plugins [<file>] --from <place>` | show the Eclipse plugins that the Java code of a database can use, or compare those of several places |
 | `java-project <file> <folder>` | write the Java files as a project for Visual Studio Code or Eclipse |
 | `java-build <folder>` | compile the changed Java files of such a project into the working copy |
 | `build <file> --from <place>` | compile the changed XPages, custom controls and Java files of a working copy |
@@ -357,12 +357,47 @@ and ends with an error, unless the database marks it as optional. Designer marks
 - **`--from`** names a place with plugins, and can be given several times:
   - the program directory of a Notes client or Domino server, including what was installed there later on
   - an update site as a directory or ZIP archive, also one inside of another ZIP archive or directory
-  - a database with an update site (`updatesite.ntf`), with the plugins attached to its documents
+  - a database with an update site (`updatesite.ntf`), with the plugins attached to its documents. If Notes has encrypted the file on the disk, as it can for new local
+    databases, make a copy without encryption first
 - **What is needed** comes from the files `plugin.xml` and `WEB-INF/xsp.properties` (`xsp.library.depends`) of the database. As in Designer, a
   plugin brings along those that it passes on (`visibility:=reexport`), and its fragments.
 - If a plugin is there in several versions, the newest one that fits is used. If the same version is at several places, the first place counts.
 - `--unpack <folder>` writes the plugins from archives and databases to an empty directory, for programs that only read files.
 - Nothing of the plugins is run. The name of a library is read from its class; if the class calculates the name, it is shown as unknown.
+
+#### Compare a Notes client with update sites
+
+```powershell
+nsf-lens plugins database.nsf --compare --from "C:\Program Files\HCL\Notes" --from updatesite.nsf
+nsf-lens plugins --compare --from "C:\Program Files\HCL\Notes" --from updatesite.nsf
+```
+
+Shows the versions at each place next to each other, for example to see what a client lacks, or whether the update site of a server has something newer:
+
+```text
+[1] C:\Program Files\HCL\Notes
+[2] updatesite.nsf
+
+libraries for XPages:  [1]          [2]
+  org.example.library  1.0.0 (off)  2.0.0
+
+switched off in Notes:  [1]          [2]
+  org.example.core      1.0.0 (off)  2.0.0
+
+not at every place:  [1]  [2]
+  org.example.ui     -    2.0.0
+
+the same at every place: 3 plugin(s)
+part of Notes: 241 plugin(s)
+```
+
+- **With a database,** it compares all that has to be there so that the application runs. This is more than its code can use: also the plugins that other plugins need (`Require-Bundle`), and those with the packages that they
+  take (`Import-Package`). Plugins that are only looked for at run time are not among them. To see these, compare without a database, which shows all plugins.
+- **`(off)`** means that the plugin was installed, but its feature was disabled in Notes, under "Application Management". Notes does not load it then.
+- **`(does not fit)`** means that another plugin needs a different version.
+- **At no place:** what is missing everywhere. This is an error at the end, as without `--compare`. A package that no plugin has is not reported, as it can come from Java.
+- Plugins of Notes itself are only counted if the update sites do not have them, and so are those with the same version everywhere. `--json` has them all, with the plugins that need them.
+- Nothing is installed or changed.
 
 ### Edit Java in Visual Studio Code
 

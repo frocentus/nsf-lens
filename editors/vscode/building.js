@@ -9,7 +9,7 @@ const path = require('path');
 const vscode = require('vscode');
 const { mistakesIn } = require('./sources');
 
-/** Runs nsf-lens to its end and returns its output. */
+/** Runs nsf-lens to its end and returns its output. An error has it, too. */
 function run(program, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, { cwd: os.homedir(), windowsHide: true });
@@ -24,7 +24,8 @@ function run(program, args) {
     });
     child.on('close', (code) => {
       const reason = errors.trim().replace(/^nsf-lens: /, '');
-      return code === 0 ? resolve(output) : reject(new Error(reason || `nsf-lens ended with ${code}`));
+      const error = new Error(reason || `nsf-lens ended with ${code}`);
+      return code === 0 ? resolve(output) : reject(Object.assign(error, { output }));
     });
   });
 }

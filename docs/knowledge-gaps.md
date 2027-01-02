@@ -184,6 +184,7 @@ These functions are missing. What the existing ones refuse is listed under
   is not known what its rows are.
 - Build Java files outside of `java/`, as their classes are design elements of their own.
 - Read the plugins of an update site on a server that is only known by its address. Plugins that were installed on a Domino server were not there for a test; those of a client were.
+- Compare the features of update sites, and see from a server which plugins its `notes.ini` or an update site database loads (`OSGI_HTTP_DYNAMIC_BUNDLES`). The comparison shows what the files have.
 - In columns of views: own images for icons, the profile document with the colors of users, and colors of texts outside of the 240 of Notes. Whether Designer keeps the names of the fonts was not
   tested.
 - Formulas with

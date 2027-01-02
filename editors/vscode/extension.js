@@ -8,6 +8,7 @@ const vscode = require('vscode');
 const { Builds, sources } = require('./building');
 const { Design } = require('./design');
 const { JavaProjects } = require('./java');
+const { PluginComparisons } = require('./plugins');
 const problems = require('./problems');
 const scripts = require('./scripts');
 const { isCompiled, template } = require('./sources');
@@ -392,6 +393,14 @@ async function search(files, uri) {
   }
 }
 
+async function comparePlugins(plugins, uri) {
+  const isInside = uri && uri.scheme === SCHEME;
+  const database = isInside ? split(uri).database : uri ? uri.fsPath : await chooseDatabase();
+  if (database) {
+    await plugins.compare(database);
+  }
+}
+
 async function openJava(java, uri) {
   const database = uri && uri.scheme === 'file' ? uri.fsPath : await chooseDatabase(uri);
   if (database) {
@@ -492,8 +501,10 @@ class Building {
 function activate(context) {
   const building = new Building();
   const { files, java } = building;
+  const plugins = new PluginComparisons(program);
   context.subscriptions.push(
     building,
+    plugins,
     vscode.workspace.onDidSaveTextDocument((document) => java.saved(document)),
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
@@ -504,6 +515,7 @@ function activate(context) {
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),
     vscode.commands.registerCommand('nsfLens.openJava', (uri) => openJava(java, uri)),
     vscode.commands.registerCommand('nsfLens.build', (uri) => building.build(uri)),
+    vscode.commands.registerCommand('nsfLens.comparePlugins', (uri) => comparePlugins(plugins, uri)),
   );
 }
 

@@ -116,6 +116,11 @@ classes of Notes, XPages and [other plugins](https://github.com/frocentus/nsf-le
 - To delete or rename a file, do it in the folder of the database. Files in `files/WEB-INF/src` can be edited, but are built by Designer.
 - In a window that you do not trust, nothing is written or built, as a build can run code of the application.
 
+## Plugins
+
+**Compare Plugins for a Notes Database** shows which plugins the application needs, and which versions the places in `nsfLens.pluginSources` have: what is missing, what is switched off in Notes, and where the versions
+are different. If only the Notes client is known, you are asked for an update site. [How to read it](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#compare-a-notes-client-with-update-sites)
+
 ## Mistakes
 
 In a working copy, mistakes are underlined in red shortly after typing, and the list **Problems** shows them all: wrong formulas, unknown types
