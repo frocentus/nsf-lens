@@ -26,6 +26,7 @@ written in Rust and consists of a command line program and two libraries. One of
 - Show the Eclipse plugins that XPages and Java code need, compare those of a Notes client and of update sites, and edit Java files in Visual Studio Code with the classes of Notes and XPages
 - Build changed and new XPages, custom controls and Java files with the files of a Notes client, without Designer, also with their texts in several languages
 - Sign changed elements with your Notes ID, also from Visual Studio Code; this needs a Notes client on Windows
+- Show XPages, forms and views in the browser with the web server of a Notes client, without Designer, also from Visual Studio Code
 - Write XPages and custom controls in Visual Studio Code with suggestions, descriptions and checks for all tags, also those of other plugins
 - Browse the design as a folder in Visual Studio Code, and edit it in working copies, with suggestions and
   underlined mistakes, also in LotusScript and JavaScript, with an [extension](editors/vscode/README.md)

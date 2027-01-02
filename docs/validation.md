@@ -1065,6 +1065,15 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
 - An agent with a type that does not exist was named with the line of the mistake, and signed.
 - In Visual Studio Code, the same was done through the command of the extension in a real terminal, also after a change and a build.
 
+### Show a database in the browser
+
+- The web server of Notes 14.5.1 started with its own data directory, while neither Notes nor Designer was running. It showed a signed XPage with Java, its texts in German and English as the browser asked for them, a form and a view.
+- With XPages Jakarta EE among the plugins of the web server, a page and a REST service of a database answered.
+- In a browser, text was entered in an XPage and saved with its button, and a view was opened.
+- It answered with the error 403 for XPages without a signature and 401 for visitors without access. Requests to the address of the computer in the network were refused.
+- After a change, the same server showed the new state. In Visual Studio Code, this was tried with a form that was changed in the editor, with another page and with another database. No server was left when the terminal was closed.
+- Databases that were created here had no design collection, so the web server found none of their XPages. Now they get it with the first change of the design. `NIFOpenCollection` of Notes opens it, and its formula has the same bytes as the one of Notes.
+
 ## Index of a view
 
 `update_view_index` calculated 189 indexes of six databases anew that Notes had built: with categories in several levels,

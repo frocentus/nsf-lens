@@ -53,6 +53,9 @@ pub fn build(
             element.edited = Some(files_of(element));
         }
     }
+    for index in never_built(&elements) {
+        elements[index].edited = Some(files_of(&elements[index]));
+    }
     if elements.iter().all(|e| e.edited.is_none()) {
         return Ok(None);
     }
@@ -123,6 +126,24 @@ pub fn unpack(plugins: &Plugins, folder: &Path) -> Result<usize, String> {
     Ok(count)
 }
 
+/// Elements without classes that are as in the original, but have to be compiled: all if the
+/// design was never built, and pages if nothing else is edited. With other edits, they stay as
+/// they are, as they can be broken.
+fn never_built(elements: &[Element]) -> Vec<usize> {
+    let has_classes = |e: &Element| !e.source.classes.is_empty();
+    let is_new = !elements.iter().any(has_classes);
+    let is_edited = elements.iter().any(|e| e.edited.is_some());
+    let is_wanted = |e: &Element| {
+        let is_page = e.source.title.to_lowercase().ends_with(".xsp");
+        e.is_compiled()
+            && e.edited.is_none()
+            && !has_classes(e)
+            && (is_new || is_page && !is_edited)
+    };
+    let all = elements.iter().enumerate();
+    all.filter(|(_, e)| is_wanted(e)).map(|(i, _)| i).collect()
+}
+
 /// A directory for the time of the build.
 struct Work(PathBuf);
 
@@ -143,5 +164,53 @@ impl Drop for Work {
         if let Err(e) = std::fs::remove_dir_all(&self.0) {
             eprintln!("{}: {e}", self.0.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsf_core::{DesignKind, DesignSource};
+
+    fn element(title: &str, class: &str, edited: bool) -> Element {
+        let kind = match title.ends_with(".java") {
+            true => DesignKind::Java,
+            false => DesignKind::XPage,
+        };
+        let mut source = DesignSource::empty(kind, title.into());
+        if !class.is_empty() {
+            source.classes = vec![("WEB-INF/classes/A.class".to_owned(), class.into())];
+        }
+        Element {
+            id: 1,
+            source,
+            edited: edited.then(|| vec![b"new".to_vec()]),
+            before: None,
+        }
+    }
+
+    #[test]
+    fn a_design_that_was_never_built_is_compiled() {
+        let find = |elements: &[(&str, &str, bool)]| {
+            let elements: Vec<_> = elements.iter().map(|e| element(e.0, e.1, e.2)).collect();
+            never_built(&elements)
+        };
+        let texts = ("home_de.properties", "", false);
+        assert_eq!(
+            find(&[("home.xsp", "", false), ("A.java", "", false), texts]),
+            [0, 1]
+        );
+        assert_eq!(find(&[("home.xsp", "", true), ("A.java", "", false)]), [1]);
+        // Others were built, so something can be wrong with this one.
+        let built = ("old.xsp", "x", false);
+        assert_eq!(
+            find(&[("home.xsp", "", false), ("A.java", "", false), built]),
+            [0]
+        );
+        assert_eq!(
+            find(&[("home.xsp", "", false), ("a.xsp", "x", true)]),
+            [0; 0]
+        );
+        assert_eq!(find(&[built]), [0; 0]);
     }
 }

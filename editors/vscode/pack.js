@@ -28,6 +28,7 @@ const FILES = [
   'server.js',
   'building.js',
   'plugins.js',
+  'preview.js',
   'signing.js',
   'java.js',
   'sources.js',

@@ -31,6 +31,9 @@ All values are little-endian. `+N` is an offset within the structure being descr
   help. `0xAC` and `0x342` hold the newest modification time of a design element, `0x1C4` the ID of a list of user names.
   Bit `0x02` of the byte at `0x2C5` is set until the database gets its first note of the class filter (agents, outlines,
   script libraries, database script).
+- The design collection is a note of the class `0x8020` with the index of all design elements: `$DesignVersion` `4`, `$Version` `J`, `$Formula` (`DEFAULT $Modified := @Modified; SELECT !($Flags = "X")`, before it the names of 23 stored
+  fields), `$FormulaClass` `20108`, `$Collation` by `$TITLE`. `NSFDbCreate` does not make it. The Notes client adds it when it opens the database. The web server does not, and then answers with the error 404 for every XPage. Without an index in it, the note
+  is enough: Notes fills it.
 
 ### An empty database
 

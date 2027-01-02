@@ -2,7 +2,7 @@
   "name": "nsf-lens",
   "displayName": "NSF-Lens",
   "description": "Browse and edit the design of HCL Notes databases as files, without Notes",
-  "version": "0.50.0",
+  "version": "0.51.0",
   "publisher": "nsf-lens",
   "license": "Apache-2.0",
   "repository": {
@@ -27,6 +27,7 @@
       { "command": "nsfLens.openJava", "title": "Open Java Project of a Notes Database", "category": "NSF-Lens" },
       { "command": "nsfLens.build", "title": "Build XPages and Java of a Notes Database", "category": "NSF-Lens" },
       { "command": "nsfLens.sign", "title": "Sign Notes Database", "category": "NSF-Lens" },
+      { "command": "nsfLens.preview", "title": "Show in Browser", "category": "NSF-Lens", "icon": "$(globe)" },
       { "command": "nsfLens.comparePlugins", "title": "Compare Plugins for a Notes Database", "category": "NSF-Lens" }
     ],
     "menus": {
@@ -36,8 +37,12 @@
         { "command": "nsfLens.openJava", "when": "resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.work\\.nsf(\\/|$)/i", "group": "navigation" },
         { "command": "nsfLens.build", "when": "resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.work\\.nsf(\\/|$)/i", "group": "navigation" },
         { "command": "nsfLens.sign", "when": "isWindows && resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.work\\.nsf(\\/|$)/i", "group": "navigation" },
+        { "command": "nsfLens.preview", "when": "isWindows && resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.nsf(\\/|$)/i", "group": "navigation" },
         { "command": "nsfLens.search", "when": "resourceScheme == nsf", "group": "4_search" },
         { "command": "nsfLens.comparePlugins", "when": "resourceScheme =~ /^(file|nsf)$/ && resourcePath =~ /\\.(nsf|ntf)(\\/|$)/i", "group": "4_search" }
+      ],
+      "editor/title": [
+        { "command": "nsfLens.preview", "when": "isWindows && resourceScheme == nsf && resourcePath =~ /\\.nsf\\/(xpages|forms|pages|views|folders|framesets)\\//i", "group": "navigation" }
       ]
     },
     "configurationDefaults": {
@@ -69,6 +74,13 @@
           "default": [],
           "scope": "machine",
           "description": "Where the Eclipse plugins for Java and XPages are: the program folder of Notes, and update sites as folders, ZIP files or databases. Full paths. If it is empty, a Notes folder of nsfLens.includeFolders is used."
+        },
+        "nsfLens.previewOptions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "description": "More options for `nsf-lens preview`, each word on its own: such as `--access` and `reader`, with which visitors without a name can read every database in the preview."
         }
       }
     },

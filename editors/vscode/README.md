@@ -127,6 +127,16 @@ in the status bar appears after a change. [What it does in detail](https://githu
 - It needs Windows and an installed Notes client, which is found as for the [build](#build). Close the copy in Notes before.
 - Sign at the end, as each change of an element makes its signature invalid.
 
+## Show it in the browser
+
+**Show in Browser** opens an XPage, form, view, page or frameset in the browser, with the web server of the installed Notes client. Neither Notes nor Designer has to run. The command has a button with a globe at the top right of the editor, and it
+is in the menu of the explorer. [What it does in detail](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#show-a-database-in-the-browser)
+
+- The web server runs in a terminal. Use the command again after a change, or for another page. Close the terminal to end the server.
+- It shows a copy: what you enter in the browser is not in your database.
+- XPages have to be built and [signed](#sign) before. Without a signature, the browser shows the error 403.
+- Visitors without a name need access to the database. With `--access` and `reader` in `nsfLens.previewOptions`, they have it in the preview.
+
 ## Java
 
 **Open Java Project of a Notes Database** opens the Java files of a working copy in a window of its own. With the extension

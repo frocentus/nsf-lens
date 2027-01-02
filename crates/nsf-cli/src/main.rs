@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use nsf_core::{
-    AddressBook, AttachmentKind, ContainerStatus, Database, FieldKind, Inspection, Locale,
-    ResolvedNote, Settings, Timedate,
+    AccessLevel, AddressBook, AttachmentKind, ContainerStatus, Database, FieldKind, Inspection,
+    Locale, ResolvedNote, Settings, Timedate,
 };
 use nsf_writer::IncludeFolders;
 use serde_json::json;
@@ -33,6 +33,7 @@ mod mail;
 mod mcp;
 mod overview;
 mod plugins;
+mod preview;
 mod script_suggestions;
 mod search;
 mod tools;
@@ -354,6 +355,45 @@ enum Command {
         /// For a terminal that closes at the end: if the user was not asked, wait until they
         /// have read why. Then an error is no longer one at the end.
         #[arg(long, hide = true, conflicts_with = "yes")]
+        wait: bool,
+    },
+    /// Show a database in the browser, with the web server of a Notes client on Windows, and
+    /// without Notes or Designer.
+    ///
+    /// The server shows a copy, and has a data directory of its own. It only answers to this
+    /// computer. Enter shows the current state of the database, Ctrl+C ends the preview. If the
+    /// Notes ID has a password, Notes asks for it.
+    Preview {
+        /// The database, or its working copy.
+        path: PathBuf,
+        /// The program directory of Notes. Other places, such as those for `build`, do not
+        /// matter.
+        #[arg(long = "from", value_name = "PATH", required = true)]
+        from: Vec<PathBuf>,
+        /// What to show: a file as `design` writes it, such as `xpages/home.xsp` or
+        /// `forms/Order.txt`, or an address in the database, such as `home.xsp?id=7`.
+        #[arg(long, value_name = "FILE")]
+        page: Option<String>,
+        /// The access of visitors without a name in the preview: reader, author, editor and so
+        /// on. Without it, the access control list decides.
+        #[arg(long, value_name = "LEVEL", value_parser = access_level)]
+        access: Option<AccessLevel>,
+        /// The port of the web server. Without it, this is the first free one from 8193 on.
+        #[arg(long)]
+        port: Option<u16>,
+        /// The `notes.ini` of the client, if it is not in its program directory.
+        #[arg(long, value_name = "FILE")]
+        ini: Option<PathBuf>,
+        /// The data directory of the web server, if it should not be the one in the local
+        /// application data of the user.
+        #[arg(long, value_name = "DIR")]
+        data: Option<PathBuf>,
+        /// Only print the address, and do not open the browser.
+        #[arg(long)]
+        no_browser: bool,
+        /// For a terminal that closes at the end: after an error, wait until the user has read
+        /// it.
+        #[arg(long, hide = true)]
         wait: bool,
     },
     /// Write the Java files of a database as a project for Visual Studio Code or
@@ -1136,6 +1176,34 @@ fn run(cli: Cli) -> Result<u8, String> {
             ask("Press Enter to close this terminal.");
             Ok(())
         }
+        Command::Preview {
+            path,
+            from,
+            page,
+            access,
+            port,
+            ini,
+            data,
+            no_browser,
+            wait,
+        } => {
+            let result = preview::run(&preview::Request {
+                path: &path,
+                from: &from,
+                ini,
+                page: page.as_deref(),
+                access,
+                port,
+                data,
+                browser: !no_browser,
+            });
+            if let (true, Err(e)) = (wait, &result) {
+                eprintln!("nsf-lens: {}", printable_text(e));
+                ask("Press Enter to close this terminal.");
+                return Ok(1);
+            }
+            result
+        }
         Command::Plugins {
             path,
             from,
@@ -1433,6 +1501,12 @@ fn list_files(
 fn confirmed(count: usize) -> bool {
     let answer = ask(&format!("Sign these {count} element(s)? (y/n) "));
     answer.trim().eq_ignore_ascii_case("y")
+}
+
+fn access_level(text: &str) -> Result<AccessLevel, String> {
+    AccessLevel::from_label(text).ok_or_else(|| {
+        "the levels are none, depositor, reader, author, editor, designer and manager".into()
+    })
 }
 
 /// The line that the user enters, or nothing if there is no terminal.

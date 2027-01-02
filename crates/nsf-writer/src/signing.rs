@@ -41,8 +41,7 @@ pub enum Compile {
 
 /// The `notes.ini` of a client: in its program directory, or, if it was installed for
 /// several users, in the data directory of this user.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn settings(client: &Path, own: Option<PathBuf>) -> Option<PathBuf> {
+pub fn settings(client: &Path, own: Option<PathBuf>) -> Option<PathBuf> {
     let local = own.map(|own| own.join("HCL/Notes/Data"));
     let folders = [Some(client.to_owned()), local].into_iter().flatten();
     let mut files = folders.map(|folder| folder.join("notes.ini"));

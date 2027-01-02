@@ -21,6 +21,7 @@ pub mod create;
 mod database_notes;
 pub mod delete;
 pub mod design;
+mod design_index;
 pub mod edit;
 mod element;
 mod events;
@@ -74,6 +75,7 @@ pub use design::{
     copy_design, delete_design, design_elements, obsolete_design, update_design, DesignAction,
     DesignElement, DesignUpdate,
 };
+pub use design_index::add_design_index;
 pub use edit::{add_field, set_field, FieldValue};
 pub use element::{replace_element_file, ReplacedFile};
 pub use events::{add_events, NewEvent};

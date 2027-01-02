@@ -439,15 +439,14 @@ Notes runs the compiled classes of XPages, custom controls and Java files. This 
 writes the classes into it. Designer is not necessary, but a Notes client is, which is only read. The extension has a button for it.
 
 - **What is compiled:** the working copy is compared with the database that it was made from, which is next to it, or named with `--original`. Elements that use something changed
-  are compiled as well, such as the XPages with an edited custom control. Without that database, everything is compiled.
+  are compiled as well, such as the XPages with an edited custom control. Without that database, or if the design was never built, everything is compiled.
 - **Plugins** come from the same places as for [`plugins`](#show-the-plugins-for-xpages-and-java). One of them has to be a Notes client, whose Java compiles.
 - **A mistake** is reported with its file and line, such as `xpages/home.xsp:12: Unknown property …`. Then nothing is written.
 - **Signatures:** the written elements have none. Until you [sign the database](#sign-a-working-copy), Notes shows a security alert for each class.
 - If the working copy is changed while the build runs, nothing is written. Start it again.
 - As in Designer, code of the application can run during the build. Only build applications that you trust.
 - The Notes client keeps classes in memory: restart it to see the new ones.
-- **Try it in the browser:** the preview of Designer uses a web server of the Notes client, `nhttp.exe`. It opens databases in the data directory at `http://localhost:<port>/orders.nsf/home.xsp`, and the access control list needs an entry that lets
-  visitors in, such as `Anonymous`. This server has its own plugins and does not see those that were installed in Notes: features (unpacked) and plugins belong in `domino\workspace\applications\eclipse` in the data directory. Restart it afterwards.
+- **Try it in the browser:** [`nsf-lens preview`](#show-a-database-in-the-browser) shows the pages without Designer, after you have signed the database.
 
 #### Pages in several languages
 
@@ -496,6 +495,29 @@ It needs Windows and an installed Notes client, which makes the signatures. The 
 - AI programs cannot sign: [`nsf-lens mcp`](#use-databases-with-ai-programs) has no tool for it.
 
 [`sign_design`](#sign-design-elements) writes the signed database into a new file instead, and can sign single elements.
+
+### Show a database in the browser
+
+```powershell
+nsf-lens preview orders.work.nsf --from "C:\Program Files\HCL\Notes"
+nsf-lens preview orders.work.nsf --from "C:\Program Files\HCL\Notes" --page forms/Order.txt
+```
+
+Starts the web server that is a part of the Notes client, and opens the database in the browser. Neither Notes nor Designer has to run. XPages, forms, views, pages, framesets and agents can be shown.
+This needs Windows, an installed Notes client and its Notes ID. The [extension](../editors/vscode/README.md#show-it-in-the-browser) has a button for it.
+
+- **After a change,** press Enter in the terminal. The browser then shows the current state of the database. Ctrl+C ends the web server.
+- **Another page:** `--page` names a file as [`design`](#write-the-design-as-files) writes it, or an address in the database such as `home.xsp?id=7`. In the running preview, enter it before you press Enter. Without it, the page is the one that
+  the database opens, or else an XPage such as `home.xsp`, or a view.
+- **The server shows a copy.** What you enter in the browser is not in your database, and it is gone at the next start and after each change of the database.
+- **Sign first:** the web server refuses XPages and Java without a signature, with the error 403. [`sign`](#sign-a-working-copy) makes the signatures.
+- **Access:** the access control list counts. Visitors without a name are `Anonymous`, or `-Default-` if there is no such entry. `--access reader` or another level gives them this access, only in the preview. There is no login with other names.
+- **Its own data directory:** the server uses `%LOCALAPPDATA%\nsf-lens\preview`, or the directory of `--data`, and not the one of Notes. It has copies of the web files of the client and an empty address book. Other databases, such as
+  those that `@DbLookup` reads, are not there. The first start takes longer, as the files are copied.
+- **Plugins** for XPages are those of the web server of the client, in `domino\workspace\applications\eclipse` of the data directory of Notes, as in the preview of Designer. Those that were installed in Notes or Designer alone are not used.
+- **Only for this computer:** the server refuses requests from others. The port is the first free one from 8193 on, or the one of `--port`.
+- If the Notes ID has a password, Notes asks for it in the terminal. This was not tried.
+- What the server says about mistakes is in the terminal, and everything is in `server.log` in its data directory.
 
 ### Check LotusScript and JavaScript while typing
 

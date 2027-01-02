@@ -31,6 +31,7 @@ use nsf_core::{
 use crate::attach::{put_object, store_object, OBJECT_CLASS};
 use crate::create::{new_universal_id, take_data_id};
 use crate::delete::{object_ids, release_container, release_file, LOG_DELETED};
+use crate::design_index;
 use crate::edit::{
     check_version, mark_time, next_time, put_time, put_u16, put_u32, refuse, store_in, u16_of,
     u32_of, Image,
@@ -639,6 +640,7 @@ fn class_of(db: &Database, note: &ResolvedNote) -> u16 {
 
 /// Note in the database that its design has changed.
 pub(crate) fn design_changed(image: &mut Image<'_>, time: Timedate) -> Result<()> {
+    design_index::add_missing(image, time)?;
     for place in HEADER_DESIGN_TIMES {
         mark_time(&mut image.bytes, place, time)?;
     }
@@ -1444,7 +1446,7 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "a.txt");
         assert_eq!(db.read_file_object(&files[0]).unwrap(), b"contents");
-        assert_eq!(notes.len(), 5, "the document is still there");
+        assert_eq!(notes.len(), 6, "the document is still there");
     }
 
     #[test]
@@ -1784,8 +1786,11 @@ mod tests {
         let times = |image: &[u8]| {
             let db = open(image);
             let notes = db.enumerate_notes().unwrap().notes;
+            let is_index =
+                |n: &&ResolvedNote| n.header.note_class.of_element() == NoteClass::DESIGN;
             let mut times: Vec<_> = notes
                 .iter()
+                .filter(|n| !is_index(n))
                 .map(|n| n.header.modification_time.sort_key())
                 .filter(|&t| t >= LATER.sort_key())
                 .collect();

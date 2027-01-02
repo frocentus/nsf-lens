@@ -194,7 +194,7 @@ impl Attached {
 }
 
 /// A file name as a part of an address.
-fn percent_encoded(name: &str) -> String {
+pub fn percent_encoded(name: &str) -> String {
     let mut out = String::new();
     for &byte in name.as_bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {

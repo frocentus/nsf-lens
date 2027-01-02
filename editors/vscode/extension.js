@@ -13,6 +13,7 @@ const { JavaProjects } = require('./java');
 const { PluginComparisons } = require('./plugins');
 const problems = require('./problems');
 const scripts = require('./scripts');
+const { Previews } = require('./preview');
 const { Signing } = require('./signing');
 const { isCompiled, isRenamedWith, template } = require('./sources');
 const suggestions = require('./suggestions');
@@ -473,6 +474,7 @@ async function openJava(java, uri) {
 class Building {
   constructor() {
     this.signing = new Signing(program);
+    this.previews = new Previews(program);
     this.builds = new Builds(program, (database) => this.signing.changed(database));
     /** The databases with changes since their last build. */
     this.waiting = new Set();
@@ -536,9 +538,44 @@ class Building {
     return true;
   }
 
+  /** Shows a database in the browser, with the page of this file if there is one. */
+  async preview(uri) {
+    if (!vscode.workspace.isTrusted) {
+      vscode.window.showErrorMessage('NSF-Lens: the preview runs code of the database, so it needs a window that you trust.');
+      return;
+    }
+    const active = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri;
+    const near = uri || (active && active.scheme === SCHEME ? active : undefined);
+    let database;
+    let page = '';
+    if (near && near.scheme === SCHEME) {
+      const place = split(near);
+      database = place.database;
+      // A directory has no page.
+      page = /\/.*\.[\w-]+$/.test(place.inside) ? place.inside : '';
+    } else {
+      database = near ? near.fsPath : await chooseDatabase();
+    }
+    if (!database || (this.isWorkingCopy(database) && !(await this.isReady(database)))) {
+      return;
+    }
+    if (this.waiting.has(database)) {
+      const message = `${path.basename(database)} still has old classes, so the browser shows the old pages. Build it first?`;
+      const chosen = await vscode.window.showWarningMessage(message, { modal: true }, 'Build', 'Show Old Pages');
+      if (!chosen || (chosen === 'Build' && !(await this.database(database)))) {
+        return;
+      }
+    }
+    await this.previews.show(database, page);
+  }
+
+  isWorkingCopy(database) {
+    return database.toLowerCase().endsWith('.work.nsf');
+  }
+
   /** Saves the files of a working copy. Others are not changed. */
   async isReady(database) {
-    if (!database.toLowerCase().endsWith('.work.nsf')) {
+    if (!this.isWorkingCopy(database)) {
       vscode.window.showErrorMessage('NSF-Lens: create a working copy of the database first. Only that one is changed.');
       return false;
     }
@@ -603,6 +640,7 @@ class Building {
   dispose() {
     this.item.dispose();
     this.signing.dispose();
+    this.previews.dispose();
     this.files.dispose();
     this.builds.dispose();
   }
@@ -629,6 +667,7 @@ function activate(context) {
     vscode.commands.registerCommand('nsfLens.openJava', (uri) => openJava(java, uri)),
     vscode.commands.registerCommand('nsfLens.build', (uri) => building.build(uri)),
     vscode.commands.registerCommand('nsfLens.sign', (uri) => building.sign(uri)),
+    vscode.commands.registerCommand('nsfLens.preview', (uri) => building.preview(uri)),
     vscode.commands.registerCommand('nsfLens.comparePlugins', (uri) => comparePlugins(plugins, uri)),
   );
 }

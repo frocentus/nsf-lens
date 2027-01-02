@@ -183,6 +183,7 @@ These functions are missing. What the existing ones refuse is listed under
   - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
 - Which element Notes opens if there are [several with the same name](usage.md#elements-in-several-languages) in different languages, and which shared column or shared action it then takes for a view or form. This was not tried.
+- [The preview](usage.md#show-a-database-in-the-browser) with a Notes ID that has a password, and with other versions of the client than 14.5.
 - Change the language of images, files, style sheets and script libraries in the exported files, as these have no place for it.
 - Check all names in expressions of XPages without `javascript:`, as the runtime takes an unknown one as empty. For a list, such as in a repeat control, it is not known what its rows are.
 - Build Java files outside of `java/`, as their classes are design elements of their own.
