@@ -2,12 +2,16 @@
 //! style sheets, themes and other files, and XPages and Java files together with
 //! their compiled classes.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use nsf_core::{Database, DesignKind, NoteItem, ResolvedNote, Result, Timedate, ITEM_SUMMARY};
 
+use crate::build::TEXTS;
 use crate::design::{add_own_items, design_changed, OwnItem};
-use crate::edit::{check_version, encode_value, next_time, refuse, store_in, FieldValue, Image};
+use crate::edit::{
+    check_version, encode_value, find_note, next_time, refuse, store_in, FieldValue, Image,
+};
 use crate::record::Record;
 use crate::reencode_nibble_layer;
 use crate::richtext::encode_image_resource;
@@ -22,6 +26,8 @@ pub(crate) const IMAGE_TYPE: &str = "$MimeType";
 const CLASSES: &str = "$ClassIndexItem";
 const CLASS_DATA: &str = "$ClassData";
 const CLASS_SIZE: &str = "$ClassSize";
+/// The beginnings of the names of all items with classes.
+pub(crate) const CLASS_ITEMS: [&str; 3] = [CLASSES, CLASS_DATA, CLASS_SIZE];
 /// The properties of a custom control.
 pub(crate) const CONFIG_DATA: &str = "$ConfigData";
 pub(crate) const CONFIG_SIZE: &str = "$ConfigSize";
@@ -80,15 +86,27 @@ pub struct CompiledSource<'a> {
 ///
 /// It is not checked whether the classes belong to the source. The server and
 /// the client only run the classes, Designer shows the source. The classes that
-/// the element had before are removed.
+/// the element had before are removed. Files with the texts of a language get escapes.
 pub fn replace_compiled_source(
     db: &Database,
     elements: &[(u32, CompiledSource<'_>)],
     changed: Timedate,
 ) -> Result<Vec<u8>> {
+    let mut sources = Vec::new();
+    for (id, new) in elements {
+        let mut source = Cow::Borrowed(new.source);
+        if !source.is_ascii() {
+            let title = db.design_source(&find_note(db, *id, FILE_DATA)?);
+            if title.is_some_and(|s| s.title.ends_with(TEXTS)) {
+                source = with_escapes(new.source);
+            }
+        }
+        sources.push(source);
+    }
     let elements: Vec<_> = elements
         .iter()
-        .map(|&(id, c)| (id, New::Compiled(c)))
+        .zip(&sources)
+        .map(|(&(id, new), source)| (id, New::Compiled(CompiledSource { source, ..new })))
         .collect();
     replace(db, &elements, changed)
 }
@@ -182,9 +200,9 @@ fn replace(db: &Database, files: &[(u32, New<'_>)], changed: Timedate) -> Result
         if matches!(change, New::Compiled(_)) {
             let names = names.as_ref();
             let names = items.iter().filter_map(|i| names?.name(i.name_id));
-            let replaced = [CLASSES, CLASS_DATA, CLASS_SIZE, CONFIG_DATA, CONFIG_SIZE];
+            let config = [CONFIG_DATA, CONFIG_SIZE];
             let old: Vec<&str> = names
-                .filter(|n| replaced.iter().any(|r| n.starts_with(r)))
+                .filter(|n| CLASS_ITEMS.iter().chain(&config).any(|r| n.starts_with(r)))
                 .collect();
             record.take_items(&old);
         }
@@ -195,6 +213,26 @@ fn replace(db: &Database, files: &[(u32, New<'_>)], changed: Timedate) -> Result
     }
     design_changed(&mut image, changed)?;
     image.finish()
+}
+
+/// Java reads files with the texts of a page as Latin-1. Editors write UTF-8, so other
+/// letters get the form `\u00E4`.
+pub(crate) fn with_escapes(contents: &[u8]) -> Cow<'_, [u8]> {
+    let text = match std::str::from_utf8(contents) {
+        Ok(text) if !contents.is_ascii() => text.trim_start_matches('\u{FEFF}'),
+        _ => return Cow::Borrowed(contents),
+    };
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let mut units = [0; 2];
+            let units = c.encode_utf16(&mut units).iter();
+            out.extend(units.map(|unit| format!("\\u{unit:04X}")));
+        }
+    }
+    Cow::Owned(out.into_bytes())
 }
 
 pub(crate) fn size<'a>(name: &'a str, contents: &[u8]) -> OwnItem<'a> {
@@ -355,6 +393,15 @@ fn segment(data: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::create_database;
+
+    #[test]
+    fn other_letters_are_escaped() {
+        let escaped = |text: &str| String::from_utf8(with_escapes(text.as_bytes()).into()).unwrap();
+        assert_eq!(escaped("a=\u{e4}\u{1F600}\n"), "a=\\u00E4\\uD83D\\uDE00\n");
+        assert_eq!(escaped("a=\\u00E4"), "a=\\u00E4");
+        assert_eq!(*with_escapes(b"a=\xE4"), *b"a=\xE4");
+    }
+
     use crate::design::insert_own_note;
     use nsf_core::NoteClass;
 

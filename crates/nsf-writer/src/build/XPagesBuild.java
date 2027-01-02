@@ -5,6 +5,7 @@ import com.ibm.xsp.page.compiled.PageToClassNameUtil;
 import com.ibm.xsp.page.parse.ComponentElement;
 import com.ibm.xsp.page.parse.FacesDeserializer;
 import com.ibm.xsp.page.parse.FacesReader;
+import com.ibm.xsp.page.translator.LocalePropertyLookup;
 import com.ibm.xsp.page.translator.LogicalPage;
 import com.ibm.xsp.page.translator.PhysicalPage;
 import com.ibm.xsp.page.translator.Translator;
@@ -32,9 +33,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.MissingResourceException;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -66,8 +70,8 @@ import org.xml.sax.helpers.DefaultHandler;
  * <p>Each folder has the sources in {@code java}, {@code xpages} and
  * {@code custom-controls}, the other files of the database in {@code files}. The
  * classes are written to {@code classes}. {@code result.txt} has a line for each
- * class and error: {@code class <source> <path>}, {@code error <source> <line>
- * <message>}, separated by tabs. The line is 0 if it is not known.
+ * class, error and new file with texts: {@code class <source> <path>}, {@code error <source>
+ * <line> <message>}, {@code language <source> <path>}, separated by tabs. The line is 0 if it is not known.
  *
  * <p>The way from the source of an XPage to Java is the one that the project
  * XPages Bazaar of OpenNTF takes, with the public classes of the XPages runtime.
@@ -75,6 +79,13 @@ import org.xml.sax.helpers.DefaultHandler;
 public class XPagesBuild {
     private static final Pattern SERVICE = Pattern.compile("<service\\b[^>]*>", Pattern.DOTALL);
     private static final Pattern CLASS = Pattern.compile("\\bclass\\s*=\\s*\"([^\"]+)\"");
+
+    /** A text of a page in the Java code. */
+    private static final Pattern TEXT =
+            Pattern.compile("^\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\", // \\d+ (.*)$", Pattern.MULTILINE);
+    /** What is around a text that is not translated. */
+    private static final int START = "[| ".length();
+    private static final int END = " ]".length();
 
     private final Path root;
     private final List<String> classPath;
@@ -180,14 +191,25 @@ public class XPagesBuild {
             }
         }
         registry.refreshReferences();
+        Properties settings = properties(root.resolve("files/AppProperties/xspdesign.properties"));
         for (Path page : Stream.concat(pages.stream(), controls.stream()).collect(Collectors.toList())) {
             String name = relative(page);
             String file = page.getFileName().toString();
             boolean isControl = controls.contains(page);
             byte[] data = Files.readAllBytes(page);
+            Map<String, LocalePropertyLookup> languages = new LinkedHashMap<>();
             try {
+                if ("1".equals(settings.getProperty("xsp.localize"))) {
+                    Map<String, String> texts = texts(registry, data, file, isControl, settings);
+                    Languages files = new Languages(root, page, settings);
+                    files.update(texts)
+                            .forEach((language, all) -> languages.put(language, all::getProperty));
+                    for (Path changed : files.changed) {
+                        line("language", name, relative(changed));
+                    }
+                }
                 String type = PageToClassNameUtil.getClassNameForPage(file);
-                String source = translate(registry, data, file, isControl);
+                String source = translate(registry, data, file, isControl, languages, settings);
                 Path target = root.resolve("generated").resolve(type.replace('.', '/') + ".java");
                 Files.createDirectories(target.getParent());
                 Files.write(target, source.getBytes(StandardCharsets.UTF_8));
@@ -198,7 +220,7 @@ public class XPagesBuild {
                     line = Mistake.line(text(data), message(e), shorter -> {
                         try {
                             byte[] part = shorter.getBytes(StandardCharsets.UTF_8);
-                            translate(registry, part, file, isControl);
+                            translate(registry, part, file, isControl, Map.of(), settings);
                             return "";
                         } catch (Exception | LinkageError other) {
                             return message(other);
@@ -212,27 +234,66 @@ public class XPagesBuild {
 
     /** The Java code of a page. */
     private static String translate(
-            SharableRegistryImpl registry, byte[] page, String file, boolean isControl)
-            throws Exception {
+            SharableRegistryImpl registry, byte[] page, String file, boolean isControl,
+            Map<String, LocalePropertyLookup> languages, Properties settings) throws Exception {
         Map<String, Object> options = new HashMap<>();
         options.put(FacesDeserializer.OPTION_ALLOW_NAMESPACED_MARKUP_TAGS, true);
         FacesReader reader = new FacesReader(new ByteArrayInputStream(page));
         ComponentElement element = new FacesDeserializer(registry, options).readRoot(reader);
         String type = PageToClassNameUtil.getClassNameForPage(file);
         LogicalPage logical = new LogicalPage(type, file, isControl);
-        logical.addMainPage(new PhysicalPage("", element, "", 0));
-        return new Translator(registry, new HashMap<>()).translate(logical);
+        PhysicalPage physical = new PhysicalPage("", element, "", 0);
+        physical.setPropertiesBufferSize(languages.size());
+        languages.forEach(physical::addLocalePropertyLookup);
+        logical.addMainPage(physical);
+        Map<String, Object> how = new HashMap<>();
+        how.put(Translator.OPTION_LOCALIZE_COMPUTED_FIELD,
+                "1".equals(settings.getProperty("xsp.localizeComputedFieldInlineText")));
+        return new Translator(registry, how).translate(logical);
     }
 
-    /** Those that every application uses, and those that this one names. */
-    private List<XspLibrary> usedLibraries() throws IOException {
-        Path file = root.resolve("files/WEB-INF/xsp.properties");
+    /**
+     * The texts of a page that can be translated, with their keys. Only the translator knows
+     * them, so they come from what it makes of them.
+     */
+    private static Map<String, String> texts(
+            SharableRegistryImpl registry, byte[] page, String file, boolean isControl,
+            Properties settings) throws Exception {
+        Set<String> keys = new LinkedHashSet<>();
+        LocalePropertyLookup none = key -> {
+            keys.add(key);
+            throw new MissingResourceException("no text", "", key);
+        };
+        String java = translate(registry, page, file, isControl, Map.of("", none), settings);
+        Map<String, String> texts = new LinkedHashMap<>();
+        Matcher lines = TEXT.matcher(java.substring(Math.max(0, java.indexOf(" s_localeStrs ="))));
+        for (String key : keys) {
+            if (!lines.find()) {
+                throw new IOException("the translator has no text for " + key);
+            }
+            String text = Languages.unescape(lines.group(1));
+            if (!text.equals(Languages.missing("", text.substring(START, text.length() - END)))) {
+                throw new IOException("unexpected text for " + key + ": " + text);
+            }
+            texts.put(key, text.substring(START, text.length() - END));
+        }
+        return texts;
+    }
+
+    /** Empty if there is no such file. */
+    static Properties properties(Path file) throws IOException {
         Properties properties = new Properties();
         if (Files.exists(file)) {
             try (InputStream in = Files.newInputStream(file)) {
                 properties.load(in);
             }
         }
+        return properties;
+    }
+
+    /** Those that every application uses, and those that this one names. */
+    private List<XspLibrary> usedLibraries() throws IOException {
+        Properties properties = properties(root.resolve("files/WEB-INF/xsp.properties"));
         List<XspLibrary> used = new ArrayList<>();
         for (XspLibrary library : libraries) {
             if (library.isGlobalScope()) {
@@ -440,6 +501,182 @@ class Start {
         ClassLoader loader = new Unsigned(urls, ClassLoader.getPlatformClassLoader());
         Thread.currentThread().setContextClassLoader(loader);
         loader.loadClass("XPagesBuild").getMethod("main", String[].class).invoke(null, (Object) args);
+    }
+}
+
+/**
+ * The files with the texts of a page, such as {@code home.properties} for its own ones and
+ * {@code home_de.properties}. As in Designer, the build adds what is new, in the form
+ * {@code [de| Save ]}. The new files are in the folder {@code languages}.
+ */
+class Languages {
+    private final Path target;
+    private final Path page;
+    private final String name;
+    private final List<String> languages = new ArrayList<>();
+    /** The new files. */
+    final List<Path> changed = new ArrayList<>();
+
+    Languages(Path root, Path page, Properties settings) {
+        this.page = page;
+        target = root.resolve("languages").resolve(root.relativize(page.toAbsolutePath()).getParent());
+        name = page.getFileName().toString().replaceFirst("\\.xsp$", "");
+        Stream.of(settings.getProperty("xsp.supportedLocales", "").split(","))
+                .map(String::trim).distinct().filter(language -> !language.isEmpty())
+                .filter(language -> !language.equals(settings.getProperty("xsp.sourceLocale")))
+                .forEach(languages::add);
+    }
+
+    /** What the translator takes if a text is missing. */
+    static String missing(String language, String text) {
+        return "[" + language + "| " + text + " ]";
+    }
+
+    /** Returns the texts for each language. Those of the page itself are under the empty name. */
+    Map<String, Properties> update(Map<String, String> texts) throws IOException {
+        Map<String, Properties> all = new LinkedHashMap<>();
+        Path own = page.resolveSibling(name + ".properties");
+        Properties before = XPagesBuild.properties(own);
+        if (texts.isEmpty() && !Files.exists(own)) {
+            return all;
+        }
+        Properties now = new Properties();
+        now.putAll(texts);
+        write(own, now, texts);
+        if (!texts.isEmpty()) {
+            all.put("", now);
+        }
+        // If a control has another name, its text has another key and is still translated.
+        Map<String, String> moved = new HashMap<>();
+        for (String key : before.stringPropertyNames()) {
+            if (!texts.containsKey(key)) {
+                moved.put(before.getProperty(key), key);
+            }
+        }
+        for (String language : languages) {
+            Path file = page.resolveSibling(name + "_" + language + ".properties");
+            Properties old = XPagesBuild.properties(file);
+            Properties translated = new Properties();
+            texts.forEach((key, text) -> {
+                String value = old.getProperty(key);
+                if (value == null && !before.containsKey(key) && moved.containsKey(text)) {
+                    value = old.getProperty(moved.get(text));
+                }
+                String source = before.getProperty(key, text);
+                if (value == null || value.equals(missing(language, source))) {
+                    value = missing(language, text);
+                }
+                translated.setProperty(key, value);
+            });
+            write(file, translated, texts);
+            if (!texts.isEmpty()) {
+                all.put(language, translated);
+            }
+        }
+        return all;
+    }
+
+    /** Changes as few lines as possible. */
+    private void write(Path file, Properties texts, Map<String, String> order) throws IOException {
+        Properties old = XPagesBuild.properties(file);
+        if (old.equals(texts)) {
+            return;
+        }
+        List<String> lines = new ArrayList<>();
+        Map<String, Boolean> written = new HashMap<>();
+        for (String line : logicalLines(file)) {
+            Properties one = new Properties();
+            one.load(new StringReader(line));
+            if (one.isEmpty()) {
+                lines.add(line);
+                continue;
+            }
+            String key = one.stringPropertyNames().iterator().next();
+            String text = texts.getProperty(key);
+            if (text != null && written.put(key, true) == null) {
+                lines.add(text.equals(one.getProperty(key)) ? line : line(key, text));
+            }
+        }
+        for (String key : order.keySet()) {
+            if (!written.containsKey(key)) {
+                lines.add(line(key, texts.getProperty(key)));
+            }
+        }
+        Files.createDirectories(target);
+        String text = lines.isEmpty() ? "" : String.join("\n", lines) + "\n";
+        Path changed = target.resolve(file.getFileName());
+        Files.write(changed, text.getBytes(StandardCharsets.ISO_8859_1));
+        this.changed.add(changed);
+    }
+
+    /** The lines of a file. Those that continue on the next one are together. */
+    private static List<String> logicalLines(Path file) throws IOException {
+        List<String> lines = new ArrayList<>();
+        if (!Files.exists(file)) {
+            return lines;
+        }
+        StringBuilder open = new StringBuilder();
+        for (String line : Files.readAllLines(file, StandardCharsets.ISO_8859_1)) {
+            boolean isComment = open.length() == 0 && line.trim().matches("[#!].*");
+            open.append(line);
+            int end = line.length();
+            while (end > 0 && line.charAt(end - 1) == '\\') {
+                end--;
+            }
+            if (!isComment && (line.length() - end) % 2 == 1) {
+                open.append('\n');
+                continue;
+            }
+            lines.add(open.toString());
+            open.setLength(0);
+        }
+        if (open.length() > 0) {
+            lines.add(open.toString());
+        }
+        return lines;
+    }
+
+    private static String line(String key, String text) {
+        return escape(key, true) + "=" + escape(text, false);
+    }
+
+    private static String escape(String text, boolean isKey) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            int known = "\t\n\r\f".indexOf(c);
+            if (known >= 0) {
+                out.append('\\').append("tnrf".charAt(known));
+            } else if (c == ' ' && (isKey || i == 0) || "\\:=#!".indexOf(c) >= 0) {
+                out.append('\\').append(c);
+            } else if (c < ' ' || c > '~') {
+                out.append(String.format("\\u%04X", (int) c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    /** The text of a literal in Java. */
+    static String unescape(String text) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c != '\\') {
+                out.append(c);
+                continue;
+            }
+            c = text.charAt(++i);
+            int known = "tnrfb".indexOf(c);
+            if (c == 'u') {
+                out.append((char) Integer.parseInt(text.substring(i + 1, i + 5), 16));
+                i += 4;
+            } else {
+                out.append(known >= 0 ? "\t\n\r\f\b".charAt(known) : c);
+            }
+        }
+        return out.toString();
     }
 }
 

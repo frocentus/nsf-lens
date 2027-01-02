@@ -12,7 +12,7 @@ const { PluginComparisons } = require('./plugins');
 const problems = require('./problems');
 const scripts = require('./scripts');
 const { Signing } = require('./signing');
-const { isCompiled, template } = require('./sources');
+const { isCompiled, isRenamedWith, template } = require('./sources');
 const suggestions = require('./suggestions');
 
 const SCHEME = 'nsf';
@@ -35,6 +35,18 @@ function program() {
   return { path: settings.get('program'), options: folders.flatMap((folder) => ['--include', folder]) };
 }
 
+/** Shows a file with its new name where the one with the old name was. */
+async function moveTabs(from, to) {
+  for (const group of vscode.window.tabGroups.all) {
+    const old = group.tabs.filter((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === from.toString());
+    if (old.length > 0) {
+      const options = { preview: false, viewColumn: group.viewColumn, preserveFocus: !(group.isActive && old[0].isActive) };
+      await vscode.window.showTextDocument(to, options);
+      await vscode.window.tabGroups.close(old, true);
+    }
+  }
+}
+
 /** The same for the server for scripts and XPages, which reads the plugins, too. */
 function serverProgram() {
   const { path, options } = program();
@@ -46,9 +58,10 @@ function serverProgram() {
 class DesignFiles {
   /**
    * `stored` is called after each change of a database, and `compiled` when its classes are
-   * old ones then.
+   * old ones then. `mentioned` gets the places that still have the old name of a file.
    */
-  constructor(stored, compiled) {
+  constructor(stored, compiled, mentioned) {
+    this.mentioned = mentioned;
     this.stored = stored;
     this.compiled = compiled;
     this.changed = new vscode.EventEmitter();
@@ -211,13 +224,8 @@ class DesignFiles {
     const { database, inside } = split(uri);
     const known = this.designs.get(database);
     const target = folder(database);
-    const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
-    const old = tabs.filter((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === uri.toString());
     try {
-      if (old.length > 0) {
-        await vscode.window.showTextDocument(vscode.Uri.joinPath(target, moved), { preview: false });
-        await vscode.window.tabGroups.close(old);
-      }
+      await moveTabs(uri, vscode.Uri.joinPath(target, moved));
     } finally {
       known.moved.delete(inside);
       this.changed.fire([
@@ -289,8 +297,53 @@ class DesignFiles {
     this.changed.fire([{ type: vscode.FileChangeType.Created, uri }]);
   }
 
-  rename() {
-    throw vscode.FileSystemError.NoPermissions('To rename an element, change the line with its title.');
+  async rename(from, to) {
+    const { inside, known } = await this.writable(from);
+    const target = split(to);
+    if (target.database !== split(from).database) {
+      throw vscode.FileSystemError.NoPermissions('Elements cannot be moved to another database.');
+    }
+    const events = [
+      { type: vscode.FileChangeType.Deleted, uri: from },
+      { type: vscode.FileChangeType.Created, uri: to },
+    ];
+    if (known.empty.delete(inside)) {
+      known.empty.add(target.inside);
+      this.changed.fire(events);
+      return;
+    }
+    const { entry } = await this.entry(from);
+    if (entry.children) {
+      throw vscode.FileSystemError.NoPermissions('Folders cannot be renamed, only the files in them.');
+    }
+    const ofDatabases = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === SCHEME);
+    const unsaved = ofDatabases.find((d) => isRenamedWith(split(d.uri), split(from), d.getText()));
+    if (unsaved) {
+      throw vscode.FileSystemError.NoPermissions(`${split(unsaved.uri).inside} has changes; save it first.`);
+    }
+    const { files, edited, places } = await this.read(() => known.design.rename(inside, target.inside));
+    await this.written(to, vscode.FileChangeType.Created);
+    const root = folder(target.database);
+    // Files that came along, and pages that use the new name of a control.
+    for (const [old, now] of files) {
+      events.push({ type: vscode.FileChangeType.Deleted, uri: vscode.Uri.joinPath(root, old) });
+      events.push({ type: vscode.FileChangeType.Created, uri: vscode.Uri.joinPath(root, now) });
+    }
+    events.push(...edited.map((file) => ({ type: vscode.FileChangeType.Changed, uri: vscode.Uri.joinPath(root, file) })));
+    known.later += edited.length > 0 ? 1 : 0;
+    this.changed.fire(events);
+    // After the editor knows that the files have other names.
+    setTimeout(async () => {
+      for (const [old, now] of files) {
+        await moveTabs(vscode.Uri.joinPath(root, old), vscode.Uri.joinPath(root, now));
+      }
+    }, 300);
+    if (isCompiled(target.inside)) {
+      this.compiled(target.database);
+    }
+    if (places.length > 0) {
+      this.mentioned(inside, places);
+    }
   }
 
   dispose() {
@@ -425,7 +478,15 @@ class Building {
       this.waiting.add(database);
       this.show();
     };
-    this.files = new DesignFiles((database) => this.signing.changed(database), compiled);
+    const mentioned = async (name, places) => {
+      const { log } = this.builds;
+      log.appendLine(`The old name of ${name} is still in:\n${places.map((place) => `  ${place}\n`).join('')}`);
+      const message = `NSF-Lens: the old name of ${name} is still in ${places.length} line(s), which were not changed.`;
+      if ((await vscode.window.showWarningMessage(message, 'Show')) === 'Show') {
+        log.show(true);
+      }
+    };
+    this.files = new DesignFiles((database) => this.signing.changed(database), compiled, mentioned);
     this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
     this.item.text = '$(tools) Build XPages and Java';
     this.item.tooltip = 'The database has new XPages, custom controls or Java files, but still the old classes.';
@@ -434,6 +495,7 @@ class Building {
       program,
       async (database) => (await this.files.design(database, vscode.Uri.file(database))).design,
       (database, inside) => vscode.Uri.joinPath(folder(database), inside),
+      (database, from, to) => this.files.rename(vscode.Uri.joinPath(folder(database), from), vscode.Uri.joinPath(folder(database), to)),
       this.builds,
       () => this.show(),
     );
@@ -552,6 +614,7 @@ function activate(context) {
     building,
     plugins,
     vscode.workspace.onDidSaveTextDocument((document) => java.saved(document)),
+    vscode.workspace.onDidRenameFiles((event) => java.renamed(event.files)),
     vscode.workspace.registerFileSystemProvider(SCHEME, files, { isCaseSensitive: true }),
     ...suggestions.register((uri) => files.names(uri)),
     ...problems.register((uri, text) => files.check(uri, text)),

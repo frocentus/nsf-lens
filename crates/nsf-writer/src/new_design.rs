@@ -12,6 +12,7 @@ use nsf_core::{
 use crate::action_lines::shared_actions;
 use crate::agents::NewAgent;
 use crate::attach::{object_header, put_object, OBJECT_HEADER, OBJECT_KIND};
+use crate::build::TEXTS;
 use crate::codes::rich_text;
 use crate::create::new_universal_id;
 use crate::design::{
@@ -20,8 +21,8 @@ use crate::design::{
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, tick, Image};
 use crate::element::replace_element_file;
 use crate::files::{
-    encode_file, size, CONFIG_DATA, CONFIG_SIZE, FILE_DATA, FILE_SIZE, FILE_TIME, IMAGE_DATA,
-    IMAGE_TYPE,
+    encode_file, size, with_escapes, CONFIG_DATA, CONFIG_SIZE, FILE_DATA, FILE_SIZE, FILE_TIME,
+    IMAGE_DATA, IMAGE_TYPE,
 };
 use crate::form_lines::{compile_text, parse_shared_field, shared_field_items};
 use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
@@ -58,7 +59,7 @@ const DESIGN_DATA: u16 = 0x0009;
 /// The name of the element with the shared actions.
 const SHARED_ACTIONS: &str = "$ACTIONS";
 /// The ending of XPages and custom controls.
-const XSP: &str = ".xsp";
+pub(crate) const XSP: &str = ".xsp";
 
 /// The rich text of a form without any text: a paragraph, how it looks, and its beginning.
 const EMPTY_BODY: [u8; 96] = [
@@ -143,6 +144,10 @@ pub enum NewKind {
     CustomControl,
     /// A Java file, also without its classes.
     Java,
+    /// The texts of an XPage in a language, such as `home_de.properties`.
+    XPageTexts,
+    /// The same for a custom control.
+    CustomControlTexts,
 }
 
 impl NewKind {
@@ -171,8 +176,8 @@ impl NewKind {
             NewKind::AboutDocument | NewKind::UsingDocument => DesignKind::Help,
             NewKind::DatabaseScript | NewKind::DatabaseFormulas => DesignKind::DatabaseScript,
             NewKind::Properties => DesignKind::Properties,
-            NewKind::XPage => DesignKind::XPage,
-            NewKind::CustomControl => DesignKind::CustomControl,
+            NewKind::XPage | NewKind::XPageTexts => DesignKind::XPage,
+            NewKind::CustomControl | NewKind::CustomControlTexts => DesignKind::CustomControl,
             NewKind::Java => DesignKind::Java,
         }
     }
@@ -209,6 +214,8 @@ impl NewKind {
                 | NewKind::XPage
                 | NewKind::CustomControl
                 | NewKind::Java
+                | NewKind::XPageTexts
+                | NewKind::CustomControlTexts
         )
     }
 
@@ -241,6 +248,8 @@ impl NewKind {
             NewKind::XPage => "gC~4K",
             NewKind::CustomControl => "gC~4;",
             NewKind::Java => "34567Cg~[",
+            NewKind::XPageTexts => "gC~4K2",
+            NewKind::CustomControlTexts => "gC~4;2",
         }
     }
 }
@@ -633,19 +642,29 @@ fn usual_config(name: &str) -> String {
 }
 
 /// Files of the project behind an application, and not of the application itself.
-fn is_hidden(title: &str) -> bool {
+pub(crate) fn is_hidden(title: &str) -> bool {
     let folders = ["WEB-INF/", "AppProperties/", ".settings/"];
     let files = [".classpath", ".project", "build.properties", "plugin.xml"];
     folders.iter().any(|f| title.starts_with(f)) || files.contains(&title)
 }
 
 /// The names of sources are those of Java classes, too.
-fn check_source_name(kind: NewKind, name: &str) -> std::result::Result<(), &'static str> {
+pub(crate) fn check_source_name(
+    kind: NewKind,
+    name: &str,
+) -> std::result::Result<(), &'static str> {
     let is_plain = |name: &str| {
         let is_letter = |c: char| c.is_ascii_alphanumeric() || c == '_';
         name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(is_letter)
     };
     match kind {
+        NewKind::XPageTexts | NewKind::CustomControlTexts => {
+            let is_right = name.strip_suffix(TEXTS).is_some_and(is_plain);
+            is_right.then_some(()).ok_or(
+                "the name has to be the one of the page with a language, such as \
+                 home_de.properties for home.xsp",
+            )
+        }
         NewKind::XPage | NewKind::CustomControl => {
             let is_right = name.strip_suffix(XSP).is_some_and(is_plain);
             is_right.then_some(()).ok_or(
@@ -774,6 +793,13 @@ fn items<'a>(
                     out.push(text("$FlagsExt", "w"));
                 }
             }
+        }
+        NewKind::XPageTexts | NewKind::CustomControlTexts => {
+            let contents = &with_escapes(contents);
+            let data = encode_file(title, contents, &[])?;
+            add(FILE_DATA, TYPE_RICH_TEXT, data);
+            out.push(text("$FileNames", title));
+            out.push(size(FILE_SIZE, contents));
         }
         NewKind::XPage | NewKind::CustomControl | NewKind::Java => {
             let data = encode_file(title, contents, &[])?;

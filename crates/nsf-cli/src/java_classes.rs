@@ -356,6 +356,33 @@ impl JavaClasses {
         found
     }
 
+    /// Whether the properties of an object are only those with a method such as `getName`.
+    /// Maps, lists, and classes of XPages can have others, and so can unknown classes.
+    pub fn has_only_getters(&self, class: &str) -> bool {
+        const PLAIN: [&str; 5] = [
+            "java/lang/Object",
+            "java/lang/Comparable",
+            "java/lang/Cloneable",
+            "java/lang/Enum",
+            "java/io/Serializable",
+        ];
+        const OTHERS: [&str; 5] = ["java/", "javax/", "jakarta/", "com/ibm/", "lotus/"];
+        let mut waiting = vec![class.to_owned()];
+        let mut done = HashSet::new();
+        while let Some(name) = waiting.pop() {
+            if PLAIN.contains(&name.as_str()) || !done.insert(name.clone()) {
+                continue;
+            }
+            let is_other = OTHERS.iter().any(|o| name.starts_with(o));
+            let class = self.class(&name).filter(|_| !is_other);
+            let Some(class) = class.filter(|_| done.len() <= MOST_BASES) else {
+                return false;
+            };
+            waiting.extend(class.base.iter().chain(&class.interfaces).cloned());
+        }
+        true
+    }
+
     /// The public fields of a class, also those that it inherits. Notes cannot
     /// read those of a class that is not public.
     pub fn fields(&self, class: &str) -> Vec<Member> {

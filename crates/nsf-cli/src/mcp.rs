@@ -506,7 +506,7 @@ mod tests {
         let wrong = "1 found\n\n2:1-3: unknown function\n";
         assert_eq!(checked(agent, "\n@Al("), Ok(wrong.into()));
         assert_eq!(checked(css, "b {"), Ok("0 found\n\n".into()));
-        assert!(checked("xpages/New.properties", "").is_err());
+        assert!(checked("xpages/New.txt", "").is_err());
         assert_eq!(checked("xpages/New.xsp", "<"), Ok("0 found\n\n".into()));
         assert_eq!(
             checked("forms/New.txt", "title: New\n"),

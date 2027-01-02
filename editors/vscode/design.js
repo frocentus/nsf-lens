@@ -270,6 +270,22 @@ class Design {
     });
   }
 
+  /**
+   * Returns the old and new path of each file with another name, the other files that were
+   * changed, and the places that still have the old name.
+   */
+  async rename(path, to) {
+    const answer = await this.server.call('rename_design_file', { path, new_path: to });
+    this.forget();
+    const files = answer.text.split('\n').flatMap((line) => {
+      const match = /^(?!Note: )(.*) is now (.*)$/.exec(line);
+      return match ? [[match[1], match[2]]] : [];
+    });
+    const after = (start, end = '') =>
+      notes(answer.text).flatMap((n) => (n.startsWith(start) && n.endsWith(end) ? [n.slice(start.length, n.length - end.length)] : []));
+    return { files, edited: after('', ' uses the new name'), places: after('the old name is still in ') };
+  }
+
   async delete(path) {
     await this.server.call('delete_design_element', { path });
     this.forget();

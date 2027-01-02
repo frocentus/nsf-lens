@@ -86,11 +86,14 @@ the database names, and the custom controls of the database.
 
 - **Tags:** after `<`, those that fit at this place, with the properties that they need, and `xp:this.…` for the properties of the tag around it.
 - **Values:** `true` and `false`, pages, views, forms, images, ids, and the places of a custom control for `xp:key`.
-- **Expressions:** in `#{` and `${`, beans, data sources and scopes; after a point, the properties of a bean or the fields of a form.
+- **Expressions:** in `#{` and `${`, beans, data sources and scopes; after a point, the properties of a bean, the fields of a form, or the names that the page uses in a scope. Wrong expressions are underlined.
 - This needs the plugins, so set `nsfLens.pluginSources` to the program folder of Notes. If it is empty, a Notes folder in `nsfLens.includeFolders` is used. Without both, only the
   rules of XML are checked.
 - A page with mistakes can be saved. To run a changed page, it has to be built.
 - **New ones:** create `home.xsp` in the folder `xpages` or `custom-controls` of a working copy. It starts with an empty page, and a custom control also gets its `.xsp-config`.
+- **Rename** a page or control in the explorer: its languages come along, and pages use a control by its new name. Places that still have the old name are listed.
+- **Languages:** create `files/AppProperties/xspdesign.properties`, and enter the languages of the application. The next build creates a file for each page and language, such as `home_de.properties`.
+  Translate the texts there, and build again. [More about it](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#pages-in-several-languages)
 
 ### Build
 
@@ -123,7 +126,8 @@ classes of Notes, XPages and [other plugins](https://github.com/frocentus/nsf-le
 - **New files** become new elements when they are saved. Java files can also be created in the folder `java` of the database itself.
 - The setting `nsfLens.pluginSources` says where the plugins are: the program folder of Notes, and update sites as folders, ZIP files or
   databases. If it is empty, a Notes folder in `nsfLens.includeFolders` is used, or you are asked.
-- To delete or rename a file, do it in the folder of the database. Files in `files/WEB-INF/src` can be edited, but are built by Designer.
+- **Renamed** files and folders, also those of a class that the Java extension renames, get their new name in the working copy, too. To delete a file, do it in the folder of the database.
+- Files in `files/WEB-INF/src` can be edited, but are built by Designer.
 - In a window that you do not trust, nothing is written, built or signed, as a build can run code of the application.
 
 ## Plugins

@@ -955,6 +955,17 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **In the browser:** the web server of this Notes client shows the page of the new database, and its button works. With XPages Jakarta EE 3.8.0 in the plugin folder of this web server, a REST service that was made only from text and built with
   `nsf-lens build` answers with text and JSON. The larger example applications of Jakarta EE were only built, not run, and nothing was tried on a Domino server.
 
+- **Pages in several languages:** the discussion template and the team room of Notes, with 21 and 87 elements in 27 languages, were built completely. In the first, all 58 classes are the same to the byte as those
+  that Designer built, in the second 205 of 210. The other five had been built before their translations were last changed. None of the 3,100 files with translations would be changed. Up to version 0.7.1,
+  such pages lost their translations.
+- **Renamed:** in the discussion template, a custom control and two XPages got other names, with their languages. The build accepted all pages.
+  In Visual Studio Code, files were renamed in the folder of a database and in a Java project, also a whole folder, and a class by the Java extension.
+
+### XPages: expressions
+
+- **Syntax:** of 120,000 expressions that were put together at random, the check accepts and refuses the same ones as the parser for expressions in Notes 14.5.1.
+- **Existing pages:** in 144 XPages and custom controls, nothing was reported.
+
 ### XPages: tags and properties
 
 - **Existing pages:** 158 XPages and custom controls of six databases went through `nsf-lens lsp`, among them those of App-A, App-B, the team room and an application with Jakarta EE. Nothing was reported.

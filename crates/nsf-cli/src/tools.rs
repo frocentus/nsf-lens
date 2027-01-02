@@ -11,9 +11,9 @@ use std::time::SystemTime;
 use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
     check_element_file, check_file_javascript, check_new_element, compile_scripts, create_design,
-    delete_design, documents_from_json, import_documents, record_author, replace_compiled_source,
-    replace_element_file, signing, CompiledSource, ImportState, IncludeFolders, NewDesign, NewKind,
-    RefusedScript, NAME_INDEX,
+    delete_design, documents_from_json, import_documents, record_author, rename_source,
+    replace_compiled_source, replace_element_file, signing, CompiledSource, ImportState,
+    IncludeFolders, NewDesign, NewKind, RefusedScript, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
 
@@ -95,7 +95,7 @@ struct Tool {
 }
 
 /// Tools for changing databases.
-const WRITING_TOOLS: [Tool; 5] = [
+const WRITING_TOOLS: [Tool; 6] = [
     Tool {
         name: "create_working_copy",
         title: "Create a working copy",
@@ -193,6 +193,17 @@ const WRITING_TOOLS: [Tool; 5] = [
         arguments: &["!database", "!path"],
     },
     Tool {
+        name: "rename_design_file",
+        title: "Rename an XPage, a custom control, a Java file or another file",
+        description: "Give a file in xpages, custom-controls, java or files of a working copy \
+                      another name in the same folder. The files with the texts of a page in \
+                      other languages get the new name, too, and pages use a custom control by \
+                      its new name. Package and class in a Java file are not changed. The \
+                      answer lists lines that still have the old name. Other elements are \
+                      renamed with the line `title` in their text.",
+        arguments: &["!database", "!path", "!new_path"],
+    },
+    Tool {
         name: "write_documents",
         title: "Write documents",
         description: "Create or change documents of a working copy. A document with `@unid` is \
@@ -282,6 +293,10 @@ fn schema(argument: &str) -> Value {
             "Only this directory, such as forms, views, agents or script-libraries",
         ),
         "path" => ("string", "A path from list_design, such as forms/Order.txt"),
+        "new_path" => (
+            "string",
+            "The new path in the same directory, such as xpages/start.xsp",
+        ),
         "text" => ("string", "The text to find"),
         "contents" => ("string", "The whole new text of the file"),
         "base64" => (
@@ -656,6 +671,10 @@ impl Tools {
                 let (path, contents) = (arguments.text("path")?, arguments.text("contents")?);
                 self.check_design_file(database, path, contents)
             }
+            "rename_design_file" => {
+                let (path, new) = (arguments.text("path")?, arguments.text("new_path")?);
+                self.rename_design_file(database, path, new)
+            }
             "delete_design_element" => self.delete_element(database, arguments.text("path")?),
             "write_documents" => {
                 let documents = arguments.get("documents").unwrap_or(&Value::Null);
@@ -889,6 +908,55 @@ impl Tools {
         Ok(page(lines.len(), 0, &lines))
     }
 
+    fn rename_design_file(
+        &mut self,
+        database: &str,
+        path: &str,
+        new_path: &str,
+    ) -> Result<String, String> {
+        const FOLDERS: [&str; 4] = ["xpages", "custom-controls", "java", "files"];
+        let place = self.working_copy(database)?;
+        let now = self.reader.settings()?.now;
+        let open = &self.open[place];
+        let file = open.files()?.iter().find(|f| f.path == path);
+        let file = file.ok_or_else(|| format!("there is no design file '{path}'"))?;
+        let (folder, old) = path.split_once('/').unwrap_or_default();
+        let new = match new_path.split_once('/') {
+            _ if !FOLDERS.contains(&folder) => {
+                return Err(format!(
+                    "{path} is not renamed here; change the line `title` in its text"
+                ))
+            }
+            _ if path.ends_with(".xsp-config") => {
+                return Err("rename the .xsp file, which takes this one along".into())
+            }
+            Some((new_folder, new)) if new_folder == folder => new,
+            _ => return Err(format!("a file in {folder} has to stay there")),
+        };
+        let id = file.note.rrv_identifier;
+        let renamed = rename_source(&open.db, id, new, now);
+        let renamed =
+            renamed.map_err(|e| refused(database, &format!("{path} was not renamed"), &e))?;
+        self.store(place, &renamed.bytes)?;
+        let files = self.open[place].files()?;
+        let mut out: String = (renamed.elements.iter())
+            .map(|(_, old, new)| format!("{folder}/{old} is now {folder}/{new}\n"))
+            .collect();
+        let pages = files
+            .iter()
+            .filter(|f| f.path.ends_with(".xsp") && renamed.pages.contains(&f.note.rrv_identifier));
+        for page in pages {
+            out += &format!("Note: {} uses the new name\n", page.path);
+        }
+        if [".xsp", ".java"].iter().any(|end| old.ends_with(end)) {
+            out += "Note: it has no compiled classes until the next build\n";
+        }
+        for line in self.open[place].mentions(old)? {
+            out += &format!("Note: the old name is still in {line}\n");
+        }
+        Ok(out)
+    }
+
     fn delete_element(&mut self, database: &str, path: &str) -> Result<String, String> {
         let place = self.working_copy(database)?;
         let now = self.reader.settings()?.now;
@@ -1042,8 +1110,17 @@ pub fn build(
         let note = "the database before the changes is not there, so everything was compiled";
         notes.insert(0, note.into());
     }
-    if count > 0 {
-        let bytes = replace_compiled_source(db, &compiled, now);
+    for file in &built.languages {
+        let what = if file.id.is_none() { "new" } else { "changed" };
+        notes.push(format!("{} is {what}", file.title));
+    }
+    if count > 0 || !built.languages.is_empty() {
+        let bytes = replace_compiled_source(db, &compiled, now).and_then(|bytes| {
+            if built.languages.is_empty() {
+                return Ok(bytes);
+            }
+            nsf_writer::build::write_languages(&Database::open(&bytes)?, &built.languages, now)
+        });
         let bytes = bytes.map_err(|e| refused(&name, "nothing was written", &e))?;
         tools.store(place, &bytes)?;
         let note = "what was written has no signature; until you sign the database, Notes asks \
@@ -1120,6 +1197,16 @@ pub fn sign(
     tools.store(place, &signed?)?;
     println!("{count} element(s) signed");
     Ok(())
+}
+
+/// Whether a line has the word, and not only as a part of a longer name.
+fn has_word(line: &str, word: &str) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    line.match_indices(word).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + word.len()..].chars().next();
+        !before.is_some_and(is_part) && !after.is_some_and(is_part)
+    })
 }
 
 fn is_working_copy(path: &Path) -> bool {
@@ -1307,6 +1394,34 @@ impl Open {
         Ok(page(total, 0, &lines))
     }
 
+    /// The places where texts of the design name a file, such as `forms/Order.txt:12`. Java
+    /// files are also named by their class.
+    fn mentions(&self, name: &str) -> Result<Vec<String>, String> {
+        const MOST: usize = 30;
+        let mut names = vec![name.to_lowercase()];
+        if let Some(class) = name.strip_suffix(".java").filter(|c| c.contains('/')) {
+            names.push(class.replace('/', ".").to_lowercase());
+        }
+        let mut found = Vec::new();
+        for file in self.files()? {
+            let data = self.contents(file)?;
+            let Ok(text) = std::str::from_utf8(&data) else {
+                continue;
+            };
+            let lines = text.lines().enumerate();
+            let lines = lines.filter(|(_, line)| {
+                let line = line.to_lowercase();
+                names.iter().any(|name| has_word(&line, name))
+            });
+            found.extend(lines.map(|(n, _)| format!("{}:{}", file.path, n + 1)));
+        }
+        if found.len() > MOST {
+            let more = found.split_off(MOST).len();
+            found.push(format!("{more} more lines"));
+        }
+        Ok(found)
+    }
+
     fn document(&self, id: &str) -> Result<String, String> {
         let db = &self.db;
         let id = id.trim();
@@ -1480,6 +1595,18 @@ fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_whole_names() {
+        for (line, is_there) in [
+            ("<a href=\"/home.xsp\">", true),
+            ("home.xsp", true),
+            ("/myhome.xsp home.xsp-config", false),
+            ("old_home.xsp, then home.xsp?a=b", true),
+        ] {
+            assert_eq!(has_word(line, "home.xsp"), is_there, "{line}");
+        }
+    }
 
     #[test]
     fn removes_only_unfinished_copies() {

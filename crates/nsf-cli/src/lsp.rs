@@ -460,6 +460,7 @@ impl<W: Write> Server<W> {
             own: None,
             names: &xpages::Names::default(),
             beans: &[],
+            has_other_language: false,
             classes: &JavaClasses::default,
             fields: &|_| Vec::new(),
         };
@@ -472,7 +473,9 @@ impl<W: Write> Server<W> {
         let own = title.and_then(|title| controls.by_title.get(title));
         let own = own.and_then(|(namespace, name)| controls.tags.find(namespace, name));
         let beans = [&application.beans[..], &offer.beans].concat();
+        let is_other = |library: &String| !library.starts_with("com.ibm.xsp.");
         act(&Site {
+            has_other_language: application.libraries.iter().any(is_other),
             tags: &offer.tags,
             controls: &controls.tags,
             missing: &offer.missing,

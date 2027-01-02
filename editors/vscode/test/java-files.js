@@ -34,6 +34,11 @@ async function main() {
       database.set(file, data);
     },
     async (file) => (asked.push(file), answer),
+    async (from, to) => {
+      assert.ok(database.has(from) && !database.has(to));
+      database.set(to, database.get(from));
+      database.delete(from);
+    },
   );
   const before = () => fs.readFileSync(path.join(folder, '.nsf-lens/before', A), 'utf8');
   assert.ok(JavaFiles.isProject(folder) && !JavaFiles.isProject(os.tmpdir()));
@@ -97,6 +102,25 @@ async function main() {
   // An error does not stop the next one.
   put(B, 'b3');
   assert.strictEqual(await files.save(B), 'written');
+
+  // Another name for a file and for a folder.
+  const E = 'java/org/sub/E.java';
+  put(E, 'e1');
+  assert.strictEqual(await files.save(E), 'written');
+  const rename = (from, to) => {
+    fs.mkdirSync(path.dirname(path.join(folder, to)), { recursive: true });
+    fs.renameSync(path.join(folder, from), path.join(folder, to));
+    return files.rename(from, to);
+  };
+  await rename(E, 'java/org/sub/F.java');
+  await rename('java/org/sub', 'java/com');
+  assert.deepStrictEqual([database.has(E), String(database.get('java/com/F.java'))], [false, 'e1']);
+  assert.strictEqual(files.state().files[E], undefined);
+  assert.strictEqual(fs.readFileSync(path.join(folder, '.nsf-lens/before/java/com/F.java'), 'utf8'), '');
+  put('java/com/F.java', 'f2');
+  assert.strictEqual(await files.save('java/com/F.java'), 'written');
+  await assert.rejects(files.rename('java/com/F.java', undefined), /within its folder/);
+  await files.rename('java/org/unknown.java', 'java/org/Other.java');
 
   assert.strictEqual(projectFolder('C:\\Data.1\\orders.work.nsf'), 'C:\\Data.1\\orders.work-java');
 }

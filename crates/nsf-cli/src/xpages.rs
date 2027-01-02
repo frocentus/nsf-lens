@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use nsf_writer::{ScriptProblem, Severity};
 
+use crate::expressions;
 use crate::java_classes::{readable, types_of, JavaClasses, Member};
 use crate::java_suggestions::Kind as Look;
 use crate::xml::{self, decoded, is_name, End, Part, Token};
@@ -24,6 +25,8 @@ pub struct Site<'a> {
     /// The properties of the custom control itself, if it is one.
     pub own: Option<&'a Tag>,
     pub names: &'a Names,
+    /// It uses a library that can have its own language for expressions.
+    pub has_other_language: bool,
     pub beans: &'a [Bean],
     /// The classes of beans.
     pub classes: &'a dyn Fn() -> JavaClasses,
@@ -462,7 +465,9 @@ impl<'a> Check<'a> {
             let message =
                 format!("{name} cannot have an expression #{{…}}, which changes while the page runs; ${{…}} is possible");
             self.add(part.clone(), message);
-        } else if is_expression || value.trim().is_empty() {
+        } else if is_expression {
+            self.expressions(property, value, part);
+        } else if value.trim().is_empty() {
         } else if !self.site.tags.can_be_text(property) {
             let message = match property.needs_expression {
                 true => format!("{name} needs an expression such as #{{…}}"),
@@ -480,6 +485,104 @@ impl<'a> Check<'a> {
             let message = format!("{name} is a number");
             self.add_with(part.clone(), message, Severity::Information);
         }
+    }
+
+    /// Checks the expressions in a value, as far as they are not in another language such as
+    /// JavaScript.
+    fn expressions(&mut self, property: &Property, value: &str, part: &Part) {
+        if self.site.has_other_language {
+            return;
+        }
+        let mut at = 0;
+        while let Some(open) = next_expression(value, at) {
+            at = open + 2;
+            if value[..open].ends_with('\\') {
+                continue;
+            }
+            let inner = &value[at..];
+            let Some(end) = inner.find('}') else {
+                let message = "this is no expression but a text, as it has no end }";
+                let place = self.place(part, value, open, open..value.len());
+                self.add_with(place, message.into(), Severity::Information);
+                return;
+            };
+            match prefix_of(inner) {
+                Some("id") => at += end,
+                // The code can have such signs, too.
+                Some(_) => return,
+                None => match expressions::read(value, at) {
+                    Ok(expression) => {
+                        at = expression.end;
+                        for path in &expression.paths {
+                            if let Some((found, message)) = self.unknown_property(property, path) {
+                                let place = self.place(part, value, open, found);
+                                self.add_with(place, message, Severity::Information);
+                            }
+                        }
+                    }
+                    Err(fault) => {
+                        let place = self.place(part, value, open, fault.part);
+                        self.add(place, fault.message);
+                        return;
+                    }
+                },
+            }
+        }
+    }
+
+    /// The place in the page for one in the value, whose expression begins at `open`. It is
+    /// the whole value if the page has it in another form, such as with `&lt;`.
+    fn place(&self, part: &Part, value: &str, open: usize, found: Part) -> Part {
+        let raw = self.text(part);
+        let mut places = raw.match_indices(&value[open..found.end]);
+        match (places.next(), places.next()) {
+            _ if raw == value => part.start + found.start..part.start + found.end,
+            (Some((at, _)), None) => {
+                let start = part.start + at;
+                start + found.start - open..start + found.end - open
+            }
+            _ => part.clone(),
+        }
+    }
+
+    /// A property that the class of a managed bean does not have.
+    fn unknown_property(
+        &self,
+        property: &Property,
+        path: &expressions::Path,
+    ) -> Option<(Part, String)> {
+        // These name a method instead.
+        if path.len() < 2 || property.class == "javax.faces.el.MethodBinding" {
+            return None;
+        }
+        let bean = self.site.beans.iter().find(|b| b.name == path[0].0)?;
+        if variables(self.text, self.site).contains_key(&bean.name) {
+            return None;
+        }
+        let classes = (self.site.classes)();
+        let mut class = bean.class.clone();
+        for (name, start) in &path[1..] {
+            if !classes.has_only_getters(&class) {
+                return None;
+            }
+            let found = getters(&classes, &class);
+            let Some((_, result)) = found.get(*name) else {
+                let is_method = classes
+                    .methods(&class, true)
+                    .iter()
+                    .any(|m| m.name == *name);
+                let message = format!(
+                    "{} had no property {name} in the last build, for which it needs a public \
+                     method such as get{}()",
+                    class.replace('/', "."),
+                    capitalized(name),
+                );
+                let is_wrong = *name != "class" && !is_method;
+                return is_wrong.then(|| (*start..start + name.len(), message));
+            };
+            class = result.strip_prefix('L')?.strip_suffix(';')?.to_owned();
+        }
+        None
     }
 
     /// Checks a tag such as `xp:this.data` in the tag `outer`.
@@ -569,6 +672,19 @@ fn not_named(tag: &str, library: &str) -> String {
         "{tag} is in the XPages library {library}, which WEB-INF/xsp.properties does not \
          name in xsp.library.depends"
     )
+}
+
+/// The place of the next `#{` or `${`.
+fn next_expression(value: &str, from: usize) -> Option<usize> {
+    let places = ["#{", "${"].iter().filter_map(|s| value[from..].find(s));
+    places.min().map(|at| from + at)
+}
+
+/// The language of an expression that names it, as in `javascript:…`.
+fn prefix_of(inner: &str) -> Option<&str> {
+    let inner = inner.trim_start();
+    let end = inner.find(|c: char| !c.is_alphanumeric())?;
+    (end > 0 && inner[end..].starts_with(':')).then(|| &inner[..end])
 }
 
 /// Whether the first expression of a text is calculated again and again.
@@ -1184,7 +1300,7 @@ impl Suggest<'_> {
     }
 
     fn names(&mut self, start: usize) {
-        for (name, (value, about)) in self.variables() {
+        for (name, (value, about)) in variables(self.text, self.site) {
             let mut item = self.word(&name, Look::Variable, start);
             item.detail = about;
             item.rank = match value {
@@ -1213,47 +1329,21 @@ impl Suggest<'_> {
         }
     }
 
-    /// The names that tags in the whole page set, such as `var` of a data source.
-    fn variables(&self) -> BTreeMap<String, (Value, String)> {
-        let all = xml::read(self.text);
-        let page = Page::of(self.text, &all);
-        let mut found = BTreeMap::new();
-        for element in &page.elements {
-            let Role::Tag(tag) = self.site.role(element) else {
-                continue;
-            };
-            let attributes = element.tag.attributes.iter();
-            let attributes: HashMap<_, _> = attributes
-                .map(|a| {
-                    (
-                        &self.text[a.name.clone()],
-                        decoded(&self.text[a.value.clone()]),
-                    )
-                })
-                .collect();
-            for (name, value) in &attributes {
-                let property = tag.properties.get(*name);
-                let is_name = property.is_some_and(|p| p.editor == "VarNameEditor")
-                    || matches!(*name, "var" | "indexVar" | "varStatus");
-                if !is_name || value.is_empty() || value.contains("{") {
-                    continue;
-                }
-                let is_document = element.name == "dominoDocument" && *name == "var";
-                let value_of = match is_document {
-                    true => Value::Document(attributes.get("formName").cloned()),
-                    false => Value::Unknown,
-                };
-                let about = match attributes.get("formName").or(attributes.get("viewName")) {
-                    Some(source) => format!("{}: {source}", &self.text[element.tag.name.clone()]),
-                    None => self.text[element.tag.name.clone()].to_owned(),
-                };
-                found.entry(value.clone()).or_insert((value_of, about));
-            }
-        }
-        found
-    }
-
     fn members(&mut self, path: &str, start: usize) {
+        const SCOPES: [&str; 5] = [
+            "viewScope",
+            "requestScope",
+            "sessionScope",
+            "applicationScope",
+            "param",
+        ];
+        if SCOPES.contains(&path) {
+            for name in used_names(self.text, path, start) {
+                let item = self.word(&name, Look::Property, start);
+                self.list.push(item);
+            }
+            return;
+        }
         let mut names = path.split('.');
         let first = names.next().unwrap_or_default();
         let mut value = self.value_of(first);
@@ -1305,7 +1395,7 @@ impl Suggest<'_> {
     }
 
     fn value_of(&self, name: &str) -> Value {
-        if let Some((value, _)) = self.variables().remove(name) {
+        if let Some((value, _)) = variables(self.text, self.site).remove(name) {
             return value;
         }
         if let Some(bean) = self.site.beans.iter().find(|b| b.name == name) {
@@ -1322,6 +1412,65 @@ impl Suggest<'_> {
             _ => Value::Unknown,
         }
     }
+}
+
+/// The names that tags in the whole page set, such as `var` of a data source.
+fn variables(text: &str, site: &Site) -> BTreeMap<String, (Value, String)> {
+    let all = xml::read(text);
+    let page = Page::of(text, &all);
+    let mut found = BTreeMap::new();
+    for element in &page.elements {
+        let Role::Tag(tag) = site.role(element) else {
+            continue;
+        };
+        let attributes = element.tag.attributes.iter();
+        let attributes: HashMap<_, _> = attributes
+            .map(|a| (&text[a.name.clone()], decoded(&text[a.value.clone()])))
+            .collect();
+        for (name, value) in &attributes {
+            let property = tag.properties.get(*name);
+            let is_name = property.is_some_and(|p| p.editor == "VarNameEditor")
+                || matches!(*name, "var" | "indexVar" | "varStatus");
+            if !is_name || value.is_empty() || value.contains("{") {
+                continue;
+            }
+            let is_document = element.name == "dominoDocument" && *name == "var";
+            let value_of = match is_document {
+                true => Value::Document(attributes.get("formName").cloned()),
+                false => Value::Unknown,
+            };
+            let about = match attributes.get("formName").or(attributes.get("viewName")) {
+                Some(source) => format!("{}: {source}", &text[element.tag.name.clone()]),
+                None => text[element.tag.name.clone()].to_owned(),
+            };
+            found.entry(value.clone()).or_insert((value_of, about));
+        }
+    }
+    found
+}
+
+/// The names that the page has after a name such as `viewScope`, except at one place.
+fn used_names(text: &str, scope: &str, except: usize) -> BTreeSet<String> {
+    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = BTreeSet::new();
+    for (at, _) in text.match_indices(scope) {
+        let rest = &text[at + scope.len()..];
+        if text[..at].ends_with(|c| is_part(c) || c == '.') {
+            continue;
+        }
+        let starts = [".get(\"", ".get('", ".put(\"", ".put('", "[\"", "['"];
+        let quoted = starts.iter().find_map(|s| rest.strip_prefix(s));
+        let Some(after) = quoted.or_else(|| rest.strip_prefix('.')) else {
+            continue;
+        };
+        let name = &after[..after.find(|c| !is_part(c)).unwrap_or(after.len())];
+        let is_call = quoted.is_none() && after[name.len()..].starts_with('(');
+        let is_here = text.len() - after.len() == except;
+        if !is_call && !is_here && name.starts_with(|c: char| !c.is_numeric()) {
+            found.insert(name.to_owned());
+        }
+    }
+    found
 }
 
 /// The names that every page has.
@@ -1385,6 +1534,12 @@ fn getters(classes: &JavaClasses, class: &str) -> BTreeMap<String, (String, Stri
         }
     }
     found
+}
+
+fn capitalized(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 /// The name of a property as in Java: `URL` stays as it is.
@@ -1472,6 +1627,7 @@ mod tests {
             own: own.map(|t| &**t),
             names: &names,
             beans: &[bean],
+            has_other_language: false,
             classes: &JavaClasses::default,
             fields: &|form| vec![format!("field of {}", form.unwrap_or("all"))],
         })
@@ -1578,6 +1734,56 @@ mod tests {
         let text = page("<xp:chart/>");
         let found = with_site(|site| check(&text, site));
         assert!(found[0].message.contains("org.example.charts"));
+    }
+
+    #[test]
+    fn checks_expressions() {
+        let marked = |value: &str| marked(&format!("<xp:text value=\"{value}\"/>"));
+        for right in [
+            "#{a.b ? 'x:y' : c}",
+            "a#{b} ${c['d']}}",
+            "#{javascript:a.b()} ${",
+            " #{id:a} #{ id : 'b' }",
+            "#{other:a.b()}",
+            "\\#{a b}",
+            "#{a &lt; b}",
+            "#{orders.unknown}",
+        ] {
+            let expected: &[&str] = match right.contains("id :") {
+                true => &[":"],
+                false => &[],
+            };
+            assert_eq!(marked(right), expected, "{right}");
+        }
+        for (wrong, part) in [
+            ("#{a.b()}", "("),
+            ("#{a} #{a b}", "b"),
+            ("#{id:a}-${a = 1}", "="),
+            ("#{a", "?#{a"),
+            ("#{a &lt; }", "#{a &lt; }"),
+            ("#{a &lt; b} #{c d}", "d"),
+        ] {
+            assert_eq!(marked(wrong), [part], "{wrong}");
+        }
+        let inner = "<xp:text><xp:this.value><![CDATA[#{a\n  b}]]></xp:this.value></xp:text>";
+        assert_eq!(super::tests::marked(inner), ["b"]);
+        let text = page("<xp:text value=\"#{a.b()}\"/>");
+        let other = with_site(|site| {
+            let site = Site {
+                has_other_language: true,
+                ..*site
+            };
+            check(&text, &site).len()
+        });
+        assert_eq!(other, 0);
+    }
+
+    #[test]
+    fn suggests_names_of_scopes() {
+        let used = "<xp:text value=\"#{viewScope.one}\"/><xp:text value=\"#{javascript:\
+                    viewScope.put('two', 1); viewScope.size(); sessionScope.three}\"/>";
+        let found = labels(&format!("{used}<xp:text value=\"#{{viewScope.f|}}\"/>"));
+        assert_eq!(found, ["one", "two"]);
     }
 
     /// The suggestions at `|`, with what they write.

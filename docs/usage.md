@@ -418,7 +418,8 @@ the Java files and archives (`WEB-INF/lib/*.jar`) of a database to a directory, 
 
 The extension writes the files into the working copy when they are saved. `java-build` then does the same as [`build`](#build-xpages-and-java) there, with the plugins of the project.
 
-- A new `.java` file in the project becomes a new element when it is saved with contents. To delete or rename one, do it in the folder of the database.
+- A new `.java` file in the project becomes a new element when it is saved with contents. To delete one, do it in the folder of the database.
+- If a file or folder gets another name in the project, also by "Rename" for a class, the extension [renames it in the database](#rename-xpages-and-java), too.
 - Only files in `java/` (`Code/Java` in Designer) are built. Those in other source folders, such as `files/WEB-INF/src`, can be edited, but their classes are built by Designer.
 
 ### Build XPages and Java
@@ -441,6 +442,34 @@ writes the classes into it. Designer is not necessary, but a Notes client is, wh
 - The Notes client keeps classes in memory: restart it to see the new ones.
 - **Try it in the browser:** the preview of Designer uses a web server of the Notes client, `nhttp.exe`. It opens databases in the data directory at `http://localhost:<port>/orders.nsf/home.xsp`, and the access control list needs an entry that lets
   visitors in, such as `Anonymous`. This server has its own plugins and does not see those that were installed in Notes: features (unpacked) and plugins belong in `domino\workspace\applications\eclipse` in the data directory. Restart it afterwards.
+
+#### Pages in several languages
+
+An application can have the texts of its pages in several languages, and the browser of a user decides which one is shown. Designer calls this localization. It is switched on
+in the file `files/AppProperties/xspdesign.properties`:
+
+```properties
+xsp.sourceLocale=en
+xsp.supportedLocales=de,fr
+xsp.localize=1
+```
+
+- **The build creates the files for the languages** next to each page: `home.properties` with the texts of the page itself, and `home_de.properties` with those to translate. A text without
+  a translation is marked there, as in `buttonSave/@value=[de| Save ]`. Write `Speichern` instead, and build again.
+- **When a page changes,** the build adds new texts and removes those that are gone. Translations stay, also if the text in the page is another one now, so check these yourself.
+- `home.properties` always has the texts of the page. What is changed there is replaced.
+- Letters such as `ä` can be written as they are. They are stored as `\u00E4`, as Java expects it.
+- A language that is not in `xsp.supportedLocales` has no effect, and the build says so.
+
+#### Rename XPages and Java
+
+In Visual Studio Code, rename the file in the folder of the database. AI programs use `rename_design_file`.
+
+- **An XPage** takes the files with its languages along.
+- **A custom control** has its name also in its properties and as a tag. All XPages and custom controls with `<xc:oldName>` get the new one.
+- **A Java file** only gets another name or folder. Its `package` and `class` stay, so change them in the text. In a [Java project](#edit-java-in-visual-studio-code), use "Rename Symbol" on the name of the class instead: the Java extension changes the text and the file, and NSF-Lens the database.
+- **Not changed** are other places with the old name, such as links to `/home.xsp`, the page that opens with the database, and Java code. They are listed.
+- The element has no compiled classes until the next build, and it has to be [signed](#sign-a-working-copy) again.
 
 ### Sign a working copy
 
@@ -553,7 +582,7 @@ the same places as for `nsf-lens plugins`, or from a program folder of Notes in 
 | in a tag | the properties that it does not have yet, those that it needs first; for controls in `xp:this.facets` also `xp:key` |
 | in the value of a property | `true` and `false`, the values that the plugin names, pages, views, forms, images and other files of the database, the ids in the page, and for `xp:key` the places in the custom control |
 | in `#{` and `${` | managed beans of the database and the plugins, classes of its Java files with `@Named`, data sources and other names in the page, `viewScope` and the like |
-| there behind a point | the properties of the class of a bean, of `database` and `session`, the fields of the form of a data source, and behind `compositeData` the properties of the custom control |
+| there behind a point | the properties of the class of a bean, of `database` and `session`, the fields of the form of a data source, and behind `compositeData` the properties of the custom control; behind `viewScope`, the other scopes and `param` the names that the page uses |
 
 - **Prefixes:** if a prefix such as `xe` is not declared yet, it is added to the first tag of the page.
 - **Descriptions** of tags and properties come from the plugins. The editor shows them with the suggestions, and when the mouse is over a name.
@@ -565,10 +594,11 @@ These mistakes are reported, as Notes would not build such a page:
 - missing properties that a tag needs, and properties that are set twice
 - ids that are not valid or that another control of the page has
 - values that do not fit: a text where a tag is needed, a wrong tag, or `#{…}` where only `${…}` is possible
+- expressions without `javascript:` that the XPages runtime cannot read, such as `#{order.save()}`, `#{a = 1}` or `#{a.b`. Notes builds such a page, but it fails when the expression is needed
 - in `xp:this.facets`: controls without `xp:key`, two with the same one, and anything else than controls
 
-What Notes accepts without a word is only a hint, such as `rendered="maybe"`, which counts as false, or a tag whose prefix belongs to a library that the database does not name. Not checked are
-the names in expressions without `javascript:`, and values such as the names of views. For files on the disk and without the plugins, only the rules of XML are checked. If a place of `--from` cannot be read, a hint says why.
+What Notes accepts without a word is only a hint, such as `rendered="maybe"`, which counts as false, or a tag whose prefix belongs to a library that the database does not name. A hint also marks a property that the Java class of a managed bean did not have in the last build. Other names in
+expressions are not checked, and neither are values such as the names of views. If the database names a library that is not from Notes, such as XPages Jakarta EE, expressions are not checked at all, as it can bring a larger language. For files on the disk and without the plugins, only the rules of XML are checked. If a place of `--from` cannot be read, a hint says why.
 
 Changed pages can be [built with a Notes client](#build-xpages-and-java).
 
@@ -654,13 +684,14 @@ Many other programs have a file with such an entry:
 nsf-lens mcp C:\Databases --write
 ```
 
-Without `--write`, the server only reads. With it, there are five more tools:
+Without `--write`, the server only reads. With it, there are six more tools:
 
 | Tool | Does |
 |---|---|
 | `create_working_copy` | copies `orders.nsf` to `orders.work.nsf`, in the same directory |
 | `write_design_file` | replaces a design file, or creates an element with `create` |
 | `check_design_file` | shows the mistakes in a text with their places, without writing it; those marked with `JavaScript:` do not keep it from being written |
+| `rename_design_file` | [renames](#rename-xpages-and-java) an XPage, a custom control, a Java file or another file |
 | `delete_design_element` | deletes the element of a design file |
 | `write_documents` | creates and changes documents, from the JSON of `read_document` |
 

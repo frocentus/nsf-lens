@@ -5,7 +5,10 @@ use std::error::Error;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use nsf_core::{Database, DesignKind, DesignSource, ResolvedNote};
+use nsf_core::{Database, DesignKind, DesignSource, Locale, ResolvedNote, Timedate};
+
+use crate::files::{replace_compiled_source, CompiledSource};
+use crate::{create_design, NewDesign, NewKind};
 
 /// The program that does it. It is compiled first, with the same compiler.
 const PROGRAM: &str = include_str!("build/XPagesBuild.java");
@@ -21,6 +24,12 @@ const PLUGINS: [&str; 8] = [
     "org.eclipse.equinox.preferences_",
     "com.ibm.pvc.servlet",
 ];
+
+/// The ending of files with the texts of a page.
+pub(crate) const TEXTS: &str = ".properties";
+
+/// The settings with the languages of the XPages.
+const LANGUAGES: &str = "AppProperties/xspdesign.properties";
 
 /// The settings of the compiler.
 const SETTINGS: &str = ".settings/org.eclipse.jdt.core.prefs";
@@ -46,8 +55,20 @@ pub struct Built {
     /// How many of the classes in the database are the same when they are built without the
     /// edits, and how many there are. Nothing if all sources were edited.
     pub same: Option<(usize, usize)>,
+    /// New contents for files with the texts of pages, which the classes have as well.
+    pub languages: Vec<LanguageFile>,
     /// What the user should know.
     pub notes: Vec<String>,
+}
+
+/// The texts of a page in a language, such as `home_de.properties`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageFile {
+    /// The element, if it exists already.
+    pub id: Option<u32>,
+    pub kind: NewKind,
+    pub title: String,
+    pub contents: Vec<u8>,
 }
 
 impl Element {
@@ -63,6 +84,17 @@ impl Element {
     /// Such as `java/org/example/Demo.java`.
     pub fn name(&self) -> String {
         format!("{}/{}", self.folder(), self.source.title)
+    }
+
+    /// The language and the page, such as `de` and `xpages/home.xsp`, if it has the texts of
+    /// a page. Without a language, these are the ones of the page itself.
+    fn language(&self) -> Option<(&str, String)> {
+        if !matches!(self.folder(), "xpages" | "custom-controls") {
+            return None;
+        }
+        let name = self.source.title.strip_suffix(TEXTS)?;
+        let (page, language) = split_language(name);
+        Some((language, format!("{}/{page}.xsp", self.folder())))
     }
 
     /// Whether it has classes. Files with the texts of a language are next to the pages.
@@ -119,7 +151,7 @@ pub fn elements(
             DesignKind::CustomControl,
             DesignKind::Java,
         ];
-        let settings = ["WEB-INF/", ".settings/"];
+        let settings = ["WEB-INF/", ".settings/", LANGUAGES];
         let is_setting =
             source.kind == DesignKind::File && settings.iter().any(|s| source.title.starts_with(s));
         if kinds.contains(&source.kind) || is_setting {
@@ -151,12 +183,27 @@ pub fn elements(
     elements
 }
 
+/// `home_pt_BR` is `home` and `pt_BR`.
+pub(crate) fn split_language(name: &str) -> (&str, &str) {
+    let is = |part: &str, test: fn(&u8) -> bool| part.len() == 2 && part.bytes().all(|b| test(&b));
+    let parts: Vec<&str> = name.split('_').collect();
+    let count = match parts[..] {
+        [_, .., a, b] if is(a, u8::is_ascii_lowercase) && is(b, u8::is_ascii_uppercase) => 5,
+        [_, .., a] if is(a, u8::is_ascii_lowercase) => 2,
+        _ => return (name, ""),
+    };
+    let at = name.len() - count;
+    (&name[..at - 1], &name[at..])
+}
+
 #[derive(Default)]
 struct Outcome {
     /// For each source, its classes.
     classes: HashMap<String, Classes>,
     /// Source, line and message.
     errors: Vec<(String, u32, String)>,
+    /// Source, name of the file and its contents.
+    languages: Vec<(String, String, Vec<u8>)>,
 }
 
 /// Compile the design as it is in the database and as it was edited, in the new
@@ -276,11 +323,18 @@ fn decide(
             let place = |path: &str| stored.iter().position(|s| s.0 == path);
             new.sort_by_key(|c| place(&c.0).unwrap_or(usize::MAX));
             built.classes.push((element.id, new));
+            let files = after.languages.iter().filter(|file| file.0 == name);
+            for (_, file, contents) in files {
+                built
+                    .languages
+                    .extend(language_file(elements, file, contents));
+            }
         } else if old.is_some_and(|old| !is_same(old, stored)) {
             stale.push(name);
         }
     }
     built.same = with_before.then_some((same, all));
+    built.notes.extend(unused_languages(elements));
     // With another compiler, all differ, and that says nothing about an element.
     if stale.len() <= 10 && same > 0 {
         for name in stale {
@@ -289,6 +343,100 @@ fn decide(
         }
     }
     Ok(built)
+}
+
+/// The file, if it gets other contents.
+fn language_file(elements: &[Element], name: &str, contents: &[u8]) -> Option<LanguageFile> {
+    let (folder, title) = name.split_once('/')?;
+    let kind = match folder {
+        "xpages" => NewKind::XPageTexts,
+        _ => NewKind::CustomControlTexts,
+    };
+    let mut present = elements.iter().filter(|e| !e.is_deleted());
+    let old = present.find(|e| e.name() == name);
+    if old.is_some_and(|old| old.present().first().is_some_and(|c| c == contents)) {
+        return None;
+    }
+    Some(LanguageFile {
+        id: old.map(|e| e.id),
+        kind,
+        title: title.to_owned(),
+        contents: contents.to_vec(),
+    })
+}
+
+/// Edited files with texts that no class gets.
+fn unused_languages(elements: &[Element]) -> Vec<String> {
+    let settings = elements
+        .iter()
+        .find(|e| e.source.title == LANGUAGES && !e.is_deleted());
+    let settings = settings.map(|e| e.edited.clone().unwrap_or_else(|| e.present()).concat());
+    let settings = settings.unwrap_or_default();
+    let settings = String::from_utf8_lossy(&settings);
+    let value = |name: &str| {
+        let mut lines = settings.lines().filter_map(|line| line.split_once('='));
+        lines
+            .find(|(key, _)| key.trim() == name)
+            .map_or("", |v| v.1.trim())
+    };
+    let is_on = value("xsp.localize") == "1";
+    let languages: Vec<&str> = value("xsp.supportedLocales")
+        .split(',')
+        .map(str::trim)
+        .collect();
+    let mut notes = Vec::new();
+    for element in elements
+        .iter()
+        .filter(|e| e.edited.is_some() && !e.is_deleted())
+    {
+        let Some((language, page)) = element.language() else {
+            continue;
+        };
+        if is_on && (language.is_empty() || languages.contains(&language)) {
+            continue;
+        }
+        let name = element.name();
+        let why = match () {
+            () if !elements.iter().any(|e| e.name() == page) => format!("there is no {page}"),
+            () if !is_on => format!("files/{LANGUAGES} has no line `xsp.localize=1`"),
+            () => format!("`xsp.supportedLocales` in files/{LANGUAGES} does not have {language}"),
+        };
+        notes.push(format!("{name} is not used: {why}"));
+    }
+    notes
+}
+
+/// Write the files with texts that a build made.
+pub fn write_languages(
+    db: &Database,
+    files: &[LanguageFile],
+    changed: Timedate,
+) -> nsf_core::Result<Vec<u8>> {
+    let edited: Vec<_> = files
+        .iter()
+        .filter_map(|file| {
+            let new = CompiledSource {
+                source: &file.contents,
+                config: None,
+                classes: &[],
+            };
+            Some((file.id?, new))
+        })
+        .collect();
+    let image = replace_compiled_source(db, &edited, changed)?;
+    let new = files.iter().filter(|file| file.id.is_none());
+    let new: Vec<_> = new
+        .map(|file| NewDesign {
+            kind: file.kind,
+            title: &file.title,
+            contents: &file.contents,
+        })
+        .collect();
+    if new.is_empty() {
+        return Ok(image);
+    }
+    let db = Database::open(&image)?;
+    Ok(create_design(&db, &new, &Locale::us(), changed)?.0)
 }
 
 fn is_same(a: &Classes, b: &Classes) -> bool {
@@ -496,6 +644,11 @@ fn read(folder: &Path, names: HashSet<String>) -> Result<Outcome, Box<dyn Error>
                 let error = (source.to_owned(), line.parse()?, message.to_owned());
                 outcome.errors.push(error);
             }
+            ["language", source, path] => {
+                let contents = std::fs::read(folder.join(path))?;
+                let name = path.trim_start_matches("languages/").to_owned();
+                outcome.languages.push((source.to_owned(), name, contents));
+            }
             _ => return Err(format!("unexpected result of the build: {line}").into()),
         }
     }
@@ -589,6 +742,48 @@ mod tests {
         let has = |title: &str| element(title, "", "").is_compiled();
         assert!(has("a.xsp") && has("org/A.java"));
         assert!(!has("a_de.properties"));
+    }
+
+    #[test]
+    fn splits_the_language_off() {
+        for (name, page, language) in [
+            ("home", "home", ""),
+            ("home_de", "home", "de"),
+            ("my_page_pt_BR", "my_page", "pt_BR"),
+            ("my_Page", "my_Page", ""),
+            ("de", "de", ""),
+            ("home_BR", "home_BR", ""),
+        ] {
+            assert_eq!(split_language(name), (page, language));
+        }
+    }
+
+    #[test]
+    fn names_texts_without_an_effect() {
+        let edited = |mut element: Element| {
+            element.edited = Some(element.present());
+            element
+        };
+        let mut settings = element(
+            LANGUAGES,
+            "a=b\nxsp.localize=1\nxsp.supportedLocales=de, fr",
+            "",
+        );
+        settings.source.kind = DesignKind::File;
+        let mut elements = vec![
+            element("a.xsp", "", "1"),
+            edited(element("a.properties", "", "")),
+            edited(element("a_fr.properties", "", "")),
+            edited(element("a_it.properties", "", "")),
+            edited(element("b_de.properties", "", "")),
+            element("a_es.properties", "", ""),
+        ];
+        let notes = unused_languages(&elements);
+        assert!(notes.len() == 4 && notes[0].ends_with("`xsp.localize=1`"));
+        elements.push(settings);
+        let notes = unused_languages(&elements);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("a_it.properties") && notes[0].ends_with("not have it"));
     }
 
     #[test]

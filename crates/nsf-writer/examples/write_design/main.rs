@@ -317,7 +317,10 @@ fn write(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     // The build needs new sources and settings, so these are created first. All others keep
     // their note IDs.
-    let is_source = |a: &&Added| a.is_compiled() || a.kind == NewKind::File;
+    let is_source = |a: &&Added| {
+        let texts = [NewKind::XPageTexts, NewKind::CustomControlTexts];
+        a.is_compiled() || a.kind == NewKind::File || texts.contains(&a.kind)
+    };
     let (new_sources, added): (Vec<&Added>, Vec<&Added>) = added.iter().partition(is_source);
     let (mut base, mut new_ids) = (None, Vec::new());
     if !new_sources.is_empty() {
@@ -356,6 +359,7 @@ fn write(
             false => simple.push(change),
         }
     }
+    let mut languages = Vec::new();
     if let Mode::Build(client) = &options.mode {
         let mut elements = build::elements(base, &base_notes, &files);
         for element in &mut elements {
@@ -377,6 +381,11 @@ fn write(
         for note in built.notes {
             println!("{note}");
         }
+        for file in &built.languages {
+            let what = if file.id.is_none() { "new" } else { "changed" };
+            println!("{} ({what} texts of its page)", file.title);
+        }
+        languages = built.languages;
         for (id, new) in built.classes {
             if classes.insert(id, new).is_none() {
                 let element = elements.iter().find(|e| e.id == id);
@@ -408,6 +417,9 @@ fn write(
         })
         .collect();
     let mut image = replace_compiled_source(base, &compiled, now()?)?;
+    if !languages.is_empty() {
+        image = build::write_languages(&Database::open(&image)?, &languages, now()?)?;
+    }
     let new: Vec<(u32, &[u8])> = simple.iter().map(|c| (c.id, &c.files[0][..])).collect();
     if !new.is_empty() {
         image = replace_design_files(&Database::open(&image)?, &new, now()?)?;
@@ -577,11 +589,11 @@ fn write(
     image = scripts.bytes.unwrap_or(image);
     if matches!(options.mode, Mode::Keep) {
         if !sources.is_empty() {
-            println!("the classes are still the old ones: build the project in Designer");
+            println!("the classes are still the old ones: build them with `nsf-lens build` or in Designer");
         }
         if new_sources.iter().any(|a| a.is_compiled()) {
             println!(
-                "new XPages and Java files have no classes yet: build the project in Designer"
+                "new XPages and Java files have no classes yet: build them with `nsf-lens build` or in Designer"
             );
         }
     }

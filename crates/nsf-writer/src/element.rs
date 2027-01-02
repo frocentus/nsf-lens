@@ -8,11 +8,12 @@ use nsf_core::{
 
 use crate::action_lines::change_actions;
 use crate::agents::change_agents;
+use crate::build::TEXTS;
 use crate::codes::{design_text_changes, replace_design_codes};
 use crate::design::has_default;
 use crate::edit::{find_note, refuse};
 use crate::events::add_events;
-use crate::files::{replace_compiled_source, replace_design_files, CompiledSource};
+use crate::files::{replace_compiled_source, replace_design_files, with_escapes, CompiledSource};
 use crate::form_lines::{change_forms, change_styles, change_tables, change_with_tables};
 use crate::form_options::change_form_options;
 use crate::frames::change_framesets;
@@ -84,6 +85,15 @@ pub fn replace_element_file(
                 done(new, &[])
             }
             XPage | CustomControl | Java => {
+                let texts;
+                let mut contents = contents;
+                if source.title.ends_with(TEXTS) {
+                    texts = with_escapes(contents);
+                    contents = &texts;
+                    if old == contents {
+                        return same;
+                    }
+                }
                 let mut files: Vec<&[u8]> = source.files.iter().map(|f| &f.1[..]).collect();
                 files[number] = contents;
                 let new = CompiledSource {
@@ -401,6 +411,8 @@ impl NewKind {
             "themes" => NewKind::Theme,
             "files" => NewKind::File,
             "xpages" if name.ends_with(".xsp") => NewKind::XPage,
+            "xpages" if name.ends_with(TEXTS) => NewKind::XPageTexts,
+            "custom-controls" if name.ends_with(TEXTS) => NewKind::CustomControlTexts,
             "custom-controls" if name.ends_with(".xsp") => NewKind::CustomControl,
             "java" if name.ends_with(".java") => NewKind::Java,
             "forms" | "subforms" | "pages" | "views" | "folders" | "shared-columns"
@@ -446,6 +458,7 @@ impl NewKind {
         match self {
             NewKind::LotusScriptAgent | NewKind::FormulaAgent | NewKind::SimpleAgent => &[SIGN],
             NewKind::XPage | NewKind::CustomControl | NewKind::Java => &[NO_CLASSES],
+            NewKind::XPageTexts | NewKind::CustomControlTexts => &[BUILD],
             _ => &[],
         }
     }
@@ -544,7 +557,6 @@ mod tests {
         let page = Some((NewKind::XPage, "a.xsp".to_owned()));
         assert_eq!(kind("xpages/a.xsp"), page);
         for wrong in [
-            "xpages/a_en.properties",
             "custom-controls/a.xsp-config",
             "java/a.class",
             "a.lss",

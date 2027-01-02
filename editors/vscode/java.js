@@ -15,13 +15,15 @@ class JavaProjects {
    * @param {() => { path: string }} program
    * @param {(database: string) => Promise<import('./design').Design>} design
    * @param {(database: string, inside: string) => vscode.Uri} address of a file in a database
+   * @param {(database: string, from: string, to: string) => Promise<void>} rename a file there
    * @param {import('./building').Builds} builds
    * @param {() => void} changed when there can be something to build, or nothing any more
    */
-  constructor(program, design, address, builds, changed) {
+  constructor(program, design, address, rename, builds, changed) {
     this.program = program;
     this.design = design;
     this.address = address;
+    this.rename = rename;
     this.builds = builds;
     this.changed = changed;
     this.projects = new Map();
@@ -48,6 +50,7 @@ class JavaProjects {
         },
         async (file, data, create) => void (await (await this.design(database())).write(file, data, create)),
         (file) => this.ask(database(), folder, file),
+        (from, to) => this.rename(database(), from, to),
       );
       this.projects.set(folder, project);
     }
@@ -108,6 +111,25 @@ class JavaProjects {
         await this.save(folder, file);
       }
     }
+  }
+
+  /** After files or folders got another name, such as by the Java extension. */
+  async renamed(files) {
+    for (const folder of this.open()) {
+      const project = this.project(folder);
+      for (const { oldUri, newUri } of files.filter((f) => f.newUri.scheme === 'file')) {
+        const [from, to] = [oldUri, newUri].map((uri) => project.inside(uri.fsPath));
+        if (!from) {
+          continue;
+        }
+        try {
+          await project.rename(from, to);
+        } catch (error) {
+          vscode.window.showErrorMessage(`NSF-Lens: ${from} has its old name in the database: ${error.message}`);
+        }
+      }
+    }
+    this.changed();
   }
 
   /** Creates the project of a working copy, or brings it up to date, and opens it. */

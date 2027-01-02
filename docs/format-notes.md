@@ -530,7 +530,10 @@ length of the header counts the byte that fills up the extension, that of a segm
 `$FileNames` has the name, the title can have the path. The properties of a custom control are in `$ConfigData` in the same
 way. Compiled classes are in `$ClassData0`, `$ClassData1` and so on; `$ClassIndexItem` lists their paths in this order,
 as a text if there is only one, and `$ClassSize0` and so on are their sizes. An XPage or a custom control has two classes,
-`xsp/Name` and `xsp/Name$NamePage`. Images are in `$ImageData` nearly as in [rich text](#pictures):
+`xsp/Name` and `xsp/Name$NamePage`. The texts of an XPage in other languages are elements of the same kind, such as
+`home.properties` (the language of the page) and `home_de.properties`, with the same flags but without classes. Each line has the path
+to a property and its text, as in `buttonSave/@value=Save` or `/xp\:view[1]/@pageTitle=Home`, in Latin-1 with `\uXXXX`. The page
+only uses what was compiled into its class from these files. The file `AppProperties/xspdesign.properties` says whether this is switched on. Images are in `$ImageData` nearly as in [rich text](#pictures):
 the length of a segment does not count the byte that fills it up. `$ImagesWide` and `$ImagesHigh` tell how many states a
 picture has next to each other. With the flag `v`, `$ImageData0000`, `$ImageData0001` and so on have them one by one for
 browsers.

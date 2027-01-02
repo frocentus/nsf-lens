@@ -27,8 +27,10 @@ class JavaFiles {
    * @param {(path: string, data: Buffer, create: boolean) => Promise<void>} write writes one
    * @param {(path: string) => Promise<boolean>} ask whether to replace what was
    *   changed in the database in the meantime
+   * @param {(from: string, to: string) => Promise<void>} move renames one
    */
-  constructor(folder, read, write, ask) {
+  constructor(folder, read, write, ask, move) {
+    this.move = move;
     this.folder = folder;
     this.read = read;
     this.write = write;
@@ -48,12 +50,20 @@ class JavaFiles {
   store(file, stored, before) {
     const state = this.state();
     state.files[file] = sum(stored);
+    this.keepOld(file, before);
+    this.writeState(state);
+  }
+
+  keepOld(file, before) {
     const old = path.join(this.folder, OWN, 'before', file);
     // Only these have their classes with them, so that they can be built here.
     if (file.startsWith('java/') && !fs.existsSync(old)) {
       fs.mkdirSync(path.dirname(old), { recursive: true });
       fs.writeFileSync(old, before);
     }
+  }
+
+  writeState(state) {
     // The old one stays until the new one is complete.
     const target = path.join(this.folder, OWN, 'project.json');
     fs.writeFileSync(`${target}.tmp`, JSON.stringify(state, undefined, 2));
@@ -95,6 +105,30 @@ class JavaFiles {
         return this.sourcesIn(file);
       }
       return file.endsWith('.java') && fs.statSync(path.join(this.folder, file)).size > 0 ? [file] : [];
+    });
+  }
+
+  /**
+   * After a file or a folder of the project got another name. Files that the database does
+   * not have yet get there when they are saved.
+   */
+  rename(from, to) {
+    return this.inTurn(async () => {
+      const known = Object.keys(this.state().files).filter((file) => file === from || file.startsWith(`${from}/`));
+      for (const file of known) {
+        const target = to && to + file.slice(from.length);
+        if (!target || target.split('/')[0] !== file.split('/')[0]) {
+          throw new Error(`${file} can only be moved within its folder`);
+        }
+        await this.move(file, target);
+        const state = this.state();
+        state.files[target] = state.files[file];
+        delete state.files[file];
+        fs.rmSync(path.join(this.folder, OWN, 'before', file), { force: true });
+        // It has no classes, as if nothing had been there before.
+        this.keepOld(target, Buffer.alloc(0));
+        this.writeState(state);
+      }
     });
   }
 
