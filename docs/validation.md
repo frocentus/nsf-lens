@@ -951,8 +951,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
 - **Whole applications:** the team room with 87 elements, the discussion template and the four applications of XPages Jakarta EE were compiled completely. Before, some pages of the team room failed, as signed and unsigned archives with the same
   package did not fit together.
 - **Places of plugins:** a library of its own, with its classes in an archive inside of the plugin, was found in a directory, a ZIP archive and an update site database. Without it, the build names what is missing.
-- With XPages Jakarta EE 3.8.0 installed in the Notes client of the test computer, this client crashes as soon as any XPage is opened in it, also of applications that do not use it. The pages were therefore tested while it was disabled. Applications that need it
-  were only built, not run.
+- With XPages Jakarta EE 3.8.0 installed in the Notes client of the test computer, this client crashes as soon as any XPage is opened in it, also of applications that do not use it. The pages were therefore tested while it was disabled.
+- **In the browser:** the web server of this Notes client shows the page of the new database, and its button works. With XPages Jakarta EE 3.8.0 in the plugin folder of this web server, a REST service that was made only from text and built with
+  `nsf-lens build` answers with text and JSON. The larger example applications of Jakarta EE were only built, not run, and nothing was tried on a Domino server.
 
 ### XPages: tags and properties
 

@@ -438,6 +438,8 @@ writes the classes into it. Designer is not necessary, but a Notes client is, wh
 - If the working copy is changed while the build runs, nothing is written. Start it again.
 - As in Designer, code of the application can run during the build. Only build applications that you trust.
 - The Notes client keeps classes in memory: restart it to see the new ones.
+- **Try it in the browser:** the preview of Designer uses a web server of the Notes client, `nhttp.exe`. It opens databases in the data directory at `http://localhost:<port>/orders.nsf/home.xsp`, and the access control list needs an entry that lets
+  visitors in, such as `Anonymous`. This server has its own plugins and does not see those that were installed in Notes: features (unpacked) and plugins belong in `domino\workspace\applications\eclipse` in the data directory. Restart it afterwards.
 
 ### Check LotusScript and JavaScript while typing
 
