@@ -11,6 +11,8 @@ program [`nsf-lens`](https://github.com/frocentus/nsf-lens), which reads the dat
 - If Notes or another program changes the database, the files are read again.
 - LotusScript, formulas and JavaScript for browsers and for the server are shown in colors, also inside of the texts of forms, views and similar elements. For such
   a text that `nsf-lens design` has written to the disk, choose the language "Notes Design" at the bottom right.
+- **The sections of such a text can be collapsed** with the arrow beside their heading. In a large form, `Ctrl+K Ctrl+8` ("Fold All Regions") leaves only the headings, and `Ctrl+K Ctrl+J` ("Unfold All") opens all again.
+  Inside of the sections, this also works for tables and sections in the text of a form, for procedures and comments in LotusScript, and for indented lines.
 
 ## Suggestions
 

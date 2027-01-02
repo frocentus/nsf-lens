@@ -343,6 +343,8 @@ In the library, the function is `Database::design_source`.
 The [extension](../editors/vscode/README.md) shows the design of a database as a folder in the explorer, without writing files
 to the disk. Files of working copies can be edited and saved. It starts the server of the next section itself.
 
+The sections of a form, view or similar element can be collapsed with the arrow beside their heading, and all at once with `Ctrl+K Ctrl+8`. `Ctrl+K Ctrl+J` opens them again.
+
 ### Show the plugins for XPages and Java
 
 ```powershell

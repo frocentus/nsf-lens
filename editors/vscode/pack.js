@@ -22,6 +22,7 @@ const FILES = [
   'formula-help.js',
   'formula-words.json',
   'design.js',
+  'folding.js',
   'server.js',
   'building.js',
   'plugins.js',

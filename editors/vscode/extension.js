@@ -7,6 +7,7 @@ const path = require('path');
 const vscode = require('vscode');
 const { Builds, sources } = require('./building');
 const { Design } = require('./design');
+const folding = require('./folding');
 const { JavaProjects } = require('./java');
 const { PluginComparisons } = require('./plugins');
 const problems = require('./problems');
@@ -619,6 +620,7 @@ function activate(context) {
     ...suggestions.register((uri) => files.names(uri)),
     ...problems.register((uri, text) => files.check(uri, text)),
     ...scripts.register(serverProgram),
+    folding.register(),
     vscode.commands.registerCommand('nsfLens.open', open),
     vscode.commands.registerCommand('nsfLens.copy', (uri) => createWorkingCopy(files, uri)),
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),
