@@ -52,6 +52,7 @@ mod richtext;
 mod script_check;
 mod script_compiler;
 mod scripts;
+pub mod signing;
 mod simple_actions;
 pub mod template;
 pub mod trash;

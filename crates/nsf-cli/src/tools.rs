@@ -12,7 +12,7 @@ use nsf_core::{base64, Database, Error, ResolvedNote};
 use nsf_writer::{
     check_element_file, check_file_javascript, check_new_element, compile_scripts, create_design,
     delete_design, documents_from_json, import_documents, record_author, replace_compiled_source,
-    replace_element_file, CompiledSource, ImportState, IncludeFolders, NewDesign, NewKind,
+    replace_element_file, signing, CompiledSource, ImportState, IncludeFolders, NewDesign, NewKind,
     RefusedScript, NAME_INDEX,
 };
 use serde_json::{json, Map, Value};
@@ -753,8 +753,8 @@ impl Tools {
         }
         if !notes.is_empty() {
             notes +=
-                "Note: Notes has to compile this LotusScript before it runs, as sign_design does \
-                      with compile=new\n";
+                "Note: Notes has to compile this LotusScript before it runs, as `nsf-lens sign` \
+                      does\n";
         }
         Ok((new.bytes.unwrap_or(bytes), notes))
     }
@@ -1056,6 +1056,70 @@ pub fn build(
         _ => format!("the classes of {count} element(s) were written"),
     };
     Ok(format!("{result}\n{}", notes.collect::<String>()))
+}
+
+/// Removes the copies that stay if the terminal is closed before the signing ends. Those in
+/// use cannot be removed.
+fn remove_unfinished(path: &Path, start: &str) {
+    let folder = path.parent().map(std::fs::read_dir);
+    for entry in folder.into_iter().flatten().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let number = name
+            .strip_prefix(start)
+            .and_then(|n| n.strip_suffix(".nsf"));
+        if number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Signs the elements of a working copy that have no valid signature, or all of them, with
+/// the client among the places in `from`. `confirm` gets their number.
+pub fn sign(
+    path: &Path,
+    from: &[PathBuf],
+    ini: Option<PathBuf>,
+    all: bool,
+    confirm: &mut dyn FnMut(usize) -> bool,
+) -> Result<(), String> {
+    let client = from.iter().find(|f| f.join("nnotes.dll").is_file());
+    let client = client.ok_or("signing needs a Notes client: name its program directory")?;
+    let reader = Reader {
+        region: Region::Us,
+        user: String::new(),
+    };
+    let mut tools = Tools::new(&[path.to_owned()], reader, true)?;
+    let name = tools.name(&tools.roots[0]);
+    let place = tools.working_copy(&name)?;
+    let path = tools.open[place].path.clone();
+    let error = |e: std::io::Error| format!("cannot read {name}: {e}");
+    let image = std::fs::read(&path).map_err(error)?;
+    // Notes signs a copy in the same directory, so that the working copy stays as it is if
+    // something goes wrong.
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let start = format!("{stem}.signing-");
+    remove_unfinished(&path, &start);
+    let new = path.with_file_name(format!("{start}{}.nsf", std::process::id()));
+    let new = PathBuf::from(plain_path(&new));
+    let request = signing::Request {
+        client,
+        ini,
+        all,
+        compile: signing::Compile::New,
+        keep_errors: true,
+        names: &[],
+    };
+    let mut say = |line: &str| println!("{}", printable(line));
+    let count = signing::sign_copy(&image, &new, &request, &mut say, confirm);
+    let count = count.map_err(|e| e.to_string())?;
+    if count == 0 {
+        return Ok(());
+    }
+    let signed = std::fs::read(&new).map_err(error);
+    std::fs::remove_file(&new).map_err(error)?;
+    tools.store(place, &signed?)?;
+    println!("{count} element(s) signed");
+    Ok(())
 }
 
 fn is_working_copy(path: &Path) -> bool {
@@ -1416,6 +1480,27 @@ fn file_content(path: &str, data: &[u8], offset: usize, limit: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_only_unfinished_copies() {
+        let folder = std::env::temp_dir().join(format!("nsf-lens-signing-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let own = "a.work.signing-12.nsf";
+        let others = [
+            "a.work.nsf",
+            "a.work.signing-.nsf",
+            "a.work.signing-1b.nsf",
+            "b.signing-1.nsf",
+        ];
+        for name in others.iter().chain([&own]) {
+            std::fs::write(folder.join(name), "").unwrap();
+        }
+        remove_unfinished(&folder.join("a.work.nsf"), "a.work.signing-");
+        let is_there = |name: &str| folder.join(name).exists();
+        let (gone, rest) = (!is_there(own), others.iter().all(|name| is_there(name)));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(gone && rest);
+    }
 
     #[test]
     fn finds_the_database_of_a_working_copy() {

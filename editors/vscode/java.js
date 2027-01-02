@@ -54,6 +54,11 @@ class JavaProjects {
     return project;
   }
 
+  /** The databases of the open projects. */
+  databases() {
+    return this.open().map((folder) => path.normalize(this.project(folder).state().database));
+  }
+
   /** Whether a database has newer sources than classes. */
   isWaiting() {
     return this.open().some((folder) => this.project(folder).isOpen());

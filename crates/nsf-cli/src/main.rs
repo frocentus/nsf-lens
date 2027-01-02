@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -327,6 +328,32 @@ enum Command {
         /// copy, and if there is none, everything is compiled.
         #[arg(long, value_name = "PATH")]
         original: Option<PathBuf>,
+    },
+    /// Sign the changed elements of a working copy with your Notes ID, and let Notes compile
+    /// the LotusScript that is not compiled yet. This needs a Notes client on Windows.
+    ///
+    /// Shows the elements first and asks. If the ID has a password, Notes asks for it. A
+    /// signature lets code run with your rights, so only sign what you know.
+    Sign {
+        /// The working copy, with the ending `.work.nsf`.
+        path: PathBuf,
+        /// The program directory of Notes. Other places, such as those for `build`, do not
+        /// matter.
+        #[arg(long = "from", value_name = "PATH", required = true)]
+        from: Vec<PathBuf>,
+        /// The `notes.ini` of the client, if it is not in its program directory.
+        #[arg(long, value_name = "FILE")]
+        ini: Option<PathBuf>,
+        /// Also renew signatures that are valid, such as those of others.
+        #[arg(long)]
+        all: bool,
+        /// Do not ask before signing.
+        #[arg(long)]
+        yes: bool,
+        /// For a terminal that closes at the end: if the user was not asked, wait until they
+        /// have read why. Then an error is no longer one at the end.
+        #[arg(long, hide = true, conflicts_with = "yes")]
+        wait: bool,
     },
     /// Write the Java files of a database as a project for Visual Studio Code or
     /// Eclipse, with the plugins as its class path.
@@ -1085,6 +1112,29 @@ fn run(cli: Cli) -> Result<u8, String> {
             print!("{}", printable_text(&result));
             Ok(())
         }
+        Command::Sign {
+            path,
+            from,
+            ini,
+            all,
+            yes,
+            wait,
+        } => {
+            let mut is_read = false;
+            let mut confirm = |count| {
+                is_read = true;
+                yes || confirmed(count)
+            };
+            let result = tools::sign(&path, &from, ini, all, &mut confirm);
+            if !wait || is_read && result.is_ok() {
+                return result.map(|()| 0);
+            }
+            if let Err(e) = result {
+                eprintln!("nsf-lens: {}", printable_text(&e));
+            }
+            ask("Press Enter to close this terminal.");
+            Ok(())
+        }
         Command::Plugins {
             path,
             from,
@@ -1376,6 +1426,23 @@ fn list_files(
         ));
     }
     Ok(())
+}
+
+/// Asks the user in the terminal whether to sign.
+fn confirmed(count: usize) -> bool {
+    let answer = ask(&format!("Sign these {count} element(s)? (y/n) "));
+    answer.trim().eq_ignore_ascii_case("y")
+}
+
+/// The line that the user enters, or nothing if there is no terminal.
+fn ask(question: &str) -> String {
+    print!("{question}");
+    let mut answer = String::new();
+    let asked = std::io::stdout().flush();
+    match asked.and_then(|()| std::io::stdin().read_line(&mut answer)) {
+        Ok(_) => answer,
+        Err(_) => String::new(),
+    }
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {

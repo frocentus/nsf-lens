@@ -11,6 +11,7 @@ const { JavaProjects } = require('./java');
 const { PluginComparisons } = require('./plugins');
 const problems = require('./problems');
 const scripts = require('./scripts');
+const { Signing } = require('./signing');
 const { isCompiled, template } = require('./sources');
 const suggestions = require('./suggestions');
 
@@ -43,8 +44,12 @@ function serverProgram() {
 }
 
 class DesignFiles {
-  /** `compiled` is called when the classes of a database are old ones after a change. */
-  constructor(compiled) {
+  /**
+   * `stored` is called after each change of a database, and `compiled` when its classes are
+   * old ones then.
+   */
+  constructor(stored, compiled) {
+    this.stored = stored;
     this.compiled = compiled;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeFile = this.changed.event;
@@ -184,6 +189,7 @@ class DesignFiles {
     known.time = state.mtimeMs;
     known.size = state.size;
     this.changed.fire([{ type, uri }]);
+    this.stored(database);
   }
 
   /** The database can have another text than the editor, such as a name for a new column. */
@@ -408,16 +414,18 @@ async function openJava(java, uri) {
   }
 }
 
-/** Builds open databases and Java projects, and has the button for it. */
+/** Builds and signs open databases and Java projects, and has the buttons for it. */
 class Building {
   constructor() {
-    this.builds = new Builds(program);
+    this.signing = new Signing(program);
+    this.builds = new Builds(program, (database) => this.signing.changed(database));
     /** The databases with changes since their last build. */
     this.waiting = new Set();
-    this.files = new DesignFiles((database) => {
+    const compiled = (database) => {
       this.waiting.add(database);
       this.show();
-    });
+    };
+    this.files = new DesignFiles((database) => this.signing.changed(database), compiled);
     this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
     this.item.text = '$(tools) Build XPages and Java';
     this.item.tooltip = 'The database has new XPages, custom controls or Java files, but still the old classes.';
@@ -464,13 +472,10 @@ class Building {
     return true;
   }
 
-  async database(database) {
+  /** Saves the files of a working copy. Others are not changed. */
+  async isReady(database) {
     if (!database.toLowerCase().endsWith('.work.nsf')) {
       vscode.window.showErrorMessage('NSF-Lens: create a working copy of the database first. Only that one is changed.');
-      return false;
-    }
-    const from = await sources();
-    if (!from) {
       return false;
     }
     const isOwn = ({ uri, isDirty }) => isDirty && uri.scheme === SCHEME && split(uri).database === database;
@@ -478,6 +483,46 @@ class Building {
       if (!(await document.save())) {
         return false;
       }
+    }
+    return true;
+  }
+
+  /** Signs one database, or the one that was changed. */
+  async sign(uri) {
+    if (!vscode.workspace.isTrusted) {
+      vscode.window.showErrorMessage('NSF-Lens: a signature lets code run with your rights, so it needs a window that you trust.');
+      return;
+    }
+    const active = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri;
+    const near = uri || (active && active.scheme === SCHEME ? active : undefined);
+    const changed = [...new Set([...this.signing.unsigned, ...this.java.databases()])];
+    let database;
+    if (near) {
+      database = near.scheme === 'file' ? near.fsPath : split(near).database;
+    } else {
+      database = changed.length === 1 ? changed[0] : await chooseDatabase();
+    }
+    if (!database || !(await this.isReady(database))) {
+      return;
+    }
+    const isProject = this.java.isWaiting() && this.java.databases().includes(database);
+    if (this.waiting.has(database) || isProject) {
+      const message = `${path.basename(database)} still has old classes. New ones need another signature. Build it first?`;
+      const chosen = await vscode.window.showWarningMessage(message, { modal: true }, 'Build and Sign', 'Only Sign');
+      if (!chosen || (chosen === 'Build and Sign' && !(await (isProject ? this.build() : this.database(database))))) {
+        return;
+      }
+    }
+    await this.signing.sign(database);
+  }
+
+  async database(database) {
+    if (!(await this.isReady(database))) {
+      return false;
+    }
+    const from = await sources();
+    if (!from) {
+      return false;
     }
     // What is saved during the build needs another one.
     this.waiting.delete(database);
@@ -493,6 +538,7 @@ class Building {
 
   dispose() {
     this.item.dispose();
+    this.signing.dispose();
     this.files.dispose();
     this.builds.dispose();
   }
@@ -515,6 +561,7 @@ function activate(context) {
     vscode.commands.registerCommand('nsfLens.search', (uri) => search(files, uri)),
     vscode.commands.registerCommand('nsfLens.openJava', (uri) => openJava(java, uri)),
     vscode.commands.registerCommand('nsfLens.build', (uri) => building.build(uri)),
+    vscode.commands.registerCommand('nsfLens.sign', (uri) => building.sign(uri)),
     vscode.commands.registerCommand('nsfLens.comparePlugins', (uri) => comparePlugins(plugins, uri)),
   );
 }

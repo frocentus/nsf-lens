@@ -31,9 +31,10 @@ the [README](../README.md).
 | `java-project <file> <folder>` | write the Java files as a project for Visual Studio Code or Eclipse |
 | `java-build <folder>` | compile the changed Java files of such a project into the working copy |
 | `build <file> --from <place>` | compile the changed XPages, custom controls and Java files of a working copy |
+| `sign <file> --from <place>` | sign the changed elements of a working copy with your Notes ID |
 
 `nsf-lens <command> --help` shows all options. All commands except `fields`, `export`, `html`,
-`mails`, `design`, `java-project`, `java-build` and `build` accept `--json`; `export` always writes JSON.
+`mails`, `design`, `java-project`, `java-build`, `build` and `sign` accept `--json`; `export` always writes JSON.
 
 **Note IDs** are listed by `notes` in hexadecimal. `nsf-lens` expects them with `0x`, for example
 `0x8FA`; without `0x` the number is decimal.
@@ -434,12 +435,32 @@ writes the classes into it. Designer is not necessary, but a Notes client is, wh
   are compiled as well, such as the XPages with an edited custom control. Without that database, everything is compiled.
 - **Plugins** come from the same places as for [`plugins`](#show-the-plugins-for-xpages-and-java). One of them has to be a Notes client, whose Java compiles.
 - **A mistake** is reported with its file and line, such as `xpages/home.xsp:12: Unknown property …`. Then nothing is written.
-- **Signatures:** the written elements have none. Until you [sign the database](#sign-design-elements), Notes shows a security alert for each class.
+- **Signatures:** the written elements have none. Until you [sign the database](#sign-a-working-copy), Notes shows a security alert for each class.
 - If the working copy is changed while the build runs, nothing is written. Start it again.
 - As in Designer, code of the application can run during the build. Only build applications that you trust.
 - The Notes client keeps classes in memory: restart it to see the new ones.
 - **Try it in the browser:** the preview of Designer uses a web server of the Notes client, `nhttp.exe`. It opens databases in the data directory at `http://localhost:<port>/orders.nsf/home.xsp`, and the access control list needs an entry that lets
   visitors in, such as `Anonymous`. This server has its own plugins and does not see those that were installed in Notes: features (unpacked) and plugins belong in `domino\workspace\applications\eclipse` in the data directory. Restart it afterwards.
+
+### Sign a working copy
+
+```powershell
+nsf-lens sign orders.work.nsf --from "C:\Program Files\HCL\Notes"
+```
+
+The client does not run agents without a valid signature, and it asks before it runs other code without one. This command signs what was changed or is new in a [working copy](#let-ai-programs-write), with the ID that Notes uses at the moment.
+It needs Windows and an installed Notes client, which makes the signatures. The extension has a command and a button for it.
+
+- It lists the elements and asks before it signs them. **A signature lets the code run with your rights,** so only sign what you know. `--yes` skips the question.
+- If the ID has a password, Notes asks for it. The program does not take a password.
+- LotusScript that is not compiled yet is compiled by Notes before. If Notes finds mistakes in it, they are shown with their lines. Such an element can be signed, but it does not run.
+- `--all` also renews the signatures that are valid, such as those of others.
+- Each change of an element makes its signature invalid, so sign at the end, and after the [build](#build-xpages-and-java).
+- Close the copy in Notes before. If something goes wrong, it stays as it was. Notes signs a second file next to it, such as `orders.work.signing-1234.nsf`. If the terminal is closed in the meantime, this file stays; the next start removes it.
+- `--ini` names the `notes.ini`, if it is neither in the program folder of Notes nor in `%LOCALAPPDATA%\HCL\Notes\Data`.
+- AI programs cannot sign: [`nsf-lens mcp`](#use-databases-with-ai-programs) has no tool for it.
+
+[`sign_design`](#sign-design-elements) writes the signed database into a new file instead, and can sign single elements.
 
 ### Check LotusScript and JavaScript while typing
 
@@ -2159,7 +2180,8 @@ which signs through its C API (`NSFNoteSign`) with the ID that it uses at the mo
 - Buttons and other hotspots can have a signature of their own in addition. It stays as it is.
 - The access control list and the design collection are not signed.
 - If Notes does not find each new signature valid afterwards, the copy is deleted.
-- `ini=` names the `notes.ini` if it is not in the program folder of Notes, as in an installation for several users.
+- `ini=` names the `notes.ini`, if it is neither in the program folder of Notes nor in `%LOCALAPPDATA%\HCL\Notes\Data`, where an installation for several users has it.
+- For a working copy, [`nsf-lens sign`](#sign-a-working-copy) does the same without a new file.
 - The program must have as many bits as Notes. For a Notes with 32 bits, build it with `--target i686-pc-windows-msvc`.
 - If Notes does not start with the error `0x0110`, the program may not write to the folders that Notes needs. This happens
   if the folder of the repository has a low integrity level in Windows. Build to a folder without it, with `--target-dir`.

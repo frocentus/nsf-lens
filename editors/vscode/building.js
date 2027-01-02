@@ -63,9 +63,13 @@ async function rangeOf(uri, line) {
 }
 
 class Builds {
-  /** @param {() => { path: string }} program */
-  constructor(program) {
+  /**
+   * @param {() => { path: string }} program
+   * @param {(database: string) => void} written when a database has new classes
+   */
+  constructor(program, written) {
     this.program = program;
+    this.written = written;
     this.log = vscode.window.createOutputChannel('NSF-Lens Build');
     this.shown = vscode.languages.createDiagnosticCollection('nsf-lens-build');
     /** The files with mistakes of the last build of a database. */
@@ -86,6 +90,7 @@ class Builds {
       const options = { location: vscode.ProgressLocation.Notification, title: `Building ${name}` };
       const output = await vscode.window.withProgress(options, () => run(this.program().path, args));
       this.log.appendLine(output);
+      this.written(database);
       vscode.window.setStatusBarMessage(`NSF-Lens: ${output.split('\n')[0]} (${name})`, 15000);
       return true;
     } catch (error) {

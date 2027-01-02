@@ -1028,6 +1028,14 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   left as after `DesignRefresh` of Notes. A new default view of the template becomes the default view.
 - When the 349 elements deleted from `bookmark.nsf` are copied back, the database has the same elements as before.
 
+### Sign a working copy
+
+- `nsf-lens sign` signed new XPages, a Java class, a form, a view, an agent and a script library. Notes found each signature valid, `nfixup` reported nothing, and a comparison showed no other difference than two values that Notes
+  adds to the database properties.
+- The working copy stayed the same, byte by byte, when the question was answered with no, when another program used the file, and when the terminal was closed before the answer.
+- An agent with a type that does not exist was named with the line of the mistake, and signed.
+- In Visual Studio Code, the same was done through the command of the extension in a real terminal, also after a change and a build.
+
 ## Index of a view
 
 `update_view_index` calculated 189 indexes of six databases anew that Notes had built: with categories in several levels,

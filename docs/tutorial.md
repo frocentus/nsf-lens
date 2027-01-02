@@ -193,7 +193,7 @@ write_design C:\Databases\orders.nsf C:\Databases\orders-new.nsf C:\Databases\ed
 - Files that you name replace the elements in any case, also if somebody else has changed these in the meantime.
 - **A working copy has the same replica ID as the original.** Do not put both on a server or into the data directory of Notes, or they can replicate with each other.
 - Changed LotusScript is compiled, and the program names what Notes has to [compile](usage.md#compile-lotusscript) instead. Agents have to be signed again before they run, which
-  [`sign_design`](usage.md#sign-design-elements) does.
+  [`nsf-lens sign`](usage.md#sign-a-working-copy) does, or **Sign Notes Database** in Visual Studio Code.
 
 ## Go further
 
@@ -618,6 +618,8 @@ sign_design C:\Databases\orders.work.nsf C:\Databases\orders-signed.nsf "notes=C
 
 It lists the elements and asks before it signs them. **A signature lets the code run with your rights,** so only sign what you know. If your ID has a password, Notes asks
 for it.
+
+In Visual Studio Code, **Sign Notes Database** in the menu of a working copy does the same without a new file.
 
 Then open `orders-signed.nsf` in Notes:
 

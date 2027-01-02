@@ -99,7 +99,17 @@ in the status bar appears when there is something to build. [What it does in det
 
 - It needs an installed Notes client, but not Designer. `nsfLens.pluginSources` says where it is, with the program folder of Notes. If it is empty, a Notes folder in `nsfLens.includeFolders` is used, or you are asked.
 - Mistakes are underlined at their lines and listed in **Problems**. Then nothing is stored.
-- The new classes have no signature. Until you sign the database, Notes asks before it runs them.
+- The new classes have no signature. Until you [sign the database](#sign), Notes asks before it runs them.
+
+## Sign
+
+**Sign Notes Database** signs what was changed or is new in a working copy, with your Notes ID. Without a signature, Notes does not run agents, and asks before it runs other code. The command is in the menu of the explorer, and a button
+in the status bar appears after a change. [What it does in detail](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#sign-a-working-copy)
+
+- A terminal lists the elements. Enter `y` to sign them. **A signature lets the code run with your rights,** so only sign what you know.
+- If your ID has a password, Notes asks for it. The extension does not get it.
+- It needs Windows and an installed Notes client, which is found as for the [build](#build). Close the copy in Notes before.
+- Sign at the end, as each change of an element makes its signature invalid.
 
 ## Java
 
@@ -114,7 +124,7 @@ classes of Notes, XPages and [other plugins](https://github.com/frocentus/nsf-le
 - The setting `nsfLens.pluginSources` says where the plugins are: the program folder of Notes, and update sites as folders, ZIP files or
   databases. If it is empty, a Notes folder in `nsfLens.includeFolders` is used, or you are asked.
 - To delete or rename a file, do it in the folder of the database. Files in `files/WEB-INF/src` can be edited, but are built by Designer.
-- In a window that you do not trust, nothing is written or built, as a build can run code of the application.
+- In a window that you do not trust, nothing is written, built or signed, as a build can run code of the application.
 
 ## Plugins
 
@@ -176,7 +186,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - New files become new agents (`.lss`, `.formula`, or `.txt` with simple actions), script libraries (`.lss`, `.js`, `.jss`), forms, subforms, pages, views, folders, framesets, outlines, shared columns and shared fields (`.txt`),
   images, style sheets, themes, files, [XPages, custom controls](#xpages) and [Java files](#java). The name of the file is the name of the element.
   `help/About.txt`, `help/Using.txt` and `database-script/Database Script.lss` can be created once.
-- LotusScript is compiled when you save. If the program cannot do this, the status bar says why, and Notes has to compile it. Agents have to be signed before they run.
+- LotusScript is compiled when you save. If the program cannot do this, the status bar says why, and Notes has to compile it, which it does when you [sign](#sign). Agents have to be signed before they run.
 - Close the copy in Notes before you save.
 - Only databases in the format ODS 55 can be edited.
 

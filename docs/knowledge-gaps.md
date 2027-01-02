@@ -193,8 +193,8 @@ These functions are missing. What the existing ones refuse is listed under
   `SELECT` within an expression, `(x) := 1` and `\` in a keyword.
 - Build XPages with localized texts, or with a Notes client before 14.5.1: this has not been tested. Neither has an archive that Designer stored; the one of the test was imported by Notes.
 - Sign without an installed Notes client. The format of the ID file and the calculation of the signature are not documented.
-- Sign the hotspots of a form one by one. How Notes asks for the password of an ID while `sign_design` runs was not seen: in
-  the tests, it did not have to. `sign_design` was not tested with a Notes client with 32 bits.
+- Sign the hotspots of a form one by one. How Notes asks for the password of an ID while `sign_design` or `nsf-lens sign` runs was not seen: in
+  the tests, it did not have to. Neither was tested with a Notes client with 32 bits, or one that is installed for several users.
 - Create the states of an image one by one for browsers (`$ImageData0000` and so on). Whether browsers show such an image
   correctly without them was not checked.
 - Replace the larger icon (`$DBIcon`) if a database has several images of this name.
