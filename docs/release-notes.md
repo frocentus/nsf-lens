@@ -2,18 +2,24 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 
 **Prototype.** Only change copies of databases, and check the result in Notes.
 
+**If you built XPages in several languages with version 0.7.0 or 0.7.1, build them again:** the built pages lost their translations. The files with the languages were not changed, so this version can take them from there.
+
 **New in this version**
 
-- **Compare the plugins of a Notes client and update sites:** `nsf-lens plugins --compare` shows next to each other which Eclipse plugins an application needs, and which versions of them each place has: what is missing, what is installed but
-  switched off in Notes, and where the versions are different. In Visual Studio Code, right-click a database and choose "Compare Plugins for a Notes Database".
-  [How to read it](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#compare-a-notes-client-with-update-sites)
-- **XPages in the browser:** the documentation describes [how to try built XPages](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#build-xpages-and-java) with the web server of the Notes client, also with plugins such as XPages Jakarta EE
+- **XPages in several languages:** the build takes the translations from files such as `home_de.properties`. It creates missing ones, and adds new texts to them when a page changes.
+  [How it works](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#pages-in-several-languages)
+- **Rename XPages, custom controls and Java files** in Visual Studio Code. Language files come along, and pages use a renamed custom control under its new name. Other places with the old name are listed, not changed.
+  If you rename a class in the Java project, the database follows. AI programs have the tool `rename_design_file` for it. [What is renamed](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#rename-xpages-and-java)
+- **Expressions without `javascript:`** are checked while you type, such as `#{order.save()}`, which Notes builds without a word but cannot read later. There are also suggestions behind `viewScope.`, the other scopes and `param.`.
+  Databases that use a library of another vendor, such as XPages Jakarta EE, are not checked, as it can bring a larger language
+- **Sign a working copy:** `nsf-lens sign` signs the changed elements with your Notes ID, and Visual Studio Code has a button for it. It needs Windows and an installed Notes client, which makes the signatures. It should ask for the password of an ID that has one, but this was not seen in the tests.
+  A signature lets the code run with your rights, so only sign what you know. [How to sign](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#sign-a-working-copy)
+- **LotusScript without Notes:** the compiler takes `Property Get` and `Property Set` outside of classes, also from libraries, local names that hide a procedure, and more classes of Notes.
+  Some calls with an element of a returned array, such as `f()(0)`, were compiled in another way than Notes does it. This is corrected
 
-The rest is as in [version 0.7.0](https://github.com/frocentus/nsf-lens/releases/tag/v0.7.0), which brought XPages and Java in Visual Studio Code and the build without Designer.
+The rest is as in [version 0.7.1](https://github.com/frocentus/nsf-lens/releases/tag/v0.7.1).
 
-Texts of designs that were exported with version 0.6.0 or 0.7.0 can still be written. Older ones are refused if they show less than today, so export these designs again.
-
-Update sites that are encrypted locally cannot be read. Make a copy without encryption in Notes, and compare with this one.
+Texts of designs that were exported with version 0.6.0 or later can still be written. Older ones are refused if they show less than today, so export these designs again.
 
 **Before you try XPages:** set `nsfLens.pluginSources` in Visual Studio Code to the program folder of Notes. Building was only tested with Notes 14.5.1 on Windows.
 
