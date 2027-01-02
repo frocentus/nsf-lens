@@ -1,0 +1,71 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Rules
+Declare Function Twice(number As Integer) As Integer
+Declare Function Hidden(Total As String) As String
+Declare Sub Changed(Rules As NotesDocument)
+Declare Sub Texts(text As String, v As Variant)
+Declare Sub Initialize
+Declare Property Set Total As Double
+Declare Property Get Total As Double
+Declare Property Get Values As Variant
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Dim total_ As Double
+Dim list_ As Variant
+'++LotusScript Development Environment:2:2:Rules:1:8
+Sub Rules
+Print "rules"
+End Sub
+'++LotusScript Development Environment:2:1:Twice:1:8
+Function Twice(number As Integer) As Integer
+Twice = 2 * number
+End Function
+'++LotusScript Development Environment:2:1:Hidden:1:8
+Function Hidden(Total As String) As String
+Dim Rules As String, v As Variant
+Const Twice = 4
+Rules = True
+Forall Values In v
+Rules = Rules & Values
+End Forall
+Hidden = Rules & Twice & (1 = 2) & 2.0 & 3@ & 10000000000 & Total
+End Function
+'++LotusScript Development Environment:2:2:Changed:1:8
+Sub Changed(Rules As NotesDocument)
+Call Rules.Save(True, False)
+Rules.Form = "a"
+End Sub
+'++LotusScript Development Environment:2:2:Texts:1:8
+Sub Texts(text As String, v As Variant)
+Dim many(1) As String
+many(1) = False
+text = text & True
+Mid(text, 1) = True
+v = text + 5.0
+If text = True Then Call Changed(Nothing)
+Select Case text
+Case True
+Print Left(True, 2)
+End Select
+End Sub
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Call Rules
+Total = 1.5
+Total = Total + Twice(Values(0))
+Print Hidden("a"), Values()(1), Total
+End Sub
+'++LotusScript Development Environment:2:4:Total Set:1:8
+Property Set Total As Double
+total_ = Total * 2
+End Property
+'++LotusScript Development Environment:2:3:Total Get:1:8
+Property Get Total As Double
+Total = total_
+End Property
+'++LotusScript Development Environment:2:3:Values Get:1:8
+Property Get Values As Variant
+Values = list_
+End Property

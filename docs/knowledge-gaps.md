@@ -162,11 +162,12 @@ These functions are missing. What the existing ones refuse is listed under
   - constants as the document of `Evaluate`; a formula that the
     [formula compiler](format-notes.md#compiled-formulas) refuses
   - classes that other programs add with `UseLSX`, except for those of `"*javacon"`; also `UseLSX "njavacon"`, and classes for Java in front of the `UseLSX` or `Use` that brings them
-  - properties that are not in a class; an object from `New` for a property with parameters, where Notes forgets the parameters
+  - an object from `New` for a property with parameters, where Notes forgets the parameters; members of a property that is in no class and has no `Property Set`, if it is used in front of its source, where Notes looks for them in the
+    wrong place
   - in classes: a member that is used before the variable of its type is declared, and some calls through the name of the function that is running, where Notes takes the result instead
-  - members of `Button`, `Field`, `Navigator` and other classes of design elements; events of a variant. The compiler knows 1,570 members of the classes of Notes 14.5, but there may
+  - members of `Button`, `Field`, `Navigator` and other classes of design elements; events of a variant. The compiler knows 1,666 members of the classes of Notes 14.5, but there may
     be more, as Notes does not list them: they were found by their names. The meaning of the flag `0x8000` of some classes and methods is not known
-  - `%INCLUDE` of a file with a full path or outside of the [given folders](usage.md#compile-lotusscript), or with letters beyond ASCII in its texts; some calculations with constants, such as numbers that become a text, as they depend on the settings of
+  - `%INCLUDE` of a file with a full path or outside of the [given folders](usage.md#compile-lotusscript), or with letters beyond ASCII in its texts; some calculations with constants, such as numbers with decimals or an exponent that become a text, as they depend on the settings of
     Windows; jumps over more than 32,000 bytes of code
   - from script libraries: `ReDim` of an array with several dimensions, and procedures with a type that is not known, also if
     only one of their local variables has it; spaces around the name behind `Use`

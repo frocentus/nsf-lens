@@ -1859,7 +1859,7 @@ statements behind the first of these `%INCLUDE` always have `1B`.
 - **Calls without `Call`.** Parentheses then belong to the first argument: `v.Add(x)` passes the value of `x`, `Call v.Add(x)` the variable. `v.Add()` and `v.Add(x, y)` are
   refused.
 - An operator has another code if one side is a variant. Constants are calculated while compiling, with own rules for the type of the result.
-- Values of members are converted twice in some places, for example as arguments: `9B 9B`. In an assignment, this happens only if they are in parentheses, and for an operator such as `+` or `=` never.
+- Values of members are converted twice in some places, for example as arguments: `9B 9B`. An element of an array that an own function, method or property returns, such as `f()(0)`, is only converted once, unless the method or property belongs to an object, as in `o.m()(0)`. In an assignment, this happens only if they are in parentheses, and for an operator such as `+` or `=` never.
 - The exact rules for types, constants, missing arguments and references are in `types.rs`, `builtins.rs` and `codegen.rs`.
 
 #### Labels and errors
@@ -1908,11 +1908,33 @@ The values stand in front, then `05` and the number:
 The mode of `Open` is 1 `Random`, 2 `Binary`, 3 `Input`, 4 `Output`, 5 `Append`, or 0 if none is given; plus `0x10` for reading and `0x20` for writing with `Access`; plus `0x100` for `Shared`, `0x200` for `Lock Read`, `0x300`
 for `Lock Write` and `0x400` for both.
 
+#### Properties outside of classes
+
+A `Property Get` or `Property Set` of the script has the same [two records of kind 9](#classes-and-types) as one in a class, in the scope of the procedures and with 0 instead of the position of the class. The flags are `0x408` and `0x608`,
+with `0x10` more if it is public and `0x800` if it has parameters; the flag 8 is missing for a part that is not in the source. Both parts need the same flags, type and parameters.
+Reading it is a call of a function with the position of the first record: `29` … `23`. Setting it is `29` with the position of the second record, the value, the parameters, and `21`, or `22` behind `Set`.
+From a library, both have the record `23` with the position of the library instead of that of a class.
+
+- Within both parts, the name is always the variable with the value, so Notes refuses `P()` and `P(1)` there.
+- `P(0)` is the first value of a variant if `P` has no parameters. `Call P` is refused.
+- If a property without `Property Set` stands behind the procedure that uses it, Notes does not know its class there. It refuses `P.Save` or makes other code for it. `compile_script` refuses this.
+
+#### Names of procedures for variables
+
+A variable, constant, parameter or `ForAll` in a procedure can have the name of another procedure and hides it there. Notes refuses it if the procedure is used in front of the declaration.
+
 #### Texts that are changed in place
 
 `Mid(t, 2, 3) = "x"` loads the address of the text, the start and the length as `Long` (`80` if there is no length) and the new text as a `String`; `06 05` follows. It is `06 06` for `MidB`. `LSet` and `RSet` only
 load the address and the text, and have `06 04` and `06 09`. The text can be a variable, an element, a member of an object or type, or an item, whose address is `52`, or `53` … `28` for one of its values.
 Notes refuses properties, constants and numbers.
+
+#### Constants as texts
+
+A constant that is used as a text is stored as that text. `True` and `False` are always written in English, and whole numbers without separators. All others follow the settings of Windows: with German ones, `1.5` is stored as `1,5`. From 10<sup>15</sup>
+(`Single`: 10<sup>7</sup>) on, numbers have an exponent. `compile_script` refuses both.
+
+Notes compiles `Set v = CVar(x)` if `v` is a variant and `x` is not declared as an object. When it runs, it is always error 13, also if `x` has an object.
 
 #### With
 

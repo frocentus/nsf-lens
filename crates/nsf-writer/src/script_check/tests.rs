@@ -289,6 +289,17 @@ fn finds_what_is_declared_too_late() {
 }
 
 #[test]
+fn knows_properties_of_the_script() {
+    let properties = "Option Declare\nDim size_ As Integer\n\
+        Property Get Size As Integer\n    Size = size_\nEnd Property\n\
+        Property Set Size As Integer\n    size_ = Size\nEnd Property\n";
+    let using = |line: &str| format!("{properties}Sub Initialize\n    {line}\nEnd Sub\n");
+    assert_eq!(check(&using("Size = Size + 1")), []);
+    assert_eq!(check(&using("Dim Size As String\n    Size = \"a\"")), []);
+    assert_eq!(check(&using("Sizes = 1")).len(), 1);
+}
+
+#[test]
 fn finds_undeclared_objects_of_calls() {
     let source = "Sub Initialize\n    x = y.a\n    Call z.Save(1)\n    Call x.Save(1)\nEnd Sub\n";
     let found = shown(source, &check_script(source, &Libraries(&[])));

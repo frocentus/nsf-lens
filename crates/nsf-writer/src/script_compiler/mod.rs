@@ -137,7 +137,7 @@ mod tests {
         };
     }
 
-    const SCRIPTS: [(&str, &str, &[u8]); 58] = scripts![
+    const SCRIPTS: [(&str, &str, &[u8]); 62] = scripts![
         "empty",
         "assign",
         "operators",
@@ -196,6 +196,10 @@ mod tests {
         "agent_java_library",
         "agent_java_session",
         "agent_properties",
+        "library_settings",
+        "agent_settings",
+        "agent_hidden_names",
+        "agent_calendar",
     ];
     /// Its procedures have variables that this compiler does not know itself.
     const OTHER: &[u8] = include_bytes!("tests/library_other.bin");
@@ -883,6 +887,81 @@ mod tests {
             "Set h.P(1) = New NotesDocument(db)",
         ] {
             set(line).expect_err(line);
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_wrong_in_properties_of_the_script() {
+        let get = "Property Get P As Integer\nEnd Property\n";
+        let set = "Property Set P As Integer\nEnd Property\n";
+        let object = "Property Get P As NotesDocument\nEnd Property\n";
+        let using = |line: &str| format!("Dim v\nSub Initialize\n{line}\nEnd Sub\n");
+        let compile = |source: String| compile_script(&source, AGENT_MODULE, &REFERENCES);
+        for source in [
+            format!("{get}{set}{}", using("P = P + 1")),
+            format!("{}{get}{set}", using("P = P() + 1")),
+            format!("{object}{}", using("Call P.Save(1, 0)")),
+            // A name of the procedure hides the property.
+            format!("{get}{}", using("Dim P As String\nP = \"a\"")),
+        ] {
+            compile(source.clone()).unwrap_or_else(|error| panic!("{error}: {source}"));
+        }
+        for (source, message) in [
+            (format!("{get}{}", using("P = 1")), "P"),
+            (format!("{set}{}", using("Print P")), "P"),
+            (format!("{get}{}", using("Call P")), "P"),
+            (format!("{get}{}", using("Print P(1)")), "P"),
+            (format!("{get}{get}"), "P"),
+            (format!("{get}Property Set P As Long\nEnd Property"), "P"),
+            (format!("{get}Sub P\nEnd Sub"), "P"),
+            (
+                "Property Get P\nExit Function\nEnd Property".to_string(),
+                "Exit",
+            ),
+            // Notes looks for the member in the wrong place.
+            (
+                format!("{}{object}", using("Call P.Save(1, 0)")),
+                "must stand in front",
+            ),
+        ] {
+            let error = compile(source.clone()).expect_err(&source);
+            assert!(error.message.contains(message), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn refuses_names_of_procedures_that_are_hidden_too_late() {
+        let compile = |lines: &str| {
+            let source = format!("Sub Rules\nEnd Sub\nSub Initialize\n{lines}\nEnd Sub");
+            compile_script(&source, AGENT_MODULE, &REFERENCES)
+        };
+        compile("Dim Rules As Integer\nRules = 1").unwrap();
+        compile("Call Rules").unwrap();
+        compile("Call Rules\nDim Rules As Integer").unwrap_err();
+        compile("Dim Rules As Integer\nCall Rules").unwrap_err();
+    }
+
+    #[test]
+    fn refuses_texts_that_depend_on_windows() {
+        for right in ["True", "1 = 2", "2.0", "3@", "-4", "99999"] {
+            compile(&format!("Dim t As String\nt = {right}")).expect(right);
+        }
+        for wrong in ["1.5", "0.5@", "1E20", "1.5 * 3"] {
+            compile(&format!("Dim t As String\nt = {wrong}")).expect_err(wrong);
+        }
+    }
+
+    #[test]
+    fn sets_variants_to_converted_values() {
+        let with = |line: &str| {
+            compile(&format!(
+                "Dim v, w, t As String, d As NotesDocument\n{line}"
+            ))
+        };
+        with("Set v = CVar(t)").unwrap();
+        with("Set v = CVar(w)").unwrap();
+        for wrong in ["Set v = CVar(d)", "Set d = CVar(w)", "Set v = CStr(w)"] {
+            with(wrong).expect_err(wrong);
         }
     }
 

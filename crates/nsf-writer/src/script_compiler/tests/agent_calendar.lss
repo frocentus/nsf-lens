@@ -1,0 +1,23 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim reservation As New NotesCSReservationDocument, event_ As NotesCSEventDocument, other As NotesCSEventParticipantDocument
+Dim document As NotesDocument
+Set document = reservation.CreateMemo(1)
+Call reservation.Init(document, 2)
+Set other = reservation.ParentEvent
+Set event_ = other
+Set other = New NotesCSEventParticipantDocument(1)
+reservation.RepeatModify = other.SequenceNum
+Call other.DecommitEvent("a")
+Print event_.StartItemName, other.UpdateNotice.NoteID, reservation.Document.Form(0)
+Forall day_ In event_.GetRepeatDates()
+Print day_
+End Forall
+End Sub

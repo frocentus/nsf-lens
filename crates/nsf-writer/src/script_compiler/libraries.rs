@@ -25,7 +25,7 @@ const IMPORTED: u16 = 0x40;
 /// It is a member of a class.
 const MEMBER: u16 = 3;
 /// A part of a property that is there.
-const DEFINED: u16 = 8;
+pub const DEFINED: u16 = 8;
 const PUBLIC: u16 = 0x10;
 /// All variables of the procedure keep their values.
 const STATIC: u16 = 0x20;
@@ -512,8 +512,11 @@ impl<'a> Object<'a> {
         })
     }
 
-    fn export(&self, position: usize) -> Option<Export> {
-        self.export_with(position, self.u16(position + 2)?)
+    fn export(&self, position: usize, number: u16) -> Option<Export> {
+        match self.u16(position)? {
+            PROPERTY => self.property(position, number),
+            _ => self.export_with(position, self.u16(position + 2)?),
+        }
     }
 
     fn export_with(&self, position: usize, flags: u16) -> Option<Export> {
@@ -621,7 +624,7 @@ impl Library {
             let export = object
                 .declarations
                 .place(position)
-                .and_then(|position| object.export(position))
+                .and_then(|place| object.export(place, position))
                 .unwrap_or(Export::Other);
             library.exports.insert(name, (position, export));
         }
@@ -1200,6 +1203,12 @@ impl Libraries {
         let (position, classes) =
             declarations.add_import(names, place, from, name, &export, dimensions);
         self.finish(names, declarations, index, classes);
+        if let Export::Property { set, .. } = export {
+            let (place, _) = place;
+            let classes =
+                declarations.add_imported_set((place, position), (library, set), name, &export);
+            self.finish(names, declarations, index, classes);
+        }
         position
     }
 }

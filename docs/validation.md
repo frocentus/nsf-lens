@@ -841,6 +841,9 @@ new version, once by the design refresh of Notes (`DesignRefresh`) and once by `
   `"njavacon"`, which only `compile_script` refuses. 17 forms and a view with several scripts are the same, too. A small Java library, a LotusScript library with a class around a Java object, and two agents were written with `write_design`, signed, and
   ran in Notes (through COM): methods with and without a signature, properties, a static method, a collection and an exception in Java, which `On Error` got with the right line. `sign_design compile=all` made the same code.
   In copies of four databases of Notes, 547 of the 697 elements are compiled now; 541 were before.
+- **Properties outside of classes, hidden names and constants as texts:** 1,768 own scripts for them, and for the two classes `NotesCSEventParticipantDocument` and `NotesCSReservationDocument`, many of them at random: 1,452 are the
+  same, 241 were refused by both and 75 only by `compile_script`, mostly texts that depend on the settings of Windows. About 100 libraries with such properties, and agents that use them, have no other bytes, either. A library and an agent were
+  written with `write_design`, signed, and ran in Notes (through COM) with the right results; Notes made the same code from their source. In 58 installed databases and templates, nothing changed, as none of them seems to need this.
 - **Objects for properties:** 430 scripts set properties of own classes with `Set`. Before, `compile_script` refused objects of Notes there, and its code was wrong for properties that are variants. Now 358 are the same, 66 were
   refused by both and 6 only by `compile_script`.
 - **Files for `%INCLUDE`:** an agent with `lsconst.lss` was written with `includes=`, signed, and ran in Notes with the right values and the right line in `Erl`. `sign_design compile=all` made
