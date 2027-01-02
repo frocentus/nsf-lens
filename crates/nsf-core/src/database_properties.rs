@@ -11,7 +11,7 @@ use crate::agent_steps::{quoted, take_quoted};
 use crate::archiving::{ArchiveCriteria, ArchiveSettings};
 use crate::replication::ReplicationRule;
 use crate::view_options::{is_yes, one_of, yes_or_no};
-use crate::{decode_lmbcs, encode_lmbcs, Database};
+use crate::{decode_lmbcs, encode_lmbcs, Database, DesignHead};
 
 /// All properties with what they are if the text does not name them, and whether the text
 /// always has them.
@@ -1047,8 +1047,7 @@ pub(crate) fn line(value: &str, most: usize) -> Result<String, String> {
 
 /// Such as `de` or `de-AT`.
 fn language(value: &str) -> Result<String, String> {
-    let is_code = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    match value.len() <= 20 && value.chars().all(is_code) {
+    match value.is_empty() || DesignHead::is_language(value) {
         true => Ok(value.to_owned()),
         false => Err("this is the code of a language, such as de or de-AT".into()),
     }

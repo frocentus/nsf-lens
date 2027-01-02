@@ -56,7 +56,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if refresh {
             // Before the update, so that a new default view can take over.
             for e in obsolete_design(&db, &design)? {
-                println!("removed: {}", e.title);
+                let language = match &e.language[..] {
+                    "" => String::new(),
+                    language => format!(" ({language})"),
+                };
+                println!("removed: {}{language}", e.title);
                 removed.push(e.note_id);
             }
             db = Database::open(&delete_design(&db, &removed, now()?)?)?;

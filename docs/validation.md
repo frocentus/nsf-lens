@@ -1026,6 +1026,16 @@ The check was compared with two engines: V8 (Node.js 22) for the browser, and th
   an empty line in two scripts.
 - A form with another title and the old name as alias opens its old documents in Notes. The programming interface of Notes returns the names, users and readers as written.
 
+### Languages of design elements
+
+- **Export:** in 40 templates with 9,964 files, the texts are the same as before the line `language` was added, apart from this line.
+- **Changed:** 2,151 elements of 25 templates got `de` in place of `en`. Read again, all files are as written, and `nfixup` reports nothing for the 25 databases. The DXL exports of Notes for four of them
+  have the new language in exactly these elements. All else is the same, except for times, signatures and line breaks.
+- **Added:** in 8 templates, elements with a language were added once more in French under the same name: forms, views, subforms, pages, shared fields, shared actions and others. Most have the same text.
+  The others were refused or differ for the [known reasons](#new-design-elements). `nfixup` reports nothing, and Notes exports both variants as DXL.
+- **In Notes:** with elements imported as DXL, Notes kept `de`, `de-AT`, `xx` and `DE`. An element in another language became a new one, and one that differs only in upper and
+  lower case was taken for the same. Variants of forms, pages and subforms were refreshed from a template with `DesignRefresh`.
+
 ### Deleted design
 
 - A form, a view, a folder, an agent and a note with settings were deleted in copies of the same database, once by Notes

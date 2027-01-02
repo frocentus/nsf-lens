@@ -132,7 +132,8 @@ access control list: the same
 
 - Documents belong together if they have the same universal ID. This is so in replicas and in copies of the file, but not in
   a copy that Notes makes with "New Copy". What is in the trash counts as removed.
-- Design elements belong together if they have the same kind and name, so a database can also be compared with its template.
+- Design elements belong together if they have the same kind, name and language, so a database can also be compared with its template. The language is
+  shown behind the name: `Order (de)`. If both databases have only one element with the name, it is the same one, even if its language was changed.
   For changed elements, the files that `nsf-lens design` writes are compared. If they are the same, the names of the other items
   that differ are shown, for example `$Body` for the layout of a form.
 - Attached files are compared by their contents. `--ignore` leaves out a field.
@@ -326,14 +327,14 @@ XPages and Java files can be [written back](#write-edited-design-files).
 | `help` | the documents "About" and "Using" |
 | `database` | the [properties of the database](design-text.md#database-properties) |
 
-- `index.json` lists all elements with title, aliases, comment, IDs and files, for agents also what starts them and on
+- `index.json` lists all elements with title, aliases, comment, language, IDs and files, for agents also what starts them and on
   which documents they run. `not_written` says what is missing in the files.
 - The [text format](design-text.md) of the `.txt` files has a page of its own, also with what these files do not contain.
 - `--classes` also writes the compiled classes of XPages and Java files, below `WEB-INF/classes`. `index.json` always lists
   them.
 - The files do not depend on where an element is in the database, so two exports of the same design are the same. Only
   `index.json` has note IDs. Its `sha256` has the hash of each file, in the order of `files`, and `text_format` the state of the [text format](design-text.md).
-- If two elements have the same title, the second file gets a number. Characters that file names cannot have become `_`.
+- If two elements have the same title, such as [those in several languages](#elements-in-several-languages), the second file gets a number: `Order (2).txt`. Characters that file names cannot have become `_`.
 - If something cannot be read or written, the command says so for each element and ends with an error. The rest is written.
 
 In the library, the function is `Database::design_source`.
@@ -660,7 +661,7 @@ Many other programs have a file with such an entry:
 |---|---|
 | `list_databases` | the databases with their size |
 | `describe_database` | title, file format, documents by form, design elements by kind |
-| `list_design`, `read_design_file` | the same files as `nsf-lens design` writes |
+| `list_design`, `read_design_file` | the same files as `nsf-lens design` writes; the list has the language of elements that have one |
 | `search_design` | lines of all design files with a text |
 | `list_views`, `read_view` | views, and their rows as stored or calculated |
 | `search_documents` | documents for which a formula is true, with columns |
@@ -783,7 +784,8 @@ With `--replace`, elements that the database has already get the new version:
 cargo run --release -p nsf-writer --example copy_design -- --replace source.nsf new.nsf template.ntf
 ```
 
-- An element is found by its universal ID, otherwise by its kind and title. If only the aliases differ, the name decides.
+- An element is found by its universal ID, otherwise by its kind, title and [language](#elements-in-several-languages). If only the aliases differ, the name decides.
+  If only one of the two has a language, they are the same element as long as there is no other one with the name.
 - It stays the same note in the database. Documents in a folder stay there. Notes rebuilds the index of a view, or the
   writer does with `--index`.
 - An agent is replaced if its version (`$AssistVersion`) differs, as in Notes. The schedule is then switched on or off as
@@ -921,7 +923,7 @@ design locking: yes
 
 #### Names, access and protection
 
-The first lines of a text file say how the element is called, who may use it, and what a refresh of the design does to it. [All lines](design-text.md#the-first-lines)
+The first lines of a text file say how the element is called, for which language it is, who may use it, and what a refresh of the design does to it. [All lines](design-text.md#the-first-lines)
 are on the page of the text format.
 
 ```text
@@ -936,7 +938,7 @@ protected from refresh: yes
 - A document knows its form by the last alias, or by the title if there is none. If a form gets another title, keep the old one
   as an alias; otherwise its documents are no longer opened with it. The program says so.
 - Formulas, scripts and other elements that use the old name are not changed. The program names it, so that you can search for it.
-- Another element of the same kind must not have the name already. A name cannot contain `|`. A backslash makes a submenu, as in Designer.
+- Another element of the same kind must not have the name already, unless it is for [another language](#elements-in-several-languages). A name cannot contain `|`. A backslash makes a submenu, as in Designer.
 - A shared column that views use keeps its last name, as they know it by this name.
 - `who may read documents` counts for new documents: they get these readers. Existing documents stay as they are. Without this line, everybody
   who may read the database may read them.
@@ -1000,6 +1002,27 @@ title: Database Script
 - They are edited like pages and script libraries. With `new=add`, they are created if the database has none yet, but only under these names.
 - A refresh of the design leaves help documents alone, unless they have the line `protected from refresh: no`.
 - The signature of a changed database script is removed, so [sign it](#sign-design-elements) before the database is used.
+
+#### Elements in several languages
+
+Designer can give a form, view or other element a language. Then a database can have several elements of one kind with the same name, one for each
+language. Such an element has a line more:
+
+```text
+title: Order
+language: de
+```
+
+- The line can be changed, added and removed. The code is one of letters, such as `de` or `de-AT`. It is not checked whether the language exists.
+- **For a second language,** copy the file under another name, such as `Order (2).txt` or `Order_de.txt`, keep the `title`, change the `language`, and write it with `new=add`. This
+  also works for an agent with its two files, such as `Clean (2).lss` and `Clean (2).txt`, and for `shared-actions/$ACTIONS (2).txt` and `database-script/Database Script (2).txt`; these two need a number. Help documents are only there once.
+- **The same language twice is refused.** Upper and lower case do not count, as in Notes. An element without a language is also refused if there is one with this name that has one, as it is not clear which one it
+  is meant to be. Give it a language, too.
+- Elements of Notes templates sometimes share an alias. They can only get another language together.
+- A view cannot get a [shared column](#shared-columns) that is there in several languages, as it is not known which one Notes takes.
+- Images, files, style sheets and script libraries can have a language as well. It is in `index.json`, but no file has it, so it can only be changed with
+  `change_heads` in the library. XPages, custom controls, Java files and themes have [another way](#pages-in-several-languages).
+- Which of the elements Notes opens depends on its settings. NSF-Lens does not show this.
 
 #### New views and folders
 
@@ -2136,7 +2159,7 @@ FIELD Status := "done"; ""
 #### Shared actions
 
 The file `shared-actions/$ACTIONS.txt` has all shared actions of a database. They are edited [like those of a form](#actions-of-forms-and-views). With `new=add`, the file is
-created if the database has no shared actions yet, under this name:
+created if the database has no shared actions yet, under this name, or none [in this language](#elements-in-several-languages):
 
 ```text
 title: $ACTIONS
@@ -2615,9 +2638,9 @@ The writer refuses with an error message what it cannot handle safely.
 - **Access control list:** it has no signature. It can have 32,767 bytes (tested with 747 names) and 75 roles of up to
   15 characters. Lists with the privileges of old Notes versions are refused.
 - **Copies of design elements:** without `--replace`, an element is refused if the database already has one of the same
-  kind and title. The access control list, the database icon and the help documents are not copied. A default form
+  kind, title and language, or if one of the two has no language. The access control list, the database icon and the help documents are not copied. A default form
   or view of the database stays the default.
-- **Replaced design elements:** if several elements of one kind have the same title, they are only replaced together, and
+- **Replaced design elements:** if several elements of one kind have the same title and language, they are only replaced together, and
   only if the template has at least as many of them. Otherwise it is refused, because it is not clear which one is meant.
 - **Copied folders** are empty.
 - **Index of a view:** what cannot be calculated (see above) cannot be stored either.

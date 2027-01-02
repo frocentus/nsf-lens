@@ -19,7 +19,7 @@ use crate::form_options::change_form_options;
 use crate::frames::change_framesets;
 use crate::head::{change_heads, Taken};
 use crate::item_codes::change_item_codes;
-use crate::new_design::NewKind;
+use crate::new_design::{NewKind, SHARED_ACTIONS};
 use crate::outline::change_outlines;
 use crate::properties::change_properties;
 use crate::scripts::replace_code;
@@ -34,6 +34,8 @@ pub struct ReplacedFile {
     pub notes: Vec<String>,
 }
 
+/// The name of its file.
+const DATABASE_SCRIPT: &str = "Database Script";
 const SIGN: &str = "an agent has to be signed again before it runs";
 const BUILD: &str = "the compiled classes are still the old ones until the next build";
 const NO_CLASSES: &str = "it has no compiled classes yet; the next build makes them";
@@ -378,6 +380,16 @@ fn former_default(
     Some(format!("{title} is no longer the default {what}"))
 }
 
+/// The name of a file without the number that it gets if there are several, such as `A (2)`.
+/// There is one for each language, although the element always has the same name.
+fn without_number(name: &str) -> &str {
+    let number = name.strip_suffix(')').and_then(|n| n.rsplit_once(" ("));
+    match number {
+        Some((name, n)) if n.parse::<u32>().is_ok() => name,
+        _ => name,
+    }
+}
+
 impl NewKind {
     /// What a new file becomes, and the name of the element. `path` is where
     /// `nsf-lens design` would write it, such as `agents/Clean up.lss`.
@@ -401,10 +413,12 @@ impl NewKind {
             "database-script" => {
                 let kind = match name {
                     "Database Script.lss" => NewKind::DatabaseScript,
-                    "Database Script.txt" => NewKind::DatabaseFormulas,
+                    _ if without_number(name.strip_suffix(".txt")?) == DATABASE_SCRIPT => {
+                        NewKind::DatabaseFormulas
+                    }
                     _ => return None,
                 };
-                return Some((kind, "Database Script".to_owned()));
+                return Some((kind, DATABASE_SCRIPT.to_owned()));
             }
             "images" => NewKind::Image,
             "style-sheets" => NewKind::StyleSheet,
@@ -431,7 +445,12 @@ impl NewKind {
                     "outlines" => NewKind::Outline,
                     _ => NewKind::Folder,
                 };
-                return Some((kind, name.strip_suffix(".txt")?.to_owned()));
+                let name = name.strip_suffix(".txt")?;
+                let name = match without_number(name) {
+                    SHARED_ACTIONS => SHARED_ACTIONS,
+                    _ => name,
+                };
+                return Some((kind, name.to_owned()));
             }
             // Their names have no extension, and no folders.
             "agents" | "script-libraries" if !name.contains('/') => {
@@ -548,6 +567,13 @@ mod tests {
         assert_eq!(kind("database/Properties.txt"), properties);
         let form = Some((NewKind::Form, "a".to_owned()));
         assert_eq!(kind("forms/a.txt"), form);
+        // The names that several files of one name get.
+        let form = Some((NewKind::Form, "a (2)".to_owned()));
+        assert_eq!(kind("forms/a (2).txt"), form);
+        let actions = Some((NewKind::SharedActions, "$ACTIONS".to_owned()));
+        assert_eq!(kind("shared-actions/$ACTIONS (2).txt"), actions);
+        let script = Some((NewKind::DatabaseFormulas, "Database Script".to_owned()));
+        assert_eq!(kind("database-script/Database Script (2).txt"), script);
         let using = Some((NewKind::UsingDocument, "Using".to_owned()));
         assert_eq!(kind("help/Using.txt"), using);
         let file = Some((NewKind::File, "a/b.txt".to_owned()));

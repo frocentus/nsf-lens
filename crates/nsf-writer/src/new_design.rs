@@ -2,8 +2,6 @@
 //! agents, forms, subforms, pages, views, folders, shared columns, shared fields,
 //! framesets, outlines, help documents and the database script.
 
-use std::collections::HashSet;
-
 use nsf_core::{
     ActionBar, Database, DesignKind, Formula, Locale, NoteClass, Result, Timedate, ViewOptions,
     ITEM_SUMMARY, TABLE_END,
@@ -26,7 +24,10 @@ use crate::files::{
 };
 use crate::form_lines::{compile_text, parse_shared_field, shared_field_items};
 use crate::frames::{new_frames, title_item, FrameChanges, FRAMES};
-use crate::head::{add_head, check_first_lines, check_lines, new_head, only_names, shift_line};
+use crate::head::{
+    add_head, check_first_lines, check_lines, new_head, no_language, only_names, shift_line,
+    TakenNames,
+};
 use crate::index::IdIndex;
 use crate::item_codes::object_of;
 use crate::links::{self, with_own_database, Sections};
@@ -57,7 +58,7 @@ const ITEM_SIGN: u16 = 0x0001;
 const DESIGN_DATA: u16 = 0x0009;
 
 /// The name of the element with the shared actions.
-const SHARED_ACTIONS: &str = "$ACTIONS";
+pub(crate) const SHARED_ACTIONS: &str = "$ACTIONS";
 /// The ending of XPages and custom controls.
 pub(crate) const XSP: &str = ".xsp";
 
@@ -272,7 +273,7 @@ pub struct NewDesign<'a> {
 /// not signed.
 ///
 /// Returns an error, and never a partial result, if there is already an element
-/// of this kind and name, or if the contents do not fit the kind. Only ODS 55 can
+/// of this kind, name and language, or if the contents do not fit the kind. Only ODS 55 can
 /// be written.
 pub fn create_design(
     db: &Database,
@@ -304,16 +305,8 @@ pub fn create_design(
     });
     let elements = &elements.collect::<Vec<_>>()[..];
     let notes = db.enumerate_notes()?.notes;
-    let mut names = HashSet::new();
-    for note in &notes {
-        if note.in_trash || note.header.is_likely_deletion_stub() {
-            continue;
-        }
-        if let Some(source) = db.design_source(note) {
-            let all = std::iter::once(source.title).chain(source.aliases);
-            names.extend(all.map(|name| (source.kind, name.to_lowercase())));
-        }
-    }
+    let present = TakenNames::read(db, |_| false)?;
+    let mut new_names = TakenNames::default();
     let shared = shared_actions(db)?;
     let mut views = Vec::new();
     let mut texts = Vec::new();
@@ -347,31 +340,37 @@ pub fn create_design(
         };
         let title = head.as_ref().map_or(element.title, |h| &h.title);
         let aliases = head.iter().flat_map(|h| &h.aliases);
-        let all: Vec<&str> = [title].into_iter().chain(aliases.map(|a| &a[..])).collect();
-        let mut own = Vec::new();
-        for name in all {
+        let all: Vec<String> = [title]
+            .into_iter()
+            .chain(aliases.map(|a| &a[..]))
+            .map(str::to_owned)
+            .collect();
+        let language = head.as_ref().map_or("", |h| &h.language);
+        for name in &all {
+            let name = &name[..];
             if name.trim().is_empty() || name.contains(['|', '\n', '\r', '\0']) {
                 return Err(refuse(name, "is no name for a design element"));
             }
             check_source_name(element.kind, name).map_err(|e| refuse(name, e))?;
-            // Views and folders share their names.
-            let kinds = match kind {
-                DesignKind::View | DesignKind::Folder => [DesignKind::View, DesignKind::Folder],
-                kind => [kind, kind],
-            };
-            let is_new = |kind| !names.contains(&(kind, name.to_lowercase()));
-            if kind == DesignKind::DatabaseScript && !is_new(kind) {
+            let is_new = !present.has(kind, language, name) && !new_names.has(kind, language, name);
+            if kind == DesignKind::DatabaseScript && !is_new {
                 let detail = "is there already; if it has no LotusScript yet, its text can have a \
                               section 'LotusScript'";
                 return Err(refuse(name, detail));
             }
-            if !kinds.into_iter().all(is_new) {
-                return Err(refuse(name, "there is such an element already"));
+            if !is_new {
+                let detail = match language {
+                    "" => "there is such an element already".to_owned(),
+                    _ => format!("there is such an element in the language {language} already"),
+                };
+                return Err(refuse(name, detail));
             }
-            own.push((kind, name.to_lowercase()));
+            if let Some(other) = present.unclear(kind, language, name) {
+                return Err(refuse(name, no_language(name, other)));
+            }
         }
         // An alias can be the same as the title.
-        names.extend(own);
+        new_names.add(kind, language, all.iter());
         views.push(view);
         texts.push(text);
         heads.push(head);
@@ -717,7 +716,14 @@ fn items<'a>(
         out.extend(parts.into_iter().map(|part| (name, word, ITEM_SIGN, part)));
     };
     if kind == NewKind::SharedField {
-        let field = parse_shared_field(title, &only_names(&source(element)?))?;
+        let text = source(element)?;
+        let head = new_head(kind.design_kind(), title, &text).map_err(|e| refuse(title, e))?;
+        // The files of several languages cannot all be called like the field.
+        let name = match head.language.is_empty() {
+            true => title,
+            false => &head.title,
+        };
+        let field = parse_shared_field(name, &only_names(&text))?;
         return shared_field_items(&field, locale, created);
     }
     if kind == NewKind::SharedActions {

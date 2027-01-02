@@ -73,7 +73,7 @@ Sub Queryopen(Source As Notesuidocument, Mode As Integer, Isnewdoc As Variant, C
 End Sub
 ```
 
-- The file is UTF-8. It begins with [the names, the comment, the access and the protection](#the-first-lines) of the element.
+- The file is UTF-8. It begins with [the names, the comment, the language, the access and the protection](#the-first-lines) of the element.
 - **Sections** begin with a heading between `----`. Sections without contents are left out. The order is always the same: `view`, `calendar`, `form` (or `subform`, `page`), `styles`, `columns`, `frames`,
   `entries`, `agent`, `search`, `simple actions`, `text`, `fields`, `buttons`, `images`, `embedded elements`, `hotspots`, `sections`, `tables`, `actions`, then one section for each formula and script, in the order in which they are stored.
 - The heading of a code is `<place>, <event> (<language>)`. Without a place, it belongs to the element itself. The same heading can
@@ -89,6 +89,7 @@ End Sub
 title: Order
 alias: order
 comment: For the sales team
+language: en
 who may create documents: [Sales]
 who may read documents: [Sales]
 who may read documents: Jane Doe/Acme
@@ -100,6 +101,7 @@ protected from refresh: yes
 | `title` | the name; always there | all. That of shared fields, shared actions, help documents and the database script cannot be changed |
 | `alias` | another name; one line for each | all but these |
 | `comment` | what Designer shows in its lists | all but shared actions, help documents and the database script |
+| `language` | the language that the element is for: a code such as `de` or `de-AT`. Without the line, it has none. [Elements in several languages](usage.md#elements-in-several-languages) can have the same name | all |
 | `who may create documents` | a user, group, server or role; one line for each. Without a line, everybody | forms |
 | `who may read documents` | the same for the documents that are created with the form from then on | forms |
 | `who may use it` | the same for the element | views, folders, agents |
@@ -1142,7 +1144,8 @@ names what Notes knows about an element and the text does not show.
 
 | Element | Not in the text |
 |---|---|
-| All | hidden on the web or in Notes (except for forms, subforms and pages), language, versions and authors. Partly in `index.json` as `flags` |
+| All | hidden on the web or in Notes (except for forms, subforms and pages), versions and authors. Partly in `index.json` as `flags` |
+| Images, files, style sheets, script libraries | the language, as they have no text with first lines. It is in `index.json` as `language` |
 | Text of forms and pages | effects such as shadow, highlighted text; two paragraph styles that differ only in something that the text does not show; page breaks; horizontal rules with attributes for browsers |
 | Tables | the left margin, which is that of the paragraph with the table; how many cells a merged one covers in each direction, if the marks leave it open; the image of a frame; effects in the font of tabs |
 | Layers | where they begin and end |

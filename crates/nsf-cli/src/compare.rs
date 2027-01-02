@@ -51,6 +51,8 @@ struct Entry {
     /// The form of a document, or the directory of a design element.
     kind: String,
     title: String,
+    /// Of a design element, if it has one.
+    language: String,
 }
 
 #[derive(Debug)]
@@ -182,6 +184,7 @@ fn document_entry(note: &ResolvedNote, fields: &Fields) -> Entry {
             .iter()
             .find_map(|n| text(n))
             .unwrap_or_default(),
+        language: String::new(),
     }
 }
 
@@ -286,6 +289,7 @@ impl Element<'_> {
             unid: self.note.header.unid_hex(),
             kind: directory(self.source.kind).into(),
             title: self.source.title.clone(),
+            language: self.source.language.clone(),
         }
     }
 }
@@ -316,9 +320,16 @@ fn design(
         });
         elements.collect()
     };
-    let mut others = elements(1);
+    let (present, mut others) = (elements(0), elements(1));
+    let count = |all: &[Element<'_>]| {
+        let mut count: HashMap<_, usize> = HashMap::new();
+        all.iter()
+            .for_each(|e| *count.entry(e.key()).or_default() += 1);
+        count
+    };
+    let counts = [count(&present), count(&others)];
     let mut out = Section::default();
-    for old in elements(0) {
+    for old in present {
         // Several elements can have the same name.
         let key = old.key();
         let unid = old.note.header.unid_hex();
@@ -326,7 +337,14 @@ fn design(
         let at = others
             .iter()
             .position(|e| same_name(e) && e.note.header.unid_hex() == unid)
-            .or_else(|| others.iter().position(same_name));
+            .or_else(|| {
+                let language = old.source.language.to_lowercase();
+                let same_language = |e: &&Element<'_>| e.source.language.to_lowercase() == language;
+                // With a single one, only its language has changed.
+                let is_single = counts.iter().all(|c| c.get(&key) == Some(&1));
+                let mut all = others.iter();
+                all.position(|e| same_name(e) && (is_single || same_language(&e)))
+            });
         let Some(at) = at else {
             out.removed.push(old.entry());
             continue;
@@ -442,7 +460,11 @@ impl Entry {
     fn line(&self) -> String {
         let id = format!("0x{:X}", self.note_id);
         let parts = [id, short(&self.kind), short(&self.title)];
-        parts.join("  ").trim_end().to_owned()
+        let line = parts.join("  ").trim_end().to_owned();
+        match &self.language[..] {
+            "" => line,
+            language => format!("{line} ({})", short(language)),
+        }
     }
 
     fn json(&self) -> Value {
@@ -451,13 +473,18 @@ impl Entry {
             "unid": self.unid,
             "kind": self.kind,
             "title": self.title,
+            "language": self.language,
         })
     }
 }
 
 impl Section {
     fn sort(&mut self) {
-        let key = |e: &Entry| (e.kind.to_lowercase(), e.title.to_lowercase(), e.note_id);
+        let key = |e: &Entry| {
+            let [kind, title, language] =
+                [&e.kind, &e.title, &e.language].map(|t| t.to_lowercase());
+            (kind, title, language, e.note_id)
+        };
         self.removed.sort_by_cached_key(key);
         self.added.sort_by_cached_key(key);
         self.changed.sort_by_cached_key(|c| key(&c.old));
@@ -587,5 +614,59 @@ mod tests {
         assert_eq!(lines("", "a\nb"), "+a +b ");
         assert_eq!(lines("a\nb", ""), "-a -b ");
         assert_eq!(lines("a\0", "b"), "");
+    }
+
+    #[test]
+    fn variants_in_several_languages_are_compared_with_their_own() {
+        use nsf_core::{Locale, Timedate};
+        use nsf_writer::{create_database, create_design, NewDesign, NewKind};
+        let now = Timedate::from_iso8601("2026-01-02T10:00:00Z").unwrap();
+        let database = |forms: &[(&str, &str)]| {
+            let texts = forms.iter().map(|(language, text)| {
+                let line = match *language {
+                    "" => String::new(),
+                    language => format!("language: {language}\n"),
+                };
+                format!("title: Order\n{line}\n---- text ----\n{text}\n")
+            });
+            let texts: Vec<_> = texts.collect();
+            let new: Vec<_> = (texts.iter())
+                .map(|text| NewDesign {
+                    kind: NewKind::Form,
+                    title: "Order",
+                    contents: text.as_bytes(),
+                })
+                .collect();
+            let db = Database::open(&create_database("Test", now).unwrap()).unwrap();
+            Database::open(&create_design(&db, &new, &Locale::us(), now).unwrap().0).unwrap()
+        };
+        let compare = |old: &[(&str, &str)], new: &[(&str, &str)]| {
+            let (old, new) = (database(old), database(new));
+            let notes = [&old, &new].map(|db| db.enumerate_notes().unwrap().notes);
+            let notes = [&notes[0][..], &notes[1][..]];
+            let section = design([&old, &new], notes, &|_| false).unwrap();
+            let lines = |all: &[Entry]| -> Vec<String> {
+                let line = |e: &Entry| e.line().split_once("  ").unwrap().1.to_owned();
+                all.iter().map(line).collect()
+            };
+            let changed: Vec<_> = section
+                .changed
+                .iter()
+                .map(|c| c.old.language.clone())
+                .collect();
+            (lines(&section.removed), lines(&section.added), changed)
+        };
+        let none = Vec::<String>::new;
+        let (removed, added, changed) =
+            compare(&[("de", "A"), ("en", "B")], &[("fr", "A"), ("EN", "C")]);
+        assert_eq!(removed, ["forms  Order (de)"]);
+        assert_eq!(added, ["forms  Order (fr)"]);
+        assert_eq!(changed, ["en"]);
+        // With only one on each side, its language was changed.
+        let (removed, added, changed) = compare(&[("de", "A")], &[("", "A")]);
+        assert_eq!(
+            (removed, added, changed),
+            (none(), none(), vec!["de".to_owned()])
+        );
     }
 }

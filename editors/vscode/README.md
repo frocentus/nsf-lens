@@ -40,7 +40,7 @@ While typing, or with `Ctrl+Space`, the editor suggests what fits. It takes the 
   values, as far as they fit its type.
 - **Actions:** in the section `actions`, new actions, their properties such as `hidden when editing`, and the options of the bar with their values.
 - **Sections:** after `--`, the headings for formulas that a field, a button or an action can still get, and those for events of the form, the view or the database.
-- **First lines:** the comment, who may use an element or its documents, and the protection from a refresh of the design.
+- **First lines:** the comment, the language, who may use an element or its documents, and the protection from a refresh of the design.
 - **Options of views:** in the section `view`, the options that are not there yet, with their usual values, and what each can be.
 - **Calendars:** the heading of the section `calendar`, its properties, formats, colors and fonts.
 - **Columns of views:** a new column, properties such as `ascending` that fit the others, and below a column its fonts and formats of numbers and dates.
@@ -186,7 +186,7 @@ The files of a database are read-only. **Create Working Copy of a Notes Database
 - Each agent has a file `.txt` for what starts it: schedule, server, documents, conditions, rights. An agent with simple actions has them there, too.
 - `database/Properties.txt` has the title, the template names, what is opened first and the switches of the database. A line that you remove sets the property back.
   Behind them, each section `replication` has what one computer gets, and `archiving` and `archive criteria` what Notes archives. A section that you remove is removed from the database.
-- The title, aliases, comment, access and protection of an element are in its first lines. If a form gets another title, keep the old one as an `alias:`,
+- The title, aliases, comment, language, access and protection of an element are in its first lines. If a form gets another title, keep the old one as an `alias:`,
   or its documents are no longer opened with it.
 - Sections for events, such as `---- query save (formula) ----` or `---- LotusScript ----`, can be added and removed in forms, pages, views and the database script.
 - New files become new agents (`.lss`, `.formula`, or `.txt` with simple actions), script libraries (`.lss`, `.js`, `.jss`), forms, subforms, pages, views, folders, framesets, outlines, shared columns and shared fields (`.txt`),

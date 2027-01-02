@@ -41,7 +41,13 @@ pub fn elements_of(
     // The order must not depend on where the notes are in the database.
     elements.sort_by_cached_key(|(note, element)| {
         let title = element.title.to_lowercase();
-        (directory(element.kind), title, note.header.unid_hex())
+        let language = element.language.to_lowercase();
+        (
+            directory(element.kind),
+            title,
+            language,
+            note.header.unid_hex(),
+        )
     });
     Ok(elements)
 }
@@ -102,6 +108,7 @@ pub fn write_design(db: &Database, dir: &Path, classes: bool) -> Result<Summary,
             "title": element.title,
             "aliases": element.aliases,
             "comment": element.comment,
+            "language": element.language,
             "flags": element.flags,
             "note_id": format!("{:X}", note.rrv_identifier),
             "unid": note.header.unid_hex(),

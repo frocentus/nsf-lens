@@ -38,6 +38,11 @@ struct SharedColumn {
     text: NewColumn,
 }
 
+/// Which of them a view uses is not in the view, and not known.
+pub(super) fn several_columns(name: &str) -> String {
+    format!("several shared columns have the name '{name}', such as in different languages")
+}
+
 impl SharedColumns {
     pub(crate) fn read(db: &Database, notes: &[ResolvedNote]) -> Result<Self> {
         let mut all = Vec::new();
@@ -124,9 +129,13 @@ impl SharedColumns {
     }
 
     fn find(&self, name: &str) -> std::result::Result<&SharedColumn, String> {
-        let mut all = self.columns.iter();
-        let found = all.find(|c| c.names.iter().any(|n| n == name));
-        found.ok_or_else(|| format!("there is no shared column {name}"))
+        let has_name = |c: &&SharedColumn| c.names.iter().any(|n| n == name);
+        let mut found = self.columns.iter().filter(has_name);
+        match (found.next(), found.next()) {
+            (Some(column), None) => Ok(column),
+            (Some(_), Some(_)) => Err(several_columns(name)),
+            (None, _) => Err(format!("there is no shared column {name}")),
+        }
     }
 }
 
@@ -753,5 +762,25 @@ mod tests {
             let error = add(&raw, &[(NewKind::SharedColumn, &text)]).unwrap_err();
             assert!(error.to_string().contains(expected), "{text}: {error}");
         }
+    }
+
+    #[test]
+    fn a_shared_column_in_two_languages_is_unclear() {
+        let (raw, _) = database("column 1: \"A\" (width 5)\n    A\n").unwrap();
+        let variant = |language: &str| {
+            let (title, rest) = TOTAL.split_once("\n\n").unwrap();
+            format!("{title}\nlanguage: {language}\n\n{rest}")
+        };
+        let raw = create_database("Test", TIME).map(|_| raw).unwrap();
+        // The one that is there has no language.
+        assert!(add(&raw, &[(NewKind::SharedColumn, &variant("de"))]).is_ok());
+        let raw = create_database("Test", TIME).unwrap();
+        let view = format!("{VIEW}column 1: (shared column Total)\n");
+        let (de, en) = (variant("de"), variant("en"));
+        let one = [(NewKind::View, &view[..]), (NewKind::SharedColumn, &de)];
+        assert!(add(&raw, &one).is_ok());
+        let two = [one[0], one[1], (NewKind::SharedColumn, &en[..])];
+        let error = add(&raw, &two).unwrap_err().to_string();
+        assert!(error.contains("several"), "{error}");
     }
 }

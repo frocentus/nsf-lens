@@ -1,7 +1,7 @@
 //! Compile the LotusScript of design elements after a change, without Notes.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nsf_core::{
     decode_lmbcs, walk_cd, CodeLanguage, Database, DesignCode, DesignKind, DesignSource, Locale,
@@ -714,7 +714,9 @@ impl<'a> Compiler<'a> {
         include: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<Self> {
         let names = db.bucket_descriptor_block()?;
-        let mut shared_actions = HashMap::new();
+        let mut shared_actions: HashMap<u16, String> = HashMap::new();
+        // Variants in several languages can have different scripts with one number.
+        let mut unclear = HashSet::new();
         let is_form =
             |n: &&ResolvedNote| is_design(n) && n.header.note_class.of_element() == NoteClass::FORM;
         for note in notes.iter().filter(is_form) {
@@ -722,10 +724,14 @@ impl<'a> Compiler<'a> {
             let element = element.filter(|e| e.source.kind == DesignKind::SharedActions);
             for script in element.into_iter().flat_map(|e| e.scripts) {
                 if let Part::SharedAction(number) = script.part {
-                    shared_actions.insert(number, script.source);
+                    let old = shared_actions.insert(number, script.source.clone());
+                    if old.is_some_and(|old| old != script.source) {
+                        unclear.insert(number);
+                    }
                 }
             }
         }
+        shared_actions.retain(|number, _| !unclear.contains(number));
         let mut libraries = Vec::new();
         let is_script = |n: &&ResolvedNote| {
             is_design(n) && n.header.note_class.of_element() == NoteClass::FILTER

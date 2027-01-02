@@ -47,7 +47,7 @@ const PARAGRAPH: u16 = 0x81;
 /// The state of the text format, which the export writes into `index.json`. It gets
 /// a higher number when the texts show more of an element than before. What a text
 /// lacks is removed, so an older one must not replace a newer one.
-pub const TEXT_FORMAT: u32 = 2;
+pub const TEXT_FORMAT: u32 = 3;
 /// The line of a form behind the last cell of a table.
 pub const TABLE_END: &str = "[end of table]";
 /// Ends the header area of a form, alone in its line.
@@ -287,6 +287,9 @@ pub struct DesignSource {
     pub title: String,
     pub aliases: Vec<String>,
     pub comment: String,
+    /// Such as `de` or `de-AT`, as it is stored; empty for most elements. Several elements
+    /// can have the same name in different languages.
+    pub language: String,
     /// `$Flags`, which say what the element is.
     pub flags: String,
     /// Who may create documents with a form. Everybody if it is empty.
@@ -391,6 +394,7 @@ impl Database {
         let mut out = DesignSource {
             aliases: titles.map(|t| t.trim().to_owned()).collect(),
             comment: items.text("$Comment"),
+            language: items.text("$LANGUAGE").trim().to_owned(),
             flags,
             creators: match kind {
                 DesignKind::Form => items.texts("$FormUsers"),
@@ -748,6 +752,7 @@ impl DesignSource {
             title,
             aliases: Vec::new(),
             comment: String::new(),
+            language: String::new(),
             flags: String::new(),
             creators: Vec::new(),
             readers: Vec::new(),

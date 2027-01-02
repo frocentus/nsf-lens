@@ -759,8 +759,7 @@ impl Neighbours<'_> {
         for document in self.documents {
             if let Some(directory) = self.directory_of_form(&document.place) {
                 let new = Form::of_text(directory, &document.text);
-                let is_it = |f: &Form| f.directory == directory && f.title == new.title;
-                list.retain(|f| !is_it(f));
+                list.retain(|f| !f.is_same(&new));
                 list.push(new);
             }
         }
@@ -924,12 +923,9 @@ impl Sources for Neighbours<'_> {
         let forms = self.forms();
         let own = self.directory_of_form(self.place).and_then(|directory| {
             let text = self.text_of(self.place)?;
-            Some((directory, Form::of_text(directory, &text).title))
+            Some(Form::of_text(directory, &text))
         });
-        let own = own
-            .as_ref()
-            .map(|(directory, title)| (*directory, title.as_str()));
-        merge(&forms.iter().collect::<Vec<_>>(), own)
+        merge(&forms.iter().collect::<Vec<_>>(), own.as_ref())
     }
 
     fn libraries(&self) -> Vec<String> {

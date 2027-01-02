@@ -1334,6 +1334,7 @@ const HEAD = {
   title: ['the name', (kind) => !['shared-actions', 'help', 'database-script'].includes(kind)],
   alias: ['another name, one in each line; formulas use the last one', (kind) => !NO_ALIAS.includes(kind)],
   comment: ['what it is for', (kind) => !NO_COMMENT.includes(kind)],
+  language: ['such as de or de-AT; elements with other languages can have the same name', () => true],
   'who may create documents': ['a user, group or [role]; all others cannot', (kind) => kind === 'forms'],
   'who may read documents': ['a user, group or [role], for new documents', (kind) => kind === 'forms'],
   'who may use it': [
@@ -1342,6 +1343,26 @@ const HEAD = {
   ],
   'protected from refresh': ['whether it stays as it is when the design is refreshed', () => true],
   'inherits from template': ['the template that it comes from, if it is another one than that of the database', () => true],
+};
+/** For elements; others are possible as well. */
+const LANGUAGES = {
+  da: 'Danish',
+  de: 'German',
+  en: 'English',
+  es: 'Spanish',
+  fi: 'Finnish',
+  fr: 'French',
+  it: 'Italian',
+  ja: 'Japanese',
+  ko: 'Korean',
+  nl: 'Dutch',
+  no: 'Norwegian',
+  pl: 'Polish',
+  pt: 'Portuguese',
+  'pt-BR': 'Portuguese (Brazil)',
+  sv: 'Swedish',
+  'zh-CN': 'Chinese (simplified)',
+  'zh-TW': 'Chinese (traditional)',
 };
 const HEAD_LISTS = ['alias', 'who may create documents', 'who may read documents', 'who may use it'];
 
@@ -2290,14 +2311,15 @@ function headings({ lines, line, before, after, sections, fields, isForm, hasSty
   return items;
 }
 
-/** In the first lines: names, access and protection. */
+/** In the first lines: names, language, access and protection. */
 function inHead({ lines, before, after, sections, invoked, kind }) {
   const own = lines.slice(0, sections.length > 0 ? sections[0].first - 1 : lines.length);
-  const value = /^(protected from refresh|passes protection on): ?(.*)$/.exec(before);
+  const value = /^(language|protected from refresh|passes protection on): ?(.*)$/.exec(before);
   if (value) {
-    return Object.keys(YES_NO).map((label) => ({
+    const values = value[1] === 'language' ? Object.entries(LANGUAGES) : Object.keys(YES_NO).map((label) => [label, '']);
+    return values.map(([label, detail]) => ({
       label,
-      detail: '',
+      detail,
       insert: label,
       kind: 'type',
       before: value[2].length,
@@ -2314,7 +2336,7 @@ function inHead({ lines, before, after, sections, invoked, kind }) {
       label,
       detail,
       insert: `${label}: `,
-      again: label === 'protected from refresh',
+      again: ['language', 'protected from refresh'].includes(label),
       kind: 'heading',
       before: before.length,
       after: 0,

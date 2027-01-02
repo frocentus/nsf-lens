@@ -80,6 +80,7 @@ struct DesignFile {
     /// Such as `forms/Order.txt`.
     path: String,
     title: String,
+    language: String,
     size: usize,
     note: ResolvedNote,
     /// Which of the files of the element it is.
@@ -235,7 +236,8 @@ const TOOLS: [Tool; 9] = [
         title: "List design files",
         description: "List the design elements as files: forms, views, agents, script libraries, \
                       XPages, images and so on. One line has the path, the size in bytes and the \
-                      title of the element.",
+                      title of the element, and its language if it has one. Elements can have \
+                      the same title in several languages.",
         arguments: &["!database", "kind", "offset", "limit"],
     },
     Tool {
@@ -504,7 +506,11 @@ impl Tools {
                 let mut left = MAX_TEXT.max(limit);
                 let lines = files.iter().skip(offset).take(limit).map(|file| {
                     let title = printable(&file.title);
-                    format!("{}\t{}\t{title}\n", file.path, file.size)
+                    let language = match &file.language[..] {
+                        "" => String::new(),
+                        language => format!("\t{}", printable(language)),
+                    };
+                    format!("{}\t{}\t{title}{language}\n", file.path, file.size)
                 });
                 // The heading says which ones these are.
                 let lines = lines.take_while(|line| {
@@ -1314,6 +1320,7 @@ impl Open {
                 files.push(DesignFile {
                     path: format!("{kind}/{}", paths.next(kind, names).join("/")),
                     title: element.title.clone(),
+                    language: element.language.clone(),
                     size: data.len(),
                     note,
                     number,

@@ -17,6 +17,7 @@ const LAST: char = 'Y';
 const TITLE: &str = "title";
 const ALIAS: &str = "alias";
 const COMMENT: &str = "comment";
+const LANGUAGE: &str = "language";
 const CREATORS: &str = "who may create documents";
 const DOCUMENT_READERS: &str = "who may read documents";
 const READERS: &str = "who may use it";
@@ -24,12 +25,14 @@ const PROTECTION: &str = "protected from refresh";
 const PASSING_ON: &str = "passes protection on";
 const TEMPLATE: &str = "inherits from template";
 
-/// Names, comment, access and protection of a design element.
+/// Names, comment, language, access and protection of a design element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DesignHead {
     pub title: String,
     pub aliases: Vec<String>,
     pub comment: String,
+    /// Such as `de` or `de-AT`. Empty if it is not for a single one.
+    pub language: String,
     /// Who may create documents with a form. Everybody if it is empty.
     pub creators: Vec<String>,
     /// Who may use a view or an agent, or read the documents that are created with a form.
@@ -62,6 +65,9 @@ impl DesignHead {
         aliases.for_each(|alias| add(ALIAS, alias));
         if !self.comment.is_empty() {
             add(COMMENT, &self.comment);
+        }
+        if !self.language.is_empty() {
+            add(LANGUAGE, &self.language);
         }
         for name in &self.creators {
             add(CREATORS, &short_name(name));
@@ -113,6 +119,7 @@ impl DesignHead {
                 TITLE => out.title = value.to_owned(),
                 ALIAS => out.aliases.push(value.to_owned()),
                 COMMENT => out.comment = value.to_owned(),
+                LANGUAGE => out.language = value.to_owned(),
                 CREATORS if kind == DesignKind::Form => out.creators.push(canonicalize(value)),
                 READERS | DOCUMENT_READERS if key == Self::readers_line(kind) => {
                     out.readers.push(canonicalize(value));
@@ -138,6 +145,7 @@ impl DesignHead {
             TITLE,
             ALIAS,
             COMMENT,
+            LANGUAGE,
             CREATORS,
             DOCUMENT_READERS,
             READERS,
@@ -158,6 +166,9 @@ impl DesignHead {
         if Self::has_comment(kind) {
             out.push(COMMENT);
         }
+        if Self::has_language(kind) {
+            out.push(LANGUAGE);
+        }
         if kind == DesignKind::Form {
             out.push(CREATORS);
         }
@@ -177,6 +188,19 @@ impl DesignHead {
     pub fn has_comment(kind: DesignKind) -> bool {
         use DesignKind::*;
         !matches!(kind, SharedActions | Help | DatabaseScript)
+    }
+
+    /// Whether elements of this kind can be for one language. XPages have files with their
+    /// texts in other languages instead.
+    pub fn has_language(kind: DesignKind) -> bool {
+        use DesignKind::*;
+        !matches!(kind, XPage | CustomControl | Java | Theme | Properties)
+    }
+
+    /// Whether this is the code of a language, such as `de` or `de-AT`.
+    pub fn is_language(code: &str) -> bool {
+        let is_part = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        !code.is_empty() && code.len() <= 20 && code.chars().all(is_part)
     }
 
     /// Whether Designer has a list of users for elements of this kind.
@@ -224,12 +248,13 @@ impl DesignHead {
 }
 
 impl DesignSource {
-    /// Names, comment, access and protection.
+    /// Names, comment, language, access and protection.
     pub fn head(&self) -> DesignHead {
         DesignHead {
             title: self.title.clone(),
             aliases: self.aliases.clone(),
             comment: self.comment.clone(),
+            language: self.language.clone(),
             creators: self.creators.clone(),
             readers: self.readers.clone(),
             is_protected: match self.kind {
@@ -253,7 +278,8 @@ mod tests {
     #[test]
     fn lines_are_read_as_they_are_written() {
         let form = "title: Order\nalias: ord\ncomment: For the shop\n\
-                    who may create documents: [Sales]\nwho may create documents: Anna Test/Acme\n\
+                    language: de-AT\nwho may create documents: [Sales]\n\
+                    who may create documents: Anna Test/Acme\n\
                     who may read documents: */Acme\nprotected from refresh: yes\n\
                     passes protection on: yes\ninherits from template: Shop\n";
         let head = DesignHead::parse(DesignKind::Form, "x", &numbered(form)).unwrap();
@@ -276,6 +302,7 @@ mod tests {
             "protected from refresh: maybe",
             "color: red",
             "text",
+            "language: de\nlanguage: en",
         ] {
             let lines = numbered(wrong);
             let error = DesignHead::parse(DesignKind::View, "x", &lines).unwrap_err();

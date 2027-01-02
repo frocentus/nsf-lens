@@ -987,15 +987,18 @@ const tests = {
     assert.deepStrictEqual(page('title: A\n▮'), [
       'alias',
       'comment',
+      'language',
       'protected from refresh',
       'inherits from template',
     ]);
     assert.ok(page('title: A\nalias: b\ncomment: c\n▮').includes('alias'));
     assert.deepStrictEqual(page('protected from refresh: ▮'), ['yes', 'no']);
+    assert.ok(page('title: A\nlanguage: d▮').includes('de'));
+    assert.ok(!page('title: A\nlanguage: de\n▮').includes('language'));
     const of = (kind) => labels('title: A\n▮', kind, INVOKED);
     assert.ok(of('forms').includes('who may create documents'));
     assert.ok(of('views').includes('who may use it') && of('agents').includes('who may use it'));
-    assert.deepStrictEqual(of('help'), ['protected from refresh', 'inherits from template']);
+    assert.deepStrictEqual(of('help'), ['language', 'protected from refresh', 'inherits from template']);
     assert.deepStrictEqual(labels('title: A\n▮', 'formula', INVOKED).includes('alias'), false);
     assert.strictEqual(choose('comment', 'title: A\ncom▮', 'views'), 'title: A\ncomment: ');
   },

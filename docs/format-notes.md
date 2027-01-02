@@ -366,8 +366,12 @@ Forms, views and other design elements are notes like documents, with these diff
   ([index of a view](#index-of-a-view)), `$FolderObject` (type 9) and `$FolderIDTable` (type 10). A folder that Notes creates
   gets the last two with its first document.
 
+- `$LANGUAGE` has the language of an element, as a text such as `en` with the item flags `0x0005` or `0x000D`. Elements of one kind can have the same name if their languages
+  are different; Notes does not distinguish `de` and `DE`. It stores any code as it is, also `xx`. DXL has it as `language` of the element. The setting for multilingual
+  databases does not matter for this. The About and Using documents can have a language, but are there only once. In the note with the icon, `$LANGUAGE` has other item flags, and is a list in some databases.
+
 Agents are notes of the class filter with `f` in `$Flags`. Outlines have an `m`, the database script a `t`; there is one
-script per database.
+script per database and language.
 
 - `$AssistFlags` has an `E` if the agent is switched on. `$AssistVersion` is the time of the last change in the designer.
 - `$AssistRunInfo` refers to an object of type 8 with data of the last run, including its log: 131 bytes if the agent never
@@ -384,7 +388,8 @@ When Notes refreshes the design from a template, an element with the same univer
 time +72 and objects of its own such as `$Collection` stay, the sequence number goes up by 1, and the note flag
 `0x0002` is set. Elements with `P` in `$Flags` are left alone, and so are agents with the same `$AssistVersion`, even
 if other items differ. A copied or replaced agent gets the objects of its source. For elements with another universal
-ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained).
+ID, see the [knowledge gaps](knowledge-gaps.md#seen-but-not-explained). If forms, pages and subforms are there in several languages, the database has the
+same names and languages as the template afterwards.
 
 ### Source in design notes
 

@@ -82,6 +82,7 @@ const FLAG_DATABASE_SCRIPT: char = 't';
 
 const TITLE: &str = "$TITLE";
 const FLAGS: &str = "$Flags";
+const LANGUAGE: &str = "$LANGUAGE";
 /// When an agent was changed, apart from switching its schedule on or off.
 const AGENT_VERSION: &str = "$AssistVersion";
 /// Objects that belong to one database: the index of a view and the documents
@@ -103,6 +104,8 @@ pub struct DesignElement {
     pub title: String,
     /// `$Flags`; for instance `F` marks a folder and `U` a subform.
     pub flags: String,
+    /// Such as `de`; empty if it has none. Elements can have the same name in several ones.
+    pub language: String,
 }
 
 impl DesignElement {
@@ -214,6 +217,7 @@ fn element(db: &Database, bdb: &Bdb, note: &ResolvedNote) -> Option<DesignElemen
         class,
         title: text(TITLE).unwrap_or_default(),
         flags,
+        language: text(LANGUAGE).unwrap_or_default().trim().to_owned(),
     })
 }
 
@@ -225,7 +229,8 @@ fn element(db: &Database, bdb: &Bdb, note: &ResolvedNote) -> Option<DesignElemen
 ///
 /// Returns an error, and never a partial result, if an element is not one of
 /// [`design_elements`] or cannot be read completely, or if `db` has it already
-/// or has one of the same class and title. Only ODS 55 can be written.
+/// or has one of the same class and title. Both can only be there if they are for
+/// different languages. Only ODS 55 can be written.
 pub fn copy_design(
     db: &Database,
     source: &Database,
@@ -233,9 +238,19 @@ pub fn copy_design(
     copied: Timedate,
 ) -> Result<Vec<u8>> {
     let key = |e: &DesignElement| (e.kind(), e.flags_among(FLAGS_HIDDEN), e.key());
-    let present: HashSet<_> = design_elements(db)?.iter().map(key).collect();
+    let mut present: HashMap<_, Vec<String>> = HashMap::new();
+    for e in design_elements(db)? {
+        let languages = present.entry(key(&e)).or_default();
+        languages.push(e.language.to_lowercase());
+    }
     let update = transfer(db, source, elements, copied, |e| {
-        if present.contains(&key(e)) {
+        let own = e.language.to_lowercase();
+        // One without a language could be the same as one that has one.
+        let is_same = |l: &String| *l == own || l.is_empty() || own.is_empty();
+        if present
+            .get(&key(e))
+            .is_some_and(|all| all.iter().any(is_same))
+        {
             return Err(refuse(
                 &e.title,
                 "the database has a design element of this name",
@@ -249,10 +264,11 @@ pub fn copy_design(
 /// Like [`copy_design`], but replace the elements that `db` has already.
 ///
 /// An element is replaced by the one with the same universal ID, or else by the
-/// one of the same kind and title, or name if the aliases differ. It keeps its
-/// note ID and universal ID, and a folder keeps its documents. Notes builds the
-/// index of a replaced view again. Elements of `db` that the source does not
-/// have stay as they are.
+/// one of the same kind, title and language, or name if the aliases differ. An
+/// element without a language can also be replaced by the only one that has one. It
+/// keeps its note ID and universal ID, and a folder keeps its documents. Notes
+/// builds the index of a replaced view again. Elements of `db` that the source does
+/// not have stay as they are.
 ///
 /// An agent counts as unchanged if its `$AssistVersion` is the same. Otherwise
 /// whether its schedule is on and what is known of its last run come from the
@@ -326,20 +342,29 @@ impl Matches {
             let title = e.key();
             title.split('|').next().unwrap_or("").trim().to_owned()
         };
-        type Key = ((u16, String), String, String, [u8; 16]);
+        type Key = ((u16, String), String, String, String, [u8; 16]);
+        let is_neutral: HashMap<u32, bool> = (new.iter())
+            .map(|e| (e.note_id, e.language.is_empty()))
+            .collect();
         // From the surest sign to the weakest. A database that Notes creates from
         // a template has the universal IDs of the template.
-        for step in 0..5 {
+        for step in 0..7 {
             let key = |e: &DesignElement, unid: Option<[u8; 16]>| -> Option<Key> {
-                let hidden = e.flags_among(if step == 2 {
+                let hidden = e.flags_among(if matches!(step, 2 | 5) {
                     FLAGS_HIDDEN
                 } else {
                     FLAGS_HIDDEN_CLIENT
                 });
+                let none = String::new;
+                // The last steps are for those of which only one has a language.
+                let language = match step {
+                    2..=4 => e.language.to_lowercase(),
+                    _ => none(),
+                };
                 match step {
-                    0 | 1 => Some((e.kind(), String::new(), String::new(), unid?)),
-                    2 | 3 => Some((e.kind(), hidden, e.key(), [0; 16])),
-                    _ => Some((e.kind(), hidden, name(e), [0; 16])),
+                    0 | 1 => Some((e.kind(), none(), none(), none(), unid?)),
+                    2 | 3 | 5 => Some((e.kind(), hidden, language, e.key(), [0; 16])),
+                    _ => Some((e.kind(), hidden, language, name(e), [0; 16])),
                 }
             };
             let mut groups: HashMap<Key, (Vec<u32>, Vec<usize>)> = HashMap::new();
@@ -367,10 +392,16 @@ impl Matches {
                     groups.entry(key).or_default().1.push(at);
                 }
             }
-            for (ids, places) in groups.into_values() {
+            for (mut ids, mut places) in groups.into_values() {
+                let is_single = ids.len() == 1 && places.len() == 1;
+                if step > 4 && !(is_single && is_neutral[&ids[0]]) {
+                    // Two languages are two elements.
+                    places.retain(|at| old[*at].language.is_empty());
+                    ids.retain(|id| !is_neutral[id]);
+                }
                 // Several elements with one title are the same in the end, in
                 // whatever order they are replaced, but only if all of them are.
-                let all = matches!(step, 2 | 3)
+                let all = matches!(step, 2 | 3 | 5)
                     && ids.len() >= places.len()
                     && ids.iter().all(|id| wanted.contains(id));
                 if places.is_empty() || ids.is_empty() {
@@ -1872,5 +1903,95 @@ mod tests {
             }
         }
         assert!(copied > 20, "{copied}");
+    }
+
+    /// A database with forms, each with a title and a language.
+    fn forms(first: u8, forms: &[(&str, &str)]) -> Database {
+        let notes = forms.iter().enumerate().map(|(at, (title, language))| {
+            let mut items = view(title, "");
+            items.push(("$Number", FieldKind::Number, vec![first + at as u8; 8]));
+            if !language.is_empty() {
+                items.push(text(LANGUAGE, language));
+            }
+            (NoteClass::FORM, items)
+        });
+        // Other universal IDs in each database.
+        let skipped = (0..first).map(|_| (NoteClass::FILTER, view("Daten", "X")));
+        database(&skipped.chain(notes).collect::<Vec<_>>())
+    }
+
+    /// The titles and languages, and the value of `$Number`.
+    fn variants(db: &Database) -> Vec<(String, String, u8)> {
+        let all = design_elements(db).unwrap().into_iter();
+        let number = |id| values(db, id, "$Number")[0][0];
+        let mut all: Vec<_> = all
+            .map(|e| (e.title, e.language, number(e.note_id)))
+            .collect();
+        all.sort();
+        all
+    }
+
+    fn expected(all: &[(&str, &str, u8)]) -> Vec<(String, String, u8)> {
+        let all = all.iter();
+        all.map(|(a, b, c)| ((*a).to_owned(), (*b).to_owned(), *c))
+            .collect()
+    }
+
+    #[test]
+    fn elements_in_other_languages_are_copied() {
+        let target = forms(10, &[("A", "de"), ("B", "")]);
+        let copy = |source: &Database| copy_design(&target, source, &ids(source), LATER);
+        let new = open(&copy(&forms(20, &[("A", "en"), ("A", "fr")])).unwrap());
+        let all = [
+            ("A", "de", 10),
+            ("A", "en", 20),
+            ("A", "fr", 21),
+            ("B", "", 11),
+        ];
+        assert_eq!(variants(&new), expected(&all));
+        for (title, language) in [("A", "de"), ("A", "DE"), ("A", ""), ("B", "de"), ("B", "")] {
+            let error = copy(&forms(20, &[(title, language)])).unwrap_err();
+            assert!(error.to_string().contains("of this name"), "{error}");
+        }
+    }
+
+    #[test]
+    fn elements_are_replaced_by_those_in_the_same_language() {
+        use DesignAction::{Added, Replaced};
+        let update = |target: &Database, source: &Database, full| {
+            let new = update_design(target, source, &ids(source), full, LATER).unwrap();
+            (actions(&new), variants(&open(&new.image)))
+        };
+        // In another order, and with one more.
+        let target = forms(10, &[("A", "de"), ("A", "en"), ("B", "de")]);
+        let source = forms(20, &[("A", "EN"), ("A", "fr"), ("A", "de")]);
+        let (done, new) = update(&target, &source, false);
+        assert_eq!(done, [Replaced, Added, Replaced]);
+        let all = [
+            ("A", "EN", 20),
+            ("A", "de", 22),
+            ("A", "fr", 21),
+            ("B", "de", 12),
+        ];
+        assert_eq!(new, expected(&all));
+
+        // Another language is another element.
+        let source = forms(20, &[("B", "en")]);
+        let (done, new) = update(&target, &source, false);
+        assert_eq!(done, [Added]);
+        assert_eq!(new.len(), 4);
+
+        // One got its language later, or lost it.
+        for (old, language) in [("", "de"), ("de", "")] {
+            let target = forms(10, &[("A", old)]);
+            let (done, new) = update(&target, &forms(20, &[("A", language)]), false);
+            assert_eq!(done, [Replaced], "{old} -> {language}");
+            assert_eq!(new, expected(&[("A", language, 20)]));
+        }
+        // It is not known which of the two the one without a language is.
+        let source = forms(20, &[("A", "")]);
+        let (done, new) = update(&target, &source, false);
+        assert_eq!(done, [Added]);
+        assert_eq!(new.len(), 4);
     }
 }

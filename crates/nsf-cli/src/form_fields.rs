@@ -21,6 +21,8 @@ pub struct Form {
     /// Such as `forms`.
     pub directory: &'static str,
     pub title: String,
+    /// There can be several with the same title in different languages.
+    language: String,
     aliases: Vec<String>,
     /// Each name with its type.
     fields: Vec<(String, String)>,
@@ -33,6 +35,7 @@ impl Form {
         Self {
             directory: directory(element.kind),
             title: element.title.clone(),
+            language: element.language.clone(),
             aliases: element.aliases.clone(),
             fields: fields
                 .map(|f| (f.name.clone(), f.data_type.to_owned()))
@@ -46,6 +49,7 @@ impl Form {
         let mut form = Self {
             directory,
             title: String::new(),
+            language: String::new(),
             aliases: Vec::new(),
             fields: Vec::new(),
             subforms: Vec::new(),
@@ -58,6 +62,7 @@ impl Form {
             }
             match (section, line.split_once(": ")) {
                 ("", Some(("title", title))) => form.title = title.trim_end().to_owned(),
+                ("", Some(("language", code))) => form.language = code.trim_end().to_owned(),
                 ("", Some(("alias", alias))) => form.aliases.push(alias.trim_end().to_owned()),
                 // The lines below a field have its properties.
                 ("fields", Some((name, look))) if !line.starts_with(' ') => {
@@ -69,6 +74,12 @@ impl Form {
             }
         }
         form
+    }
+
+    /// Whether both are the same element, perhaps with other fields.
+    pub fn is_same(&self, other: &Form) -> bool {
+        let key = |f: &Form| (f.directory, f.title.clone(), f.language.to_lowercase());
+        key(self) == key(other)
     }
 
     fn has_name(&self, name: &str) -> bool {
@@ -86,16 +97,18 @@ fn subforms<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 /// Each field once. Those of the element `own` are marked, as well as those of its
 /// subforms.
-pub fn merge(forms: &[&Form], own: Option<(&str, &str)>) -> Vec<FormField> {
-    let is_own = |f: &&&Form| own == Some((f.directory, f.title.as_str()));
+pub fn merge(forms: &[&Form], own: Option<&Form>) -> Vec<FormField> {
+    let is_own = |f: &&&Form| own.is_some_and(|own| own.is_same(f));
     let mut near: Vec<&Form> = forms.iter().filter(is_own).copied().collect();
     let subform = directory(DesignKind::Subform);
     let mut at = 0;
     while let Some(form) = near.get(at) {
         let names = form.subforms.iter();
         let found = names.filter_map(|name| {
-            let mut all = forms.iter();
-            all.find(|f| f.directory == subform && f.has_name(name))
+            let all = forms.iter();
+            let mut all = all.filter(|f| f.directory == subform && f.has_name(name));
+            let same = all.clone().find(|f| f.language == form.language);
+            same.or_else(|| all.next())
         });
         for found in found.copied().collect::<Vec<_>>() {
             if !near.iter().any(|f| std::ptr::eq(*f, found)) {
@@ -142,7 +155,7 @@ pub fn names_of(forms: &[&Form], form: Option<&str>) -> Vec<String> {
         let mut all = forms.iter();
         all.find(|f| f.directory == kind && f.has_name(name))
     });
-    let fields = merge(forms, form.map(|f| (f.directory, f.title.as_str())));
+    let fields = merge(forms, form.copied());
     let fields = fields.into_iter().filter(|f| form.is_none() || f.is_own);
     fields.map(|f| f.name).collect()
 }
@@ -186,7 +199,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            list(Some(("forms", "Order"))),
+            list(Some(&order)),
             [
                 "*Name text Order+Memo",
                 "Body rich text Memo",
@@ -194,7 +207,11 @@ mod tests {
                 "*Total number Order"
             ]
         );
-        assert_eq!(list(Some(("subforms", "Order"))), list(None));
+        let other = Form::of_text("subforms", ORDER);
+        assert_eq!(list(Some(&other)), list(None));
+        let other = Form::of_text("forms", &ORDER.replace("alias:", "language: de\nalias:"));
+        assert!(!other.is_same(&order) && other.is_same(&other));
+        assert_eq!(list(Some(&other)), list(None));
         assert_eq!(names_of(&all, Some("order")), ["Name", "City", "Total"]);
         assert_eq!(names_of(&all, Some("?")).len(), 4);
     }

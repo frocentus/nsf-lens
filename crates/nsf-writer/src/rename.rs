@@ -1,13 +1,12 @@
 //! Gives XPages, custom controls, Java files and other files another name.
 
-use std::collections::HashSet;
-
 use nsf_core::{encode_lmbcs, Database, DesignKind, DesignSource, FieldKind, Result, Timedate};
 
 use crate::build::{split_language, TEXTS};
 use crate::design::design_changed;
 use crate::edit::{check_version, find_note, next_time, refuse, store_in, Image};
 use crate::files::{replace_compiled_source, CompiledSource, CLASS_ITEMS};
+use crate::head::TakenNames;
 use crate::new_design::{check_source_name, is_hidden, NewKind, XSP};
 use crate::record::Record;
 
@@ -29,7 +28,8 @@ pub struct Renamed {
 /// The compiled classes are removed, as they have the old name; [`build`](crate::build)
 /// makes them anew.
 ///
-/// Returns an error if another element has the name. Only ODS 55 can be written.
+/// Returns an error if another element has the name in the same language. Only ODS 55 can
+/// be written.
 pub fn rename_source(
     db: &Database,
     note_id: u32,
@@ -90,12 +90,18 @@ pub fn rename_source(
         }
     }
     let is_own = |id: u32| renames.iter().any(|r| r.0 == id);
-    let others = (all.iter()).filter(|(n, s)| s.kind == source.kind && !is_own(n.rrv_identifier));
-    let taken: HashSet<String> = others.map(|(_, s)| s.title.to_lowercase()).collect();
-    if let Some((_, name)) = renames.iter().find(|r| taken.contains(&r.1.to_lowercase())) {
-        return Err(fail(format!(
-            "'{name}' is the name of another element already"
-        )));
+    let taken = TakenNames::read(db, is_own)?;
+    for (id, name) in &renames {
+        let own = all.iter().find(|(n, _)| n.rrv_identifier == *id);
+        let language = own.map_or("", |(_, s)| &s.language);
+        if taken.has(source.kind, language, name) {
+            let detail = format!("'{name}' is the name of another element already");
+            return Err(fail(detail));
+        }
+        if let Some(other) = taken.unclear(source.kind, language, name) {
+            let detail = format!("'{name}' is the name of an element in the language {other}");
+            return Err(fail(detail));
+        }
     }
 
     // The properties of a control have its names, and pages have its tag.
@@ -389,5 +395,31 @@ mod tests {
                 assert!(files.iter().any(|f| f.0 == name), "{files:?}");
             }
         }
+    }
+
+    #[test]
+    fn files_can_have_the_same_name_in_several_languages() {
+        let (image, ids) = database(&[
+            (NewKind::File, "a.css", "a {}"),
+            (NewKind::File, "b.css", "b {}"),
+        ]);
+        let with_language = |image: &[u8], id: u32, language: &str| {
+            let db = Database::open(image).unwrap();
+            let note = find_note(&db, id, "").unwrap();
+            let mut head = db.design_source(&note).unwrap().head();
+            head.language = language.into();
+            crate::change_heads(&db, &[(id, head)], TIME).unwrap().0
+        };
+        let rename = |image: &[u8]| {
+            let db = Database::open(image).unwrap();
+            rename_source(&db, ids[1], "A.css", TIME)
+        };
+        let image = with_language(&image, ids[0], "de");
+        let error = rename(&image).unwrap_err().to_string();
+        assert!(error.contains("in the language de"), "{error}");
+        assert!(rename(&with_language(&image, ids[1], "DE")).is_err());
+        let new = rename(&with_language(&image, ids[1], "en")).unwrap();
+        let names: Vec<_> = files(&new.bytes).into_iter().map(|f| f.0).collect();
+        assert_eq!(names, ["A.css", "a.css"]);
     }
 }

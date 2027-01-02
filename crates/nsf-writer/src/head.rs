@@ -1,7 +1,7 @@
-//! Change the first lines in the text of design elements: their names, their comment, who
-//! may use them and what a refresh of the design does to them.
+//! Change the first lines in the text of design elements: their names, their comment, their
+//! language, who may use them and what a refresh of the design does to them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use nsf_core::{
     encode_lmbcs, Database, DesignHead, DesignKind, DesignSource, Error, FieldKind, NameKind,
@@ -22,6 +22,7 @@ const TYPE_TEXT: u16 = 0x0500;
 const TYPE_TEXT_LIST: u16 = 0x0501;
 const SIGNED: u16 = ITEM_SUMMARY | ITEM_SIGN;
 
+const LANGUAGE: &str = "$LANGUAGE";
 /// The internal name of a form, for its LotusScript.
 const SCRIPT_NAME: &str = "$$ScriptName";
 
@@ -136,6 +137,7 @@ pub(crate) fn new_head(kind: DesignKind, title: &str, text: &str) -> Outcome<Des
     if !DesignHead::has_readers(kind) && !head.readers.is_empty() {
         return Err("this element has no list of users".into());
     }
+    check_language(kind, &head.language)?;
     Ok(head)
 }
 
@@ -171,6 +173,21 @@ pub(crate) fn only_names(text: &str) -> String {
         false => "\n",
     });
     lines.collect::<String>() + rest
+}
+
+fn check_language(kind: DesignKind, language: &str) -> Outcome<()> {
+    if language.is_empty() {
+        return Ok(());
+    }
+    if !DesignHead::has_language(kind) {
+        return Err("this element has no language".into());
+    }
+    match DesignHead::is_language(language) {
+        true => Ok(()),
+        false => Err(format!(
+            "'{language}' is not the code of a language, such as de or de-AT"
+        )),
+    }
 }
 
 fn check_names(head: &DesignHead) -> Outcome<()> {
@@ -211,6 +228,9 @@ fn check(source: &DesignSource, old: &DesignHead, new: &DesignHead) -> Outcome<(
     if (&new.title, &new.aliases) != (&old.title, &old.aliases) {
         check_names(new)?;
     }
+    if new.language != old.language {
+        check_language(kind, &new.language)?;
+    }
     Ok(())
 }
 
@@ -237,6 +257,7 @@ fn merge(kind: DesignKind, stored: DesignHead, new: &DesignHead) -> Result<Desig
         aliases,
         title: own(old.title == new.title, stored.title, &new.title),
         comment: own(old.comment == new.comment, stored.comment, &new.comment),
+        language: own(old.language == new.language, stored.language, &new.language),
         creators: list(old.creators == new.creators, stored.creators, &new.creators),
         readers: list(old.readers == new.readers, stored.readers, &new.readers),
         is_protected: new.is_protected,
@@ -250,6 +271,63 @@ fn group(kind: DesignKind) -> DesignKind {
     match kind {
         DesignKind::Folder => DesignKind::View,
         kind => kind,
+    }
+}
+
+/// Whether there can be an element of the kind with the same name in each language.
+fn has_variants(kind: DesignKind) -> bool {
+    kind != DesignKind::Help && DesignHead::has_language(kind)
+}
+
+/// The names of design elements, each with the languages in which there is one.
+///
+/// Notes lets elements of a kind have the same name if they are for different languages.
+#[derive(Default)]
+pub(crate) struct TakenNames(HashMap<(DesignKind, String), HashSet<String>>);
+
+impl TakenNames {
+    /// Those of a database, without some elements.
+    pub(crate) fn read(db: &Database, is_left_out: impl Fn(u32) -> bool) -> Result<Self> {
+        let mut out = Self::default();
+        for note in &db.enumerate_notes()?.notes {
+            let is_gone = note.in_trash || note.header.is_likely_deletion_stub();
+            if is_gone || is_left_out(note.rrv_identifier) {
+                continue;
+            }
+            if let Some(source) = db.design_source(note) {
+                let head = source.head();
+                out.add(source.kind, &head.language, names(&head));
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn add<'a>(
+        &mut self,
+        kind: DesignKind,
+        language: &str,
+        names: impl Iterator<Item = &'a String>,
+    ) {
+        for name in names {
+            let languages = self.0.entry((group(kind), name.to_lowercase()));
+            languages.or_default().insert(language.to_lowercase());
+        }
+    }
+
+    /// Whether an element has this name in the same language. Help documents and sources
+    /// that become classes are there once in all languages.
+    pub(crate) fn has(&self, kind: DesignKind, language: &str, name: &str) -> bool {
+        let languages = self.0.get(&(group(kind), name.to_lowercase()));
+        let is_same = |all: &HashSet<String>| all.contains(&language.to_lowercase());
+        languages.is_some_and(|all| !has_variants(kind) || is_same(all))
+    }
+
+    /// The language of an element with this name, if there is one and the new element does not
+    /// say its own. Then it is not clear whether it is meant to be another variant.
+    pub(crate) fn unclear(&self, kind: DesignKind, language: &str, name: &str) -> Option<&str> {
+        let languages = self.0.get(&(group(kind), name.to_lowercase()))?;
+        let other = languages.iter().filter(|l| !l.is_empty()).min();
+        other.map(|l| &l[..]).filter(|_| language.is_empty())
     }
 }
 
@@ -305,6 +383,11 @@ fn access_items(head: &DesignHead) -> Result<[(&'static str, Option<OwnItem<'sta
     ])
 }
 
+fn language_item(head: &DesignHead) -> Option<OwnItem<'static>> {
+    let item = || (LANGUAGE, TYPE_TEXT, SIGNED, encode_lmbcs(&head.language));
+    (!head.language.is_empty()).then(item)
+}
+
 fn comment_item(head: &DesignHead) -> OwnItem<'static> {
     ("$Comment", TYPE_TEXT, SIGNED, encode_lmbcs(&head.comment))
 }
@@ -328,6 +411,7 @@ pub(crate) fn add_head(
     if needs_comment(kind, head) {
         items.push(comment_item(head));
     }
+    items.extend(language_item(head));
     if let Some(flags) = items.iter_mut().find(|i| i.0 == "$Flags") {
         flags.3 = encode_lmbcs(&head.flags(kind, &nsf_core::decode_lmbcs(&flags.3)));
     }
@@ -338,7 +422,8 @@ pub(crate) fn add_head(
 /// The note ID of a design element, and what its new name means for others.
 pub type HeadNote = (u32, String);
 
-/// Give design elements other names, another comment, other users and another protection.
+/// Give design elements other names, another comment or language, other users and another
+/// protection.
 /// Each has its note ID and the lines at the beginning of its text.
 ///
 /// Other elements, formulas, scripts and documents still have the old name. What this means
@@ -347,7 +432,7 @@ pub type HeadNote = (u32, String);
 /// signature is removed.
 ///
 /// Returns an error, and never a partial result, if another element of the kind has one of
-/// the names. Only ODS 55 can be written.
+/// the names in the same language. Only ODS 55 can be written.
 pub fn change_heads(
     db: &Database,
     elements: &[(u32, DesignHead)],
@@ -360,6 +445,10 @@ pub fn change_heads(
         let source = db.design_source(&note);
         let source = source.ok_or_else(|| refuse("design", "is no design element"))?;
         let new = merge(source.kind, source.head(), new)?;
+        if new.language != source.language {
+            let checked = check_language(source.kind, &new.language);
+            checked.map_err(|detail| refuse(&source.title, detail))?;
+        }
         found.push((note, source, new));
     }
     check_free(
@@ -451,6 +540,13 @@ pub fn change_heads(
             let item = needs_comment(kind, new).then(|| comment_item(new));
             put(&mut record, "$Comment", item)?;
         }
+        if old.language != new.language {
+            if present(LANGUAGE).is_some_and(|i| i.1 != FieldKind::Text) {
+                let detail = "its language is not stored as a single text";
+                return Err(refuse(title, detail));
+            }
+            put(&mut record, LANGUAGE, language_item(new))?;
+        }
         for (before, after) in access_items(&old)?.into_iter().zip(access_items(new)?) {
             if before != after {
                 put(&mut record, after.0, after.1)?;
@@ -479,41 +575,65 @@ pub fn change_heads(
     Ok((image.finish()?, notes))
 }
 
-/// Whether no other element of the kind has one of the new names.
+/// Whether no other element of the kind has one of the new names in the same language.
 fn check_free(
     db: &Database,
     elements: &[(u32, DesignKind, &DesignSource, &DesignHead)],
 ) -> Result<()> {
-    let key = |kind: DesignKind, name: &String| (group(kind), name.to_lowercase());
-    let mut taken = HashSet::new();
-    let is_renamed =
-        |e: &&(u32, DesignKind, &DesignSource, &DesignHead)| !names(&e.2.head()).eq(names(e.3));
+    type Renamed<'a> = (u32, DesignKind, &'a DesignSource, &'a DesignHead);
+    let has_other_language = |e: &Renamed<'_>| has_variants(e.1) && e.2.language != e.3.language;
+    let is_renamed = |e: &&Renamed<'_>| has_other_language(e) || !names(&e.2.head()).eq(names(e.3));
     let renamed: Vec<_> = elements.iter().filter(is_renamed).collect();
     if renamed.is_empty() {
         return Ok(());
     }
-    for note in &db.enumerate_notes()?.notes {
-        let id = note.rrv_identifier;
-        let is_gone = note.in_trash || note.header.is_likely_deletion_stub();
-        if is_gone || renamed.iter().any(|e| e.0 == id) {
-            continue;
-        }
-        if let Some(source) = db.design_source(note) {
-            taken.extend(names(&source.head()).map(|name| key(source.kind, name)));
-        }
-    }
-    for (_, kind, source, new) in renamed {
-        let old = source.head();
-        let own: HashSet<_> = names(new).map(|name| key(*kind, name)).collect();
-        for name in names(new).filter(|n| !names(&old).any(|o| o == *n)) {
-            if taken.contains(&key(*kind, name)) {
-                let detail = format!("'{name}' is the name of another element already");
-                return Err(refuse(&source.title, detail));
+    let present = TakenNames::read(db, |id| renamed.iter().any(|e| e.0 == id))?;
+    // The elements of templates can share an alias already. They still can if all of them get
+    // the same language. So each name has the language in which it was there before.
+    let mut taken: HashMap<(DesignKind, String, String), HashSet<Option<String>>> = HashMap::new();
+    for element in renamed {
+        let (_, kind, source, new) = element;
+        let (old, language) = (source.head(), &new.language[..]);
+        let is_new = |n: &String| !names(&old).any(|o| o == n);
+        let is_other = |n: &&String| has_other_language(element) || is_new(n);
+        let key = |name: &String| {
+            let language = if has_variants(*kind) { language } else { "" };
+            (group(*kind), language.to_lowercase(), name.to_lowercase())
+        };
+        let before = |name: &String| (!is_new(name)).then(|| source.language.to_lowercase());
+        for name in names(new).filter(is_other) {
+            let fail = |detail: String| Err(refuse(&source.title, detail));
+            let others = taken.get(&key(name));
+            let was_shared = |all: &HashSet<_>| {
+                let before = before(name);
+                before.is_some() && all.iter().all(|other| *other == before)
+            };
+            let is_taken = others.is_some_and(|all| !was_shared(all));
+            if is_taken || present.has(*kind, language, name) {
+                return fail(match language {
+                    "" => format!("'{name}' is the name of another element already"),
+                    _ => format!(
+                        "'{name}' is the name of another element in the language {language} already"
+                    ),
+                });
+            }
+            if let Some(other) = present.unclear(*kind, language, name) {
+                return fail(no_language(name, other));
             }
         }
-        taken.extend(own);
+        for name in names(new) {
+            taken.entry(key(name)).or_default().insert(before(name));
+        }
     }
     Ok(())
+}
+
+/// Why an element without a language cannot have the name of one with a language.
+pub(crate) fn no_language(name: &str, other: &str) -> String {
+    format!(
+        "'{name}' is the name of an element in the language {other} already; a variant in another \
+         language needs the line 'language'"
+    )
 }
 
 /// What still has the old names.
@@ -773,5 +893,207 @@ mod tests {
             notes[1].contains("that use 'Order' or 'o' were"),
             "{notes:?}"
         );
+    }
+
+    /// The note IDs, titles and languages of all elements.
+    fn all(raw: &[u8]) -> Vec<(u32, String, String)> {
+        let db = Database::open(raw).unwrap();
+        let notes = db.enumerate_notes().unwrap().notes;
+        let sources = notes.iter().filter_map(|n| {
+            let source = db.design_source(n)?;
+            Some((n.rrv_identifier, source.title, source.language))
+        });
+        sources.collect()
+    }
+
+    #[test]
+    fn elements_have_a_language() {
+        let raw = create_database("Test", TIME).unwrap();
+        let view = format!("title: All\nlanguage: de-AT\n\n{COLUMNS}");
+        let (raw, ids) = create(&raw, &[(NewKind::View, "All", &view)]).unwrap();
+        let (view, text) = source(&raw, ids[0]);
+        assert_eq!(view.language, "de-AT");
+        assert!(
+            text.starts_with("title: All\nlanguage: de-AT\n\n----"),
+            "{text}"
+        );
+        assert!(write(&raw, ids[0], 0, &text).unwrap().bytes.is_none());
+
+        let set = |raw: &[u8], head: &str| write(raw, ids[0], 0, &with_head(raw, ids[0], head));
+        let new = set(&raw, "title: All\nlanguage: en\n").unwrap();
+        assert!(new.notes.is_empty(), "{:?}", new.notes);
+        let new = new.bytes.unwrap();
+        assert_eq!(source(&new, ids[0]).0.language, "en");
+        let none = set(&new, "title: All\n").unwrap().bytes.unwrap();
+        assert_eq!(source(&none, ids[0]).0.language, "");
+        let db = Database::open(&none).unwrap();
+        let note = find_note(&db, ids[0], "").unwrap();
+        let names = db.bucket_descriptor_block().unwrap().unwrap();
+        let mut items = db.note_items(&note).into_iter();
+        assert!(!items.any(|i| names.name(i.name_id) == Some(LANGUAGE)));
+        let again = set(&none, "title: All\nlanguage: de-AT\n").unwrap();
+        assert_eq!(source(&again.bytes.unwrap(), ids[0]).0.language, "de-AT");
+
+        for wrong in ["de_AT", "a language", "\u{e4}", "x23456789012345678901"] {
+            let error = set(&raw, &format!("title: All\nlanguage: {wrong}\n")).unwrap_err();
+            assert!(error.to_string().contains("code of a language"), "{error}");
+        }
+        // Notes knows none for the sources of classes.
+        let page = [(NewKind::XPage, "a.xsp", "<xp:view/>")];
+        let (raw, ids) = create(&raw, &page).unwrap();
+        let mut head = source(&raw, ids[0]).0.head();
+        head.language = "de".into();
+        let db = Database::open(&raw).unwrap();
+        assert!(change_heads(&db, &[(ids[0], head)], TIME).is_err());
+    }
+
+    #[test]
+    fn a_name_is_free_in_another_language() {
+        let raw = create_database("Test", TIME).unwrap();
+        let text = |title: &str, language: &str| {
+            let line = match language {
+                "" => String::new(),
+                language => format!("language: {language}\n"),
+            };
+            format!("title: {title}\nalias: o\n{line}\n{COLUMNS}")
+        };
+        let (de, en) = (text("Orders", "de"), text("Orders", "en"));
+        let both = [
+            (NewKind::View, "Orders", &de[..]),
+            (NewKind::Folder, "Orders", &en),
+        ];
+        let (raw, ids) = create(&raw, &both).unwrap();
+        let names: Vec<_> = all(&raw).into_iter().map(|e| (e.1, e.2)).collect();
+        let expected = [("Orders", "de"), ("Orders", "en")];
+        assert_eq!(names, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+
+        // The same language, in whatever case, also for folders and with the alias alone.
+        for (language, detail) in [
+            ("de", "in the language de already"),
+            ("EN", "in the language EN already"),
+            ("", "needs the line 'language'"),
+        ] {
+            for title in ["ORDERS", "Other"] {
+                let new = text(title, language);
+                let error = create(&raw, &[(NewKind::View, title, &new)]).unwrap_err();
+                assert!(error.to_string().contains(detail), "{language}: {error}");
+            }
+        }
+        let fr = text("Orders", "fr");
+        assert!(create(&raw, &[(NewKind::View, "Orders", &fr)]).is_ok());
+        assert!(create(&raw, &[(NewKind::View, "Orders", &fr[..]); 2]).is_err());
+
+        // The same for elements that are there.
+        let set = |head: &str| write(&raw, ids[1], 0, &with_head(&raw, ids[1], head));
+        let error = set("title: Orders\nalias: o\nlanguage: DE\n").unwrap_err();
+        assert!(
+            error.to_string().contains("in the language DE already"),
+            "{error}"
+        );
+        let error = set("title: Orders\nalias: o\n").unwrap_err();
+        assert!(
+            error.to_string().contains("needs the line 'language'"),
+            "{error}"
+        );
+        assert!(set("title: Other\n").is_ok());
+        assert!(set("title: Orders\nalias: o\ncomment: C\nlanguage: fr\n").is_ok());
+
+        // Two that change places, in one step.
+        let db = Database::open(&raw).unwrap();
+        let swapped = [(0, "en"), (1, "de")].map(|(at, language): (usize, &str)| {
+            let mut head = source(&raw, ids[at]).0.head();
+            head.language = language.into();
+            (ids[at], head)
+        });
+        let (raw, _) = change_heads(&db, &swapped, TIME).unwrap();
+        let languages: Vec<_> = all(&raw).into_iter().map(|e| e.2).collect();
+        assert_eq!(languages, ["en", "de"]);
+
+        // Both to the same one.
+        let db = Database::open(&raw).unwrap();
+        let same = [0, 1].map(|at| {
+            let mut head = source(&raw, ids[at]).0.head();
+            head.language = "fr".into();
+            (ids[at], head)
+        });
+        let error = change_heads(&db, &same, TIME).unwrap_err().to_string();
+        assert!(error.contains("in the language fr already"), "{error}");
+    }
+
+    #[test]
+    fn a_help_document_is_there_once_in_all_languages() {
+        let raw = create_database("Test", TIME).unwrap();
+        let text =
+            |language: &str| format!("title: About\nlanguage: {language}\n\n---- text ----\nA\n");
+        let (de, en) = (text("de"), text("en"));
+        let (raw, ids) = create(&raw, &[(NewKind::AboutDocument, "About", &de)]).unwrap();
+        assert_eq!(source(&raw, ids[0]).0.language, "de");
+        assert!(create(&raw, &[(NewKind::AboutDocument, "About", &en)]).is_err());
+    }
+
+    #[test]
+    fn elements_that_share_an_alias_get_another_language_together() {
+        let raw = create_database("Test", TIME).unwrap();
+        let text =
+            |title: &str| format!("title: {title}\nalias: {title}1\nlanguage: en\n\n{COLUMNS}");
+        let (a, b) = (text("A"), text("B"));
+        let both = [(NewKind::View, "A", &a[..]), (NewKind::View, "B", &b)];
+        let (raw, ids) = create(&raw, &both).unwrap();
+        // As in templates of Notes: both have the same alias.
+        let (mut image, title) = (raw.clone(), b"B|B1");
+        let places = raw.windows(4).enumerate().filter(|(_, w)| w == title);
+        for (at, _) in places.collect::<Vec<_>>() {
+            image[at + 2] = b'A';
+        }
+        let raw = image;
+        assert_eq!(source(&raw, ids[1]).0.aliases, ["A1"]);
+        let head = |at: usize, language: &str| {
+            let mut head = source(&raw, ids[at]).0.head();
+            head.language = language.into();
+            (ids[at], head)
+        };
+        let db = Database::open(&raw).unwrap();
+        let (new, _) = change_heads(&db, &[head(0, "de"), head(1, "de")], TIME).unwrap();
+        assert!(all(&new).iter().all(|e| e.2 == "de"));
+        assert!(change_heads(&db, &[head(0, "de")], TIME).is_ok());
+        // Then the other one cannot follow, as its alias is taken in this language.
+        let (new, _) = change_heads(&db, &[head(0, "de")], TIME).unwrap();
+        let db = Database::open(&new).unwrap();
+        assert!(change_heads(&db, &[head(1, "de")], TIME).is_err());
+    }
+
+    #[test]
+    fn elements_with_a_fixed_name_have_variants() {
+        let raw = create_database("Test", TIME).unwrap();
+        let field = |language: &str| {
+            format!("title: Country\nlanguage: {language}\n\n---- fields ----\nCountry: text, editable\n")
+        };
+        let other = |language: &str| format!("language: {language}\n");
+        let (de, en) = (field("de"), field("en"));
+        let (other_de, other_en) = (other("de"), other("en"));
+        let script = "Database Script";
+        let elements = [
+            (NewKind::SharedField, "Country", &de[..]),
+            (NewKind::SharedField, "Country (2)", &en),
+            (NewKind::SharedActions, "$ACTIONS", &other_de),
+            (NewKind::SharedActions, "$ACTIONS", &other_en),
+            (NewKind::DatabaseFormulas, script, &other_de),
+            (NewKind::DatabaseFormulas, script, &other_en),
+        ];
+        let (new, ids) = create(&raw, &elements).unwrap();
+        let sources: Vec<_> = ids.iter().map(|id| source(&new, *id).0).collect();
+        let languages: Vec<_> = sources.iter().map(|s| &s.language[..]).collect();
+        assert_eq!(languages, ["de", "en", "de", "en", "de", "en"]);
+        for pair in sources.chunks(2) {
+            assert_eq!(pair[0].title, pair[1].title);
+        }
+        for at in 0..3 {
+            let twice = [elements[at * 2], elements[at * 2]];
+            assert!(create(&raw, &twice).is_err());
+            assert!(create(&new, &twice[..1]).is_err());
+        }
+        // Without a language, the names of the file and of the field have to be the same.
+        let none = en.replace("language: en\n", "");
+        assert!(create(&raw, &[(NewKind::SharedField, "Country (2)", &none)]).is_err());
     }
 }

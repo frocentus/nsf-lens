@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => {
                 for e in &found {
                     let (id, class) = (e.note_id, e.class);
-                    println!("0x{id:X}  {}  {}", class.name(), e.title);
+                    println!("0x{id:X}  {}  {}  {}", class.name(), e.title, e.language);
                 }
                 return Err(format!("several design elements are named '{name}'").into());
             }

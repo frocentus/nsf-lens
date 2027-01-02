@@ -180,7 +180,8 @@ These functions are missing. What the existing ones refuse is listed under
   - in classes: members and types that are used before their declaration, where Notes refuses the script. In rare cases the compiler of Notes itself stops there, and nothing warns of this
   - names of classes that other programs add with `UseLSX`; methods and properties of Java classes, which Notes only looks for when the script runs
   - constants that become too large in a calculation, and limits for the size of a script
-- Show and write the language of a design element (`$LANGUAGE`) in databases with forms, views and so on in several languages. Such elements can have the same name.
+- Which element Notes opens if there are [several with the same name](usage.md#elements-in-several-languages) in different languages, and which shared column or shared action it then takes for a view or form. This was not tried.
+- Change the language of images, files, style sheets and script libraries in the exported files, as these have no place for it.
 - Check all names in expressions of XPages without `javascript:`, as the runtime takes an unknown one as empty. For a list, such as in a repeat control, it is not known what its rows are.
 - Build Java files outside of `java/`, as their classes are design elements of their own.
 - Read the plugins of an update site on a server that is only known by its address. Plugins that were installed on a Domino server were not there for a test; those of a client were.

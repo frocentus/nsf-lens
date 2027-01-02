@@ -35,7 +35,7 @@ pub use columns::ColumnChange;
 pub use layout::{ColumnPlace, NewColumn};
 pub(crate) use new::NewView;
 pub(crate) use shared::SharedColumns;
-use shared::{needs_shared, Taking};
+use shared::{needs_shared, several_columns, Taking};
 
 const VIEW_FORMAT: &str = "$ViewFormat";
 const FORMULA: &str = "$Formula";
@@ -482,7 +482,7 @@ pub struct SharedColumnUse {
 }
 
 /// The views and folders that use a shared column. Returns nothing if the note is no
-/// shared column.
+/// shared column, and an error if a view uses a name that several shared columns have.
 pub fn views_with_shared_column(db: &Database, note_id: u32) -> Result<Vec<SharedColumnUse>> {
     let notes = db.enumerate_notes()?.notes;
     let note = (notes.iter()).find(|n| n.rrv_identifier == note_id && !n.in_trash);
@@ -498,7 +498,19 @@ fn uses_of(
     notes: &[ResolvedNote],
     column: &DesignSource,
 ) -> Result<Vec<SharedColumnUse>> {
+    let column_title = column.title.clone();
     let is_name = |name: &String| *name == column.title || column.aliases.contains(name);
+    let is_gone = |n: &ResolvedNote| n.in_trash || n.header.is_likely_deletion_stub();
+    let sources = notes.iter().filter(|n| !is_gone(n));
+    let sources = sources.filter_map(|n| db.design_source(n));
+    let same = |name: &str| {
+        let all = sources
+            .clone()
+            .filter(|s| s.kind == DesignKind::SharedColumn);
+        all.filter(|s| s.title == name || s.aliases.iter().any(|a| a == name))
+            .count()
+    };
+    let mut known = HashSet::new();
     let mut uses = Vec::new();
     for note in notes {
         let is_view = (db.design_source(note))
@@ -509,6 +521,9 @@ fn uses_of(
         let columns = db.view_design(note)?.map_or(Vec::new(), |d| d.columns);
         for (i, column) in columns.iter().enumerate() {
             if let Some(shared) = column.shared.as_ref().filter(|s| is_name(&s.name)) {
+                if known.insert(shared.name.clone()) && same(&shared.name) > 1 {
+                    return Err(refuse(&column_title, several_columns(&shared.name)));
+                }
                 uses.push(SharedColumnUse {
                     note_id: note.rrv_identifier,
                     column: i,
