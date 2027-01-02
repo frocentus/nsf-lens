@@ -4,26 +4,16 @@ NSF-Lens reads databases of HCL Notes and Domino (`.nsf`, `.ntf`) without Notes,
 
 **New in this version**
 
-- **XPages and custom controls in Visual Studio Code:** suggestions, descriptions and checks for all tags and properties, also those of the Extension Library, of other plugins and of your own custom controls
-- **Java in Visual Studio Code:** the Java files of a database open as a project, with the classes of Notes, XPages and plugins. Suggestions and errors come from the extension "Language Support for Java(TM) by Red Hat"
-- **Build without Designer:** a button in Visual Studio Code, or `nsf-lens build`, compiles changed XPages, custom controls and Java files with the files of an installed Notes client. Mistakes are shown at their lines. The classes have no signature, so
-  [sign the database](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#sign-design-elements) afterwards, or Notes asks before it runs them
-- **New XPages, custom controls and Java files** can be created from text
-- **Plugins:** `nsf-lens plugins` shows which Eclipse plugins a database needs and which are missing. They are read from a Notes client, an update site as a directory or ZIP archive, or an update site database
-- **Fields of documents** are suggested in LotusScript, behind `document.` and in `GetItemValue("`
-- **A sample application,** a small [CRM](https://github.com/frocentus/nsf-lens/blob/main/docs/crm/README.md) that is made only from text files
+- **Compare the plugins of a Notes client and update sites:** `nsf-lens plugins --compare` shows next to each other which Eclipse plugins an application needs, and which versions of them each place has: what is missing, what is installed but
+  switched off in Notes, and where the versions are different. In Visual Studio Code, right-click a database and choose "Compare Plugins for a Notes Database".
+  [How to read it](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#compare-a-notes-client-with-update-sites)
+- **XPages in the browser:** the documentation describes [how to try built XPages](https://github.com/frocentus/nsf-lens/blob/main/docs/usage.md#build-xpages-and-java) with the web server of the Notes client, also with plugins such as XPages Jakarta EE
 
-**Corrected**
+The rest is as in [version 0.7.0](https://github.com/frocentus/nsf-lens/releases/tag/v0.7.0), which brought XPages and Java in Visual Studio Code and the build without Designer.
 
-- Notes did not open a form that version 0.6.0 had written if a combo box, list box, color or time zone field, or a text with a control, was alone in a cell of a table. To repair such a form, change it once with this version
-- `write_design` with `by=` and `new=add`, and the MCP server with `--user`, stopped with "no note" for new elements
-- More applications can be built: those with signed archives, and with libraries in archives inside of plugins
+Texts of designs that were exported with version 0.6.0 or 0.7.0 can still be written. Older ones are refused if they show less than today, so export these designs again.
 
-**What works differently now**
-
-- Databases that were not closed properly are refused for writing, for example a copy of a file that was open in Notes. Open and close the copy in Notes first
-
-Texts of designs that were exported with version 0.6.0 can still be written. Older ones are refused if they show less than today, so export these designs again.
+Update sites that are encrypted locally cannot be read. Make a copy without encryption in Notes, and compare with this one.
 
 **Before you try XPages:** set `nsfLens.pluginSources` in Visual Studio Code to the program folder of Notes. Building was only tested with Notes 14.5.1 on Windows.
 
