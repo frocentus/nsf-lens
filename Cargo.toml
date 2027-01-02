@@ -17,3 +17,8 @@ mailparse = "0.16.1"
 sha1 = "0.10"
 sha2 = "0.10"
 clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+
+# Backtraces still show files and line numbers. The full information for debuggers would
+# make each of the many examples and tests more than twice as large.
+[profile.dev]
+debug = "line-tables-only"
