@@ -1,0 +1,65 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Public
+Option Declare
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Property Get Level As Integer
+Declare Property Set Level As Integer
+Declare Property Set Entry(key As String, Byval number As Integer) As Variant
+Declare Property Get Entry(key As String, Byval number As Integer) As Variant
+Declare Property Get Current As NotesDocument
+Declare Property Set Current As NotesDocument
+Declare Property Get Inner As Box
+Declare Static Property Get Calls As Long
+Declare Private Property Get Secret As String
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+Class Box
+Public size As Integer
+End Class
+Dim level_ As Integer
+Dim names_ List As Variant
+Dim document_ As NotesDocument
+Dim box_ As Box
+'++LotusScript Development Environment:2:3:Level Get:1:8
+Property Get Level As Integer
+Level = level_
+End Property
+'++LotusScript Development Environment:2:4:Level Set:1:8
+Property Set Level As Integer
+If Level < 0 Then
+level_ = 0
+Exit Property
+End If
+level_ = Level
+End Property
+'++LotusScript Development Environment:2:4:Entry Set:1:8
+Property Set Entry(key As String, Byval number As Integer) As Variant
+names_(key & number) = Entry
+End Property
+'++LotusScript Development Environment:2:3:Entry Get:1:8
+Property Get Entry(key As String, Byval number As Integer) As Variant
+Entry = names_(key & number)
+End Property
+'++LotusScript Development Environment:2:3:Current Get:1:8
+Property Get Current As NotesDocument
+Set Current = document_
+End Property
+'++LotusScript Development Environment:2:4:Current Set:1:8
+Property Set Current As NotesDocument
+Set document_ = Current
+End Property
+'++LotusScript Development Environment:2:3:Inner Get:1:8
+Property Get Inner As Box
+If box_ Is Nothing Then Set box_ = New Box
+Set Inner = box_
+End Property
+'++LotusScript Development Environment:2:3:Calls Get:1:8
+Static Property Get Calls As Long
+Dim count As Long
+count = count + 1
+Calls = count
+End Property
+'++LotusScript Development Environment:2:3:Secret Get:1:8
+Private Property Get Secret As String
+Secret = "s" & Level
+End Property

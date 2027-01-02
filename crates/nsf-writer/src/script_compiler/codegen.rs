@@ -9,7 +9,7 @@ use super::lexer::Position;
 use super::libraries::LOAD;
 use super::object::{self, Declarations, Names};
 use super::parser::external::{Runtime, ANY, LMBCS};
-use super::parser::{fold, Late, Script};
+use super::parser::{fold, property_set, Late, Script};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
 
@@ -185,12 +185,22 @@ fn comes_from_object(expression: &Expression) -> bool {
         Expression::Member(_) => true,
         Expression::Use(use_) => matches!(use_.owner, Owner::Object(_)),
         Expression::Variable(target) => target.owner.is_some(),
-        Expression::Indexed(..) => !is_item_element(expression),
+        // Notes only converts the values of an own procedure once.
+        Expression::Indexed(array, _) => match &**array {
+            Expression::Call(..) => false,
+            Expression::Use(_) => comes_from_object(array),
+            _ => !is_item_element(expression),
+        },
         _ => false,
     }
 }
 
-/// Whether this is an element of the array that an element of an item has.
+/// Whether this is a value of the array that an own procedure returns.
+fn is_of_own_procedure(expression: &Expression) -> bool {
+    matches!(expression, Expression::Indexed(array, _)
+        if matches!(**array, Expression::Call(..) | Expression::Use(_)))
+}
+
 /// Whether a method of a class of Notes returns a value, or the array with it.
 fn is_of_method(expression: &Expression) -> bool {
     let value = match expression {
@@ -201,6 +211,7 @@ fn is_of_method(expression: &Expression) -> bool {
         if classes::class(access.class).members[access.member].kind == Kind::Method)
 }
 
+/// Whether this is an element of the array that an element of an item has.
 fn is_item_element(expression: &Expression) -> bool {
     matches!(expression, Expression::Indexed(array, _) if matches!(**array, Expression::Item(_)))
 }
@@ -737,7 +748,8 @@ impl Generator<'_> {
                     self.code.push(op::DO_SET_ITEM);
                 }
                 self.depth = before + 1;
-                if let (true, Expression::Group(_)) = (is_set, value) {
+                let is_converted = matches!(without_group(value), Expression::Convert(..));
+                if let (true, false, Expression::Group(_)) = (is_set, is_converted, value) {
                     return Err("this is no object, or cannot be compiled as one yet".into());
                 }
                 self.store_content(value, is_set)?;
@@ -771,6 +783,13 @@ impl Generator<'_> {
             }
             StatementKind::SetProperty(use_, value) => {
                 self.use_member(use_, Action::Set(value)).map(drop)
+            }
+            StatementKind::PutProperty(name, arguments, value, is_set) => {
+                let action = match is_set {
+                    true => Action::Set(value),
+                    false => Action::Let(value),
+                };
+                self.put_property(name, arguments, action)
             }
             StatementKind::UseMethod(use_) => {
                 let is_base = begins_with_base(use_);
@@ -1100,6 +1119,11 @@ impl Generator<'_> {
     /// allowed there, such as `Null`.
     fn object_or_null(&mut self, value: &Expression) -> Result<Option<Type>> {
         if fold(value)?.is_some_and(|value| value.type_() == Type::Variant) {
+            self.any_value(value)?;
+            return Ok(Some(Type::Variant));
+        }
+        // This is refused for objects, but it can hide any other value.
+        if let Expression::Convert(Type::Variant, _) = without_group(value) {
             self.any_value(value)?;
             return Ok(Some(Type::Variant));
         }
@@ -2199,7 +2223,7 @@ impl Generator<'_> {
             MemberKind::Variable { .. } => return Err(format!("{name} cannot be called")),
         };
         let is_property = matches!(member.kind, MemberKind::Property(_));
-        let mut parameters = parameters.ok_or_else(|| match set {
+        let parameters = parameters.ok_or_else(|| match set {
             true => format!("{name} cannot be set"),
             false => format!("{name} has no value"),
         })?;
@@ -2224,7 +2248,48 @@ impl Generator<'_> {
         if result.is_some() && !set {
             self.change_stack(1);
         }
-        self.check_by_value(&name, &use_.arguments, &parameters)?;
+        self.pass(&name, &use_.arguments, (parameters, result), action)?;
+        if set {
+            if let (true, Some(type_), Action::Let(_)) = (begins_with_base(use_), result, action) {
+                if type_ != Type::Variant {
+                    self.convert(type_);
+                }
+            }
+            self.depth = before;
+            return Ok(None);
+        }
+        self.depth = before + u16::from(result.is_some());
+        Ok(result)
+    }
+
+    /// Sets a property of the script that is in no class.
+    fn put_property(&mut self, name: &str, arguments: &[Expression], action: Action) -> Result<()> {
+        let signature = self.signatures.get(&property_set(name));
+        let signature = signature.ok_or_else(|| format!("{name} cannot be set"))?;
+        let (symbol, result) = (self.symbol(signature.symbol), signature.result);
+        let symbol = match signature.symbol {
+            // One of a library is found through the other part.
+            Symbol::Late(_) => self.declarations.imported_set(symbol),
+            _ => symbol,
+        };
+        let parameters = signature.parameters.clone();
+        let before = self.depth;
+        self.put(op::CALL, Some(symbol), CALL_STACK as i16);
+        self.pass(name, arguments, (parameters, result), action)?;
+        self.depth = before;
+        Ok(())
+    }
+
+    /// Writes the arguments of a method or a property, the value in front if it
+    /// is set, and the call itself.
+    fn pass(
+        &mut self,
+        name: &str,
+        own: &[Expression],
+        (mut parameters, result): (Vec<Parameter>, Option<Type>),
+        action: Action,
+    ) -> Result<()> {
+        self.check_by_value(name, own, &parameters)?;
         let mut arguments = Vec::new();
         if let (Action::Let(value) | Action::Set(value), Some(type_)) = (action, result) {
             let is_set = matches!(action, Action::Set(_));
@@ -2235,7 +2300,7 @@ impl Generator<'_> {
             if type_ != Type::Variant && is_set != type_.is_object() || is_nothing && !is_set {
                 return Err(format!("{name} cannot be set like this"));
             }
-            if matches!(value, Expression::New(..)) && !use_.arguments.is_empty() {
+            if matches!(value, Expression::New(..)) && !own.is_empty() {
                 // Notes forgets the parameters.
                 return Err(format!("{name} with parameters cannot be set to New"));
             }
@@ -2249,29 +2314,19 @@ impl Generator<'_> {
                 },
             );
         }
-        arguments.extend(use_.arguments.iter().cloned());
+        arguments.extend(own.iter().cloned());
         let first = match action {
             Action::Call => First::Argument,
             Action::Let(_) => First::Value,
             Action::Set(_) => First::Object,
         };
-        self.all_arguments(&name, &arguments, &parameters, first, 0)?;
+        self.all_arguments(name, &arguments, &parameters, first, 0)?;
         self.code.push(match action {
             Action::Call => op::DO_CALL,
             Action::Let(_) => op::DO_SET,
             Action::Set(_) => op::DO_SET_OBJECT,
         });
-        if set {
-            if let (true, Some(type_), Action::Let(_)) = (begins_with_base(use_), result, action) {
-                if type_ != Type::Variant {
-                    self.convert(type_);
-                }
-            }
-            self.depth = before;
-            return Ok(None);
-        }
-        self.depth = before + u16::from(result.is_some());
-        Ok(result)
+        Ok(())
     }
 
     fn member_arguments(&mut self, arguments: &[Expression], parameters: &[Slot]) -> Result<()> {
@@ -3014,7 +3069,10 @@ impl Generator<'_> {
                     self.any_value(argument)?;
                     self.reference(type_);
                 }
-                _ if !by_value && is_of_method(argument) && type_ != self.type_of(argument)? => {
+                _ if !by_value
+                    && (is_of_method(argument) || is_of_own_procedure(argument))
+                    && type_ != self.type_of(argument)? =>
+                {
                     self.converted(argument, type_)?;
                 }
                 Expression::Member(_) | Expression::Indexed(..)

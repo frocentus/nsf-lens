@@ -1,0 +1,29 @@
+'++LotusScript Development Environment:2:5:(Options):0:66
+Option Declare
+Use "Settings"
+'++LotusScript Development Environment:2:5:(Forward):0:1
+Declare Sub Initialize
+
+'++LotusScript Development Environment:2:5:(Declarations):0:2
+
+'++LotusScript Development Environment:2:2:Initialize:1:2
+Sub Initialize
+Dim session As New NotesSession, document As NotesDocument, key As String, v As Variant
+Set document = session.CurrentDatabase.CreateDocument
+Level = 3
+Level = Level + 4
+Let Level = Level()
+Entry("a", 1) = Level
+Entry(key, 2.5) = Entry("a", 1) + 1
+Set Current = document
+Set document = Current
+Current.Subject = True
+Call Current.Save(True, False)
+With Current
+.Text = "x" & Calls
+End With
+Inner.size = Inner.size + 1
+Print Current.Subject(0), Entry(key, Level), Calls
+Set v = Cvar(key)
+Set Entry("b", 1) = Cvar(Level)
+End Sub

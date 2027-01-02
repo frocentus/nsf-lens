@@ -8,7 +8,7 @@ use super::class_constants;
 use super::classes::{self, Kind, OPTIONAL};
 use super::constants::{call, stored, upper_text, Calculator};
 use super::lexer::{Line, Mark, Position, Source, Token};
-use super::libraries::{Export, Find, Libraries, Loaded, FIXED, LOAD, LOAD_EXTENSION};
+use super::libraries::{Export, Find, Libraries, Loaded, DEFINED, FIXED, LOAD, LOAD_EXTENSION};
 use super::object::{Declarations, Names, Place, NO_NAME};
 use super::syntax::*;
 use super::types::{Operator, Type, Value};
@@ -361,6 +361,8 @@ pub struct Parser<'a> {
     /// All procedures of the script, also those that are still to come, and
     /// what each returns.
     procedures: HashMap<String, Returned>,
+    /// Those of them that are properties.
+    properties: HashMap<String, ScriptProperty>,
     module: HashMap<String, Known>,
     /// The own classes, and their variables that are declared already.
     classes: HashMap<String, u16>,
@@ -416,6 +418,15 @@ pub struct Parser<'a> {
     last_arguments: Option<(usize, usize)>,
 }
 
+/// A property that is in no class.
+struct ScriptProperty {
+    has_parameters: bool,
+    /// The script has only `Property Get`.
+    is_read_only: bool,
+    /// What is known as soon as one part was read, and its flags.
+    parts: Option<(Property, u16)>,
+}
+
 struct KnownArray {
     /// Its number among the late declarations.
     late: usize,
@@ -442,6 +453,11 @@ enum End {
     Wend,
     Loop,
     Select,
+}
+
+/// The name of `Property Set` of a script among its procedures.
+pub fn property_set(name: &str) -> String {
+    format!("{name}=")
 }
 
 fn public_twice(name: &str) -> String {
@@ -487,6 +503,7 @@ impl<'a> Parser<'a> {
                 classes: Vec::new(),
             },
             procedures: HashMap::new(),
+            properties: HashMap::new(),
             module: HashMap::new(),
             classes: HashMap::new(),
             fields: HashMap::new(),
@@ -553,7 +570,9 @@ impl<'a> Parser<'a> {
             // `Option Public` is only valid for what follows it.
             let public = public.unwrap_or(self.public);
             match self.peek_word() {
-                Some("SUB" | "FUNCTION") => self.read_procedure(public, is_static, None)?,
+                Some("SUB" | "FUNCTION" | "PROPERTY") => {
+                    self.read_procedure(public, is_static, None)?;
+                }
                 _ if is_static => return Err("Static needs a Sub or Function here".into()),
                 Some("OPTION") if self.position == 0 => self.read_option()?,
                 Some("DECLARE") => self.skip_forward()?,
@@ -624,13 +643,35 @@ impl<'a> Parser<'a> {
             while let Some("PUBLIC" | "PRIVATE" | "STATIC") = word {
                 word = words.next();
             }
-            if let (Some(kind @ ("SUB" | "FUNCTION")), Some(name)) = (word, words.next()) {
-                let returned = match kind {
-                    "SUB" => Returned::Nothing,
-                    _ => self.returned(&line.tokens),
+            let part = match word {
+                Some("PROPERTY") => words.next(),
+                _ => None,
+            };
+            let kind = match (word, part) {
+                (Some("PROPERTY"), Some("GET" | "SET")) => "PROPERTY",
+                (Some(kind @ ("SUB" | "FUNCTION")), _) => kind,
+                _ => continue,
+            };
+            let Some(name) = words.next().map(str::to_string) else {
+                continue;
+            };
+            let returned = match kind {
+                "SUB" => Returned::Nothing,
+                _ => self.returned(&line.tokens),
+            };
+            if kind == "PROPERTY" {
+                let has_parameters = line.tokens.windows(2).any(|tokens| {
+                    tokens[0] == Token::Symbol("(") && tokens[1] != Token::Symbol(")")
+                });
+                let other = self.properties.get(&name);
+                let property = ScriptProperty {
+                    has_parameters,
+                    is_read_only: part == Some("GET") && other.map_or(true, |p| p.is_read_only),
+                    parts: None,
                 };
-                self.procedures.insert(name.to_string(), returned);
+                self.properties.insert(name.clone(), property);
             }
+            self.procedures.insert(name, returned);
         }
     }
 
@@ -788,7 +829,8 @@ impl<'a> Parser<'a> {
     fn import(&mut self, name: &str) -> Result<()> {
         self.import_name(name)?;
         if let Some(current) = &mut self.current {
-            if !current.known.contains_key(name) && self.module.contains_key(name) {
+            let is_known = self.module.contains_key(name) || self.procedures.contains_key(name);
+            if !current.known.contains_key(name) && is_known {
                 current.used.insert(name.to_string());
             }
         }
@@ -900,7 +942,29 @@ impl<'a> Parser<'a> {
                 let imported = (name.to_string(), symbol, result, parameters);
                 self.script.imported.push(imported);
             }
-            Export::Property { .. } | Export::Other => {
+            Export::Property {
+                type_,
+                parameters,
+                flags,
+                ..
+            } => {
+                let has_parameters = !parameters.is_empty();
+                let property = ScriptProperty {
+                    has_parameters,
+                    is_read_only: false,
+                    parts: None,
+                };
+                self.properties.insert(name.to_string(), property);
+                let returned = Returned::Value(type_);
+                self.procedures.insert(name.to_string(), returned);
+                for (flags, name) in flags.iter().zip([name.to_string(), property_set(name)]) {
+                    if flags & DEFINED != 0 {
+                        let part = (name, symbol, Some(type_), parameters.clone());
+                        self.script.imported.push(part);
+                    }
+                }
+            }
+            Export::Other => {
                 return Err(format!(
                     "{name} of a library has a type that cannot be compiled yet"
                 ))
@@ -939,7 +1003,12 @@ impl<'a> Parser<'a> {
             }
             return Ok(());
         }
-        if !matches!(word.as_str(), "SUB" | "FUNCTION") {
+        if word == "PROPERTY" {
+            word = self.word()?;
+            if !matches!(word.as_str(), "GET" | "SET") || self.rest_has("LIB") {
+                return Err(format!("{word} is not expected here"));
+            }
+        } else if !matches!(word.as_str(), "SUB" | "FUNCTION") {
             return Err("this declaration cannot be compiled yet".into());
         }
         if self.rest_has("LIB") {
@@ -1359,23 +1428,17 @@ impl<'a> Parser<'a> {
             Some(current) => &current.known,
             None => &self.module,
         };
-        let procedure = self.procedures.contains_key(name);
         let is_used = |current: &Current| current.used.contains(name);
         let is_module = self.current.is_none();
         if self.current.as_ref().is_some_and(is_used) || is_module && self.undeclared.contains(name)
         {
             return Err(format!("{name} is used before its declaration"));
         }
-        if known.contains_key(name) || self.current.is_none() && procedure {
+        if known.contains_key(name) || is_module && self.procedures.contains_key(name) {
             return Err(format!("{name} is declared twice"));
         }
         if builtins::is_function(name) {
             return Err(format!("{name} is the name of a function already"));
-        }
-        if procedure {
-            return Err(format!(
-                "a variable with the name of a procedure ({name}) cannot be compiled yet"
-            ));
         }
         Ok(())
     }
@@ -1464,7 +1527,15 @@ impl<'a> Parser<'a> {
         if class.is_none() && builtins::is_statement_or_function(&name) {
             return Err(format!("{name} is the name of a function already"));
         }
-        if public && class.is_none() {
+        if property && class.is_none() && matches!(&name[..], "INITIALIZE" | "TERMINATE") {
+            return Err(format!("{name} must be a Sub"));
+        }
+        let is_second = property
+            && self
+                .properties
+                .get(&name)
+                .is_some_and(|p| p.parts.is_some());
+        if public && class.is_none() && !is_second {
             self.check_public(&name)?;
         }
         let id = self.script.names.add(&name);
@@ -1555,6 +1626,9 @@ impl<'a> Parser<'a> {
             (true, Some(class)) => {
                 self.add_property(class, (id, &name), kind, flags, result, list.clone())?
             }
+            (true, None) => {
+                self.add_script_property((id, &name), kind, flags, result, list.clone())?
+            }
             _ => {
                 let number = PROCEDURE + u16::from(!function);
                 let result = result.map_or(0, Type::number);
@@ -1570,6 +1644,7 @@ impl<'a> Parser<'a> {
         }
         let name_in_list = match class {
             Some(class) => format!("{class}.{name}.{}", kind as u8),
+            None if kind == Procedural::Set => property_set(&name),
             None => name.clone(),
         };
         if self.script.procedure_names.contains(&name_in_list) {
@@ -1946,7 +2021,13 @@ impl<'a> Parser<'a> {
                     "FOR" => StatementKind::Exit(Loop::For),
                     "FORALL" => StatementKind::Exit(Loop::ForAll),
                     "DO" => StatementKind::Exit(Loop::Do),
-                    "SUB" | "FUNCTION" | "PROPERTY" => StatementKind::ExitProcedure,
+                    what @ ("SUB" | "FUNCTION" | "PROPERTY") => {
+                        let current = self.current.as_ref().ok_or(NO_PROCEDURE)?;
+                        if current.kind.word() != what {
+                            return Err(format!("Exit {what} does not match the procedure"));
+                        }
+                        StatementKind::ExitProcedure
+                    }
                     what => return Err(format!("Exit {what} cannot be compiled yet")),
                 }
             }
@@ -2077,7 +2158,10 @@ impl<'a> Parser<'a> {
                 return Err(format!("the statement {word} cannot be compiled yet"))
             }
             _ if is_apart && !self.is_procedure(word) => self.object_statement()?,
-            _ if next == Some(Token::Symbol("=")) && !self.is_use(word, false) => {
+            _ if next == Some(Token::Symbol("="))
+                && !self.is_use(word, false)
+                && !self.is_script_property(word) =>
+            {
                 self.assignment()?
             }
             _ if !is_apart && self.starts_object(next.as_ref()) => self.object_statement()?,
@@ -2086,7 +2170,7 @@ impl<'a> Parser<'a> {
                 if self.known(word).is_none() && !self.procedures.contains_key(word) {
                     self.import_runtime(word);
                 }
-                if !self.procedures.contains_key(word) || self.has_type_sign(self.position - 1) {
+                if self.procedure(word).is_none() || self.has_type_sign(self.position - 1) {
                     return Err(format!("{word} cannot be compiled here yet"));
                 }
                 self.script.names.add(word);
@@ -2131,6 +2215,9 @@ impl<'a> Parser<'a> {
             self.import(&word)?;
             if self.is_use(&word, false) {
                 return Err(format!("{word} is a member of the class"));
+            }
+            if self.procedures.contains_key(&word) && self.procedure(&word).is_none() {
+                return Err(format!("{word} is a variable here"));
             }
             self.script.names.add(&word);
             handler = Some(word);
@@ -2372,6 +2459,9 @@ impl<'a> Parser<'a> {
                 let use_ = self.set_property(*use_)?;
                 Ok(StatementKind::SetProperty(use_, value))
             }
+            Expression::Call(name, arguments) if self.is_script_property(&name) => {
+                Ok(StatementKind::PutProperty(name, arguments, value, true))
+            }
             _ => Err("this cannot be set yet".into()),
         }
     }
@@ -2451,6 +2541,7 @@ impl<'a> Parser<'a> {
         if self.peek_word().is_some_and(|word| {
             word == "ME"
                 || self.is_use(word, open)
+                || self.is_script_property(word)
                 || self.named_class(word, self.position + 1).is_some()
         }) {
             return true;
@@ -2533,6 +2624,9 @@ impl<'a> Parser<'a> {
             Expression::Use(use_) => {
                 let use_ = self.set_property(*use_)?;
                 Ok(StatementKind::LetProperty(use_, value))
+            }
+            Expression::Call(name, arguments) if self.is_script_property(&name) => {
+                Ok(StatementKind::PutProperty(name, arguments, value, false))
             }
             _ => Err("this cannot be set yet".into()),
         }
@@ -2742,8 +2836,11 @@ impl<'a> Parser<'a> {
     }
 
     fn call(&mut self, name: String, arguments: Vec<Expression>) -> Result<StatementKind> {
-        if !self.procedures.contains_key(&name) {
+        if self.procedure(&name).is_none() {
             return Err(format!("{name} is not a procedure of the script"));
+        }
+        if self.properties.contains_key(&name) {
+            return Err(format!("{name} cannot be called"));
         }
         Ok(StatementKind::Call(name, arguments))
     }
@@ -2930,6 +3027,7 @@ impl<'a> Parser<'a> {
 
     /// The type of an object with members.
     fn type_of_object(&self, object: &Expression) -> Result<Type> {
+        self.check_order(object)?;
         let type_ = match object {
             // Notes does not use its class.
             Expression::Me(_)
@@ -2954,6 +3052,27 @@ impl<'a> Parser<'a> {
         match type_ {
             Some(type_ @ (Type::Object(_) | Type::Own(_) | Type::Variant)) => Ok(type_),
             _ => Err("With needs an object".into()),
+        }
+    }
+
+    /// Notes does not know the class of a property without `Property Set` in
+    /// front of it, and looks for its members in the wrong place.
+    fn check_order(&self, object: &Expression) -> Result<()> {
+        let Expression::Call(name, _) = object else {
+            return Ok(());
+        };
+        let property = self.properties.get(name);
+        let is_behind = property.is_some_and(|p| p.is_read_only && p.parts.is_none());
+        // A variant has no class that Notes could know.
+        let is_variant = matches!(
+            self.procedures.get(name),
+            Some(Returned::Value(Type::Variant))
+        );
+        match is_behind && !is_variant {
+            true => Err(format!(
+                "Property Get {name} must stand in front of where its members are used"
+            )),
+            false => Ok(()),
         }
     }
 
@@ -3050,7 +3169,7 @@ impl<'a> Parser<'a> {
         late: usize,
         offset: u16,
     ) -> Result<Variable> {
-        if builtins::is_function(name) || self.procedures.contains_key(name) {
+        if builtins::is_function(name) {
             return Err(format!("{name} cannot be the name of ForAll yet"));
         }
         let flag = if by_value { BY_VALUE } else { 0 };
@@ -3669,23 +3788,37 @@ impl<'a> Parser<'a> {
         }
         self.import(&word)?;
         let open = self.peek() == Some(&Token::Symbol("("));
-        if let Some(&returned) = self.procedures.get(&word) {
-            let own = self.current.as_ref().is_some_and(|c| c.name == word);
-            if !own || open || self.is_behind_call(&word) {
+        if let Some(returned) = self.procedure(&word) {
+            let own = self.current.as_ref().filter(|c| c.name == word);
+            // In a property, its name always stands for the value.
+            let is_value = own.is_some_and(|c| {
+                c.class.is_none() && matches!(c.kind, Procedural::Get | Procedural::Set)
+            });
+            if own.is_none() || open && !is_value || self.is_behind_call(&word) {
                 if let Returned::Nothing = returned {
                     return Err(format!("{word} has no value"));
                 }
                 self.script.names.add(&word);
                 let can_miss = external::Runtime::find(&word).is_some();
-                let arguments = match self.accept("(") {
+                // The parentheses can also be those of an index.
+                let is_part = self.peek_next() != Some(&Token::Symbol(")"))
+                    && self
+                        .properties
+                        .get(&word)
+                        .is_some_and(|p| !p.has_parameters);
+                let arguments = match !is_part && self.accept("(") {
                     true => self.any_arguments(")", can_miss)?,
                     false => Vec::new(),
                 };
+                if is_part && open && !matches!(returned, Returned::Value(Type::Variant)) {
+                    return Err(format!("{word} has no parameters"));
+                }
                 let call = Expression::Call(word, arguments);
                 let indexed = self.peek() == Some(&Token::Symbol("("));
                 if self.peek() != Some(&Token::Symbol(".")) && !indexed {
                     return Ok(call);
                 }
+                self.check_order(&call)?;
                 return match returned {
                     Returned::Value(type_) => self.members(call, type_),
                     _ => Err("the type of this function is not known".into()),
@@ -3852,6 +3985,15 @@ impl<'a> Parser<'a> {
             .or_else(|| self.module.get(name))
     }
 
+    /// What a procedure returns, unless a variable of this one hides its name.
+    fn procedure(&self, name: &str) -> Option<Returned> {
+        let is_hidden = self.current.as_ref().is_some_and(|current| {
+            let is_result = current.name == name && current.kind != Procedural::Sub;
+            current.known.contains_key(name) && !is_result
+        });
+        self.procedures.get(name).filter(|_| !is_hidden).copied()
+    }
+
     /// The variable with the name. Without `Option Declare`, it is created.
     fn variable(&mut self, name: &str, suffix: Option<Type>, target: bool) -> Result<Variable> {
         match self.known(name) {
@@ -3903,6 +4045,10 @@ impl<'a> Parser<'a> {
             return None;
         }
         self.tokens().get(self.position)
+    }
+
+    fn peek_next(&self) -> Option<&'a Token> {
+        self.tokens().get(self.position + 1)
     }
 
     fn peek_word(&self) -> Option<&'a str> {

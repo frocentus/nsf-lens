@@ -331,10 +331,27 @@ impl Value {
             return value.convert(type_);
         }
         if type_ == String {
-            // Others depend on the regional settings, or are not known.
+            // Others depend on the regional settings, such as the decimal
+            // point, or are not known.
             return match self {
                 Value::Integer(value) => Ok(Value::String(value.to_string())),
                 Value::Long(value) => Ok(Value::String(value.to_string())),
+                Value::Boolean(value) | Value::Compared(value) => Ok(Value::String(
+                    match value {
+                        true => "True",
+                        false => "False",
+                    }
+                    .to_string(),
+                )),
+                Value::Double(value) if value.fract() == 0.0 && value.abs() < 1e15 => {
+                    Ok(Value::String((*value as i64).to_string()))
+                }
+                Value::Single(value) if value.fract() == 0.0 && value.abs() < 1e7 => {
+                    Ok(Value::String((*value as i64).to_string()))
+                }
+                Value::Currency(value) if value % 10_000 == 0 => {
+                    Ok(Value::String((value / 10_000).to_string()))
+                }
                 _ => Err("this constant cannot be converted to a string yet"),
             };
         }

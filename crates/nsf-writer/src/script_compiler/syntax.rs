@@ -395,6 +395,9 @@ pub enum StatementKind {
     /// `property = value`, and the same with `Set`.
     LetProperty(Use, Expression),
     SetProperty(Use, Expression),
+    /// The same with a property that is in no class: its name, the parameters,
+    /// the value, and whether `Set` stands in front.
+    PutProperty(String, Vec<Expression>, Expression, bool),
     UseMethod(Use),
     Delete(Expression),
     /// `On Event` with the object, the number of the event, and the

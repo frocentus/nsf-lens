@@ -793,19 +793,66 @@ impl Parser<'_> {
         type_: Option<Type>,
         parameters: Vec<Parameter>,
     ) -> Result<(usize, u16)> {
-        let type_ = type_.ok_or("a property needs a type")?;
         let is_private = flags & PUBLIC == 0;
         let member = self.member_mut(class, name)?;
-        let is_new = member.symbol.is_none();
-        let was_private = member.is_private;
+        let was_private = member.symbol.map(|_| member.is_private);
         let MemberKind::Property(mut property) = member.kind.clone() else {
             return Err(format!("{name} is declared twice"));
         };
+        if was_private.is_some_and(|was_private| was_private != is_private) {
+            return Err(format!("both parts of {name} must be declared alike"));
+        }
+        let is_new = was_private.is_none();
+        let place = Place::Own(class.into());
+        let part = (kind, type_, parameters);
+        let symbol = self.add_part(&mut property, is_new, place, flags, (id, name), part)?;
+        let member = self.member_mut(class, name)?;
+        member.symbol = Some(Symbol::At(property.places[0].1));
+        member.is_private = is_private;
+        member.kind = MemberKind::Property(property);
+        Ok(symbol)
+    }
+
+    /// The same for a property that is in no class.
+    pub(super) fn add_script_property(
+        &mut self,
+        name: (u16, &str),
+        kind: Procedural,
+        flags: u16,
+        type_: Option<Type>,
+        parameters: Vec<Parameter>,
+    ) -> Result<(usize, u16)> {
+        let known = self.properties.get(name.1);
+        let known = known.and_then(|property| property.parts.clone());
+        let is_new = known.is_none();
+        let (mut property, was) = known.unwrap_or_default();
+        if !is_new && was != flags {
+            return Err(format!("both parts of {} must be declared alike", name.1));
+        }
+        let part = (kind, type_, parameters);
+        let symbol = self.add_part(&mut property, is_new, Place::Module, flags, name, part)?;
+        if let Some(known) = self.properties.get_mut(name.1) {
+            known.parts = Some((property, flags));
+        }
+        Ok(symbol)
+    }
+
+    /// Declares one part of a property, and both if it is the first one.
+    fn add_part(
+        &mut self,
+        property: &mut Property,
+        is_new: bool,
+        place: Place,
+        flags: u16,
+        (id, name): (u16, &str),
+        (kind, type_, parameters): (Procedural, Option<Type>, Vec<Parameter>),
+    ) -> Result<(usize, u16)> {
+        let type_ = type_.ok_or("a property needs a type")?;
         if is_new {
             property.type_ = Some(type_);
             let declarations = &mut self.script.declarations;
-            property.places = declarations.add_property(class, flags, (id, name), type_.number());
-        } else if property.type_ != Some(type_) || was_private != is_private {
+            property.places = declarations.add_property(place, flags, (id, name), type_.number());
+        } else if property.type_ != Some(type_) {
             return Err(format!("both parts of {name} must be declared alike"));
         }
         let index = usize::from(kind == Procedural::Set);
@@ -825,11 +872,14 @@ impl Parser<'_> {
         if kind == Procedural::Set && property_get_is_missing {
             declarations.expect_parameters(property_places[0], count);
         }
-        let member = self.member_mut(class, name)?;
-        member.symbol = Some(Symbol::At(property.places[0].1));
-        member.is_private = is_private;
-        member.kind = MemberKind::Property(property);
         Ok(place)
+    }
+
+    /// Whether a name stands for a property of the script that is in no class.
+    pub(super) fn is_script_property(&self, name: &str) -> bool {
+        self.properties.contains_key(name)
+            && self.known(name).is_none()
+            && !self.is_use(name, false)
     }
 
     /// Whether a name stands for a method or a property of the class whose

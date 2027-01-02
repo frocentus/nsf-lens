@@ -8,8 +8,10 @@ use std::sync::OnceLock;
 
 /// The classes of Notes, their members and events.
 const NAMES: &str = "\
-Abbreviated Abstract Accept AcceptCounter ACL ACLActivityLog ACLImportOption Activate Add \
+Abbreviated Abstract Accept AcceptCounter ACL ACLActivityLog ACLImportOption ActionHandler \
+Activate Add \
 AddBookmark AddCertifierToAddressBook AddCollection AddColumn AddDatabase AddDatabaseToPortfolio \
+AddDefaultAlarm \
 AddDocument AddDominoQuery AddEntry AddFormula AddGroupMembers AddInstance \
 AddInternetCertificateToUser AddInvitees AddLinkByIDs AddNewLine AddPageBreak AddParameter \
 AddParticipant Addr821 Addr822Comment1 Addr822Comment2 Addr822Comment3 Addr822LocalPart \
@@ -19,7 +21,7 @@ AdjustMonth AdjustSecond AdjustYear ADMD AdministrationServer Agents Alarm Alias
 Alignment AllDocuments AllEntries AlternateColor AlternateName AltOrgUnit AltOrgUnitLang \
 AMString AppendArray AppendChild AppendData AppendDocLink AppendElement AppendItemValue \
 AppendObject AppendParagraphStyle AppendRTFile AppendRTItem AppendStyle AppendTable AppendText \
-AppendToTextList ApproveDeletePersonInDirectory ApproveDeleteServerInDirectory \
+AppendToTextList ApplyRepeatChanges ApproveDeletePersonInDirectory ApproveDeleteServerInDirectory \
 ApproveDesignElementDeletion ApproveHostedOrgStorageDeletion ApproveMailFileDeletion \
 ApproveMovedReplicaDeletion ApproveNameChangeRetraction ApproveRenamePersonInDirectory \
 ApproveRenameServerInDirectory ApproveReplicaDeletion ApproveResourceDeletion \
@@ -27,16 +29,19 @@ ArchiveDestinations ArchiveNow ArchiveNowByPolicy AttachmentOmittedText AttachVC
 AttributeName Attributes AttributeValue Authors AutoReload AutoSendNotices AutoUpdate \
 AvailableItems AvailableNames AvailableView BackgroundColor BarColor BeginInsert BeginSection \
 Blue Bold BoundaryEnd BoundaryStart BufferMaxEntries BuildCollection Button Bytes CacheSize \
-CalendarDateTime CalendarDateTimeEnd Cancel CanCreateDocuments CanCreateLSOrJavaAgent \
+CalendarDateTime CalendarDateTimeEnd CalendarInstance CalendarProfile Cancel CanCreateDocuments \
+CanCreateLSOrJavaAgent \
 CanCreatePersonalAgent CanCreatePersonalFolder CanCreateSharedFolder CanDeleteDocuments \
 Canonical CanReplicateOrCopyDocuments CaretCategory CaretNoteID Categories Categorize \
 CertificateAuthorityOrg CertificateExpiration CertifierFile CertifierIDFile CertifierName \
-CertifierPassword ChangeHTTPPassword Charset CheckAlarms ChildCount Class ClassName Clear \
+CertifierPassword ChangeHTTPPassword Charset CheckAlarms CheckDoubleBook ChildCount Class \
+ClassName Clear \
 ClearAllTabs ClearCollection ClearHistory ClearJavaError ClearProperty Click Clone Close \
 CloseMIMEEntities CollapseAllSections Color ColorLegend Column ColumnCount ColumnIndentLevel \
 Columns ColumnValues Comment Common CommonOwner CommonUserName Compact CompactWithOptions \
-CompileLotusScript Completion ComposeDocument ComputeWithForm ConfigureMailAgent Contains \
-Content ContentAsText ContentSubType ContentType ConvertMime ConvertNotesbitmapsToGIF \
+CompileLotusScript Completion ComposeDocument ComputeWithForm ConfigureMailAgent ConfirmNotice \
+Contains \
+Content ContentAsText ContentSubType ContentType Context ConvertMime ConvertNotesbitmapsToGIF \
 ConvertToMIME ConvertToZone ConvertToZoneCanonical Copy CopyAllItems CopyColumn CopyItem \
 CopyItemToDocument CopyToDatabase Count Counter Country Create CreateACLEntry \
 CreateAdministrationProcess CreateAdministrationProcessNotConnected CreateAndCopy \
@@ -54,11 +59,15 @@ CreateRichTextParagraphStyle CreateRichTextStyle CreateSAXParser CreateStream Cr
 CreateTimer CreateView CreateViewFromTemplate CreateViewNav CreateViewNavFrom \
 CreateViewNavFromCategory CreateViewNavFromChildren CreateViewNavFromDescendants \
 CreateViewNavFromKey CreateXMLDeclNode CreateXMLReformatter CreateXSLTransformer \
-Create_DialEntry_Dialog CrossCertify CurrencyDigits CurrencySymbol Current CurrentAccessLevel \
-CurrentAgent CurrentCalendarDateTime CurrentDatabase CurrentDocument CurrentField CurrentItem \
-CurrentMatch CurrentMatches CurrentName CurrentView Cut CutoffDate CutoffDelete CutoffInterval \
+Create_DialEntry_Dialog CreateMemo CreateRepeatExceptions CrossCertify CurrencyDigits \
+CurrencySymbol Current CurrentAccessLevel \
+CurrentAgent CurrentCalendarDateTime CurrentDatabase CurrentDocument CurrentEndDate CurrentField \
+CurrentItem \
+CurrentMatch CurrentMatches CurrentName CurrentStartDate CurrentType CurrentView Cut CutoffDate \
+CutoffDelete CutoffInterval \
 Data Database DateFmt DateOnly DateSep DateTimeValue DBReplicaID DecimalSep Decline \
-DeclineCounter DecodeContent Decrypt DelayUpdates Delegate DelegateMailFile Delegee DeleteData \
+DeclineCounter DecodeContent DecommitEvent Decrypt DelayUpdates Delegate DelegateMailFile Delegee \
+DeleteData \
 DeleteDocument DeleteEntry DeleteGroup DeleteIDOnServer DeleteReplicas DeleteResource DeleteRole \
 DeleteServer DeleteSignature DeleteUser DescendantCount Description DeselectAll \
 DesignImportOption DesignTemplateName Destination DialogBox DialogBoxCanceled Disabled \
@@ -67,8 +76,9 @@ DisplayParticipantStatus DisplayPeople DisplayResources DisplayRooms DisplayTwis
 DoctypeSYSTEM Document DocumentContext DocumentElement DocumentImportOption Documents DocUNID \
 DoNamespaces DontSendLocalSecurityUpdates DoScore DoSubject DoVerb EditArchiveSettings \
 EditDocument EditMode EditProfile EffectiveUserName Effects EmbeddedObjects EmbedObject \
+EnableAlarm \
 EnableAlarms Enabled EnableDbOptions EnableFolder EnableRole EncodeContent Encoding Encrypt \
-EncryptionKeys EncryptionStrength EncryptOnSend EndDateTime EndInsert EndSection \
+EncryptionKeys EncryptionStrength EncryptOnSend EndDateTime EndInsert EndItemName EndSection \
 EnforceUniqueShortName Entering EntriesProcessed EntryClass EntryCount EntryOptions ErrorMsg \
 Execute ExecuteToJSON ExecuteToView Exiting ExitOnFirstFatalError ExpandAllSections Expiration \
 Explain Export ExtractFile Field FieldAppendText FieldClear FieldContains FieldGetText FieldHelp \
@@ -80,7 +90,8 @@ FindUserInDomain FinishReason FirstChild FirstLineLeftMargin FitBelowFields FitT
 Folder FolderReferences FolderReferencesEnabled FontColor FontFace FontPointSize FontSize \
 FontStyle ForceNoteFormat FormatDocument FormatMsgWithDoclinks FormDBIDItem Forms Formula \
 FormUsers Forward FrameText FreeLookupBuffer FreeTimeSearch FTDomainSearch FTIndexFrequency \
-FTSearch FTSearchRange FTSearchScore GenerateMessageID GenerateRepeatDates Generation Get \
+FTSearch FTSearchRange FTSearchScore GenerateMessageID GenerateRepeatDates GenerateRepeatDatesExt \
+Generation Get \
 GetAgent GetAllDocumentsByKey GetAllEntriesByKey GetAllReadDocuments GetAllReadEntries \
 GetAllUnreadDocuments GetApptUnidFromUID GetArchivePath GetAsDocument GetAttachment GetAttribute \
 GetAttributeNode GetAvailableCommands GetCalendar GetChild GetClass GetClassMethods \
@@ -108,15 +119,24 @@ GetRead GetReceivedItemText GetRecurrenceID GetResponseHeaders GetScheduleData \
 GetSchedulerObject GetSelectedText GetSomeHeaders GetSuggestions GetType GetUnformattedText \
 GetUNID GetURLHeaderInfo GetUserID GetUserIDFile GetUserInfo GetUserPolicySettings GetValue \
 GetValueCustomDataBytes GetValueDateTimeArray GetView GetWin32Domain Get_DialEntry_Info \
-Get_DialEntry_List Given GMTTime GotoBottom GotoField GotoNextField GotoPrevField GotoTop \
+Get_DialEntry_List GetCSItemsFromSelection GetMessageRepeatDates GetMostRecentEventNotices \
+GetParticipantStatus GetRepeatDates GetRepeatRescheduleDates GetUnappliedNotices Given GMTTime \
+GotoBottom GotoField GotoNextField GotoPrevField GotoTop \
 GrantAccess Green GroupAuthorizationOnly GroupList HasChildNodes HasChildren HasEmbedded \
-HashPassword HasItem HasProperty HasRunSinceModified HeaderAlignment HeaderFontColor \
+HashPassword HasItem HasProperty HasRunSinceModified HasValidInstance HeaderAlignment \
+HeaderFontColor \
 HeaderFontFace HeaderFontPointSize HeaderFontStyle HeaderLines HeaderName HeaderObjects Headers \
-HiddenChars HideFormula HorzScrollBar HotSpotText HotSpotTextStyle HttpURL Hue IDType \
+HiddenChars HideFormula HorzScrollBar HotSpotText HotSpotTextStyle HttpURL Hue \
+ICalCompatibilityBackgroundCalculate ICalCompatibilityGetCompatUsers ICalCompatibilityMode \
+ICalCompatibilityModeAuto ICalCompatibilityModeCalculate IDType \
 IgnoreDeletes IgnoreDestDeletes ImagesText Import ImportedNoteCount ImportItem ImportSignature \
-IndentLevel Init Initials InPreviewPane InputPropertyContext InputValidationOption InsertData \
-InsertText InterLineSpacing International InternetLevel InternetName Intersect Interval \
-InViewEdit Invoke IsAccentSensitiveSort IsActivatable IsAdminNames IsAdminReaderAuthor \
+InAlarmFolder \
+IndentLevel Init InitDateTimeItems Initials InPreviewPane InputPropertyContext \
+InputValidationOption InsertData \
+InsertText InstanceCollisionState InterLineSpacing International InternetLevel InternetName \
+Intersect Interval \
+InViewEdit InvitationHasAnyNotices Invoke IsAccentSensitiveSort IsActionInPast IsActivatable \
+IsAdminNames IsAdminReaderAuthor \
 IsAdminServer IsAuthors IsCalendar IsCaseSensitiveSort IsCategorized IsCategory \
 IsCertificateAuthorityAvailable IsClusterReplication IsCommandAvailable IsConfigurationDirectory \
 IsConflict IsCurrencySpace IsCurrencySuffix IsCurrencyZero IsCurrentAccessPublicReader \
@@ -135,7 +155,9 @@ IsPublicAddressBook IsPublicReader IsPublicWriter IsReaders IsReadOnly IsResize 
 IsResortAscending IsResortDescending IsResortToView IsResponse IsRoamingUser IsRoleEnabled \
 IsSecondaryResort IsSecondaryResortDescending IsServer IsShowTwistie IsSigned IsSortDescending \
 IsSorted IsSpecified IsSubForm IsSummary IsTime24Hour IsTotal IsUIDocOpen IsValid IsValidDate \
-IsWebAgent Italic ItemName Items JavaClass JavaError JavaMethod JavaMethodCollection JavaObject \
+IsValidTime \
+IsWebAgent IsWorkflowEnabled Italic ItemName Items JavaClass JavaError JavaMethod \
+JavaMethodCollection JavaObject \
 JavaProperty JavaPropertyCollection JavaSession JClass KeepSelectionFocus Key Keyword Label \
 Language LastAccessed LastBuildTime LastChild LastExitStatus LastFixup LastFTIndexed \
 LastModified LastRun LeftMargin Length Level LimitMatches LimitRevisions LimitUpdatedBy \
@@ -143,17 +165,21 @@ ListInDbCatalog ListIndexes ListSep LocalName LocalTime Lock LockHolders LockPro
 LogAction LogActions LogComment LogError LogErrors LogEvent LookupAllNames LookupNames LSGMTTime \
 LSLocalTime Luminance MailACLManager MailAddress MailCreateFTIndex MailInternetAddress \
 MailOwnerAccess MailQuotaSizeLimit MailQuotaWarningThreshold MailReplicaServers MailSystem \
-MailTemplateName MakeResponse Managers MarkAllRead MarkAllUnread MarkForDelete MarkRead \
+MailTemplateName MakeResponse Managers MarkAllRead MarkAllUnread MarkForDelete MarkItemsModified \
+MarkRead \
 MarkTempItems MarkUnread MatchLocated MaxEntries MaxLevel MaxRedirects MaxScanDocs \
 MaxScanEntries MaxSize Merge Message MethodName MIMEOption MinPasswordLength ModifiedSinceSaved \
 Modifier ModifyInvitees MoveEntry MoveMailUser MoveReplica MoveRoamingUser \
 MoveUserInHierarchyComplete MoveUserInHierarchyRequest Name NamedElement NameOfProfile NameSpace \
 NamespaceURI NavBarSetPrevNextState NavBarSetText NavBarSpinnerStart NavBarSpinnerStop Navigator \
+NeedsRescheduleWarning \
 NextSibling NodeName NodeType NodeValue NoIDFile NoteID NotesACL NotesACLEntry \
 NotesAdministrationProcess NotesAgent NotesBuildVersion NotesCalendar NotesCalendarEntry \
 NotesCalendarNotice NotesColor NotesColorObject NotesCSCalendarProfile NotesCSEventDocument \
-NotesCSEventOwnerDocument NotesCSParticipantInstance NotesCSParticipantTable \
-NotesCSRequestInstance NotesCSUpdateInstance NotesDatabase NotesDateRange NotesDateTime \
+NotesCSEventOwnerDocument NotesCSEventParticipantDocument NotesCSParticipantInstance \
+NotesCSParticipantTable \
+NotesCSRequestInstance NotesCSReservationDocument NotesCSUpdateInstance NotesDatabase \
+NotesDateRange NotesDateTime \
 NotesDbDirectory NotesDirectory NotesDirectoryNavigator NotesDocument NotesDocumentCollection \
 NotesDOMAttributeNode NotesDOMCDATASectionNode NotesDOMCharacterDataNode NotesDOMCommentNode \
 NotesDOMDocumentFragmentNode NotesDOMDocumentNode NotesDOMDocumentTypeNode NotesDOMElementNode \
@@ -171,22 +197,27 @@ NotesRichTextTab NotesRichTextTable NotesSAXAttributeList NotesSAXException Note
 NotesSession NotesStream NotesTimer NotesUIDatabase NotesUIDocument NotesUIScheduler NotesUIView \
 NotesUIWorkspace NotesURL NotesUserID NotesVersion NotesView NotesViewColumn NotesViewEntry \
 NotesViewEntryCollection NotesViewNavigator NotesWin32Domain NotesXMLProcessor \
-NotesXMLReformatter NotesXSLTransformer NoticeType NoViews NumActions NumberAttrib NumberDigits \
+NotesXMLReformatter NotesXSLTransformer NoticeAppliedState NoticeDocument NoticeType NoViews \
+NumActions NumberAttrib NumberDigits \
 NumberFormat NumberOfChildNodes NumberOfEntries NumErrors Object ObjectExecute \
 OLEObjectOmittedText OmitItemNames OmitMiscFileObjects OmitOLEObjects OmitRichtextAttachments \
 OmitRichtextPictures OnBehalfOf OnBlur OnChange OnFocus OnHelp OnIntervalChange OnLoad OnSelect \
 OnSize OnSubmit OnSuggestionsAvailable OnUnload Open OpenAgentLog OpenByReplicaID OpenDatabase \
 OpenFileDialog OpenFileLog OpenFrameSet OpenIfModified OpenMail OpenMailLog OpenNavigator \
 OpenNotesLog OpenPage OpenURLDb OpenView OpenWithFailover Organization OrgDirectoryPath OrgUnit \
-OrgUnit1 OrgUnit2 OrgUnit3 OrgUnit4 OutlineReload Output OutputDOCTYPE OverwriteCheckEnabled \
+OrgUnit1 OrgUnit2 OrgUnit3 OrgUnit4 OriginalEndDate OriginalStartDate OriginalType OutlineReload \
+Output OutputDOCTYPE OverwriteCheckEnabled \
 OverwriteFile Owner Pagination ParameterDocID Parent ParentDatabase ParentDocumentUNID \
-ParentNode ParentView ParentViewName Parse PartialText ParticipantTableCopy PassThruHTML Paste \
+ParentEvent \
+ParentNode ParentView ParentViewName Parse PartialText ParticipantTable ParticipantTableCopy \
+PassThruHTML Paste \
 Patch PercentUsed PhraseName PickListCollection PickListStrings PictureOmittedText Platform \
 PlayTune PMString PolicyName Position Post PostDocumentDelete PostDragDrop PostDropToArchive \
 PostEntryResize PostModeChange PostOpen PostPaste PostRecalc PostSave PostSend Preamble \
-PreferJSONNavigator PreferStrings PreferUTF8 Prefix PreviewDocLink PreviewParentDoc \
+PreferJSONNavigator PreferStrings PreferUTF8 Prefix PrepareToSave PreviewDocLink PreviewParentDoc \
 PreviousSibling Print Priority PRMD Process ProgramName ProhibitDesignUpdate Prompt PropertyName \
-ProtectReaders ProtectUsers PublicID PublicKeySize Publish Put PutAllInFolder PutInFolder \
+ProtectReaders ProtectUsers PublicID PublicKeySize Publish Put PutAllInFolder PutInAlarmsFolder \
+PutInFolder \
 PutInFolderByUNID PutUserIDFile Query QueryAccess QueryAccessPrivileges QueryAccessRoles \
 QueryAddToFolder QueryClose QueryDocumentDelete QueryDocumentUndelete QueryDragDrop \
 QueryDropToArchive QueryEntryResize QueryModeChange QueryOpen QueryOpenDocument QueryPaste \
@@ -194,11 +225,13 @@ QueryRecalc QuerySave QuerySend Read Readers ReadRange ReadText ReadXLotusPropsO
 RebuildDesignCatalog Recertify RecertifyServer RecertifyUser Red Refresh RefreshDesignCatalog \
 RefreshFullText RefreshHideFormulas RefreshParentNote RefreshViews RegionDoubleClick \
 RegisterNewCertifier RegisterNewServer RegisterNewUser RegisterNewUserWithPolicy RegistrationLog \
-RegistrationServer Reload ReloadWindow Remove RemoveAll RemoveAllFromFolder RemoveAttribute \
+RegistrationServer Reload ReloadWindow Remove RemoveAlarm RemoveAll RemoveAllFromFolder \
+RemoveAttribute \
 RemoveAttributeNode RemoveCancelled RemoveChild RemoveColumn RemoveEntry RemoveFromFolder \
 RemoveFromFolderByUNID RemoveFTIndex RemoveIndex RemoveInvitees RemoveItem RemoveLinkage \
 RemoveParticipants RemovePermanently RemoveRow RemoveServerFromCluster RenameGroup \
-RenameNotesUser RenameRole RenameWebUser RenderToRTItem ReplaceChild ReplaceData \
+RenameNotesUser RenameRole RenameWebUser RenderToRTItem RepairEvent RepeatInstanceEvent \
+RepeatModify ReplaceChild ReplaceData \
 ReplaceDBProperties ReplaceItemValue ReplaceItemValueCustomDataBytes ReplicaID \
 ReplicaRequiredForReplaceOrUpdate Replicate ReplicationInfo ReplyDomain ReplyTo RequestInfo \
 Reset ResetHeaders ResetNamedVariables ResetProxy ResetUserPassword Resolve ResortToViewName \
@@ -219,8 +252,10 @@ SelectNavigators SelectOutlines SelectPages SelectProfiles SelectReplicationForm
 SelectScriptLibraries SelectSharedFields SelectStyleSheetResources SelectSubforms SelectViews \
 Send SendConsoleCommand SendUpdatedInfo SentByAgent SequenceNum Serialize Server ServerHint \
 ServerName SetAction SetAliases SetAlternateColor SetAnyDate SetAnyTime SetAttribute \
-SetAttributeNode SetAttributeNS SetBarColor SetBegin SetCharOffset SetColor SetContentFromBytes \
-SetContentFromText SetCurrentLocation SetEnableOutlookSupport SetEnd SetEnvironmentVar \
+SetAttributeNode SetAttributeNS SetBarColor SetBegin SetCalendarDateTime SetCharOffset SetColor \
+SetContentFromBytes \
+SetContentFromText SetCurrentLocation SetDefaultAlarm SetDueState SetEnableOutlookSupport SetEnd \
+SetEnvironmentVar \
 SetHeaderField SetHeaderVal SetHeaderValAndParams SetHotSpotTextStyle SetHSL SetInput \
 SetNamedElement SetNamedVariable SetNoteLink SetNow SetOption SetOutput SetParamVal \
 SetParticipantsFromItems SetParticipantsFromTable SetPosition SetPositionAtEnd SetPropertyValue \
@@ -229,21 +264,25 @@ SetSuggestionRange SetTab SetTabs SetTargetFrame SetTitleStyle SetURL SetUserPas
 SetValue SetValueCustomDataBytes SetViewIcon ShortName SiblingCount Sign Signature \
 SignDatabaseWithServerID Signer SignOnSend SinceTime Size SizeQuota SizeWarning Source Spacing \
 SpacingAbove SpacingBelow SpellCheck SplitText StackTrace StampAll StampAllMulti Standalone \
-StartDateTime Status StatusName StoreIDInAddressBook StoreIDInMailfile StrikeThrough Stringify \
+StartDateTime StartItemName Status StatusName StoreIDInAddressBook StoreIDInMailfile \
+StrikeThrough Stringify \
 Style SubjectItemName SubstringData Subtract Surname SwitchToID SynchInternetPassword \
 SyncUserIDFile SystemID Tabs TagName Target TemplateName TentativelyAccept Text TextParagraph \
 TextRun ThousandsSep TimeDateFmt TimeDifference TimeDifferenceDouble TimeFmt TimeOnly TimeoutSec \
 TimeSep TimeZone TimeZoneFmt Title TitleStyle Today Tomorrow TopLevelEntryCount TransactionBegin \
-TransactionCommit TransactionRollback Trigger Truncate TrustedOnly Type TypeName UID \
+TransactionCommit TransactionRollback Trigger Truncate TrustedOnly Type TypeItemName TypeName UID \
 UncompressAttachments UndeleteExpireTime Underline UNID UniformAccess UniversalID \
 UnknownTokenLogOption Unlock UnprocessedDocuments UnprocessedFTSearch UnprocessedFTSearchRange \
-UnprocessedSearch UntilTime Update UpdateAddressBook UpdateAll UpdateDateTimeItems UpdateFTIndex \
+UnprocessedSearch UntilTime Update UpdateAddressBook UpdateAll UpdateBusytimeInfo \
+UpdateDateTimeItems UpdateDateTimeItemsWithZone UpdateFTIndex UpdateNotice \
 UpdateParticipantsFromItems UpdateParticipantsFromTable UpdateParticipantStatus \
 UpdateProcessedDoc UpgradeUserToHierarchical URL URLDatabase URLOpen UseCertificateAuthority \
 UseContextServer UseHideFormula UseLSX UserGroupNameList UserName UserNameList UserType \
+ValidateEvent \
 ValidationStyle Value ValueLength Values Verbs Verifier VerifyPassword Version View ViewAlias \
 ViewInheritedFrom ViewInheritedName ViewName ViewRebuild ViewRebuildByDBID ViewRefresh \
-ViewRefreshByDBID Views ViewUNID Width WindowHandle WindowTitle Write WriteText Yesterday \
+ViewRefreshByDBID Views ViewUNID WasMailed Width WindowHandle WindowTitle Write WriteText \
+Yesterday \
 ZoneTime";
 
 /// The functions of the language with their arguments. Two forms have a `|`

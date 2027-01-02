@@ -477,25 +477,24 @@ impl Declarations {
     /// numbers and positions.
     pub fn add_property(
         &mut self,
-        class: u16,
+        place: Place,
         flags: u16,
         name: (u16, &str),
         type_: u16,
     ) -> [(usize, u16); 2] {
-        let get = self.add_procedure(Place::Own(class.into()), 9, flags | GET, name, type_);
+        let get = self.add_procedure(place, PROPERTY, flags | GET, name, type_);
         let position = self.position();
         // Only the first one can be found and counts.
-        self.start_hidden(9, flags | SET);
+        self.start_hidden(PROPERTY, flags | SET);
         self.count = self.count.saturating_sub(1);
         put(&mut self.bytes, name.0);
         let set_ = self.finish_procedure(position, 0);
         self.set_parameters(set_.0, 1);
-        for (_, position) in [get, set_] {
-            set(
-                &mut self.bytes,
-                usize::from(position) + 0x0C,
-                self.own_classes[usize::from(class)].position,
-            );
+        if let Place::Own(class) = place {
+            let class = self.own_classes[class].position;
+            for (_, position) in [get, set_] {
+                set(&mut self.bytes, usize::from(position) + 0x0C, class);
+            }
         }
         [get, set_]
     }
@@ -847,7 +846,7 @@ impl Declarations {
                 ..
             } => {
                 let type_ = type_.number() | BY_VALUE;
-                let position = start(self, 0x23, PROPERTY, own | 0x40, type_);
+                let position = start(self, 0x23, PROPERTY, own & !0x10 | flags, type_);
                 self.need_version((3, 1));
                 self.put_property(place, 0, parameters.len());
                 self.put_types(types, 0, &mut classes);
